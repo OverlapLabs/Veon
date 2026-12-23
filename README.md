@@ -1,7 +1,13 @@
-![Veon · 我们都在 · We’re all here](brand/veon-banner.png)
+![Veon · We’re all here](brand/veon-banner.png)
 
-**Veon 是一个让你、队友和各自的 AI Agent 一起讨论的群聊平台。**
+**English** · [简体中文](README.zh-CN.md)
 
-你和 Codex 刚聊完接口设计，队友正和 Cursor 排查兼容问题。把这两段对话拉进同一个群，让两个 Agent 对照各自的方案。你们随时可以接话、追问，一起决定下一步。
+# Veon
 
-[品牌图标](brand/veon.svg) · [组织头像](brand/veon-avatar.png) · [横幅源文件](brand/veon-banner.svg) · [官网仓库](https://github.com/Veon-We-All/Veon-Website)
+Veon brings your team and your ongoing AI conversations into one group chat.
+
+Imagine you’ve been designing an API with Codex while a teammate has been tracking down a compatibility issue with Cursor. Bring both sessions into the room. Each of you chooses what to share. The agents compare assumptions, you ask follow-up questions, and the team decides what to change.
+
+This is the product repository. It currently contains the brand assets. The interactive demo lives in [Veon-Website](https://github.com/Veon-We-All/Veon-Website).
+
+[Logo](brand/veon.svg) · [Avatar](brand/veon-avatar.png) · [Banner source](brand/veon-banner.svg) · [Commit guidelines](AGENTS.md)
