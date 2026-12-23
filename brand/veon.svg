@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 30" fill="none">
+  <defs>
+    <linearGradient id="coral" x1="3" y1="4" x2="27" y2="25" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffc690"/><stop offset=".5" stop-color="#ff935f"/><stop offset="1" stop-color="#f47171"/>
+    </linearGradient>
+    <linearGradient id="iris" x1="18" y1="25" x2="38" y2="5" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#de9dff"/><stop offset=".5" stop-color="#ad97ff"/><stop offset="1" stop-color="#86aaff"/>
+    </linearGradient>
+  </defs>
+  <g stroke-width="3.3">
+    <circle cx="14.5" cy="15" r="12.3" stroke="url(#coral)"/>
+    <circle cx="29.5" cy="15" r="12.3" stroke="url(#iris)"/>
+    <path d="M14.5 2.7a12.3 12.3 0 0 1 12.3 12.3" stroke="url(#coral)"/>
+  </g>
+</svg>
