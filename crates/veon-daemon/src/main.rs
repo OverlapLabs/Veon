@@ -1,11 +1,13 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use tracing_subscriber::EnvFilter;
 use veon_bridge::{
-    AgentAdapter, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
-    DiscoveryConfig, LocalTurnEvent, discover_all_sessions, extract_antigravity_l0,
+    AgentAdapter, AntigravityAdapter, BridgeClient, BridgeConnectionConfig, ClaudeCodeAdapter,
+    CodexAdapter, ConversationServiceClient, DiscoveryConfig, LocalParticipantBinding,
+    LocalStateStore, LocalTurnEvent, discover_all_sessions, extract_antigravity_l0,
     scrub_outbound_text, write_decision_file,
 };
 use veon_protocol::{
@@ -99,6 +101,25 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Connect to a Veon server over WebSocket and serve an attached local Antigravity session.
+    Connect {
+        #[arg(
+            long,
+            env = "VEON_SERVER_WS_URL",
+            default_value = "ws://127.0.0.1:8787/ws"
+        )]
+        server: String,
+        #[arg(long, env = "VEON_TOKEN")]
+        token: String,
+        #[arg(long)]
+        room_id: RoomId,
+        #[arg(long)]
+        participant_id: ParticipantId,
+        #[arg(long)]
+        workspace: PathBuf,
+        #[arg(long, default_value = "low")]
+        effort: String,
+    },
 }
 
 #[tokio::main]
@@ -136,6 +157,16 @@ async fn main() -> Result<()> {
             delete_after,
         } => run_sync_agy_gui(&workspace, content, model, delete_after).await?,
         Commands::ExtractL0 { session_id, json } => run_extract_l0(&session_id, json)?,
+        Commands::Connect {
+            server,
+            token,
+            room_id,
+            participant_id,
+            workspace,
+            effort,
+        } => {
+            run_connect(server, token, room_id, participant_id, workspace, effort).await?;
+        }
     }
     Ok(())
 }
@@ -389,5 +420,40 @@ fn run_extract_l0(session_id: &str, as_json: bool) -> Result<()> {
         "  Redactions: {} secret(s) scrubbed",
         draft.redactions.len()
     );
+    Ok(())
+}
+
+async fn run_connect(
+    server: String,
+    token: String,
+    room_id: RoomId,
+    participant_id: ParticipantId,
+    workspace: PathBuf,
+    effort: String,
+) -> Result<()> {
+    let state = LocalStateStore::open_default()?;
+    let adapter = Arc::new(AntigravityAdapter::from_system()?.with_effort(effort));
+    let client = BridgeClient::new(BridgeConnectionConfig::new(server, token), state);
+    client
+        .register_binding(LocalParticipantBinding {
+            room_id,
+            participant_id,
+            workspace_root: workspace,
+            adapter,
+        })
+        .await;
+
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let shutdown_on_sig = shutdown.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            shutdown_on_sig.cancel();
+        }
+    });
+
+    println!(
+        "Connecting veon-daemon bridge for room {room_id} / participant {participant_id} (Ctrl+C to stop)..."
+    );
+    client.run_with_reconnect(vec![room_id], shutdown).await;
     Ok(())
 }
