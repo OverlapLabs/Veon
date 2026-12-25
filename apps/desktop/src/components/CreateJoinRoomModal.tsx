@@ -20,7 +20,6 @@ export function CreateJoinRoomModal({
   const [mode, setMode] = useState<RoomMode>('persistent');
   const [turnLimit, setTurnLimit] = useState(2);
   const [inviteToken, setInviteToken] = useState('');
-  const [displayName, setDisplayName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,7 +39,7 @@ export function CreateJoinRoomModal({
           setError('请粘贴队友分享的邀请码');
           return;
         }
-        await onJoin(inviteToken.trim(), displayName.trim() || undefined);
+        await onJoin(inviteToken.trim());
       }
       onClose();
     } catch (err) {
@@ -135,16 +134,6 @@ export function CreateJoinRoomModal({
                   placeholder="inv_..."
                   autoFocus
                   required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="joinDisplayName">群昵称（可选）</label>
-                <input
-                  id="joinDisplayName"
-                  className="input"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="默认沿用当前昵称"
                 />
               </div>
             </>

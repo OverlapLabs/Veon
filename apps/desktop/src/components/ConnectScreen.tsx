@@ -14,14 +14,15 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
   const [serverUrl, setServerUrl] = useState(
     () => localStorage.getItem('veon_last_server') ?? DEFAULT_SERVER_URL,
   );
-  const [handle, setHandle] = useState(() => localStorage.getItem('veon_last_handle') ?? 'lin');
+  const [handle, setHandle] = useState(() => localStorage.getItem('veon_last_handle') ?? '');
   const [displayName, setDisplayName] = useState(
-    () => localStorage.getItem('veon_last_display_name') ?? '林夕',
+    () => localStorage.getItem('veon_last_display_name') ?? '',
   );
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [checking, setChecking] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isLocalServer = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(serverUrl.trim());
 
   const checkServer = async () => {
     setChecking(true);
@@ -45,9 +46,9 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const cleanHandle = handle.trim();
+    const cleanHandle = handle.trim().toLowerCase();
     if (!cleanHandle) {
-      setError('请输入账号');
+      setError('请输入唯一的英文账号');
       return;
     }
     const cleanName = displayName.trim() || cleanHandle;
@@ -73,14 +74,16 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
         <div className="connect-brand" style={{ marginBottom: 22 }}>
           <img src={veonLogo} alt="Veon" />
           <h1>Veon</h1>
-          <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-            <button type="button" className="preset-chip" onClick={() => applyPreset('lin', '林夕')}>
-              林夕
-            </button>
-            <button type="button" className="preset-chip" onClick={() => applyPreset('zhou', '周明')}>
-              周明
-            </button>
-          </div>
+          {isLocalServer && (
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+              <button type="button" className="preset-chip" onClick={() => applyPreset('lin', '林夕')}>
+                林夕
+              </button>
+              <button type="button" className="preset-chip" onClick={() => applyPreset('zhou', '周明')}>
+                周明
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="field">
@@ -116,13 +119,13 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
 
         <div className="field-row">
           <div className="field">
-            <label htmlFor="devHandle">账号</label>
+            <label htmlFor="devHandle">唯一账号（英文）</label>
             <input
               id="devHandle"
               className="input"
               value={handle}
               onChange={(e) => setHandle(e.target.value)}
-              placeholder="lin"
+              placeholder="如 james"
               pattern="[A-Za-z0-9._-]+"
               required
             />
@@ -134,7 +137,7 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
               className="input"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="林夕"
+              placeholder="显示名称"
             />
           </div>
         </div>
