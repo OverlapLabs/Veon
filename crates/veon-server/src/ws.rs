@@ -88,7 +88,9 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
         for (_, forwarder) in ctx.subscribed_rooms.drain() {
             forwarder.abort();
         }
-        state.rooms.device_disconnected(ctx.device_id).await;
+        if ctx.capabilities.contains(&ClientCapability::Bridge) {
+            state.rooms.device_disconnected(ctx.device_id).await;
+        }
         debug!(device_id = %ctx.device_id, "websocket session disconnected");
     }
 
@@ -120,63 +122,60 @@ async fn dispatch_event(
         WsEvent::RoomSubscribe(sub) => {
             subscribe_room(state, ctx, out_tx, sub.room_id, sub.last_seq).await?;
         }
+        WsEvent::RoomUnsubscribe(unsub) => {
+            if let Some(prev) = ctx.subscribed_rooms.remove(&unsub.room_id) {
+                prev.abort();
+            }
+        }
         WsEvent::MessageSend(payload) => {
-            let room = require_room(state, payload.room_id).await?;
-            let snapshot = room.snapshot(None).await?;
-            let sender_id = resolve_human_participant(&snapshot.participants, ctx.user.user_id)?;
+            let (room, sender_id) =
+                require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
             room.send_human_message(sender_id, payload.content, payload.mentions)
                 .await?;
         }
         WsEvent::AlignStart(payload) => {
-            require_room(state, payload.room_id)
-                .await?
-                .start_alignment()
-                .await?;
+            let (room, _) = require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
+            room.start_alignment().await?;
         }
         WsEvent::AlignContinue(payload) => {
-            require_room(state, payload.room_id)
-                .await?
-                .continue_alignment(payload.extra_turns)
-                .await?;
+            let (room, _) = require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
+            room.continue_alignment(payload.extra_turns).await?;
         }
         WsEvent::TurnStop(payload) => {
-            require_room(state, payload.room_id)
-                .await?
-                .manual_stop()
-                .await?;
+            let (room, _) = require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
+            room.manual_stop().await?;
         }
         WsEvent::TurnStatus(payload) => {
-            require_room(state, payload.room_id)
+            require_owned_bridge_agent(state, payload.room_id, payload.participant_id, ctx)
                 .await?
                 .relay_turn_status(payload)
                 .await?;
         }
         WsEvent::TurnDelta(payload) => {
-            require_room(state, payload.room_id)
+            require_owned_bridge_agent(state, payload.room_id, payload.participant_id, ctx)
                 .await?
                 .relay_turn_delta(payload)
                 .await?;
         }
         WsEvent::TurnDone(payload) => {
-            require_room(state, payload.room_id)
+            require_owned_bridge_agent(state, payload.room_id, payload.participant_id, ctx)
                 .await?
                 .complete_turn(payload)
                 .await?;
         }
         WsEvent::TurnFailed(payload) => {
-            require_room(state, payload.room_id)
+            require_owned_bridge_agent(state, payload.room_id, payload.participant_id, ctx)
                 .await?
                 .fail_turn(payload)
                 .await?;
         }
         WsEvent::DecisionCreate(payload) => {
-            require_room(state, payload.room_id)
-                .await?
-                .create_decision(ctx.user.user_id, payload.content)
+            let (room, _) = require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
+            room.create_decision(ctx.user.user_id, payload.content)
                 .await?;
         }
         WsEvent::DecisionAck(payload) => {
-            require_room(state, payload.room_id)
+            require_owned_bridge_agent(state, payload.room_id, payload.participant_id, ctx)
                 .await?
                 .report_decision_ack(payload)
                 .await?;
@@ -277,6 +276,56 @@ async fn require_room(
         .get_room(room_id)
         .await?
         .ok_or_else(|| ServerError::NotFound(format!("room {room_id} not found")))
+}
+
+async fn require_human_in_room(
+    state: &Arc<AppState>,
+    room_id: RoomId,
+    user_id: veon_protocol::UserId,
+) -> Result<(RoomActorHandle, ParticipantId), ServerError> {
+    let room = require_room(state, room_id).await?;
+    let snapshot = room.snapshot(None).await?;
+    let participant_id = resolve_human_participant(&snapshot.participants, user_id)?;
+    Ok((room, participant_id))
+}
+
+async fn require_owned_bridge_agent(
+    state: &Arc<AppState>,
+    room_id: RoomId,
+    participant_id: ParticipantId,
+    ctx: &SessionContext,
+) -> Result<RoomActorHandle, ServerError> {
+    if !ctx.capabilities.contains(&ClientCapability::Bridge) {
+        return Err(ServerError::Forbidden(
+            "bridge capability is required for agent turn and decision ack events".to_owned(),
+        ));
+    }
+    let room = require_room(state, room_id).await?;
+    let snapshot = room.snapshot(None).await?;
+    let participant = snapshot
+        .participants
+        .iter()
+        .find(|p| p.id == participant_id)
+        .ok_or_else(|| ServerError::NotFound(format!("participant {participant_id} not found")))?;
+    if participant.kind != veon_protocol::ParticipantKind::Agent {
+        return Err(ServerError::InvalidPayload(
+            "target participant must be an agent".to_owned(),
+        ));
+    }
+    if participant.owner_user_id != ctx.user.user_id {
+        return Err(ServerError::Forbidden(
+            "only the owning user's bridge can report events for this agent".to_owned(),
+        ));
+    }
+    if participant
+        .device_id
+        .is_some_and(|dev| dev != ctx.device_id)
+    {
+        return Err(ServerError::Forbidden(
+            "bridge device_id does not match the mounted agent device".to_owned(),
+        ));
+    }
+    Ok(room)
 }
 
 fn resolve_human_participant(

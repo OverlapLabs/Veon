@@ -1,0 +1,120 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::domain::{
+    AdapterCapabilityMode, AdapterKind, DEFAULT_TURN_LIMIT, ParticipantStatus, RoomMode,
+    RoomSummary, SessionAttachMode,
+};
+use crate::ids::{DeviceId, ParticipantId, RoomId};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HealthResponse {
+    pub status: String,
+    pub protocol_version: u8,
+    pub database_connected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateRoomRequest {
+    pub title: String,
+    #[serde(default = "default_room_mode")]
+    pub mode: RoomMode,
+    #[serde(default = "default_turn_limit")]
+    pub default_turn_limit: u8,
+}
+
+const fn default_room_mode() -> RoomMode {
+    RoomMode::Ephemeral
+}
+
+const fn default_turn_limit() -> u8 {
+    DEFAULT_TURN_LIMIT
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoomListResponse {
+    pub rooms: Vec<RoomSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoomInvite {
+    pub room_id: RoomId,
+    pub invite_token: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateInviteRequest {
+    #[serde(default)]
+    #[ts(type = "number | null", optional)]
+    pub ttl_seconds: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct JoinRoomRequest {
+    pub invite_token: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpsertParticipantRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub participant_id: Option<ParticipantId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub device_id: Option<DeviceId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub adapter_kind: Option<AdapterKind>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub capability_mode: Option<AdapterCapabilityMode>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub attach_mode: Option<SessionAttachMode>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub local_session_ref: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub role_tag: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub status: Option<ParticipantStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PublishContextRequest {
+    pub participant_id: ParticipantId,
+    pub summary: String,
+    pub goal: String,
+    #[serde(default)]
+    pub findings: Vec<String>,
+    #[serde(default)]
+    pub contracts: Vec<String>,
+    #[serde(default)]
+    pub assumptions: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub tool_name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub branch_name: Option<String>,
+}

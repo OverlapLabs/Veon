@@ -82,6 +82,12 @@ pub struct RoomSubscribePayload {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct RoomUnsubscribePayload {
+    pub room_id: RoomId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct RoomSnapshotPayload {
     pub room: RoomSummary,
     pub participants: Vec<ParticipantSummary>,
@@ -245,6 +251,7 @@ pub enum WsEvent {
 
     // Room state & timeline
     RoomSubscribe(RoomSubscribePayload),
+    RoomUnsubscribe(RoomUnsubscribePayload),
     RoomSnapshot(RoomSnapshotPayload),
     RoomStateChanged(RoomStateChangedPayload),
     ParticipantUpdated(ParticipantSummary),

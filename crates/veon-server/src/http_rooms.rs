@@ -5,14 +5,17 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use veon_protocol::{
     AdapterKind, ContextPacket, ContextPacketId, OrchestratorError, ParticipantId, ParticipantKind,
-    ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload, RoomState, RoomSummary,
-    UserId,
+    ParticipantStatus, ParticipantSummary, RoomId, RoomInvite, RoomSnapshotPayload, RoomState,
+    RoomSummary, UserId,
+};
+pub use veon_protocol::{
+    CreateInviteRequest, JoinRoomRequest, PublishContextRequest, RoomListResponse,
 };
 
-use crate::actor::{RoomActorHandle, RoomInvite};
+use crate::actor::RoomActorHandle;
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
 
@@ -24,42 +27,6 @@ pub struct ListRoomsQuery {
 
 const fn default_include_archived() -> bool {
     true
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct RoomListResponse {
-    pub rooms: Vec<RoomSummary>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub struct CreateInviteRequest {
-    pub ttl_seconds: Option<i64>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct JoinRoomRequest {
-    pub invite_token: String,
-    #[serde(default)]
-    pub display_name: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct PublishContextRequest {
-    pub participant_id: ParticipantId,
-    pub summary: String,
-    pub goal: String,
-    #[serde(default)]
-    pub findings: Vec<String>,
-    #[serde(default)]
-    pub contracts: Vec<String>,
-    #[serde(default)]
-    pub assumptions: Vec<String>,
-    #[serde(default)]
-    pub files: Vec<String>,
-    #[serde(default)]
-    pub tool_name: Option<String>,
-    #[serde(default)]
-    pub branch_name: Option<String>,
 }
 
 pub(crate) async fn list_rooms(

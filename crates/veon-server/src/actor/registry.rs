@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
-use chrono::{DateTime, Duration, Utc};
-use serde::{Deserialize, Serialize};
+use chrono::{Duration, Utc};
 use tokio::sync::RwLock;
 use uuid::Uuid;
+pub use veon_protocol::RoomInvite;
 use veon_protocol::{DeviceId, RoomId, RoomMode, RoomState, RoomSummary, UserId};
 
 use crate::actor::handle::RoomActorHandle;
@@ -17,13 +17,6 @@ use crate::repo::{InMemoryRoomRepository, RoomRepository};
 pub const DEFAULT_INVITE_TTL_SECONDS: i64 = 86_400;
 pub const MIN_INVITE_TTL_SECONDS: i64 = 60;
 pub const MAX_INVITE_TTL_SECONDS: i64 = 604_800;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RoomInvite {
-    pub room_id: RoomId,
-    pub invite_token: String,
-    pub expires_at: DateTime<Utc>,
-}
 
 #[derive(Clone)]
 pub struct RoomRegistry {

@@ -12,9 +12,10 @@ use tokio::time::timeout;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use veon_protocol::{
-    ClientCapability, DeviceId, HelloPayload, MessageSendPayload, ParticipantSummary, RoomId,
-    RoomSnapshotPayload, RoomState, RoomSubscribePayload, RoomSummary, TurnAbortReason,
-    TurnDeltaPayload, WsEnvelope, WsEvent,
+    AlignStartPayload, ClientCapability, DecisionCreatePayload, DeviceId, HelloPayload,
+    MessageSendPayload, ParticipantStatus, ParticipantSummary, ProtocolErrorCode, RoomId,
+    RoomSnapshotPayload, RoomState, RoomSubscribePayload, RoomSummary, RoomUnsubscribePayload,
+    TurnAbortReason, TurnDeltaPayload, WsEnvelope, WsEvent,
 };
 use veon_server::actor::{RoomInvite, RoomRegistry};
 use veon_server::auth::DevTokenAuthProvider;
@@ -495,5 +496,183 @@ async fn turn_lease_watchdog_extends_on_delta_and_reclaims_floor_on_expiry() -> 
     })
     .await?;
     assert_ne!(next_turn.turn_run_id, turn.turn_run_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn room_unsubscribe_and_client_only_disconnect_guard() -> Result<()> {
+    let server = P0Server::start(Duration::from_secs(30)).await?;
+    let dev_bridge = DeviceId::new();
+
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Unsub & Disconnect Guard" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+    let agent: ParticipantSummary = server
+        .post_json(
+            &format!("/api/v1/rooms/{room_id}/participants"),
+            "dev:lin:Lin",
+            &json!({
+                "display_name": "Codex",
+                "device_id": dev_bridge,
+                "adapter_kind": "codex",
+                "capability_mode": "active"
+            }),
+        )
+        .await?;
+
+    // Disconnecting a Client-only socket sharing dev_bridge must NOT mark the agent Offline.
+    let ws_client_only = open_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        dev_bridge,
+        vec![ClientCapability::Client],
+    )
+    .await?;
+    drop(ws_client_only);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let snap: RoomSnapshotPayload = server
+        .client
+        .get(server.http_url(&format!("/api/v1/rooms/{room_id}")))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        snap.participants
+            .iter()
+            .any(|p| p.id == agent.id && p.status == ParticipantStatus::Live)
+    );
+
+    // Unsubscribe stops subsequent events for that room.
+    let mut ws_sub = open_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        DeviceId::new(),
+        vec![ClientCapability::Client],
+    )
+    .await?;
+    subscribe_ws(&mut ws_sub, room_id).await?;
+    send_ws(
+        &mut ws_sub,
+        WsEvent::RoomUnsubscribe(RoomUnsubscribePayload { room_id }),
+    )
+    .await?;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+
+    let mut ws_sender = open_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        DeviceId::new(),
+        vec![ClientCapability::Client],
+    )
+    .await?;
+    send_ws(
+        &mut ws_sender,
+        WsEvent::MessageSend(MessageSendPayload {
+            room_id,
+            content: "Should not reach unsubscribed socket".to_owned(),
+            mentions: Vec::new(),
+        }),
+    )
+    .await?;
+    let maybe_event = timeout(Duration::from_millis(120), ws_sub.next()).await;
+    assert!(
+        maybe_event.is_err(),
+        "unsubscribed socket should not receive room broadcasts"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn ws_enforces_room_membership_and_bridge_ownership() -> Result<()> {
+    let server = P0Server::start(Duration::from_secs(30)).await?;
+    let dev_bridge = DeviceId::new();
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "WS Authz" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+    let agent: ParticipantSummary = server
+        .post_json(
+            &format!("/api/v1/rooms/{room_id}/participants"),
+            "dev:lin:Lin",
+            &json!({
+                "display_name": "Codex",
+                "device_id": dev_bridge,
+                "adapter_kind": "codex",
+                "capability_mode": "active"
+            }),
+        )
+        .await?;
+
+    // Non-member cannot trigger AlignStart or DecisionCreate over WS.
+    let mut ws_outsider = open_ws(
+        &server.ws_url(),
+        "dev:mallory:Mallory",
+        DeviceId::new(),
+        vec![ClientCapability::Client, ClientCapability::Bridge],
+    )
+    .await?;
+    send_ws(
+        &mut ws_outsider,
+        WsEvent::AlignStart(AlignStartPayload { room_id }),
+    )
+    .await?;
+    let err_align = wait_for_event(&mut ws_outsider, Duration::from_secs(2), |ev| match ev {
+        WsEvent::Error(e) => Some(e),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(err_align.code, ProtocolErrorCode::Forbidden);
+
+    send_ws(
+        &mut ws_outsider,
+        WsEvent::DecisionCreate(DecisionCreatePayload {
+            room_id,
+            content: "Unauthorized decision".to_owned(),
+        }),
+    )
+    .await?;
+    let err_dec = wait_for_event(&mut ws_outsider, Duration::from_secs(2), |ev| match ev {
+        WsEvent::Error(e) => Some(e),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(err_dec.code, ProtocolErrorCode::Forbidden);
+
+    // Client-only socket cannot spoof Bridge TurnDelta even for its own agent.
+    let mut ws_client = open_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        dev_bridge,
+        vec![ClientCapability::Client],
+    )
+    .await?;
+    send_ws(
+        &mut ws_client,
+        WsEvent::TurnDelta(TurnDeltaPayload {
+            turn_run_id: veon_protocol::TurnRunId::new(),
+            room_id,
+            participant_id: agent.id,
+            delta: "spoofed".to_owned(),
+        }),
+    )
+    .await?;
+    let err_spoof = wait_for_event(&mut ws_client, Duration::from_secs(2), |ev| match ev {
+        WsEvent::Error(e) => Some(e),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(err_spoof.code, ProtocolErrorCode::Forbidden);
     Ok(())
 }

@@ -5,13 +5,12 @@ use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use veon_protocol::{
-    DEFAULT_TURN_LIMIT, PROTOCOL_VERSION, ParticipantId, ParticipantKind, ParticipantStatus,
-    ParticipantSummary, RoomId, RoomMode, RoomSnapshotPayload,
+    CreateRoomRequest, HealthResponse, PROTOCOL_VERSION, ParticipantId, ParticipantKind,
+    ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload,
 };
 
 use crate::actor::RoomRegistry;
@@ -29,30 +28,6 @@ pub struct AppState {
     pub auth: Arc<dyn AuthProvider>,
     pub rooms: RoomRegistry,
     pub db: Option<PgPool>,
-}
-
-#[derive(Debug, Serialize)]
-struct HealthResponse {
-    status: &'static str,
-    protocol_version: u8,
-    database_connected: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CreateRoomRequest {
-    pub title: String,
-    #[serde(default = "default_room_mode")]
-    pub mode: RoomMode,
-    #[serde(default = "default_turn_limit")]
-    pub default_turn_limit: u8,
-}
-
-const fn default_room_mode() -> RoomMode {
-    RoomMode::Ephemeral
-}
-
-const fn default_turn_limit() -> u8 {
-    DEFAULT_TURN_LIMIT
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -80,7 +55,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
 async fn healthz(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
     Json(HealthResponse {
-        status: "ok",
+        status: "ok".to_owned(),
         protocol_version: PROTOCOL_VERSION,
         database_connected: state.db.is_some(),
     })

@@ -1,9 +1,11 @@
 pub mod domain;
+pub mod http;
 pub mod ids;
 pub mod orchestrator;
 pub mod ws;
 
 pub use domain::*;
+pub use http::*;
 pub use ids::*;
 pub use orchestrator::*;
 pub use ws::*;

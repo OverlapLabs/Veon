@@ -3,37 +3,14 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use serde::Deserialize;
 use veon_protocol::{
-    AdapterCapabilityMode, AdapterKind, DeviceId, ParticipantId, ParticipantKind,
-    ParticipantStatus, ParticipantSummary, RoomId, SessionAttachMode, UserId,
+    AdapterCapabilityMode, DeviceId, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, RoomId, UpsertParticipantRequest, UserId,
 };
 
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
 use crate::http_rooms::{require_human_member, require_room, trim_non_empty, validate_agent_owner};
-
-#[derive(Debug, Deserialize)]
-pub struct UpsertParticipantRequest {
-    #[serde(default)]
-    pub participant_id: Option<ParticipantId>,
-    #[serde(default)]
-    pub display_name: Option<String>,
-    #[serde(default)]
-    pub device_id: Option<DeviceId>,
-    #[serde(default)]
-    pub adapter_kind: Option<AdapterKind>,
-    #[serde(default)]
-    pub capability_mode: Option<AdapterCapabilityMode>,
-    #[serde(default)]
-    pub attach_mode: Option<SessionAttachMode>,
-    #[serde(default)]
-    pub local_session_ref: Option<String>,
-    #[serde(default)]
-    pub role_tag: Option<String>,
-    #[serde(default)]
-    pub status: Option<ParticipantStatus>,
-}
 
 pub(crate) async fn upsert_participant(
     State(state): State<Arc<AppState>>,
