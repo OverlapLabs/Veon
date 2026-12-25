@@ -1,12 +1,13 @@
 import {
+  AtSign,
+  Bot,
   CheckCircle2,
   Clock,
   FileCode2,
   GitBranch,
-  Link2,
-  Plus,
   RefreshCw,
   Trash2,
+  UserPlus,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -27,8 +28,9 @@ interface RightDrawerProps {
   currentUserId: string;
   tab: DrawerTab;
   onSelectTab: (tab: DrawerTab) => void;
-  onInvite: () => void;
-  onOpenAttachModal: () => void;
+  onInviteTeammate: () => void;
+  onOpenInviteAgent: () => void;
+  onMentionAgent: (agent: ParticipantSummary) => void;
   onUpdateAgentContext: (agent: ParticipantSummary) => void;
   onDetachAgent: (agent: ParticipantSummary) => void;
 }
@@ -38,8 +40,9 @@ export function RightDrawer({
   currentUserId,
   tab,
   onSelectTab,
-  onInvite,
-  onOpenAttachModal,
+  onInviteTeammate,
+  onOpenInviteAgent,
+  onMentionAgent,
   onUpdateAgentContext,
   onDetachAgent,
 }: RightDrawerProps) {
@@ -57,7 +60,7 @@ export function RightDrawer({
           className={`drawer-tab${tab === 'members' ? ' active' : ''}`}
           onClick={() => onSelectTab('members')}
         >
-          成员与会话
+          成员与对话
         </button>
         <button
           type="button"
@@ -82,36 +85,34 @@ export function RightDrawer({
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-secondary btn-sm"
                   style={{ flex: 1 }}
-                  onClick={onOpenAttachModal}
+                  onClick={onInviteTeammate}
                 >
-                  <Plus size={14} />
-                  <span>挂载会话</span>
+                  <UserPlus size={14} />
+                  <span>邀队友</span>
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className="btn btn-primary btn-sm"
                   style={{ flex: 1 }}
-                  onClick={onInvite}
+                  onClick={onOpenInviteAgent}
                 >
-                  <Link2 size={14} />
-                  <span>复制邀请码</span>
+                  <Bot size={14} />
+                  <span>邀对话</span>
                 </button>
               </div>
             )}
 
             <div>
-              <div className="drawer-section-title">人类成员 ({humans.length})</div>
+              <div className="drawer-section-title">群成员 ({humans.length})</div>
               {humans.map((h) => (
                 <div key={h.id} className="member-card">
                   <Avatar name={h.display_name} kind="human" size={32} round />
                   <div className="member-info">
                     <div className="member-name-row">
                       <strong>{h.display_name}</strong>
-                      {h.owner_user_id === currentUserId && (
-                        <span className="role-tag">你</span>
-                      )}
+                      {h.owner_user_id === currentUserId && <span className="role-tag">你</span>}
                       <i
                         className={`status-dot${h.status === 'live' ? '' : ' offline'}`}
                         style={{ marginLeft: 'auto' }}
@@ -126,10 +127,19 @@ export function RightDrawer({
             </div>
 
             <div>
-              <div className="drawer-section-title">已接入 Agent ({agents.length})</div>
+              <div className="drawer-section-title">群内 Agent 对话 ({agents.length})</div>
               {agents.length === 0 ? (
                 <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                  <p style={{ margin: 0 }}>暂未接入本地 AI 会话</p>
+                  <p style={{ margin: '0 0 10px' }}>暂未邀请 Agent 对话入群</p>
+                  {!isArchived && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={onOpenInviteAgent}
+                    >
+                      按 Agent / 项目选择对话
+                    </button>
+                  )}
                 </div>
               ) : (
                 agents.map((a) => {
@@ -146,7 +156,7 @@ export function RightDrawer({
                       />
                       <div className="member-info">
                         <div className="member-name-row">
-                          <strong>{a.display_name}</strong>
+                          <strong title={a.display_name}>{a.display_name}</strong>
                           <span className={`owner-badge ${tone}`}>{ownerName}</span>
                           <i
                             className={`status-dot${a.status === 'live' ? '' : ' offline'}`}
@@ -155,33 +165,41 @@ export function RightDrawer({
                           />
                         </div>
                         <div className="member-sub">
-                          {adapterLabel(a.adapter_kind)} ·{' '}
-                          {a.capability_mode === 'passive' ? 'Passive' : 'Active'} ·{' '}
-                          {a.attach_mode === 'fork_new_session' ? 'Fork 新会话' : '原地继续'}
+                          {adapterLabel(a.adapter_kind)}
+                          {a.role_tag ? ` · ${a.role_tag}` : ''} ·{' '}
+                          {a.attach_mode === 'fork_new_session' ? 'Fork' : 'Continue'}
                         </div>
-                        {a.local_session_ref && (
-                          <div className="member-sub" style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>
-                            会话：{a.local_session_ref.slice(0, 22)}
-                          </div>
-                        )}
-                        {isMine && !isArchived && (
+                        {!isArchived && (
                           <div className="member-actions">
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              onClick={() => onUpdateAgentContext(a)}
+                              onClick={() => onMentionAgent(a)}
+                              title={`在输入框中 @${a.display_name}`}
                             >
-                              <RefreshCw size={12} />
-                              <span>更新 L0</span>
+                              <AtSign size={12} />
+                              <span>提及</span>
                             </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger-soft btn-sm"
-                              onClick={() => onDetachAgent(a)}
-                            >
-                              <Trash2 size={12} />
-                              <span>移出</span>
-                            </button>
+                            {isMine && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => onUpdateAgentContext(a)}
+                                >
+                                  <RefreshCw size={12} />
+                                  <span>更新 L0</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger-soft btn-sm"
+                                  onClick={() => onDetachAgent(a)}
+                                >
+                                  <Trash2 size={12} />
+                                  <span>移出</span>
+                                </button>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
@@ -198,7 +216,7 @@ export function RightDrawer({
             {contexts.length === 0 ? (
               <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
                 <p style={{ margin: 0 }}>
-                  挂载会话并审阅 L0 摘要后，团队共享的上下文卡片会显示在这里。源码与完整私聊永不上传。
+                  邀请 Agent 对话入群后，各自经确认的 L0 摘要卡片会汇总在这里。源码与完整私聊永不上传。
                 </p>
               </div>
             ) : (
@@ -220,7 +238,16 @@ export function RightDrawer({
                       </ul>
                     )}
                     {ctx.branch_name && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 6 }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          fontSize: 11.5,
+                          color: 'var(--text-muted)',
+                          marginBottom: 6,
+                        }}
+                      >
                         <GitBranch size={12} />
                         <code>{ctx.branch_name}</code>
                       </div>
@@ -247,7 +274,7 @@ export function RightDrawer({
             {decisions.length === 0 ? (
               <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
                 <p style={{ margin: 0 }}>
-                  在输入框点击「发起决策」后，团队决议及每个 Agent 的本地回写回执会沉淀在这里。
+                  在输入框点击「发起决策」后，团队决议及每条 Agent 对话的本地回写回执会沉淀在这里。
                 </p>
               </div>
             ) : (
@@ -272,7 +299,12 @@ export function RightDrawer({
                               <Clock size={12} />
                             )}
                             <span>
-                              {target?.display_name ?? 'Agent'} · {ack.status}
+                              {target?.display_name ?? 'Agent'} ·{' '}
+                              {ack.status === 'delivered'
+                                ? '已回写'
+                                : ack.status === 'failed'
+                                  ? '失败'
+                                  : '同步中'}
                             </span>
                           </span>
                           {ack.detail && (

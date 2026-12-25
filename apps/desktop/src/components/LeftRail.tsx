@@ -1,4 +1,4 @@
-import { Cpu, MessageSquare, Moon, Settings, Sun } from 'lucide-react';
+import { MessageSquare, Moon, Settings, Sun } from 'lucide-react';
 import type { BridgeConnectionStatus, NavSection, ThemeMode } from '../types/protocol';
 import { Avatar } from './Avatar';
 
@@ -7,7 +7,6 @@ interface LeftRailProps {
   connectionStatus: BridgeConnectionStatus;
   section: NavSection;
   totalUnread: number;
-  localSessionCount: number;
   theme: ThemeMode;
   onSelectSection: (section: NavSection) => void;
   onToggleTheme: () => void;
@@ -18,7 +17,6 @@ export function LeftRail({
   connectionStatus,
   section,
   totalUnread,
-  localSessionCount,
   theme,
   onSelectSection,
   onToggleTheme,
@@ -32,7 +30,7 @@ export function LeftRail({
 
   const statusTitle =
     connectionStatus.state === 'connected'
-      ? `${displayName} · 已连接`
+      ? `${displayName} · 本地 Bridge 在线`
       : connectionStatus.state === 'reconnecting'
         ? `重连中：${connectionStatus.error}`
         : '未连接';
@@ -49,43 +47,37 @@ export function LeftRail({
           type="button"
           className={`rail-btn${section === 'chats' ? ' active' : ''}`}
           onClick={() => onSelectSection('chats')}
-          title="群聊"
-          aria-label="群聊"
+          title="消息与群聊"
+          aria-label="消息"
         >
-          <MessageSquare size={20} />
-          {totalUnread > 0 && <span className="rail-badge">{totalUnread > 99 ? '99+' : totalUnread}</span>}
-        </button>
-
-        <button
-          type="button"
-          className={`rail-btn${section === 'sessions' ? ' active' : ''}`}
-          onClick={() => onSelectSection('sessions')}
-          title={`本地会话 (${localSessionCount})`}
-          aria-label="本地会话"
-        >
-          <Cpu size={20} />
+          <MessageSquare size={20} strokeWidth={section === 'chats' ? 2.1 : 1.75} />
+          <span className="rail-label">消息</span>
+          {totalUnread > 0 && (
+            <span className="rail-badge">{totalUnread > 99 ? '99+' : totalUnread}</span>
+          )}
         </button>
 
         <button
           type="button"
           className={`rail-btn${section === 'settings' ? ' active' : ''}`}
           onClick={() => onSelectSection('settings')}
-          title="工作区设置"
-          aria-label="工作区设置"
+          title="工作区与 Bridge 设置"
+          aria-label="设置"
         >
-          <Settings size={20} />
+          <Settings size={20} strokeWidth={section === 'settings' ? 2.1 : 1.75} />
+          <span className="rail-label">设置</span>
         </button>
       </nav>
 
       <div className="rail-bottom">
         <button
           type="button"
-          className="rail-btn"
+          className="rail-btn rail-theme-btn"
           onClick={onToggleTheme}
           title={theme === 'light' ? '切换深色主题' : '切换飞书浅色主题'}
           aria-label="切换主题"
         >
-          {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
+          {theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}
         </button>
       </div>
     </aside>

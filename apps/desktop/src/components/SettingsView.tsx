@@ -1,10 +1,20 @@
-import { LogOut, Moon, Sun } from 'lucide-react';
-import type { ConnectionInfo, SessionAttachMode, ThemeMode } from '../types/protocol';
+import { LogOut, Moon, RefreshCw, Sun } from 'lucide-react';
+import type {
+  ConnectionInfo,
+  DiscoveredSession,
+  SessionAttachMode,
+  ThemeMode,
+} from '../types/protocol';
+import { groupSessionsByAgentAndProject } from '../utils/sessionTree';
+import { Avatar } from './Avatar';
 
 interface SettingsViewProps {
   connection: ConnectionInfo;
+  localSessions: DiscoveredSession[];
+  discovering: boolean;
   theme: ThemeMode;
   defaultAttachMode: SessionAttachMode;
+  onRefreshSessions: () => void;
   onChangeTheme: (mode: ThemeMode) => void;
   onChangeAttachMode: (mode: SessionAttachMode) => void;
   onDisconnect: () => void;
@@ -12,18 +22,22 @@ interface SettingsViewProps {
 
 export function SettingsView({
   connection,
+  localSessions,
+  discovering,
   theme,
   defaultAttachMode,
+  onRefreshSessions,
   onChangeTheme,
   onChangeAttachMode,
   onDisconnect,
 }: SettingsViewProps) {
   const ack = connection.status.state === 'connected' ? connection.status.ack : null;
+  const agentGroups = groupSessionsByAgentAndProject(localSessions);
 
   return (
     <section className="full-pane">
       <header className="full-pane-header">
-        <h2>工作区设置</h2>
+        <h2>工作区与本地 Bridge 设置</h2>
       </header>
 
       <div className="full-pane-body">
@@ -33,7 +47,7 @@ export function SettingsView({
           </div>
           <div className="settings-row">
             <div>
-              <div style={{ fontWeight: 600 }}>当前用户</div>
+              <div style={{ fontWeight: 600 }}>当前账号</div>
               <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
                 {ack ? `${ack.display_name} (${ack.user_id})` : '未认证'}
               </div>
@@ -46,7 +60,13 @@ export function SettingsView({
           <div className="settings-row">
             <div>
               <div style={{ fontWeight: 600 }}>Veon Server</div>
-              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+              <div
+                style={{
+                  fontSize: 12.5,
+                  color: 'var(--text-muted)',
+                  fontFamily: 'var(--font-mono)',
+                }}
+              >
                 {connection.server_url ?? '未连接'}
               </div>
             </div>
@@ -55,11 +75,67 @@ export function SettingsView({
           <div className="settings-row">
             <div>
               <div style={{ fontWeight: 600 }}>持久 Device ID</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  color: 'var(--text-muted)',
+                  fontFamily: 'var(--font-mono)',
+                }}
+              >
                 {connection.device_id}
               </div>
             </div>
           </div>
+        </div>
+
+        <div className="settings-card">
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 12,
+            }}
+          >
+            <div className="drawer-section-title" style={{ marginBottom: 0 }}>
+              本机已连接的 Agent 索引（按需邀入群聊，不自动上传）
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onRefreshSessions}
+              disabled={discovering}
+            >
+              <RefreshCw size={12} className={discovering ? 'spin' : undefined} />
+              <span>刷新</span>
+            </button>
+          </div>
+          {agentGroups.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+              暂未扫描到本机 Agent 会话（仅在 Tauri 桌面端自动扫描 Antigravity / Codex / Claude Code）。
+            </div>
+          ) : (
+            agentGroups.map((group) => (
+              <div key={group.adapterKind} className="settings-row">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <Avatar
+                    name={group.label}
+                    kind="agent"
+                    adapterKind={group.adapterKind}
+                    size={28}
+                    round
+                  />
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{group.label}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {group.projects.length} 个项目 · {group.totalCount} 个可邀请对话
+                    </div>
+                  </div>
+                </div>
+                <span className="role-tag">只读就绪</span>
+              </div>
+            ))
+          )}
         </div>
 
         <div className="settings-card">

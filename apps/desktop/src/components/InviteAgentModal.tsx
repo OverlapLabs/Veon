@@ -1,0 +1,786 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FileCode2,
+  Folder,
+  GitBranch,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { isTauriRuntime, veonClient } from '../api/veonClient';
+import type {
+  AdapterKind,
+  ContextPacketDraft,
+  DiscoveredSession,
+  MountSessionArgs,
+  ParticipantSummary,
+  SessionAttachMode,
+} from '../types/protocol';
+import {
+  extractProjectName,
+  formatRelativeTime,
+  groupSessionsByAgentAndProject,
+  sessionDisplayTitle,
+  shortenWorkspacePath,
+  suggestAgentMentionName,
+} from '../utils/sessionTree';
+import { Avatar, adapterLabel } from './Avatar';
+
+interface SelectedInviteItem {
+  key: string;
+  session: DiscoveredSession;
+  displayName: string;
+  attachMode: SessionAttachMode;
+  workspaceRoot: string;
+  roleTag: string;
+  goal: string;
+  summary: string;
+  findingsText: string;
+  branchName: string;
+  allFiles: string[];
+  selectedFiles: string[];
+  redactions: ContextPacketDraft['redactions'];
+  extracting: boolean;
+  expanded: boolean;
+}
+
+interface InviteAgentModalProps {
+  roomId: string;
+  roomTitle: string;
+  participants: ParticipantSummary[];
+  localSessions: DiscoveredSession[];
+  discovering: boolean;
+  defaultAttachMode: SessionAttachMode;
+  initialSession?: DiscoveredSession | null;
+  onRefreshSessions: () => void;
+  onMountBatch: (items: MountSessionArgs[]) => Promise<ParticipantSummary[]>;
+  onClose: () => void;
+  onMounted?: (mounted: ParticipantSummary[]) => void;
+}
+
+function sessionKey(s: DiscoveredSession): string {
+  return `${s.adapter_kind}:${s.session_id}`;
+}
+
+export function InviteAgentModal({
+  roomId,
+  roomTitle,
+  participants,
+  localSessions,
+  discovering,
+  defaultAttachMode,
+  initialSession,
+  onRefreshSessions,
+  onMountBatch,
+  onClose,
+  onMounted,
+}: InviteAgentModalProps) {
+  const [query, setQuery] = useState('');
+  const [activeAdapter, setActiveAdapter] = useState<AdapterKind | 'all'>('all');
+  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [selected, setSelected] = useState<SelectedInviteItem[]>([]);
+  const [manualMode, setManualMode] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Manual fallback fields (useful in browser preview or custom adapters)
+  const [manualAdapter, setManualAdapter] = useState<AdapterKind>('codex');
+  const [manualName, setManualName] = useState('Codex·主会话');
+  const [manualWorkspace, setManualWorkspace] = useState('/Users/james/repo/Veon/Veon');
+  const [manualGoal, setManualGoal] = useState('');
+  const [manualSummary, setManualSummary] = useState('');
+  const [manualBranch, setManualBranch] = useState('');
+  const [manualFilesText, setManualFilesText] = useState('');
+
+  const mountedSessionRefs = useMemo(() => {
+    const refs = new Set<string>();
+    for (const p of participants) {
+      if (p.kind === 'agent' && p.status !== 'detached' && p.local_session_ref) {
+        refs.add(p.local_session_ref);
+      }
+    }
+    return refs;
+  }, [participants]);
+
+  const existingNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const p of participants) {
+      if (p.status !== 'detached') names.add(p.display_name.toLowerCase());
+    }
+    for (const item of selected) {
+      names.add(item.displayName.toLowerCase());
+    }
+    return names;
+  }, [participants, selected]);
+
+  const agentGroups = useMemo(
+    () => groupSessionsByAgentAndProject(localSessions, { query }),
+    [localSessions, query],
+  );
+
+  const visibleGroups = useMemo(() => {
+    if (activeAdapter === 'all') return agentGroups;
+    return agentGroups.filter((g) => g.adapterKind === activeAdapter);
+  }, [agentGroups, activeAdapter]);
+
+  const addSessionToSelection = (session: DiscoveredSession) => {
+    const key = sessionKey(session);
+    if (selected.some((item) => item.key === key)) return;
+
+    const suggested = suggestAgentMentionName(session, existingNames);
+    const projectName = extractProjectName(session.workspace_path);
+    const initialItem: SelectedInviteItem = {
+      key,
+      session,
+      displayName: suggested,
+      attachMode: session.recommended_attach_mode ?? defaultAttachMode,
+      workspaceRoot: session.workspace_path ?? '/Users/james/repo/Veon/Veon',
+      roleTag: projectName !== '未绑定工作区' ? projectName : '',
+      goal: sessionDisplayTitle(session),
+      summary: session.preview.trim() || sessionDisplayTitle(session),
+      findingsText: '',
+      branchName: session.git_branch ?? '',
+      allFiles: [],
+      selectedFiles: [],
+      redactions: [],
+      extracting: true,
+      expanded: false,
+    };
+
+    setSelected((prev) => [...prev, initialItem]);
+
+    void veonClient
+      .extractL0Draft(session.adapter_kind, session.session_id)
+      .then((draft) => {
+        setSelected((prev) =>
+          prev.map((item) =>
+            item.key === key
+              ? {
+                  ...item,
+                  goal: draft.goal || item.goal,
+                  summary: draft.summary || item.summary,
+                  findingsText: draft.findings.join('\n'),
+                  branchName: draft.branch_name ?? item.branchName,
+                  allFiles: draft.files,
+                  selectedFiles: draft.files,
+                  redactions: draft.redactions,
+                  extracting: false,
+                  expanded: draft.redactions.length > 0 ? true : item.expanded,
+                }
+              : item,
+          ),
+        );
+      })
+      .catch(() => {
+        setSelected((prev) =>
+          prev.map((item) => (item.key === key ? { ...item, extracting: false } : item)),
+        );
+      });
+  };
+
+  useEffect(() => {
+    if (initialSession && !mountedSessionRefs.has(initialSession.session_id)) {
+      addSessionToSelection(initialSession);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSession]);
+
+  const toggleSession = (session: DiscoveredSession) => {
+    const key = sessionKey(session);
+    if (selected.some((item) => item.key === key)) {
+      setSelected((prev) => prev.filter((item) => item.key !== key));
+    } else {
+      addSessionToSelection(session);
+    }
+  };
+
+  const updateSelected = (key: string, patch: Partial<SelectedInviteItem>) => {
+    setSelected((prev) => prev.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  };
+
+  const toggleProjectCollapse = (collapseKey: string) => {
+    setCollapsedProjects((prev) => ({ ...prev, [collapseKey]: !prev[collapseKey] }));
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (manualMode) {
+      if (!manualName.trim() || !manualGoal.trim() || !manualSummary.trim()) {
+        setError('请填写对话显示名、目标与分享摘要');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const files = manualFilesText
+          .split(/[,\n]/)
+          .map((f) => f.trim())
+          .filter(Boolean);
+        const mounted = await onMountBatch([
+          {
+            room_id: roomId,
+            display_name: manualName.trim(),
+            adapter_kind: manualAdapter,
+            capability_mode: 'active',
+            attach_mode: defaultAttachMode,
+            local_session_ref: null,
+            workspace_root: manualWorkspace.trim(),
+            role_tag: extractProjectName(manualWorkspace.trim()),
+            summary: manualSummary.trim(),
+            goal: manualGoal.trim(),
+            findings: [],
+            contracts: [],
+            assumptions: [],
+            files,
+            branch_name: manualBranch.trim() || null,
+          },
+        ]);
+        onMounted?.(mounted);
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (selected.length === 0) {
+      setError('请先从左侧选择至少一个 Agent 对话');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload: MountSessionArgs[] = selected.map((item) => ({
+        room_id: roomId,
+        display_name: item.displayName.trim() || adapterLabel(item.session.adapter_kind),
+        adapter_kind: item.session.adapter_kind,
+        capability_mode: item.session.capability_mode,
+        attach_mode: item.attachMode,
+        local_session_ref: item.session.session_id,
+        workspace_root: item.workspaceRoot.trim(),
+        role_tag: item.roleTag.trim() || null,
+        summary: item.summary.trim() || item.goal.trim(),
+        goal: item.goal.trim() || sessionDisplayTitle(item.session),
+        findings: item.findingsText
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean),
+        contracts: [],
+        assumptions: [],
+        files: item.selectedFiles,
+        branch_name: item.branchName.trim() || null,
+      }));
+      const mounted = await onMountBatch(payload);
+      onMounted?.(mounted);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <form
+        className="modal-card picker-modal"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={handleSubmit}
+      >
+        <div className="modal-head">
+          <div>
+            <h3>邀请 Agent 对话加入「{roomTitle}」</h3>
+            <p className="modal-sub">
+              按 Agent → Project → 对话选择，支持一次拉入多个不同 Agent 或多个对话，仅上传经你确认的 L0 摘要
+            </p>
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+            <X size={18} />
+          </button>
+        </div>
+
+        {manualMode ? (
+          <div className="modal-body">
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+              <strong style={{ fontSize: 13.5 }}>手动添加自定义 Agent 会话</strong>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setManualMode(false)}
+              >
+                返回目录选择
+              </button>
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="mAdapter">Agent 类型</label>
+                <select
+                  id="mAdapter"
+                  className="select"
+                  value={manualAdapter}
+                  onChange={(e) => setManualAdapter(e.target.value as AdapterKind)}
+                >
+                  <option value="antigravity">Antigravity</option>
+                  <option value="codex">Codex</option>
+                  <option value="claude_code">Claude Code</option>
+                  <option value="cursor">Cursor</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="mName">群内 @名称</label>
+                <input
+                  id="mName"
+                  className="input"
+                  value={manualName}
+                  onChange={(e) => setManualName(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="mWorkspace">项目路径（只读沙箱边界）</label>
+                <input
+                  id="mWorkspace"
+                  className="input"
+                  value={manualWorkspace}
+                  onChange={(e) => setManualWorkspace(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="mBranch">Git 分支（可选）</label>
+                <input
+                  id="mBranch"
+                  className="input"
+                  value={manualBranch}
+                  onChange={(e) => setManualBranch(e.target.value)}
+                  placeholder="main"
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="mGoal">当前目标（Goal）</label>
+              <input
+                id="mGoal"
+                className="input"
+                value={manualGoal}
+                onChange={(e) => setManualGoal(e.target.value)}
+                placeholder="例如：对齐首页游标分页 API 契约"
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="mSummary">L0 分享摘要</label>
+              <textarea
+                id="mSummary"
+                className="textarea"
+                value={manualSummary}
+                onChange={(e) => setManualSummary(e.target.value)}
+                placeholder="2-4 行核心背景与待对齐问题..."
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="mFiles">引用文件路径（逗号或换行分隔，可选）</label>
+              <input
+                id="mFiles"
+                className="input"
+                value={manualFilesText}
+                onChange={(e) => setManualFilesText(e.target.value)}
+                placeholder="api/feed.rs, web/useFeed.ts"
+              />
+            </div>
+            {error && <div className="connect-error">{error}</div>}
+          </div>
+        ) : (
+          <div className="picker-split">
+            {/* Left pane: Agent tabs -> Project folders -> Clean conversation list */}
+            <div className="picker-left">
+              <div className="picker-search-bar">
+                <div className="search-box" style={{ flex: 1 }}>
+                  <Search size={14} />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="搜索项目名、对话标题或分支..."
+                    autoFocus
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onRefreshSessions}
+                  disabled={discovering}
+                  title="重新扫描本地会话"
+                >
+                  <RefreshCw size={15} className={discovering ? 'spin' : undefined} />
+                </button>
+              </div>
+
+              <div className="agent-seg-bar" role="tablist" aria-label="按 Agent 筛选">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeAdapter === 'all'}
+                  className={`agent-seg${activeAdapter === 'all' ? ' active' : ''}`}
+                  onClick={() => setActiveAdapter('all')}
+                >
+                  <span>全部</span>
+                  <span className="seg-count">
+                    {agentGroups.reduce((sum, g) => sum + g.totalCount, 0)}
+                  </span>
+                </button>
+                {agentGroups.map((g) => (
+                  <button
+                    key={g.adapterKind}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeAdapter === g.adapterKind}
+                    className={`agent-seg${activeAdapter === g.adapterKind ? ' active' : ''}`}
+                    onClick={() => setActiveAdapter(g.adapterKind)}
+                  >
+                    <Avatar name={g.label} kind="agent" adapterKind={g.adapterKind} size={16} round />
+                    <span>{g.label}</span>
+                    <span className="seg-count">{g.totalCount}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="picker-tree-scroll">
+                {visibleGroups.length === 0 ? (
+                  <div className="picker-empty">
+                    <p style={{ margin: '0 0 8px', fontWeight: 550, color: 'var(--text-primary)' }}>
+                      {isTauriRuntime() ? '未找到匹配的本地对话' : '当前为浏览器预览模式'}
+                    </p>
+                    <p style={{ margin: '0 0 12px', fontSize: 12.5 }}>
+                      {isTauriRuntime()
+                        ? '请确认本机已在 Antigravity、Codex 或 Claude Code 中开启过对话，或点击左下角手动添加。'
+                        : '本地目录自动扫描仅在 Tauri 桌面端生效，你可以在下方手动添加自定义会话测试。'}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setManualMode(true)}
+                    >
+                      <Plus size={13} />
+                      <span>手动添加会话</span>
+                    </button>
+                  </div>
+                ) : (
+                  visibleGroups.map((agentGroup) => (
+                    <div key={agentGroup.adapterKind} className="tree-agent-section">
+                      {activeAdapter === 'all' && (
+                        <div className="tree-agent-header">
+                          <Avatar
+                            name={agentGroup.label}
+                            kind="agent"
+                            adapterKind={agentGroup.adapterKind}
+                            size={18}
+                            round
+                          />
+                          <span>{agentGroup.label}</span>
+                          <span className="tree-count">{agentGroup.totalCount}</span>
+                        </div>
+                      )}
+
+                      {agentGroup.projects.map((proj) => {
+                        const collapseKey = `${agentGroup.adapterKind}::${proj.projectKey}`;
+                        const isCollapsed = Boolean(collapsedProjects[collapseKey]);
+                        return (
+                          <div key={collapseKey} className="tree-project-block">
+                            <button
+                              type="button"
+                              className="tree-project-row"
+                              onClick={() => toggleProjectCollapse(collapseKey)}
+                            >
+                              {isCollapsed ? (
+                                <ChevronRight size={14} style={{ flex: 'none', color: 'var(--text-muted)' }} />
+                              ) : (
+                                <ChevronDown size={14} style={{ flex: 'none', color: 'var(--text-muted)' }} />
+                              )}
+                              <Folder size={14} style={{ flex: 'none', color: 'var(--accent-primary)' }} />
+                              <span className="tree-project-name">{proj.projectName}</span>
+                              <span className="tree-project-path" title={proj.workspacePath ?? undefined}>
+                                {shortenWorkspacePath(proj.workspacePath)}
+                              </span>
+                              <span className="tree-count">{proj.sessions.length}</span>
+                            </button>
+
+                            {!isCollapsed && (
+                              <div className="tree-session-list">
+                                {proj.sessions.map((s) => {
+                                  const key = sessionKey(s);
+                                  const alreadyInRoom = mountedSessionRefs.has(s.session_id);
+                                  const isChecked = selected.some((item) => item.key === key);
+                                  return (
+                                    <button
+                                      key={key}
+                                      type="button"
+                                      disabled={alreadyInRoom}
+                                      className={`tree-session-row${isChecked ? ' checked' : ''}${alreadyInRoom ? ' disabled' : ''}`}
+                                      onClick={() => toggleSession(s)}
+                                    >
+                                      <span className={`check-box${isChecked ? ' checked' : ''}`}>
+                                        {isChecked && <Check size={11} strokeWidth={3} />}
+                                      </span>
+                                      <span className="tree-session-main">
+                                        <span className="tree-session-title">
+                                          {sessionDisplayTitle(s)}
+                                        </span>
+                                        <span className="tree-session-meta">
+                                          {s.git_branch && (
+                                            <span className="meta-inline">
+                                              <GitBranch size={10} />
+                                              {s.git_branch}
+                                            </span>
+                                          )}
+                                          <span>{formatRelativeTime(s.updated_at)}</span>
+                                          <span className="surface-tag">{s.surface.toUpperCase()}</span>
+                                          {s.active_writer_detected && (
+                                            <span
+                                              className="meta-inline"
+                                              style={{ color: 'var(--status-amber-text)' }}
+                                              title="原窗口正在活跃写入，推荐 Fork 新会话"
+                                            >
+                                              <AlertTriangle size={10} />
+                                              活跃
+                                            </span>
+                                          )}
+                                        </span>
+                                      </span>
+                                      {alreadyInRoom && (
+                                        <span className="in-room-tag">已在群中</span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Right pane: Selected conversations + inline L0 review */}
+            <div className="picker-right">
+              <div className="picker-right-head">
+                <span>
+                  已选待入群 <strong>{selected.length}</strong> 个对话
+                </span>
+                {selected.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setSelected([])}
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+
+              <div className="picker-selected-scroll">
+                {selected.length === 0 ? (
+                  <div className="picker-empty" style={{ paddingTop: 64 }}>
+                    <p style={{ margin: '0 0 6px', fontSize: 13, color: 'var(--text-secondary)' }}>
+                      从左侧勾选要拉进群的对话
+                    </p>
+                    <p style={{ margin: 0, fontSize: 12 }}>
+                      可同时选择不同 Agent 或同一项目下的多个对话，入群后可用 <code>@</code> 精准点名发言
+                    </p>
+                  </div>
+                ) : (
+                  selected.map((item) => (
+                    <div key={item.key} className="selected-card">
+                      <div className="selected-card-top">
+                        <Avatar
+                          name={adapterLabel(item.session.adapter_kind)}
+                          kind="agent"
+                          adapterKind={item.session.adapter_kind}
+                          size={24}
+                          round
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <input
+                            className="inline-name-input"
+                            value={item.displayName}
+                            onChange={(e) => updateSelected(item.key, { displayName: e.target.value })}
+                            title="群内 @ 提及名称（可修改）"
+                            aria-label="群内 @ 名称"
+                          />
+                          <div className="selected-card-sub">
+                            {adapterLabel(item.session.adapter_kind)} ·{' '}
+                            {extractProjectName(item.session.workspace_path)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 26, height: 26 }}
+                          onClick={() =>
+                            setSelected((prev) => prev.filter((x) => x.key !== item.key))
+                          }
+                          title="移除"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+
+                      <div className="selected-card-controls">
+                        <select
+                          className="mini-select"
+                          value={item.attachMode}
+                          onChange={(e) =>
+                            updateSelected(item.key, {
+                              attachMode: e.target.value as SessionAttachMode,
+                            })
+                          }
+                        >
+                          <option value="fork_new_session">Fork 新会话（推荐）</option>
+                          <option value="continue_in_place">原地继续</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ height: 24, padding: '0 7px', fontSize: 11.5 }}
+                          onClick={() => updateSelected(item.key, { expanded: !item.expanded })}
+                        >
+                          <SlidersHorizontal size={11} />
+                          <span>{item.expanded ? '收起 L0' : '微调 L0'}</span>
+                        </button>
+                      </div>
+
+                      {item.extracting ? (
+                        <div className="l0-mini-status">正在提取并本地脱敏 L0 摘要...</div>
+                      ) : (
+                        <>
+                          {item.redactions.length > 0 && (
+                            <div className="l0-mini-alert">
+                              <ShieldAlert size={12} />
+                              <span>已自动脱敏 {item.redactions.length} 处敏感信息</span>
+                            </div>
+                          )}
+                          {!item.expanded ? (
+                            <div className="l0-mini-preview" title={item.summary}>
+                              {item.summary}
+                            </div>
+                          ) : (
+                            <div className="l0-inline-editor">
+                              <input
+                                className="input"
+                                style={{ padding: '6px 9px', fontSize: 12.5 }}
+                                value={item.goal}
+                                onChange={(e) => updateSelected(item.key, { goal: e.target.value })}
+                                placeholder="目标（Goal）"
+                              />
+                              <textarea
+                                className="textarea"
+                                style={{ minHeight: 58, padding: '6px 9px', fontSize: 12.5 }}
+                                value={item.summary}
+                                onChange={(e) =>
+                                  updateSelected(item.key, { summary: e.target.value })
+                                }
+                                placeholder="分享到群里的 L0 摘要"
+                              />
+                              <input
+                                className="input"
+                                style={{ padding: '5px 9px', fontSize: 12 }}
+                                value={item.workspaceRoot}
+                                onChange={(e) =>
+                                  updateSelected(item.key, { workspaceRoot: e.target.value })
+                                }
+                                placeholder="本地工作区路径"
+                              />
+                              {item.allFiles.length > 0 && (
+                                <div className="file-toggle-grid">
+                                  {item.allFiles.map((file) => {
+                                    const on = item.selectedFiles.includes(file);
+                                    return (
+                                      <button
+                                        key={file}
+                                        type="button"
+                                        className={`file-toggle${on ? ' selected' : ''}`}
+                                        style={{ fontSize: 11, padding: '2px 7px' }}
+                                        onClick={() =>
+                                          updateSelected(item.key, {
+                                            selectedFiles: on
+                                              ? item.selectedFiles.filter((f) => f !== file)
+                                              : [...item.selectedFiles, file],
+                                          })
+                                        }
+                                      >
+                                        <FileCode2 size={10} />
+                                        <span>{file}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {error && (
+                <div className="connect-error" style={{ margin: '0 14px 10px' }}>
+                  {error}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <div>
+            {!manualMode && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setManualMode(true)}
+              >
+                <Plus size={13} />
+                <span>手动添加自定义会话</span>
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              取消
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={submitting || (!manualMode && selected.length === 0)}
+            >
+              {submitting
+                ? '正在邀请入群...'
+                : manualMode
+                  ? '确认并邀请入群'
+                  : `邀请入群 (${selected.length})`}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}

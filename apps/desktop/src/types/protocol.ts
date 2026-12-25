@@ -123,5 +123,5 @@ export interface StreamingTurnState {
 }
 
 export type ThemeMode = 'light' | 'dark';
-export type NavSection = 'chats' | 'sessions' | 'settings';
+export type NavSection = 'chats' | 'settings';
 export type DrawerTab = 'members' | 'context' | 'decisions';

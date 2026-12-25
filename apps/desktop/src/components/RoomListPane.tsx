@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
-import { Hash, Plus, Search, UserPlus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { MessageSquarePlus, Plus, Search, UserPlus } from 'lucide-react';
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
-import { formatShortTime } from './Avatar';
+import { GroupAvatar, formatShortTime } from './Avatar';
 
 interface RoomListPaneProps {
   rooms: RoomSummary[];
@@ -13,16 +13,16 @@ interface RoomListPaneProps {
   onOpenJoinModal: () => void;
 }
 
-function stateBadge(state: RoomState): { label: string; cls: string } {
+function stateBadge(state: RoomState): { label: string; cls: string } | null {
   switch (state) {
     case 'agent_speaking':
-      return { label: 'Agent 讨论中', cls: 'speaking' };
+      return { label: '讨论中', cls: 'speaking' };
     case 'awaiting_human':
-      return { label: '等你回复', cls: 'awaiting' };
+      return { label: '待回应', cls: 'awaiting' };
     case 'archived':
-      return { label: '已归档', cls: 'archived' };
+      return { label: '归档', cls: 'archived' };
     default:
-      return { label: '空闲', cls: 'idle' };
+      return null;
   }
 }
 
@@ -37,6 +37,22 @@ export function RoomListPane({
 }: RoomListPaneProps) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'active' | 'archived'>('active');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [menuOpen]);
+
+  const activeCount = rooms.filter((r) => r.state !== 'archived').length;
+  const archivedCount = rooms.length - activeCount;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -50,8 +66,51 @@ export function RoomListPane({
 
   return (
     <section className="room-list-pane" aria-label="群聊列表">
-      <div className="room-list-top">
-        <div className="search-box">
+      <div className="room-list-header">
+        <span className="room-list-heading">消息</span>
+        <div className="plus-menu-wrap" ref={menuRef}>
+          <button
+            type="button"
+            className={`icon-btn plus-trigger${menuOpen ? ' active' : ''}`}
+            onClick={() => setMenuOpen((v) => !v)}
+            title="创建群聊或通过邀请码加入"
+            aria-label="创建或加入群聊"
+          >
+            <Plus size={18} />
+          </button>
+          {menuOpen && (
+            <div className="feishu-dropdown" role="menu">
+              <button
+                type="button"
+                className="feishu-dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenCreateModal();
+                }}
+              >
+                <MessageSquarePlus size={15} />
+                <span>创建新群聊</span>
+              </button>
+              <button
+                type="button"
+                className="feishu-dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenJoinModal();
+                }}
+              >
+                <UserPlus size={15} />
+                <span>通过邀请码加入</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="room-list-search">
+        <div className="search-box feishu-search">
           <Search size={14} />
           <input
             value={query}
@@ -60,24 +119,6 @@ export function RoomListPane({
             aria-label="搜索群聊"
           />
         </div>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onOpenJoinModal}
-          title="通过邀请码加入群聊"
-          aria-label="加入群聊"
-        >
-          <UserPlus size={16} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onOpenCreateModal}
-          title="新建群聊"
-          aria-label="新建群聊"
-        >
-          <Plus size={18} />
-        </button>
       </div>
 
       <div className="room-list-tabs">
@@ -86,22 +127,24 @@ export function RoomListPane({
           className={`tab-pill${tab === 'active' ? ' active' : ''}`}
           onClick={() => setTab('active')}
         >
-          进行中 ({rooms.filter((r) => r.state !== 'archived').length})
+          全部 ({activeCount})
         </button>
-        <button
-          type="button"
-          className={`tab-pill${tab === 'archived' ? ' active' : ''}`}
-          onClick={() => setTab('archived')}
-        >
-          已归档 ({rooms.filter((r) => r.state === 'archived').length})
-        </button>
+        {archivedCount > 0 && (
+          <button
+            type="button"
+            className={`tab-pill${tab === 'archived' ? ' active' : ''}`}
+            onClick={() => setTab('archived')}
+          >
+            已归档 ({archivedCount})
+          </button>
+        )}
       </div>
 
       <div className="room-list-scroll">
         {filtered.length === 0 ? (
-          <div className="empty-state" style={{ padding: '42px 14px' }}>
+          <div className="empty-state" style={{ padding: '44px 16px' }}>
             <p style={{ margin: 0, fontSize: 13 }}>
-              {tab === 'active' ? '还没有群聊，点击右上角 + 新建或加入' : '暂无已归档群聊'}
+              {tab === 'active' ? '点击右上角 + 拉队友建群，再在群里邀请 AI 对话' : '暂无已归档群聊'}
             </p>
           </div>
         ) : (
@@ -117,11 +160,15 @@ export function RoomListPane({
             const humanCount =
               snap?.participants.filter((p) => p.kind === 'human').length ?? 0;
 
+            const lastSender = lastMsg?.sender_participant_id
+              ? snap?.participants.find((p) => p.id === lastMsg.sender_participant_id)?.display_name
+              : null;
+
             const preview = lastMsg
-              ? lastMsg.content.replace(/\s+/g, ' ').slice(0, 42)
+              ? `${lastSender ? `${lastSender}: ` : ''}${lastMsg.content.replace(/\s+/g, ' ').slice(0, 38)}`
               : snap
-                ? `${humanCount} 人 · ${agentCount} 个 Agent`
-                : '点击查看群聊';
+                ? `${humanCount} 人${agentCount > 0 ? ` · ${agentCount} 个对话` : ''}`
+                : '点击进入群聊';
 
             return (
               <button
@@ -130,9 +177,12 @@ export function RoomListPane({
                 className={`room-item${activeRoomId === room.id ? ' active' : ''}${isArchived ? ' archived' : ''}`}
                 onClick={() => onSelectRoom(room.id)}
               >
-                <span className="room-item-icon">
-                  <Hash size={17} />
-                </span>
+                <GroupAvatar
+                  title={room.title}
+                  participants={snap?.participants}
+                  size={38}
+                  archived={isArchived}
+                />
                 <span className="room-item-body">
                   <span className="room-item-head">
                     <span className="room-item-title">{room.title}</span>
@@ -143,7 +193,7 @@ export function RoomListPane({
                     {unread > 0 ? (
                       <span className="unread-pill">{unread}</span>
                     ) : (
-                      <span className={`state-tag ${badge.cls}`}>{badge.label}</span>
+                      badge && <span className={`state-tag ${badge.cls}`}>{badge.label}</span>
                     )}
                   </span>
                 </span>

@@ -95,7 +95,7 @@ export function useVeonStore() {
   const refreshLocalSessions = useCallback(async () => {
     setDiscovering(true);
     try {
-      const found = await veonClient.discoverLocalSessions(40);
+      const found = await veonClient.discoverLocalSessions(80);
       setLocalSessions(found);
     } catch (err) {
       showToast('error', `扫描本地会话失败：${String(err)}`);
@@ -438,23 +438,31 @@ export function useVeonStore() {
     [showToast],
   );
 
-  const mountSession = useCallback(
-    async (args: MountSessionArgs) => {
-      const result = await veonClient.mountLocalSession(args);
-      setSnapshots((prev) => {
-        const cur = prev[args.room_id];
-        if (!cur) return prev;
-        return {
-          ...prev,
-          [args.room_id]: {
-            ...cur,
-            participants: upsertById(cur.participants, result.participant),
-            contexts: upsertContext(cur.contexts, result.context),
-          },
-        };
-      });
-      showToast('success', `已将 ${result.participant.display_name} 接入群聊并发布 L0 摘要`);
-      return result;
+  const mountSessionsBatch = useCallback(
+    async (items: MountSessionArgs[]) => {
+      const mounted: ParticipantSummary[] = [];
+      for (const args of items) {
+        const result = await veonClient.mountLocalSession(args);
+        mounted.push(result.participant);
+        setSnapshots((prev) => {
+          const cur = prev[args.room_id];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [args.room_id]: {
+              ...cur,
+              participants: upsertById(cur.participants, result.participant),
+              contexts: upsertContext(cur.contexts, result.context),
+            },
+          };
+        });
+      }
+      if (mounted.length === 1) {
+        showToast('success', `已邀请 ${mounted[0].display_name} 加入群聊`);
+      } else if (mounted.length > 1) {
+        showToast('success', `已邀请 ${mounted.length} 个 Agent 对话加入群聊`);
+      }
+      return mounted;
     },
     [showToast],
   );
@@ -509,7 +517,7 @@ export function useVeonStore() {
     createRoom,
     joinRoomByInvite,
     archiveRoom,
-    mountSession,
+    mountSessionsBatch,
     unmountSession,
   };
 }

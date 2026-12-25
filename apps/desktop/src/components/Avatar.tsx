@@ -75,7 +75,7 @@ interface AvatarProps {
 }
 
 export function Avatar({ name, kind = 'human', adapterKind, size = 36, round = false }: AvatarProps) {
-  const style = { width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.4)) };
+  const style = { width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.42)) };
 
   if (kind === 'agent') {
     const src = (adapterKind && AGENT_ICONS[adapterKind]) || veonIcon;
@@ -93,6 +93,59 @@ export function Avatar({ name, kind = 'human', adapterKind, size = 36, round = f
       title={name}
     >
       {initials(name)}
+    </span>
+  );
+}
+
+interface GroupAvatarProps {
+  title: string;
+  participants?: ParticipantSummary[];
+  size?: number;
+  archived?: boolean;
+}
+
+/** Feishu-inspired 2x2 mosaic group avatar combining human members and invited agents. */
+export function GroupAvatar({
+  title,
+  participants = [],
+  size = 38,
+  archived = false,
+}: GroupAvatarProps) {
+  const active = participants.filter((p) => p.status !== 'detached');
+  const humans = active.filter((p) => p.kind === 'human');
+  const agents = active.filter((p) => p.kind === 'agent');
+  const tiles = [...humans.slice(0, 2), ...agents.slice(0, 2)].slice(0, 4);
+
+  if (tiles.length <= 1) {
+    return (
+      <span
+        className={`group-avatar-single${archived ? ' archived' : ''}`}
+        style={{ width: size, height: size, fontSize: Math.round(size * 0.4) }}
+        title={title}
+      >
+        {initials(title)}
+      </span>
+    );
+  }
+
+  const tileSize = Math.floor((size - 8) / 2);
+
+  return (
+    <span
+      className={`group-avatar-grid${archived ? ' archived' : ''}`}
+      style={{ width: size, height: size }}
+      title={title}
+    >
+      {tiles.map((p) => (
+        <Avatar
+          key={p.id}
+          name={p.display_name}
+          kind={p.kind}
+          adapterKind={p.adapter_kind}
+          size={tileSize}
+          round
+        />
+      ))}
     </span>
   );
 }

@@ -1,6 +1,6 @@
-import { Archive, Hash, Link2, PanelRight, Plus } from 'lucide-react';
+import { Archive, Bot, PanelRight, UserPlus } from 'lucide-react';
 import type { RoomSnapshotPayload, StreamingTurnState } from '../types/protocol';
-import { Avatar } from './Avatar';
+import { Avatar, GroupAvatar } from './Avatar';
 
 interface RoomHeaderProps {
   snapshot: RoomSnapshotPayload;
@@ -9,8 +9,8 @@ interface RoomHeaderProps {
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onOpenMembersDrawer: () => void;
-  onInvite: () => void;
-  onOpenAttachModal: () => void;
+  onInviteTeammate: () => void;
+  onOpenInviteAgent: () => void;
   onArchive: () => void;
 }
 
@@ -21,8 +21,8 @@ export function RoomHeader({
   drawerOpen,
   onToggleDrawer,
   onOpenMembersDrawer,
-  onInvite,
-  onOpenAttachModal,
+  onInviteTeammate,
+  onOpenInviteAgent,
   onArchive,
 }: RoomHeaderProps) {
   const { room, participants } = snapshot;
@@ -36,9 +36,15 @@ export function RoomHeader({
 
   return (
     <header className="room-header">
+      <GroupAvatar
+        title={room.title}
+        participants={participants}
+        size={34}
+        archived={isArchived}
+      />
+
       <div className="room-header-identity">
         <div className="room-header-title">
-          <Hash size={17} style={{ color: 'var(--text-muted)', flex: 'none' }} />
           <h2>{room.title}</h2>
         </div>
         <div className="room-header-sub">
@@ -49,13 +55,16 @@ export function RoomHeader({
           />
           {streaming ? (
             <span style={{ color: 'var(--accent-primary)', fontWeight: 500 }}>
-              Agent 讨论中 · {streaming.round_index}/{streaming.round_limit}
+              Agent 讨论中 · 第 {streaming.round_index}/{streaming.round_limit} 轮
             </span>
           ) : isArchived ? (
             <span>已归档（只读）</span>
           ) : (
             <span>
-              {humans.length} 人 · {liveAgents.length}/{activeAgents.length} 个 Agent 在线
+              {humans.length} 位成员 ·{' '}
+              {activeAgents.length > 0
+                ? `${liveAgents.length}/${activeAgents.length} 个 Agent 对话在线`
+                : '尚未邀请 Agent 对话'}
             </span>
           )}
         </div>
@@ -65,7 +74,7 @@ export function RoomHeader({
         type="button"
         className="header-roster"
         onClick={onOpenMembersDrawer}
-        title="查看群成员与接入的会话"
+        title="查看群成员与已邀请的 Agent 对话"
       >
         {visibleRoster.map((p) => (
           <Avatar
@@ -73,7 +82,7 @@ export function RoomHeader({
             name={p.display_name}
             kind={p.kind}
             adapterKind={p.adapter_kind}
-            size={28}
+            size={26}
             round
           />
         ))}
@@ -82,13 +91,23 @@ export function RoomHeader({
       <div className="header-actions">
         {!isArchived && (
           <>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onInvite}>
-              <Link2 size={14} />
-              <span>邀请</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onInviteTeammate}
+              title="生成并复制房间邀请码发给队友"
+            >
+              <UserPlus size={14} />
+              <span>邀队友</span>
             </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAttachModal}>
-              <Plus size={14} />
-              <span>挂载会话</span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpenInviteAgent}
+              title="按 Agent → Project → 对话列表邀请进群"
+            >
+              <Bot size={14} />
+              <span>邀对话</span>
             </button>
             {isCreator && (
               <button
@@ -107,8 +126,8 @@ export function RoomHeader({
           type="button"
           className={`icon-btn${drawerOpen ? ' active' : ''}`}
           onClick={onToggleDrawer}
-          title={drawerOpen ? '收起右侧信息栏' : '展开右侧信息栏'}
-          aria-label="切换右侧信息栏"
+          title={drawerOpen ? '收起群信息' : '查看群信息'}
+          aria-label="切换群信息抽屉"
         >
           <PanelRight size={17} />
         </button>

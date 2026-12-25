@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { veonClient } from './api/veonClient';
-import { AttachSessionModal } from './components/AttachSessionModal';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import { CreateJoinRoomModal } from './components/CreateJoinRoomModal';
+import { EditContextModal } from './components/EditContextModal';
+import { InviteAgentModal } from './components/InviteAgentModal';
 import { LeftRail } from './components/LeftRail';
-import { LocalSessionsView } from './components/LocalSessionsView';
 import { MessageFeed } from './components/MessageFeed';
 import { RightDrawer } from './components/RightDrawer';
 import { RoomHeader } from './components/RoomHeader';
@@ -27,11 +27,18 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
   const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
-  const [attachModalOpen, setAttachModalOpen] = useState(false);
-  const [preselectedSession, setPreselectedSession] = useState<DiscoveredSession | null>(null);
+  const [inviteModal, setInviteModal] = useState<{
+    open: boolean;
+    fromMention: boolean;
+    preselected: DiscoveredSession | null;
+  }>({ open: false, fromMention: false, preselected: null });
   const [editingAgent, setEditingAgent] = useState<{
     participant: ParticipantSummary;
     context?: ContextPacket;
+  } | null>(null);
+  const [pendingMention, setPendingMention] = useState<{
+    seq: number;
+    participants: ParticipantSummary[];
   } | null>(null);
 
   const totalUnread = useMemo(
@@ -46,33 +53,41 @@ export function App() {
   const currentUser = store.currentUser;
   const activeSnapshot = store.activeSnapshot;
 
-  const handleInvite = async () => {
+  const handleInviteTeammate = async () => {
     if (!activeSnapshot) return;
     try {
       const invite = await veonClient.createInvite(activeSnapshot.room.id);
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(invite.invite_token);
-        store.showToast('success', `邀请码已复制：${invite.invite_token}`);
+        store.showToast('success', `群邀请码已复制，发给队友即可加入：${invite.invite_token}`);
       } else {
-        store.showToast('info', `房间邀请码：${invite.invite_token}`);
+        store.showToast('info', `群邀请码：${invite.invite_token}`);
       }
     } catch (err) {
       store.showToast('error', `生成邀请码失败：${String(err)}`);
     }
   };
 
-  const openAttachForRoom = (session?: DiscoveredSession) => {
-    setEditingAgent(null);
-    setPreselectedSession(session ?? null);
-    setAttachModalOpen(true);
+  const openInviteAgentModal = (options?: {
+    fromMention?: boolean;
+    preselected?: DiscoveredSession;
+  }) => {
+    setInviteModal({
+      open: true,
+      fromMention: Boolean(options?.fromMention),
+      preselected: options?.preselected ?? null,
+    });
     void store.refreshLocalSessions();
+  };
+
+  const triggerMentionInsert = (participants: ParticipantSummary[]) => {
+    if (participants.length === 0) return;
+    setPendingMention((prev) => ({ seq: (prev?.seq ?? 0) + 1, participants }));
   };
 
   const openUpdateContext = (agent: ParticipantSummary) => {
     const existingCtx = activeSnapshot?.contexts.find((c) => c.participant_id === agent.id);
-    setPreselectedSession(null);
     setEditingAgent({ participant: agent, context: existingCtx });
-    setAttachModalOpen(true);
   };
 
   return (
@@ -84,11 +99,10 @@ export function App() {
         connectionStatus={store.connection.status}
         section={section}
         totalUnread={totalUnread}
-        localSessionCount={store.localSessions.length}
         theme={store.theme}
         onSelectSection={(next) => {
           setSection(next);
-          if (next === 'sessions') void store.refreshLocalSessions();
+          if (next === 'settings') void store.refreshLocalSessions();
         }}
         onToggleTheme={() => store.setTheme(store.theme === 'light' ? 'dark' : 'light')}
       />
@@ -118,8 +132,8 @@ export function App() {
                     setDrawerTab('members');
                     setDrawerOpen(true);
                   }}
-                  onInvite={() => void handleInvite()}
-                  onOpenAttachModal={() => openAttachForRoom()}
+                  onInviteTeammate={() => void handleInviteTeammate()}
+                  onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
                 />
 
@@ -135,11 +149,15 @@ export function App() {
                     setDrawerTab('decisions');
                     setDrawerOpen(true);
                   }}
+                  onOpenInviteTeammate={() => void handleInviteTeammate()}
+                  onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                 />
 
                 <Composer
                   snapshot={activeSnapshot}
                   streaming={store.activeStreaming}
+                  localSessions={store.localSessions}
+                  pendingMention={pendingMention}
                   onSendMessage={(content, mentions) =>
                     veonClient.sendMessage(activeSnapshot.room.id, content, mentions)
                   }
@@ -151,23 +169,26 @@ export function App() {
                     veonClient.continueAlignment(activeSnapshot.room.id, extra)
                   }
                   onStopTurn={() => veonClient.stopTurn(activeSnapshot.room.id)}
-                  onOpenAttachModal={() => openAttachForRoom()}
+                  onOpenInviteModal={openInviteAgentModal}
                 />
               </>
             ) : (
               <div className="empty-state">
-                <MessageSquarePlus size={36} style={{ color: 'var(--accent-primary)' }} />
-                <h3>欢迎来到 Veon</h3>
-                <p style={{ margin: 0, maxWidth: 380, fontSize: 13.5 }}>
-                  新建一个群聊，或粘贴队友发来的邀请码加入讨论，再把各自聊到一半的 AI 会话拉进群。
+                <div className="empty-icon-circle">
+                  <MessageSquarePlus size={28} />
+                </div>
+                <h3>拉队友建群，开启人机协作</h3>
+                <p style={{ margin: 0, maxWidth: 400, fontSize: 13.5 }}>
+                  像飞书一样先和队友建群，进群后随时按 <code>Agent › Project › 对话</code>{' '}
+                  邀请你们各自的 AI 对话入群，并用 <code>@</code> 指定对话发言。
                 </p>
-                <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+                <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
                   <button
                     type="button"
                     className="btn btn-primary"
                     onClick={() => setRoomModal('create')}
                   >
-                    新建群聊
+                    创建群聊
                   </button>
                   <button
                     type="button"
@@ -187,8 +208,9 @@ export function App() {
               currentUserId={currentUser.user_id}
               tab={drawerTab}
               onSelectTab={setDrawerTab}
-              onInvite={() => void handleInvite()}
-              onOpenAttachModal={() => openAttachForRoom()}
+              onInviteTeammate={() => void handleInviteTeammate()}
+              onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
+              onMentionAgent={(agent) => triggerMentionInsert([agent])}
               onUpdateAgentContext={openUpdateContext}
               onDetachAgent={(agent) =>
                 void store.unmountSession(activeSnapshot.room.id, agent.id)
@@ -198,24 +220,14 @@ export function App() {
         </>
       )}
 
-      {section === 'sessions' && (
-        <LocalSessionsView
-          sessions={store.localSessions}
-          discovering={store.discovering}
-          hasActiveRoom={Boolean(activeSnapshot && activeSnapshot.room.state !== 'archived')}
-          onRefresh={() => void store.refreshLocalSessions()}
-          onAttachSession={(session) => {
-            setSection('chats');
-            openAttachForRoom(session);
-          }}
-        />
-      )}
-
       {section === 'settings' && (
         <SettingsView
           connection={store.connection}
+          localSessions={store.localSessions}
+          discovering={store.discovering}
           theme={store.theme}
           defaultAttachMode={store.defaultAttachMode}
+          onRefreshSessions={() => void store.refreshLocalSessions()}
           onChangeTheme={store.setTheme}
           onChangeAttachMode={store.setDefaultAttachMode}
           onDisconnect={() => void store.disconnect()}
@@ -237,21 +249,33 @@ export function App() {
         />
       )}
 
-      {attachModalOpen && activeSnapshot && (
-        <AttachSessionModal
+      {inviteModal.open && activeSnapshot && (
+        <InviteAgentModal
           roomId={activeSnapshot.room.id}
           roomTitle={activeSnapshot.room.title}
+          participants={activeSnapshot.participants}
           localSessions={store.localSessions}
+          discovering={store.discovering}
           defaultAttachMode={store.defaultAttachMode}
-          preselectedSession={preselectedSession}
-          editingAgent={editingAgent}
+          initialSession={inviteModal.preselected}
           onRefreshSessions={() => void store.refreshLocalSessions()}
-          onMount={async (args) => {
-            await store.mountSession(args);
+          onMountBatch={store.mountSessionsBatch}
+          onMounted={(mounted) => {
+            if (inviteModal.fromMention) {
+              triggerMentionInsert(mounted);
+            }
           }}
-          onUpdateContext={async (participantId, payload) => {
+          onClose={() => setInviteModal({ open: false, fromMention: false, preselected: null })}
+        />
+      )}
+
+      {editingAgent && activeSnapshot && (
+        <EditContextModal
+          agent={editingAgent.participant}
+          existingContext={editingAgent.context}
+          onSave={async (payload) => {
             await veonClient.publishContext(activeSnapshot.room.id, {
-              participant_id: participantId,
+              participant_id: editingAgent.participant.id,
               summary: payload.summary,
               goal: payload.goal,
               findings: payload.findings,
@@ -262,11 +286,7 @@ export function App() {
             });
             store.showToast('success', '已发布新版本 L0 上下文摘要');
           }}
-          onClose={() => {
-            setAttachModalOpen(false);
-            setPreselectedSession(null);
-            setEditingAgent(null);
-          }}
+          onClose={() => setEditingAgent(null)}
         />
       )}
 
