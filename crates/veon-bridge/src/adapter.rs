@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 use veon_protocol::{AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, TurnStartPayload};
 
 use crate::error::BridgeError;
+use crate::extractor::ContextPacketDraft;
 use crate::scrubber::SecretFinding;
 use crate::session::{DiscoveredSession, RefreshMechanism};
 
@@ -59,6 +60,14 @@ pub trait AgentAdapter: Send + Sync {
 
     /// Discovers existing local sessions (both GUI and CLI when supported) without reading secrets.
     async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError>;
+
+    /// Extracts a scrubbed L0 context draft from a local session for 3-second human review.
+    async fn extract_l0(&self, session_id: &str) -> Result<ContextPacketDraft, BridgeError> {
+        Err(BridgeError::AdapterUnavailable {
+            adapter: format!("{:?}", self.kind()),
+            detail: format!("L0 extraction for session '{session_id}' is not implemented yet"),
+        })
+    }
 
     /// Executes a single strictly Read-Only A2A turn for an Active adapter.
     async fn run_read_only_turn(

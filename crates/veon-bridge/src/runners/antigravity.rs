@@ -279,6 +279,17 @@ impl AgentAdapter for AntigravityAdapter {
             .map_err(|err| BridgeError::Internal(format!("antigravity discovery join: {err}")))?
     }
 
+    async fn extract_l0(
+        &self,
+        session_id: &str,
+    ) -> Result<crate::extractor::ContextPacketDraft, BridgeError> {
+        let home = self.home_dir.clone();
+        let id = session_id.to_owned();
+        tokio::task::spawn_blocking(move || crate::extractor::extract_antigravity_l0(&home, &id))
+            .await
+            .map_err(|err| BridgeError::Internal(format!("antigravity L0 join: {err}")))?
+    }
+
     async fn run_read_only_turn(
         &self,
         request: &TurnStartPayload,

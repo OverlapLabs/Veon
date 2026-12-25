@@ -2,6 +2,7 @@ pub mod adapter;
 pub mod discovery;
 pub mod error;
 pub mod extractor;
+pub mod registry;
 pub mod runners;
 pub mod sandbox;
 pub mod scrubber;
@@ -14,6 +15,7 @@ pub use adapter::{AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackO
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;
 pub use extractor::{ContextPacketDraft, extract_antigravity_l0};
+pub use registry::AdapterRegistry;
 pub use runners::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
     GuiConversationSummary,
