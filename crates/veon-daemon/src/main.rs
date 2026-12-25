@@ -1,0 +1,176 @@
+use std::path::PathBuf;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use tracing_subscriber::EnvFilter;
+use veon_bridge::{
+    AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, DiscoveryConfig, discover_all_sessions,
+    scrub_outbound_text, write_decision_file,
+};
+use veon_protocol::{DecisionId, DecisionSyncPayload, ParticipantId, RoomId};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "veon-daemon",
+    version,
+    about = "Local Veon bridge CLI for session discovery, read-only turns, and decision write-back"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Check installed local agent binaries and session stores on this machine.
+    Doctor,
+    /// Discover local GUI and CLI AI sessions (Antigravity, Codex, Claude Code).
+    Discover {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run the outbound secret scrubber on a text sample.
+    Scrub {
+        #[arg(long)]
+        text: String,
+    },
+    /// Test atomic `.veon/rooms/<id>/decision.md` write-back in a workspace.
+    WriteDecision {
+        #[arg(long)]
+        workspace: PathBuf,
+        #[arg(long)]
+        room_id: Option<RoomId>,
+        #[arg(long)]
+        session_ref: Option<String>,
+        #[arg(long)]
+        content: String,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("warn,veon_bridge=info,veon_daemon=info")),
+        )
+        .init();
+
+    let cli = Cli::parse();
+    match cli.command {
+        Commands::Doctor => run_doctor()?,
+        Commands::Discover { limit, json } => run_discover(limit, json).await?,
+        Commands::Scrub { text } => run_scrub(&text),
+        Commands::WriteDecision {
+            workspace,
+            room_id,
+            session_ref,
+            content,
+        } => run_write_decision(&workspace, room_id, session_ref, content)?,
+    }
+    Ok(())
+}
+
+fn run_doctor() -> Result<()> {
+    let cfg = DiscoveryConfig::from_system()?;
+    let agy = AntigravityAdapter::with_home(cfg.home_dir.clone());
+    let codex = CodexAdapter::with_home(cfg.home_dir.clone());
+    let claude = ClaudeCodeAdapter::with_home(cfg.home_dir.clone());
+
+    let agy_db = cfg
+        .home_dir
+        .join(".gemini")
+        .join("antigravity")
+        .join("conversation_summaries.db");
+    let codex_db = cfg.home_dir.join(".codex").join("state_5.sqlite");
+    let claude_dir = cfg.home_dir.join(".claude").join("projects");
+
+    println!("Veon Local Bridge Doctor");
+    println!("========================");
+    println!(
+        "Antigravity : bin={:?} | gui_db={}",
+        agy.resolve_agy_binary(),
+        agy_db.exists()
+    );
+    println!(
+        "Codex       : bin={:?} | state_db={}",
+        codex.resolve_codex_binary(),
+        codex_db.exists()
+    );
+    println!(
+        "Claude Code : bin={:?} | projects_dir={}",
+        claude.resolve_claude_binary(),
+        claude_dir.exists()
+    );
+    Ok(())
+}
+
+async fn run_discover(limit: usize, as_json: bool) -> Result<()> {
+    let mut cfg = DiscoveryConfig::from_system()?;
+    cfg.max_per_adapter = limit;
+    let sessions = discover_all_sessions(&cfg).await?;
+
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&sessions)?);
+        return Ok(());
+    }
+
+    if sessions.is_empty() {
+        println!("No local AI sessions discovered.");
+        return Ok(());
+    }
+
+    println!("Discovered {} local session(s):", sessions.len());
+    for session in sessions {
+        let ws = session
+            .workspace_path
+            .as_ref()
+            .map_or_else(|| "-".to_owned(), |p| p.display().to_string());
+        let writer = if session.active_writer_detected {
+            "busy"
+        } else {
+            "idle"
+        };
+        println!(
+            "- [{:?} | {:?} | {}] id={} | title=\"{}\" | workspace={}",
+            session.adapter_kind, session.surface, writer, session.session_id, session.title, ws
+        );
+    }
+    Ok(())
+}
+
+fn run_scrub(text: &str) {
+    let report = scrub_outbound_text(text);
+    if report.is_clean() {
+        println!("CLEAN: no secrets detected.");
+    } else {
+        println!("FLAGGED: {} finding(s)", report.findings.len());
+        for finding in report.findings {
+            println!(
+                "  - [{}] {} ({})",
+                finding.rule_id, finding.description, finding.sample_preview
+            );
+        }
+        println!("Redacted preview: {}", report.redacted_text);
+    }
+}
+
+fn run_write_decision(
+    workspace: &std::path::Path,
+    room_id: Option<RoomId>,
+    session_ref: Option<String>,
+    content: String,
+) -> Result<()> {
+    let payload = DecisionSyncPayload {
+        decision_id: DecisionId::new(),
+        room_id: room_id.unwrap_or_default(),
+        participant_id: ParticipantId::new(),
+        local_session_ref: session_ref,
+        content,
+    };
+    let path = write_decision_file(workspace, &payload)?;
+    println!("Decision synced to {}", path.display());
+    Ok(())
+}

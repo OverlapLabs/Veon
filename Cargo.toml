@@ -4,6 +4,7 @@ members = [
     "crates/veon-protocol",
     "crates/veon-server",
     "crates/veon-bridge",
+    "crates/veon-daemon",
 ]
 
 [workspace.package]
@@ -18,6 +19,7 @@ anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws", "macros"] }
 chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
 futures-util = "0.3"
 regex = "1"
@@ -35,6 +37,7 @@ ts-rs = { version = "12", features = ["uuid-impl", "chrono-impl"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 
 veon-protocol = { path = "crates/veon-protocol" }
+veon-bridge = { path = "crates/veon-bridge" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
