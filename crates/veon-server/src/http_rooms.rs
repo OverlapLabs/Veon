@@ -2,18 +2,34 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use chrono::Utc;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use veon_protocol::{
-    AdapterKind, ContextPacket, ContextPacketId, ParticipantId, ParticipantKind, ParticipantStatus,
-    ParticipantSummary, RoomId, RoomSnapshotPayload, RoomState, UserId,
+    AdapterKind, ContextPacket, ContextPacketId, OrchestratorError, ParticipantId, ParticipantKind,
+    ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload, RoomState, RoomSummary,
+    UserId,
 };
 
 use crate::actor::{RoomActorHandle, RoomInvite};
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ListRoomsQuery {
+    #[serde(default = "default_include_archived")]
+    pub include_archived: bool,
+}
+
+const fn default_include_archived() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RoomListResponse {
+    pub rooms: Vec<RoomSummary>,
+}
 
 #[derive(Debug, Default, Deserialize)]
 pub struct CreateInviteRequest {
@@ -44,6 +60,39 @@ pub struct PublishContextRequest {
     pub tool_name: Option<String>,
     #[serde(default)]
     pub branch_name: Option<String>,
+}
+
+pub(crate) async fn list_rooms(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<ListRoomsQuery>,
+) -> Result<Json<RoomListResponse>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let mut rooms = state.rooms.list_rooms_for_user(user.user_id).await?;
+    if !query.include_archived {
+        rooms.retain(|room| room.state != RoomState::Archived);
+    }
+    Ok(Json(RoomListResponse { rooms }))
+}
+
+pub(crate) async fn archive_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<RoomId>,
+) -> Result<Json<RoomSummary>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+    if snapshot.room.created_by != user.user_id {
+        return Err(ServerError::Forbidden(
+            "only the room creator can archive this room".to_owned(),
+        ));
+    }
+
+    let archived = handle.archive_room().await?;
+    state.rooms.invalidate_room_invites(room_id).await;
+    Ok(Json(archived))
 }
 
 pub(crate) async fn create_invite(
@@ -82,6 +131,9 @@ pub(crate) async fn join_room(
     let invite = state.rooms.resolve_invite(&req.invite_token).await?;
     let handle = require_room(&state, invite.room_id).await?;
     let snapshot = handle.snapshot(None).await?;
+    if snapshot.room.state == RoomState::Archived {
+        return Err(OrchestratorError::RoomArchived.into());
+    }
 
     let requested_name = trim_non_empty(req.display_name);
     let existing_human = snapshot

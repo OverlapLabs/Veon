@@ -1,18 +1,19 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::Utc;
 use tokio::sync::broadcast;
+use tokio::time::Instant;
 use tracing::warn;
 use veon_protocol::{
     ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageKind, OrchestratorError,
-    ParticipantId, ParticipantStatus, ParticipantSummary, RoomEngine, RoomMessage,
-    RoomSnapshotPayload, RoomState, RoomSummary, TurnDeltaPayload, TurnDonePayload,
-    TurnFailedPayload, TurnRun, TurnRunId, TurnRunStatus, TurnStatusPayload, WsEnvelope, WsEvent,
+    ParticipantId, ParticipantStatus, ParticipantSummary, RoomEngine, RoomMessage, RoomState,
+    RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRun, TurnRunId,
+    TurnRunStatus, TurnStatusPayload, WsEnvelope, WsEvent,
 };
 
 use crate::actor::command::RoomCommand;
-use crate::actor::handle::RoomActorHandle;
 use crate::actor::mentions::resolve_agent_mentions;
 use crate::error::ServerError;
 use crate::repo::RoomRepository;
@@ -32,23 +33,12 @@ pub(crate) struct RoomActor {
     pub(super) last_seen_seq_by_agent: HashMap<ParticipantId, i64>,
     pub(super) events_tx: broadcast::Sender<WsEnvelope>,
     pub(super) repo: Arc<dyn RoomRepository>,
+    pub(super) turn_lease: Duration,
+    pub(super) turn_lease_deadline: Option<Instant>,
+    pub(super) turn_hard_deadline: Option<Instant>,
 }
 
 impl RoomActor {
-    pub(crate) fn spawn(summary: RoomSummary, repo: Arc<dyn RoomRepository>) -> RoomActorHandle {
-        Self::spawn_from_snapshot(
-            RoomSnapshotPayload {
-                room: summary,
-                participants: Vec::new(),
-                contexts: Vec::new(),
-                messages: Vec::new(),
-                active_turn: None,
-                decisions: Vec::new(),
-            },
-            repo,
-        )
-    }
-
     pub(super) fn emit(&self, event: WsEvent) {
         let _ = self.events_tx.send(WsEnvelope::new(event));
     }
@@ -86,6 +76,9 @@ impl RoomActor {
             }
             RoomCommand::ManualStop { reply } => {
                 let _ = reply.send(self.run_engine_unit(EngineInput::ManualStop).await);
+            }
+            RoomCommand::ArchiveRoom { reply } => {
+                let _ = reply.send(self.on_archive_room().await);
             }
             RoomCommand::RelayTurnStatus { payload, reply } => {
                 let _ = reply.send(self.on_relay_turn_status(payload));
@@ -258,6 +251,7 @@ impl RoomActor {
         if let Some(active) = &mut self.active_turn {
             active.status = TurnRunStatus::Streaming;
         }
+        self.renew_turn_lease();
         self.emit(WsEvent::TurnStatus(payload));
         Ok(())
     }
@@ -269,6 +263,7 @@ impl RoomActor {
         if let Some(active) = &mut self.active_turn {
             active.status = TurnRunStatus::Streaming;
         }
+        self.renew_turn_lease();
         self.emit(WsEvent::TurnDelta(payload));
         Ok(())
     }
@@ -303,6 +298,7 @@ impl RoomActor {
         self.last_seen_seq_by_agent
             .insert(payload.participant_id, message.seq);
         self.active_turn = None;
+        self.clear_turn_deadlines();
 
         let effects = self.engine.handle(EngineInput::TurnCompleted {
             turn_run_id: payload.turn_run_id,
@@ -318,6 +314,7 @@ impl RoomActor {
             reason: payload.reason,
         })?;
         if let Some(mut turn) = self.active_turn.take() {
+            self.clear_turn_deadlines();
             turn.status = TurnRunStatus::Failed;
             turn.abort_reason = Some(payload.reason);
             turn.ended_at = Some(Utc::now());

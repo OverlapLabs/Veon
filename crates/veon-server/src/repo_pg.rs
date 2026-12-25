@@ -16,7 +16,9 @@ use crate::repo_pg_codec::{
     parse_room_mode, parse_room_state, participant_kind_str, participant_status_str, room_mode_str,
     room_state_str,
 };
-use crate::repo_pg_read::{load_contexts, load_decisions, load_messages, load_participants};
+use crate::repo_pg_read::{
+    list_rooms_for_user, load_contexts, load_decisions, load_messages, load_participants,
+};
 use crate::repo_pg_write;
 
 #[derive(Clone)]
@@ -161,6 +163,10 @@ impl RoomRepository for PgRoomRepository {
             active_turn: None,
             decisions,
         }))
+    }
+
+    async fn list_rooms_for_user(&self, user_id: UserId) -> Result<Vec<RoomSummary>, ServerError> {
+        list_rooms_for_user(&self.pool, user_id).await
     }
 
     async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError> {

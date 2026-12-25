@@ -5,14 +5,53 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
     ContextPacket, ContextPacketId, DecisionAck, DecisionId, DecisionRecord, DeviceId, MessageId,
-    ParticipantId, ParticipantSummary, RoomId, RoomMessage, TurnRunId, UserId,
+    ParticipantId, ParticipantSummary, RoomId, RoomMessage, RoomSummary, TurnRunId, UserId,
 };
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
     parse_adapter_kind, parse_attach_mode, parse_capability_mode, parse_decision_ack_status,
-    parse_message_kind, parse_participant_kind, parse_participant_status,
+    parse_message_kind, parse_participant_kind, parse_participant_status, parse_room_mode,
+    parse_room_state,
 };
+
+pub(crate) async fn list_rooms_for_user(
+    pool: &PgPool,
+    user_id: UserId,
+) -> Result<Vec<RoomSummary>, ServerError> {
+    let rows = sqlx::query(
+        "SELECT r.id, r.title, r.mode, r.state, r.default_turn_limit,
+                r.created_by, r.created_at, r.updated_at
+         FROM rooms r
+         WHERE EXISTS (
+             SELECT 1
+             FROM room_participants p
+             WHERE p.room_id = r.id
+               AND p.kind = 'human'
+               AND p.owner_user_id = $1
+         )
+         ORDER BY r.updated_at DESC, r.id DESC",
+    )
+    .bind(user_id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            let limit_i16: i16 = row.try_get("default_turn_limit")?;
+            Ok(RoomSummary {
+                id: RoomId::from_uuid(row.try_get("id")?),
+                title: row.try_get("title")?,
+                mode: parse_room_mode(row.try_get::<String, _>("mode")?.as_str())?,
+                state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
+                default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
+                created_by: UserId::from_uuid(row.try_get("created_by")?),
+                created_at: row.try_get("created_at")?,
+                updated_at: row.try_get("updated_at")?,
+            })
+        })
+        .collect()
+}
 
 pub(crate) async fn load_participants(
     pool: &PgPool,

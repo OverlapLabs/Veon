@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use veon_protocol::{DeviceId, RoomId, RoomMode, RoomState, RoomSummary, UserId};
 
 use crate::actor::handle::RoomActorHandle;
 use crate::actor::runtime::RoomActor;
+use crate::config::DEFAULT_TURN_LEASE_SECONDS;
 use crate::error::ServerError;
 use crate::repo::{InMemoryRoomRepository, RoomRepository};
 
@@ -28,6 +30,7 @@ pub struct RoomRegistry {
     rooms: Arc<RwLock<HashMap<RoomId, RoomActorHandle>>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
     repo: Arc<dyn RoomRepository>,
+    turn_lease: StdDuration,
 }
 
 impl Default for RoomRegistry {
@@ -46,7 +49,13 @@ impl RoomRegistry {
             rooms: Arc::new(RwLock::new(HashMap::new())),
             invites: Arc::new(RwLock::new(HashMap::new())),
             repo,
+            turn_lease: StdDuration::from_secs(DEFAULT_TURN_LEASE_SECONDS),
         }
+    }
+
+    pub fn with_turn_lease(mut self, turn_lease: StdDuration) -> Self {
+        self.turn_lease = turn_lease.max(StdDuration::from_millis(10));
+        self
     }
 
     pub fn repository(&self) -> &Arc<dyn RoomRepository> {
@@ -72,7 +81,7 @@ impl RoomRegistry {
             updated_at: now,
         };
         self.repo.save_room(&summary).await?;
-        let handle = RoomActor::spawn(summary, Arc::clone(&self.repo));
+        let handle = RoomActor::spawn(summary, Arc::clone(&self.repo), self.turn_lease);
         self.rooms
             .write()
             .await
@@ -93,13 +102,28 @@ impl RoomRegistry {
         if let Some(existing) = guard.get(&room_id).cloned() {
             return Ok(Some(existing));
         }
-        let handle = RoomActor::spawn_from_snapshot(snapshot, Arc::clone(&self.repo));
+        let handle =
+            RoomActor::spawn_from_snapshot(snapshot, Arc::clone(&self.repo), self.turn_lease);
         guard.insert(room_id, handle.clone());
         Ok(Some(handle))
     }
 
     pub async fn list_room_ids(&self) -> Vec<RoomId> {
         self.rooms.read().await.keys().copied().collect()
+    }
+
+    pub async fn list_rooms_for_user(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<RoomSummary>, ServerError> {
+        self.repo.list_rooms_for_user(user_id).await
+    }
+
+    pub async fn invalidate_room_invites(&self, room_id: RoomId) {
+        self.invites
+            .write()
+            .await
+            .retain(|_, existing| existing.room_id != room_id);
     }
 
     pub async fn create_invite(

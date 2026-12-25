@@ -23,6 +23,7 @@ use veon_server::actor::{RoomInvite, RoomRegistry};
 use veon_server::auth::DevTokenAuthProvider;
 use veon_server::db::connect_and_migrate;
 use veon_server::http::{AppState, build_router};
+use veon_server::http_rooms::RoomListResponse;
 use veon_server::repo::{InMemoryRoomRepository, RoomRepository};
 use veon_server::repo_pg::PgRoomRepository;
 
@@ -401,6 +402,42 @@ async fn run_phase_before_restart(
     Ok((room_id, invite.invite_token, agent, max_seq))
 }
 
+async fn verify_pg_list_and_archive(server: &ManagedServer, room_id: RoomId) -> Result<()> {
+    let listed: RoomListResponse = server
+        .client
+        .get(server.http_url("/api/v1/rooms"))
+        .bearer_auth("dev:pg_zhou:PG Zhou")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(listed.rooms.iter().any(|r| r.id == room_id));
+
+    let archived: veon_protocol::RoomSummary = server
+        .client
+        .post(server.http_url(&format!("/api/v1/rooms/{room_id}/archive")))
+        .bearer_auth("dev:pg_lin:PG Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(archived.state, RoomState::Archived);
+
+    let active_after_archive: RoomListResponse = server
+        .client
+        .get(server.http_url("/api/v1/rooms?include_archived=false"))
+        .bearer_auth("dev:pg_lin:PG Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(!active_after_archive.rooms.iter().any(|r| r.id == room_id));
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires VEON_TEST_DATABASE_URL pointing to PostgreSQL"]
 async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() -> Result<()> {
@@ -483,6 +520,7 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
     })
     .await?;
     assert_eq!(post_msg.seq, max_seq_before + 2);
+    verify_pg_list_and_archive(&server_2, room_id).await?;
 
     // Clean up test room (cascades participants, contexts, turns, messages, decisions, acks).
     sqlx::query("DELETE FROM rooms WHERE id = $1")

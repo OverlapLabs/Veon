@@ -1,6 +1,9 @@
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use crate::error::ServerError;
+
+pub const DEFAULT_TURN_LEASE_SECONDS: u64 = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMode {
@@ -13,6 +16,7 @@ pub struct ServerConfig {
     pub bind_addr: SocketAddr,
     pub database_url: Option<String>,
     pub auth_mode: AuthMode,
+    pub turn_lease: Duration,
     pub github_client_id: Option<String>,
     pub github_client_secret: Option<String>,
 }
@@ -40,10 +44,23 @@ impl ServerConfig {
             }
         };
 
+        let lease_secs = match std::env::var("VEON_TURN_LEASE_SECONDS") {
+            Ok(raw) if !raw.trim().is_empty() => raw.trim().parse::<u64>().map_err(|_| {
+                ServerError::Config(format!("invalid VEON_TURN_LEASE_SECONDS: {raw}"))
+            })?,
+            _ => DEFAULT_TURN_LEASE_SECONDS,
+        };
+        if lease_secs == 0 {
+            return Err(ServerError::Config(
+                "VEON_TURN_LEASE_SECONDS must be at least 1".to_owned(),
+            ));
+        }
+
         Ok(Self {
             bind_addr,
             database_url,
             auth_mode,
+            turn_lease: Duration::from_secs(lease_secs),
             github_client_id: std::env::var("VEON_GITHUB_CLIENT_ID")
                 .ok()
                 .filter(|v| !v.trim().is_empty()),

@@ -19,7 +19,8 @@ use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
 use crate::http_participants::{detach_participant, upsert_participant};
 use crate::http_rooms::{
-    create_invite, join_room, publish_context, require_human_member, require_room,
+    archive_room, create_invite, join_room, list_rooms, publish_context, require_human_member,
+    require_room,
 };
 use crate::ws::handle_socket;
 
@@ -57,9 +58,10 @@ const fn default_turn_limit() -> u8 {
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
-        .route("/api/v1/rooms", post(create_room))
+        .route("/api/v1/rooms", get(list_rooms).post(create_room))
         .route("/api/v1/rooms/join", post(join_room))
         .route("/api/v1/rooms/{room_id}", get(get_room_snapshot))
+        .route("/api/v1/rooms/{room_id}/archive", post(archive_room))
         .route("/api/v1/rooms/{room_id}/invites", post(create_invite))
         .route(
             "/api/v1/rooms/{room_id}/participants",

@@ -228,6 +228,7 @@ impl RoomActor {
                     ..
                 } => {
                     if let Some(mut turn) = self.active_turn.take() {
+                        self.clear_turn_deadlines();
                         turn.status = TurnRunStatus::Aborted;
                         turn.abort_reason = Some(reason);
                         turn.ended_at = Some(Utc::now());
@@ -286,6 +287,7 @@ impl RoomActor {
             warn!(error = %err, %turn_run_id, "failed to persist queued turn run");
         }
         self.active_turn = Some(turn);
+        self.arm_turn_deadlines();
 
         let last_seen = self
             .last_seen_seq_by_agent

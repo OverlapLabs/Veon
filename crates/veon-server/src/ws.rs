@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket};
@@ -22,7 +23,7 @@ struct SessionContext {
     user: AuthenticatedUser,
     device_id: DeviceId,
     capabilities: Vec<ClientCapability>,
-    subscribed_room: Option<(RoomId, tokio::task::JoinHandle<()>)>,
+    subscribed_rooms: HashMap<RoomId, tokio::task::JoinHandle<()>>,
 }
 
 pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
@@ -84,7 +85,7 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     }
 
     if let Some(mut ctx) = session {
-        if let Some((_, forwarder)) = ctx.subscribed_room.take() {
+        for (_, forwarder) in ctx.subscribed_rooms.drain() {
             forwarder.abort();
         }
         state.rooms.device_disconnected(ctx.device_id).await;
@@ -217,7 +218,7 @@ async fn handle_hello(
         user,
         device_id: hello.device_id,
         capabilities: hello.capabilities,
-        subscribed_room: None,
+        subscribed_rooms: HashMap::new(),
     });
     let _ = out_tx.send(WsEnvelope::new(WsEvent::HelloAck(ack))).await;
     Ok(())
@@ -244,7 +245,7 @@ async fn subscribe_room(
         .send(WsEnvelope::new(WsEvent::RoomSnapshot(snapshot)))
         .await;
 
-    if let Some((_, prev)) = ctx.subscribed_room.take() {
+    if let Some(prev) = ctx.subscribed_rooms.remove(&room_id) {
         prev.abort();
     }
     let forward_tx = out_tx.clone();
@@ -263,7 +264,7 @@ async fn subscribe_room(
             }
         }
     });
-    ctx.subscribed_room = Some((room_id, handle));
+    ctx.subscribed_rooms.insert(room_id, handle);
     Ok(())
 }
 

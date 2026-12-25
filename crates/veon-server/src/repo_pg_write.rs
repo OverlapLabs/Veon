@@ -112,6 +112,12 @@ pub(crate) async fn append_message(
     .bind(message.created_at)
     .execute(pool)
     .await?;
+
+    sqlx::query("UPDATE rooms SET updated_at = $2 WHERE id = $1")
+        .bind(message.room_id.as_uuid())
+        .bind(message.created_at)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

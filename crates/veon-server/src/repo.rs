@@ -5,7 +5,8 @@ use async_trait::async_trait;
 use tokio::sync::RwLock;
 use veon_protocol::{
     ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
-    ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnRun, UserId,
+    ParticipantKind, ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
+    TurnRun, UserId,
 };
 
 use crate::actor::RoomInvite;
@@ -36,6 +37,7 @@ pub trait RoomRepository: Send + Sync {
     async fn upsert_device(&self, device: &DeviceRecord) -> Result<(), ServerError>;
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError>;
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError>;
+    async fn list_rooms_for_user(&self, user_id: UserId) -> Result<Vec<RoomSummary>, ServerError>;
     async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError>;
     async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError>;
     async fn upsert_participant(&self, participant: &ParticipantSummary)
@@ -98,6 +100,27 @@ impl RoomRepository for InMemoryRoomRepository {
         Ok(self.rooms.read().await.get(&room_id).cloned())
     }
 
+    async fn list_rooms_for_user(&self, user_id: UserId) -> Result<Vec<RoomSummary>, ServerError> {
+        let mut rooms: Vec<RoomSummary> = self
+            .rooms
+            .read()
+            .await
+            .values()
+            .filter(|snap| {
+                snap.participants
+                    .iter()
+                    .any(|p| p.kind == ParticipantKind::Human && p.owner_user_id == user_id)
+            })
+            .map(|snap| snap.room.clone())
+            .collect();
+        rooms.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        Ok(rooms)
+    }
+
     async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError> {
         let mut guard = self.invites.write().await;
         guard.retain(|_, existing| existing.room_id != invite.room_id);
@@ -149,6 +172,7 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard
             .get_mut(&message.room_id)
             .ok_or_else(|| ServerError::NotFound(format!("room {} not found", message.room_id)))?;
+        snap.room.updated_at = message.created_at;
         snap.messages.push(message.clone());
         Ok(())
     }
