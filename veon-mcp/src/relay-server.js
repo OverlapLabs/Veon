@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -9,30 +10,30 @@ const SERVICE_VERSION = '0.1.0';
 const STATE_FILENAME = 'relay-state.json';
 const SSE_HEARTBEAT_MS = 25_000;
 const MIN_TTL_MS = 1000;
+const HTTP_AUTH_WINDOW_MS = 300_000;
+const QUERY_AUTH_WINDOW_MS = 60_000;
+const EMPTY_BODY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
-/**
- * Validate a peer identifier.
- * @param {unknown} value
- * @returns {boolean}
- */
+function isTruthyEnv(raw) {
+  if (typeof raw === 'boolean') return raw;
+  const val = String(raw ?? '').trim().toLowerCase();
+  return val === '1' || val === 'true' || val === 'yes';
+}
+
+function parseNonNegativeInt(raw, fallback) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const num = Number.parseInt(String(raw), 10);
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
 function isValidPeerId(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 128;
 }
 
-/**
- * Validate a message identifier.
- * @param {unknown} value
- * @returns {boolean}
- */
 function isValidMsgId(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 128;
 }
 
-/**
- * Validate an opaque E2EE envelope without inspecting plaintext.
- * @param {unknown} value
- * @returns {boolean}
- */
 function isValidEnvelope(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   return (
@@ -48,76 +49,40 @@ function isValidEnvelope(value) {
   );
 }
 
-/**
- * Clamp and validate requested room TTL.
- * @param {unknown} rawTtl
- * @param {number} defaultTtlMs
- * @param {number} maxTtlMs
- * @returns {number | null}
- */
 function resolveTtlMs(rawTtl, defaultTtlMs, maxTtlMs) {
   if (rawTtl === undefined || rawTtl === null) return defaultTtlMs;
   if (typeof rawTtl !== 'number' || !Number.isFinite(rawTtl)) return null;
   return Math.min(Math.max(Math.floor(rawTtl), MIN_TTL_MS), maxTtlMs);
 }
 
-/**
- * Parse a non-negative integer query param with fallback.
- * @param {string | null} raw
- * @param {number} fallback
- * @returns {number}
- */
 function parseIntParam(raw, fallback) {
   if (raw === null || raw === '') return fallback;
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-/**
- * Format an HTTP URL for a bound Node server address.
- * @param {string} host
- * @param {number} port
- * @returns {string}
- */
 function formatAddressUrl(host, port) {
   const formattedHost = host.includes(':') ? `[${host}]` : host;
   return `http://${formattedHost}:${port}`;
 }
 
-/**
- * Check whether a room's expiration timestamp has passed.
- * @param {{ expiresAt: string | number }} room
- * @param {number} [now]
- * @returns {boolean}
- */
 function isRoomExpired(room, now = Date.now()) {
   const expiresMs = typeof room.expiresAt === 'number' ? room.expiresAt : Date.parse(room.expiresAt);
   return !Number.isFinite(expiresMs) || expiresMs <= now;
 }
 
-/**
- * Format a room summary response object.
- * @param {object} room
- */
 function roomSummary(room) {
   return {
     roomId: room.roomId,
     maxPeers: room.maxPeers,
     peerCount: room.peers.length,
-    peers: [...room.peers],
     createdAt: room.createdAt,
     expiresAt: room.expiresAt,
+    messageCount: room.messages.length,
     latestSeq: room.nextSeq - 1,
   };
 }
 
-/**
- * Send a JSON response with standard security headers.
- * @param {http.ServerResponse} res
- * @param {number} statusCode
- * @param {unknown} payload
- * @param {Record<string, string | number>} [extraHeaders]
- */
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
@@ -130,13 +95,276 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.end(body);
 }
 
+// ---------------------------------------------------------------------------
+// Ed25519 Request Signing & PoW Verification (Zero-Dep node:crypto)
+// ---------------------------------------------------------------------------
+
+function sha256Hex(data) {
+  if (data === '') return EMPTY_BODY_SHA256;
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function derivePeerIdFromPubKey(pubKeyB64) {
+  if (typeof pubKeyB64 !== 'string' || !pubKeyB64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(pubKeyB64)) {
+    return null;
+  }
+  const spki = Buffer.from(pubKeyB64, 'base64');
+  if (spki.length === 0) return null;
+  return `peer_${sha256Hex(spki).slice(0, 12)}`;
+}
+
+function canonicalSignString(method, pathname, ts, rawBodyText = '') {
+  return `${method.toUpperCase()}\n${pathname}\n${ts}\n${sha256Hex(rawBodyText)}`;
+}
+
+function verifyEd25519Spki(pubKeyB64, messageStr, sigB64Url) {
+  if (typeof pubKeyB64 !== 'string' || typeof sigB64Url !== 'string') return false;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(pubKeyB64)) return false;
+  if (!/^[A-Za-z0-9_-]+={0,2}$/.test(sigB64Url)) return false;
+  try {
+    const spki = Buffer.from(pubKeyB64, 'base64');
+    const sig = Buffer.from(sigB64Url, 'base64url');
+    if (spki.length === 0 || sig.length !== 64) return false;
+    const key = crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' });
+    if (key.asymmetricKeyType !== 'ed25519') return false;
+    return crypto.verify(null, Buffer.from(messageStr, 'utf8'), key, sig);
+  } catch {
+    return false;
+  }
+}
+
+function hasLeadingZeroBits(bytes, bits) {
+  if (bits <= 0) return true;
+  let remaining = bits;
+  for (let i = 0; i < bytes.length && remaining > 0; i++) {
+    const b = bytes[i];
+    if (remaining >= 8) {
+      if (b !== 0) return false;
+      remaining -= 8;
+    } else {
+      const mask = (0xff << (8 - remaining)) & 0xff;
+      return (b & mask) === 0;
+    }
+  }
+  return remaining <= 0;
+}
+
+function verifyPow({ roomId, peerId, ts, nonce, bits }) {
+  if (bits <= 0) return true;
+  if (typeof nonce !== 'string' || nonce.length === 0 || nonce.length > 128) return false;
+  const digest = crypto
+    .createHash('sha256')
+    .update(`veon:pow:v1:${roomId}:${peerId}:${ts}:${nonce}`)
+    .digest();
+  return hasLeadingZeroBits(digest, bits);
+}
+
+function isTimestampWithinWindow(tsStr, windowMs, now = Date.now()) {
+  if (typeof tsStr !== 'string' || !/^\d{10,16}$/.test(tsStr)) return false;
+  const ts = Number(tsStr);
+  return Number.isSafeInteger(ts) && Math.abs(now - ts) <= windowMs;
+}
+
+function getHeader(req, name) {
+  const val = req.headers[name.toLowerCase()];
+  if (Array.isArray(val)) return val[0] ?? '';
+  return typeof val === 'string' ? val : '';
+}
+
+function hasAuthHeaders(req) {
+  return Boolean(
+    getHeader(req, 'x-veon-peer') ||
+      getHeader(req, 'x-veon-ts') ||
+      getHeader(req, 'x-veon-sig') ||
+      getHeader(req, 'x-veon-pubkey')
+  );
+}
+
+function verifyPubKeyRequestAuth({ req, method, pathname, rawBody, bodyPeerId, allowLegacyUnauth }) {
+  if (!hasAuthHeaders(req) && allowLegacyUnauth) {
+    return { legacy: true, peerId: bodyPeerId, pubKey: null, ts: getHeader(req, 'x-veon-ts') };
+  }
+
+  const peerId = getHeader(req, 'x-veon-peer');
+  const ts = getHeader(req, 'x-veon-ts');
+  const sig = getHeader(req, 'x-veon-sig');
+  const pubKey = getHeader(req, 'x-veon-pubkey');
+
+  if (!peerId || !ts || !sig || !pubKey) {
+    return {
+      error: {
+        status: 401,
+        code: 'AUTH_REQUIRED',
+        message: 'X-Veon-Peer, X-Veon-Ts, X-Veon-Sig, and X-Veon-PubKey headers are required',
+      },
+    };
+  }
+  if (!isTimestampWithinWindow(ts, HTTP_AUTH_WINDOW_MS)) {
+    return {
+      error: {
+        status: 401,
+        code: 'AUTH_TIMESTAMP_EXPIRED',
+        message: 'Request timestamp is outside the allowed replay window',
+      },
+    };
+  }
+
+  const derivedPeerId = derivePeerIdFromPubKey(pubKey);
+  if (!derivedPeerId) {
+    return {
+      error: {
+        status: 401,
+        code: 'INVALID_PUBKEY',
+        message: 'X-Veon-PubKey must be valid base64 SPKI DER',
+      },
+    };
+  }
+  if (derivedPeerId !== peerId) {
+    return {
+      error: {
+        status: 401,
+        code: 'PEER_PUBKEY_MISMATCH',
+        message: 'X-Veon-Peer does not match derived peerId from X-Veon-PubKey',
+      },
+    };
+  }
+  if (bodyPeerId !== peerId) {
+    return {
+      error: {
+        status: 403,
+        code: 'PEER_MISMATCH',
+        message: 'Request body peerId must match X-Veon-Peer',
+      },
+    };
+  }
+
+  const canonical = canonicalSignString(method, pathname, ts, rawBody);
+  if (!verifyEd25519Spki(pubKey, canonical, sig)) {
+    return {
+      error: {
+        status: 401,
+        code: 'INVALID_SIGNATURE',
+        message: 'Ed25519 request signature verification failed',
+      },
+    };
+  }
+
+  return { legacy: false, peerId, pubKey, ts };
+}
+
+function parseMemberHeaderAuth(req, allowLegacyUnauth) {
+  if (!hasAuthHeaders(req)) {
+    if (allowLegacyUnauth) return { legacy: true };
+    return {
+      error: {
+        status: 401,
+        code: 'AUTH_REQUIRED',
+        message: 'X-Veon-Peer, X-Veon-Ts, and X-Veon-Sig headers are required',
+      },
+    };
+  }
+
+  const peerId = getHeader(req, 'x-veon-peer');
+  const ts = getHeader(req, 'x-veon-ts');
+  const sig = getHeader(req, 'x-veon-sig');
+  if (!peerId || !ts || !sig) {
+    return {
+      error: {
+        status: 401,
+        code: 'AUTH_REQUIRED',
+        message: 'X-Veon-Peer, X-Veon-Ts, and X-Veon-Sig headers are required',
+      },
+    };
+  }
+  if (!isTimestampWithinWindow(ts, HTTP_AUTH_WINDOW_MS)) {
+    return {
+      error: {
+        status: 401,
+        code: 'AUTH_TIMESTAMP_EXPIRED',
+        message: 'Request timestamp is outside the allowed replay window',
+      },
+    };
+  }
+  return { legacy: false, peerId, ts, sig };
+}
+
+function parseSseAuth(req, url, allowLegacyUnauth) {
+  if (hasAuthHeaders(req)) {
+    return parseMemberHeaderAuth(req, false);
+  }
+  const peerId = url.searchParams.get('peerId');
+  const ts = url.searchParams.get('ts');
+  const sig = url.searchParams.get('sig');
+
+  if (!ts && !sig && allowLegacyUnauth) {
+    return { legacy: true, peerId };
+  }
+  if (!peerId || !ts || !sig) {
+    return {
+      error: {
+        status: 401,
+        code: 'AUTH_REQUIRED',
+        message: 'Ed25519 auth headers or signed peerId/ts/sig query params are required',
+      },
+    };
+  }
+  if (!isTimestampWithinWindow(ts, QUERY_AUTH_WINDOW_MS)) {
+    return {
+      error: {
+        status: 401,
+        code: 'AUTH_TIMESTAMP_EXPIRED',
+        message: 'SSE query auth timestamp is outside the ±60s window',
+      },
+    };
+  }
+  return { legacy: false, peerId, ts, sig };
+}
+
+function verifyMemberAccess({ auth, room, method, pathname, rawBody = '', queryPeerId = null }) {
+  if (!room.peers.includes(auth.peerId)) {
+    return {
+      error: { status: 403, code: 'not_a_member', message: 'Peer has not joined this room' },
+    };
+  }
+  if (queryPeerId !== null && queryPeerId !== '' && queryPeerId !== auth.peerId) {
+    return {
+      error: {
+        status: 403,
+        code: 'PEER_MISMATCH',
+        message: 'Query peerId must match authenticated peerId',
+      },
+    };
+  }
+  const pubKey = room.peerPubKeys?.[auth.peerId];
+  if (!pubKey) {
+    return {
+      error: {
+        status: 401,
+        code: 'AUTH_PUBKEY_MISSING',
+        message: 'Peer has no pinned public key in this room',
+      },
+    };
+  }
+  const canonical = canonicalSignString(method, pathname, auth.ts, rawBody);
+  if (!verifyEd25519Spki(pubKey, canonical, auth.sig)) {
+    return {
+      error: {
+        status: 401,
+        code: 'INVALID_SIGNATURE',
+        message: 'Ed25519 request signature verification failed',
+      },
+    };
+  }
+  return { ok: true };
+}
+
 /**
- * Read and parse a JSON request body within maxBodyBytes.
+ * Read and parse a JSON request body within maxBodyBytes, preserving exact raw text.
  * @param {http.IncomingMessage} req
  * @param {number} maxBodyBytes
- * @returns {Promise<Record<string, unknown>>}
+ * @returns {Promise<{ raw: string, body: Record<string, unknown> }>}
  */
-function readJsonBody(req, maxBodyBytes) {
+function readJsonBodyWithRaw(req, maxBodyBytes) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -167,7 +395,7 @@ function readJsonBody(req, maxBodyBytes) {
       settled = true;
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw.trim()) {
-        resolve({});
+        resolve({ raw, body: {} });
         return;
       }
       try {
@@ -179,7 +407,7 @@ function readJsonBody(req, maxBodyBytes) {
           reject(err);
           return;
         }
-        resolve(parsed);
+        resolve({ raw, body: parsed });
       } catch {
         const err = new Error('Malformed JSON request body');
         err.status = 400;
@@ -211,6 +439,9 @@ function readJsonBody(req, maxBodyBytes) {
  * @param {number} [options.maxMessagesPerRoom=500]
  * @param {number} [options.cleanupIntervalMs=60000]
  * @param {number} [options.rateLimitPerMinute=240]
+ * @param {number} [options.powBits]
+ * @param {boolean} [options.trustProxy]
+ * @param {boolean} [options.allowLegacyUnauth]
  */
 export function createRelayServer(options = {}) {
   const host = options.host ?? '127.0.0.1';
@@ -222,6 +453,18 @@ export function createRelayServer(options = {}) {
   const maxMessagesPerRoom = options.maxMessagesPerRoom ?? 500;
   const cleanupIntervalMs = options.cleanupIntervalMs ?? 60_000;
   const rateLimitPerMinute = options.rateLimitPerMinute ?? 240;
+  const powBits =
+    options.powBits !== undefined
+      ? Math.max(0, Math.floor(Number(options.powBits) || 0))
+      : parseNonNegativeInt(process.env.VEON_POW_BITS, 0);
+  const trustProxy =
+    options.trustProxy !== undefined
+      ? Boolean(options.trustProxy)
+      : isTruthyEnv(process.env.TRUST_PROXY);
+  const allowLegacyUnauth =
+    options.allowLegacyUnauth !== undefined
+      ? Boolean(options.allowLegacyUnauth)
+      : isTruthyEnv(process.env.ALLOW_LEGACY_V1);
 
   const statePath = dataDir ? path.join(dataDir, STATE_FILENAME) : null;
 
@@ -285,7 +528,7 @@ export function createRelayServer(options = {}) {
     if (!statePath) return;
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     const snapshot = {
-      version: 1,
+      version: 2,
       savedAt: new Date().toISOString(),
       rooms: [...rooms.values()],
     };
@@ -357,10 +600,25 @@ export function createRelayServer(options = {}) {
         typeof room.nextSeq === 'number' && Number.isInteger(room.nextSeq) && room.nextSeq >= 1
           ? room.nextSeq
           : room.messages.reduce((max, m) => Math.max(max, Number(m?.seq) || 0), 0) + 1;
+      const peerPubKeys = {};
+      if (room.peerPubKeys && typeof room.peerPubKeys === 'object' && !Array.isArray(room.peerPubKeys)) {
+        for (const [k, v] of Object.entries(room.peerPubKeys)) {
+          if (typeof k === 'string' && typeof v === 'string' && v.length > 0) {
+            peerPubKeys[k] = v;
+          }
+        }
+      }
+      const creatorPeerId =
+        typeof room.creatorPeerId === 'string' && room.creatorPeerId.length > 0
+          ? room.creatorPeerId
+          : room.peers[0] ?? null;
+
       rooms.set(room.roomId, {
         roomId: room.roomId,
+        creatorPeerId,
         maxPeers: Number.isInteger(room.maxPeers) ? room.maxPeers : 2,
         peers: [...room.peers],
+        peerPubKeys,
         createdAt: createdAtIso,
         expiresAt: expiresAtIso,
         nextSeq,
@@ -399,9 +657,20 @@ export function createRelayServer(options = {}) {
     return room;
   }
 
+  function resolveClientIp(req) {
+    if (trustProxy) {
+      const forwarded = getHeader(req, 'x-forwarded-for');
+      if (forwarded) {
+        const first = forwarded.split(',')[0].trim();
+        if (first) return first;
+      }
+    }
+    return req.socket?.remoteAddress || 'unknown';
+  }
+
   function checkRateLimit(req, res) {
     if (rateLimitPerMinute <= 0) return true;
-    const ip = req.socket?.remoteAddress || 'unknown';
+    const ip = resolveClientIp(req);
     const now = Date.now();
     let bucket = rateBuckets.get(ip);
     if (!bucket || bucket.resetAt <= now) {
@@ -414,7 +683,7 @@ export function createRelayServer(options = {}) {
       sendJson(
         res,
         429,
-        { error: 'rate_limited', message: 'Rate limit exceeded. Retry later.' },
+        { error: 'RATE_LIMITED', message: 'Rate limit exceeded. Retry later.' },
         { 'Retry-After': retryAfterSec }
       );
       return false;
@@ -454,6 +723,7 @@ export function createRelayServer(options = {}) {
         ok: true,
         service: SERVICE_NAME,
         version: SERVICE_VERSION,
+        push: 'sse',
         rooms: stats.rooms,
         uptimeSec: stats.uptimeSec,
       });
@@ -465,7 +735,7 @@ export function createRelayServer(options = {}) {
     try {
       // POST /v1/rooms
       if (method === 'POST' && pathname === '/v1/rooms') {
-        const body = await readJsonBody(req, maxBodyBytes);
+        const { raw, body } = await readJsonBodyWithRaw(req, maxBodyBytes);
         const { roomId, peerId, maxPeers = 2, ttlMs } = body;
 
         if (typeof roomId !== 'string' || !ROOM_ID_RE.test(roomId)) {
@@ -498,9 +768,47 @@ export function createRelayServer(options = {}) {
           return;
         }
 
+        const auth = verifyPubKeyRequestAuth({
+          req,
+          method,
+          pathname,
+          rawBody: raw,
+          bodyPeerId: peerId,
+          allowLegacyUnauth,
+        });
+        if (auth.error) {
+          sendJson(res, auth.error.status, { error: auth.error.code, message: auth.error.message });
+          return;
+        }
+
+        if (powBits > 0) {
+          const nonce = getHeader(req, 'x-veon-pow');
+          if (!nonce) {
+            sendJson(res, 400, {
+              error: 'POW_REQUIRED',
+              message: `X-Veon-PoW header is required (${powBits}-bit SHA-256 PoW)`,
+            });
+            return;
+          }
+          if (!auth.ts || !verifyPow({ roomId, peerId: auth.peerId, ts: auth.ts, nonce, bits: powBits })) {
+            sendJson(res, 400, {
+              error: 'INVALID_POW',
+              message: `PoW nonce failed ${powBits}-bit leading zero check`,
+            });
+            return;
+          }
+        }
+
         const existing = getActiveRoom(roomId);
         if (existing) {
           if (existing.peers.includes(peerId)) {
+            if (!auth.legacy && existing.peerPubKeys?.[peerId] && existing.peerPubKeys[peerId] !== auth.pubKey) {
+              sendJson(res, 403, {
+                error: 'PUBKEY_MISMATCH',
+                message: 'Public key does not match existing peer registration',
+              });
+              return;
+            }
             sendJson(res, 200, roomSummary(existing));
             return;
           }
@@ -511,8 +819,10 @@ export function createRelayServer(options = {}) {
         const now = Date.now();
         const room = {
           roomId,
+          creatorPeerId: peerId,
           maxPeers,
           peers: [peerId],
+          peerPubKeys: auth.pubKey ? { [peerId]: auth.pubKey } : {},
           createdAt: new Date(now).toISOString(),
           expiresAt: new Date(now + resolvedTtl).toISOString(),
           nextSeq: 1,
@@ -538,11 +848,18 @@ export function createRelayServer(options = {}) {
         sendJson(res, 400, { error: 'invalid_room_id', message: 'Malformed roomId encoding' });
         return;
       }
+      if (!ROOM_ID_RE.test(roomId)) {
+        sendJson(res, 400, {
+          error: 'invalid_room_id',
+          message: 'roomId must be 16-64 lowercase hex characters',
+        });
+        return;
+      }
       const action = roomMatch[2] || '';
 
       // POST /v1/rooms/:roomId/join
       if (method === 'POST' && action === 'join') {
-        const body = await readJsonBody(req, maxBodyBytes);
+        const { raw, body } = await readJsonBodyWithRaw(req, maxBodyBytes);
         const { peerId } = body;
         if (!isValidPeerId(peerId)) {
           sendJson(res, 400, {
@@ -552,12 +869,32 @@ export function createRelayServer(options = {}) {
           return;
         }
 
+        const auth = verifyPubKeyRequestAuth({
+          req,
+          method,
+          pathname,
+          rawBody: raw,
+          bodyPeerId: peerId,
+          allowLegacyUnauth,
+        });
+        if (auth.error) {
+          sendJson(res, auth.error.status, { error: auth.error.code, message: auth.error.message });
+          return;
+        }
+
         const room = getActiveRoom(roomId);
         if (!room) {
           sendJson(res, 404, { error: 'room_not_found', message: 'Room not found or expired' });
           return;
         }
         if (room.peers.includes(peerId)) {
+          if (!auth.legacy && room.peerPubKeys?.[peerId] && room.peerPubKeys[peerId] !== auth.pubKey) {
+            sendJson(res, 403, {
+              error: 'PUBKEY_MISMATCH',
+              message: 'Public key does not match existing peer registration',
+            });
+            return;
+          }
           sendJson(res, 200, roomSummary(room));
           return;
         }
@@ -571,6 +908,9 @@ export function createRelayServer(options = {}) {
         }
 
         room.peers.push(peerId);
+        if (auth.pubKey) {
+          room.peerPubKeys[peerId] = auth.pubKey;
+        }
         await persist();
         broadcastSse(roomId, 'peer_joined', { roomId, peerCount: room.peers.length });
         sendJson(res, 200, roomSummary(room));
@@ -579,42 +919,99 @@ export function createRelayServer(options = {}) {
 
       // GET /v1/rooms/:roomId/meta
       if (method === 'GET' && action === 'meta') {
+        const auth = parseMemberHeaderAuth(req, allowLegacyUnauth);
+        if (auth.error) {
+          sendJson(res, auth.error.status, { error: auth.error.code, message: auth.error.message });
+          return;
+        }
+
         const room = getActiveRoom(roomId);
         if (!room) {
           sendJson(res, 404, { error: 'room_not_found', message: 'Room not found or expired' });
           return;
         }
-        const peerId = url.searchParams.get('peerId');
-        if (peerId !== null && peerId !== '' && !room.peers.includes(peerId)) {
-          sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
-          return;
+
+        const queryPeerId = url.searchParams.get('peerId');
+        if (auth.legacy) {
+          if (queryPeerId !== null && queryPeerId !== '' && !room.peers.includes(queryPeerId)) {
+            sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
+            return;
+          }
+        } else {
+          const verified = verifyMemberAccess({ auth, room, method, pathname, queryPeerId });
+          if (verified.error) {
+            sendJson(res, verified.error.status, {
+              error: verified.error.code,
+              message: verified.error.message,
+            });
+            return;
+          }
         }
-        sendJson(res, 200, {
-          roomId: room.roomId,
-          maxPeers: room.maxPeers,
-          peerCount: room.peers.length,
-          createdAt: room.createdAt,
-          expiresAt: room.expiresAt,
-          latestSeq: room.nextSeq - 1,
-          messageCount: room.messages.length,
-        });
+
+        sendJson(res, 200, roomSummary(room));
         return;
       }
 
       // POST /v1/rooms/:roomId/messages
       if (method === 'POST' && action === 'messages') {
-        const body = await readJsonBody(req, maxBodyBytes);
-        const { peerId, msgId, envelope } = body;
+        const { raw, body } = await readJsonBodyWithRaw(req, maxBodyBytes);
+        const auth = parseMemberHeaderAuth(req, allowLegacyUnauth);
+        if (auth.error) {
+          sendJson(res, auth.error.status, { error: auth.error.code, message: auth.error.message });
+          return;
+        }
 
         const room = getActiveRoom(roomId);
         if (!room) {
           sendJson(res, 404, { error: 'room_not_found', message: 'Room not found or expired' });
           return;
         }
-        if (typeof peerId !== 'string' || !room.peers.includes(peerId)) {
-          sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
-          return;
+
+        let senderId;
+        if (auth.legacy) {
+          if (
+            body.peerId !== undefined &&
+            body.senderId !== undefined &&
+            body.peerId !== body.senderId
+          ) {
+            sendJson(res, 403, {
+              error: 'SENDER_MISMATCH',
+              message: 'body.senderId must match body.peerId',
+            });
+            return;
+          }
+          senderId = body.peerId ?? body.senderId;
+          if (typeof senderId !== 'string' || !room.peers.includes(senderId)) {
+            sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
+            return;
+          }
+        } else {
+          const verified = verifyMemberAccess({ auth, room, method, pathname, rawBody: raw });
+          if (verified.error) {
+            sendJson(res, verified.error.status, {
+              error: verified.error.code,
+              message: verified.error.message,
+            });
+            return;
+          }
+          if (body.senderId !== undefined && body.senderId !== auth.peerId) {
+            sendJson(res, 403, {
+              error: 'SENDER_MISMATCH',
+              message: 'body.senderId must match authenticated peerId',
+            });
+            return;
+          }
+          if (body.peerId !== undefined && body.peerId !== auth.peerId) {
+            sendJson(res, 403, {
+              error: 'PEER_MISMATCH',
+              message: 'body.peerId must match authenticated peerId',
+            });
+            return;
+          }
+          senderId = auth.peerId;
         }
+
+        const { msgId, envelope } = body;
         if (!isValidMsgId(msgId)) {
           sendJson(res, 400, {
             error: 'invalid_msg_id',
@@ -645,7 +1042,7 @@ export function createRelayServer(options = {}) {
         const record = {
           seq: room.nextSeq++,
           msgId,
-          senderId: peerId,
+          senderId,
           receivedAt: new Date().toISOString(),
           envelope: { ...envelope },
         };
@@ -667,15 +1064,33 @@ export function createRelayServer(options = {}) {
 
       // GET /v1/rooms/:roomId/messages
       if (method === 'GET' && action === 'messages') {
+        const auth = parseMemberHeaderAuth(req, allowLegacyUnauth);
+        if (auth.error) {
+          sendJson(res, auth.error.status, { error: auth.error.code, message: auth.error.message });
+          return;
+        }
+
         const room = getActiveRoom(roomId);
         if (!room) {
           sendJson(res, 404, { error: 'room_not_found', message: 'Room not found or expired' });
           return;
         }
-        const peerId = url.searchParams.get('peerId');
-        if (!peerId || !room.peers.includes(peerId)) {
-          sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
-          return;
+
+        const queryPeerId = url.searchParams.get('peerId');
+        if (auth.legacy) {
+          if (!queryPeerId || !room.peers.includes(queryPeerId)) {
+            sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
+            return;
+          }
+        } else {
+          const verified = verifyMemberAccess({ auth, room, method, pathname, queryPeerId });
+          if (verified.error) {
+            sendJson(res, verified.error.status, {
+              error: verified.error.code,
+              message: verified.error.message,
+            });
+            return;
+          }
         }
 
         const afterSeq = Math.max(0, parseIntParam(url.searchParams.get('afterSeq'), 0));
@@ -695,15 +1110,33 @@ export function createRelayServer(options = {}) {
 
       // GET /v1/rooms/:roomId/events (SSE)
       if (method === 'GET' && action === 'events') {
+        const auth = parseSseAuth(req, url, allowLegacyUnauth);
+        if (auth.error) {
+          sendJson(res, auth.error.status, { error: auth.error.code, message: auth.error.message });
+          return;
+        }
+
         const room = getActiveRoom(roomId);
         if (!room) {
           sendJson(res, 404, { error: 'room_not_found', message: 'Room not found or expired' });
           return;
         }
-        const peerId = url.searchParams.get('peerId');
-        if (!peerId || !room.peers.includes(peerId)) {
-          sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
-          return;
+
+        const queryPeerId = url.searchParams.get('peerId');
+        if (auth.legacy) {
+          if (!queryPeerId || !room.peers.includes(queryPeerId)) {
+            sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
+            return;
+          }
+        } else {
+          const verified = verifyMemberAccess({ auth, room, method, pathname, queryPeerId });
+          if (verified.error) {
+            sendJson(res, verified.error.status, {
+              error: verified.error.code,
+              message: verified.error.message,
+            });
+            return;
+          }
         }
 
         const afterSeq = Math.max(0, parseIntParam(url.searchParams.get('afterSeq'), 0));
@@ -723,7 +1156,7 @@ export function createRelayServer(options = {}) {
           try {
             res.write(': ping\n\n');
           } catch {
-            close();
+            client.close();
           }
         }, SSE_HEARTBEAT_MS);
         heartbeat.unref();
@@ -766,16 +1199,45 @@ export function createRelayServer(options = {}) {
         return;
       }
 
-      // DELETE /v1/rooms/:roomId
+      // DELETE /v1/rooms/:roomId (Creator ONLY)
       if (method === 'DELETE' && action === '') {
+        const auth = parseMemberHeaderAuth(req, allowLegacyUnauth);
+        if (auth.error) {
+          sendJson(res, auth.error.status, { error: auth.error.code, message: auth.error.message });
+          return;
+        }
+
         const room = getActiveRoom(roomId);
         if (!room) {
           sendJson(res, 404, { error: 'room_not_found', message: 'Room not found or expired' });
           return;
         }
-        const peerId = url.searchParams.get('peerId');
-        if (!peerId || !room.peers.includes(peerId)) {
-          sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
+
+        const queryPeerId = url.searchParams.get('peerId');
+        let actorPeerId;
+        if (auth.legacy) {
+          if (!queryPeerId || !room.peers.includes(queryPeerId)) {
+            sendJson(res, 403, { error: 'not_a_member', message: 'Peer has not joined this room' });
+            return;
+          }
+          actorPeerId = queryPeerId;
+        } else {
+          const verified = verifyMemberAccess({ auth, room, method, pathname, queryPeerId });
+          if (verified.error) {
+            sendJson(res, verified.error.status, {
+              error: verified.error.code,
+              message: verified.error.message,
+            });
+            return;
+          }
+          actorPeerId = auth.peerId;
+        }
+
+        if (room.creatorPeerId && actorPeerId !== room.creatorPeerId) {
+          sendJson(res, 403, {
+            error: 'CREATOR_ONLY',
+            message: 'Only the room creator can delete this room',
+          });
           return;
         }
 

@@ -16,8 +16,14 @@ bindings = [
 tag = "v1"
 new_sqlite_classes = ["VeonRoomDO"]
 
+[[ratelimits]]
+name = "VEON_RATE_LIMIT"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }
+
 [vars]
 DEFAULT_TTL_HOURS = "24"
 MAX_TTL_HOURS = "168"
 MAX_MESSAGES_PER_ROOM = "500"
 MAX_BODY_BYTES = "262144"
+VEON_POW_BITS = "18"

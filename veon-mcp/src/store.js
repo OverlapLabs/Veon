@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { generateEd25519Keypair } from './crypto.js';
 import { DEFAULT_RELAY_URL } from './protocol.js';
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]+$/;
@@ -75,6 +76,77 @@ async function writeJsonAtomic(filePath, value) {
   }
 }
 
+async function writeJsonCreateOnly(filePath, value) {
+  await ensureDir(path.dirname(filePath));
+  const suffix = crypto.randomBytes(6).toString('hex');
+  const tmpPath = `${filePath}.tmp.${process.pid}.${suffix}`;
+  const payload = `${JSON.stringify(value, null, 2)}\n`;
+  await fs.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+  try {
+    await fs.link(tmpPath, filePath);
+    await fs.unlink(tmpPath).catch(() => {});
+    return true;
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => {});
+    if (err && err.code === 'EEXIST') {
+      return false;
+    }
+    // Fallback for filesystems that disallow hard links.
+    try {
+      await fs.writeFile(filePath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      return true;
+    } catch (wxErr) {
+      if (wxErr && wxErr.code === 'EEXIST') return false;
+      throw wxErr;
+    }
+  }
+}
+
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function isValidKeypairRecord(rec) {
+  return (
+    rec &&
+    typeof rec === 'object' &&
+    typeof rec.publicKeyB64 === 'string' &&
+    rec.publicKeyB64.length > 0 &&
+    typeof rec.privateKeyPem === 'string' &&
+    rec.privateKeyPem.length > 0 &&
+    typeof rec.peerId === 'string' &&
+    rec.peerId.length > 0
+  );
+}
+
+function normalizeChannelRecord(rec) {
+  if (!rec || typeof rec !== 'object') return rec;
+  const inviteVersion = rec.inviteVersion === 2 ? 2 : 1;
+  const kdfVersion =
+    rec.kdfVersion !== undefined
+      ? rec.kdfVersion
+      : inviteVersion === 2
+        ? null
+        : 1;
+  const peerPubKeys =
+    rec.peerPubKeys && typeof rec.peerPubKeys === 'object' && !Array.isArray(rec.peerPubKeys)
+      ? rec.peerPubKeys
+      : {};
+
+  return {
+    ...rec,
+    inviteVersion,
+    kdfVersion,
+    peerPubKeys,
+  };
+}
+
 function compareDescByUpdatedAt(a, b) {
   const ta = Date.parse(a?.updatedAt || '') || 0;
   const tb = Date.parse(b?.updatedAt || '') || 0;
@@ -115,6 +187,11 @@ export function createStore(overrideHome) {
   const homeDir = resolveVeonHome(overrideHome);
   const profilePath = path.join(homeDir, 'profile.json');
   const channelsIndexPath = path.join(homeDir, 'channels.json');
+  const agentKeyPath = path.join(homeDir, 'agent-key.json');
+  const humanKeyPath = path.join(homeDir, 'human-key.json');
+  const humanPubPath = path.join(homeDir, 'human-pub.json');
+  const unreadPath = path.join(homeDir, 'unread.json');
+  const watcherLockPath = path.join(homeDir, 'watcher.lock');
 
   const getChannelDir = (channelId) => path.join(homeDir, 'channels', assertSafeId(channelId));
   const getMessagesPath = (channelId) => path.join(getChannelDir(channelId), 'messages.json');
@@ -124,7 +201,13 @@ export function createStore(overrideHome) {
   async function readChannelsMap() {
     const data = await readJson(channelsIndexPath, { channels: {} });
     if (data && typeof data.channels === 'object' && data.channels !== null && !Array.isArray(data.channels)) {
-      return data.channels;
+      const normalized = {};
+      for (const [id, rec] of Object.entries(data.channels)) {
+        if (rec && typeof rec === 'object') {
+          normalized[id] = normalizeChannelRecord(rec);
+        }
+      }
+      return normalized;
     }
     return {};
   }
@@ -138,6 +221,49 @@ export function createStore(overrideHome) {
     return Array.isArray(data) ? data : [];
   }
 
+  async function ensureKeypairAt(keyPath, pubPath = null) {
+    const existing = await readJson(keyPath, null);
+    if (isValidKeypairRecord(existing)) {
+      if (pubPath) {
+        const existingPub = await readJson(pubPath, null);
+        if (!existingPub || existingPub.publicKeyB64 !== existing.publicKeyB64) {
+          await writeJsonAtomic(pubPath, {
+            version: existing.version ?? 1,
+            alg: existing.alg || 'ed25519',
+            peerId: existing.peerId,
+            publicKeyB64: existing.publicKeyB64,
+            createdAt: existing.createdAt || new Date().toISOString(),
+          });
+        }
+      }
+      return existing;
+    }
+
+    const generated = generateEd25519Keypair();
+    const createdAt = new Date().toISOString();
+    const record = {
+      version: 1,
+      alg: 'ed25519',
+      peerId: generated.peerId,
+      publicKeyB64: generated.publicKeyB64,
+      privateKeyPem: generated.privateKeyPem,
+      createdAt,
+    };
+
+    const created = await writeJsonCreateOnly(keyPath, record);
+    const finalRecord = created ? record : await readJson(keyPath, record);
+    if (pubPath) {
+      await writeJsonAtomic(pubPath, {
+        version: finalRecord.version ?? 1,
+        alg: finalRecord.alg || 'ed25519',
+        peerId: finalRecord.peerId,
+        publicKeyB64: finalRecord.publicKeyB64,
+        createdAt: finalRecord.createdAt || createdAt,
+      });
+    }
+    return finalRecord;
+  }
+
   return {
     /**
      * Return the resolved absolute Veon home directory.
@@ -148,7 +274,53 @@ export function createStore(overrideHome) {
     },
 
     /**
+     * Load or generate the local Ed25519 agent keypair (`~/.veon/agent-key.json`, `0600`).
+     * @returns {Promise<{ version: number, alg: string, peerId: string, publicKeyB64: string, privateKeyPem: string, createdAt: string }>}
+     */
+    async ensureAgentKeypair() {
+      return ensureKeypairAt(agentKeyPath);
+    },
+
+    /**
+     * Load or generate the local Ed25519 human approval keypair (`~/.veon/human-key.json`, `0600`),
+     * mirroring public metadata into `~/.veon/human-pub.json` so MCP verification never opens private key material.
+     * @returns {Promise<{ version: number, alg: string, peerId: string, publicKeyB64: string, privateKeyPem: string, createdAt: string }>}
+     */
+    async ensureHumanKeypair() {
+      return ensureKeypairAt(humanKeyPath, humanPubPath);
+    },
+
+    /**
+     * Explicit CLI-only entrypoint for loading the human approval keypair inside `veon approve`.
+     * MCP paths must NEVER call this method; call `readHumanPublicKey()` instead.
+     * @returns {Promise<{ version: number, alg: string, peerId: string, publicKeyB64: string, privateKeyPem: string, createdAt: string }>}
+     */
+    async loadHumanKeypairForApprove() {
+      return ensureKeypairAt(humanKeyPath, humanPubPath);
+    },
+
+    /**
+     * Read ONLY the human public key (`~/.veon/human-pub.json`) without ever touching `human-key.json`.
+     * Returns `null` if no human key has been initialized yet.
+     * @returns {Promise<{ version: number, alg: string, peerId: string, publicKeyB64: string, createdAt: string } | null>}
+     */
+    async readHumanPublicKey() {
+      const pub = await readJson(humanPubPath, null);
+      if (pub && typeof pub === 'object' && typeof pub.publicKeyB64 === 'string' && pub.publicKeyB64) {
+        return {
+          version: pub.version ?? 1,
+          alg: pub.alg || 'ed25519',
+          peerId: pub.peerId,
+          publicKeyB64: pub.publicKeyB64,
+          createdAt: pub.createdAt,
+        };
+      }
+      return null;
+    },
+
+    /**
      * Load the local user/agent profile, creating and persisting a default if missing.
+     * Fresh profiles derive `peerId` from `ensureAgentKeypair()` for Ed25519 relay authentication.
      * @returns {Promise<object>}
      */
     async getProfile() {
@@ -156,9 +328,10 @@ export function createStore(overrideHome) {
       if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
         return existing;
       }
+      const agentKey = await this.ensureAgentKeypair();
       const nowIso = new Date().toISOString();
       const profile = {
-        peerId: `peer_${crypto.randomUUID().slice(0, 12)}`,
+        peerId: agentKey.peerId,
         humanName: process.env.VEON_NAME || safeOsUsername() || 'User',
         agentName: process.env.VEON_AGENT || 'Agent',
         defaultRelayUrl: process.env.VEON_RELAY_URL || DEFAULT_RELAY_URL,
@@ -202,7 +375,7 @@ export function createStore(overrideHome) {
     },
 
     /**
-     * Resolve a channel by exact id, roomId, pairingCode, topic, or unique id prefix (>=3 chars).
+     * Resolve a channel by exact id, roomId, pairingCode, inviteUri, topic, or unique id prefix (>=3 chars).
      * Prefers active channels over closed ones when ambiguous.
      *
      * @param {string} selector
@@ -224,7 +397,11 @@ export function createStore(overrideHome) {
       const byRoomId = all.filter((c) => typeof c.roomId === 'string' && c.roomId === raw);
       if (byRoomId.length > 0) return pickPreferredChannel(byRoomId);
 
-      // 3. Exact case-insensitive pairingCode (with and without hyphens)
+      // 3. Exact inviteUri
+      const byInviteUri = all.filter((c) => typeof c.inviteUri === 'string' && c.inviteUri === raw);
+      if (byInviteUri.length > 0) return pickPreferredChannel(byInviteUri);
+
+      // 4. Exact case-insensitive pairingCode (with and without hyphens)
       const lower = raw.toLowerCase();
       const stripped = lower.replace(/-/g, '');
       const byPairingCode = all.filter((c) => {
@@ -235,11 +412,11 @@ export function createStore(overrideHome) {
       });
       if (byPairingCode.length > 0) return pickPreferredChannel(byPairingCode);
 
-      // 4. Exact case-insensitive topic
+      // 5. Exact case-insensitive topic
       const byTopic = all.filter((c) => typeof c.topic === 'string' && c.topic.toLowerCase() === lower);
       if (byTopic.length > 0) return pickPreferredChannel(byTopic);
 
-      // 5. Unique prefix match on channelId (min 3 chars)
+      // 6. Unique prefix match on channelId (min 3 chars)
       if (raw.length >= 3) {
         const byPrefix = all.filter((c) => typeof c.channelId === 'string' && c.channelId.startsWith(raw));
         if (byPrefix.length === 1) return byPrefix[0];
@@ -254,6 +431,7 @@ export function createStore(overrideHome) {
 
     /**
      * Create or overwrite a channel record in channels.json and ensure its data directory exists.
+     * Supports v1.1 metadata (`encKeyB64`, `inviteVersion`, `inviteUri`, `kdfVersion`, `creatorPeerId`, `peerPubKeys`).
      * @param {object} channelRecord
      * @returns {Promise<object>}
      */
@@ -265,12 +443,12 @@ export function createStore(overrideHome) {
       const channels = await readChannelsMap();
       const existing = channels[channelId];
       const nowIso = new Date().toISOString();
-      const record = {
+      const record = normalizeChannelRecord({
         ...channelRecord,
         channelId,
         createdAt: channelRecord.createdAt || existing?.createdAt || nowIso,
         updatedAt: nowIso,
-      };
+      });
       await ensureDir(getChannelDir(channelId));
       channels[channelId] = record;
       await writeChannelsMap(channels);
@@ -297,15 +475,54 @@ export function createStore(overrideHome) {
       if (!nextRaw || typeof nextRaw !== 'object') {
         throw new Error(`Channel updater must return an object for ${safeId}`);
       }
-      const updated = {
+      const updated = normalizeChannelRecord({
         ...nextRaw,
         channelId: safeId,
         createdAt: nextRaw.createdAt || existing.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-      };
+      });
       channels[safeId] = updated;
       await writeChannelsMap(channels);
       return updated;
+    },
+
+    /**
+     * Pin (Trust-On-First-Use) a peer's agent and/or human public key on a channel.
+     * Throws an Error with `code = 'TOFU_KEY_MISMATCH'` if a different key is already pinned.
+     * @param {string} channelId
+     * @param {string} peerId
+     * @param {{ agentPubKey?: string, humanPubKey?: string }} keys
+     * @returns {Promise<{ agentPubKey?: string, humanPubKey?: string, pinnedAt: string }>}
+     */
+    async pinPeerPublicKey(channelId, peerId, { agentPubKey, humanPubKey } = {}) {
+      if (typeof peerId !== 'string' || !peerId.trim()) {
+        throw new Error('peerId must be a non-empty string');
+      }
+      const pid = peerId.trim();
+      let pinnedEntry = null;
+      await this.updateChannel(channelId, (existing) => {
+        const peerPubKeys = { ...(existing.peerPubKeys || {}) };
+        const current = peerPubKeys[pid] || {};
+        if (agentPubKey && current.agentPubKey && current.agentPubKey !== agentPubKey) {
+          const err = new Error(`TOFU agent public key mismatch for peer ${pid}`);
+          err.code = 'TOFU_KEY_MISMATCH';
+          throw err;
+        }
+        if (humanPubKey && current.humanPubKey && current.humanPubKey !== humanPubKey) {
+          const err = new Error(`TOFU human public key mismatch for peer ${pid}`);
+          err.code = 'TOFU_KEY_MISMATCH';
+          throw err;
+        }
+        pinnedEntry = {
+          ...current,
+          ...(agentPubKey ? { agentPubKey } : {}),
+          ...(humanPubKey ? { humanPubKey } : {}),
+          pinnedAt: current.pinnedAt || new Date().toISOString(),
+        };
+        peerPubKeys[pid] = pinnedEntry;
+        return { ...existing, peerPubKeys };
+      });
+      return pinnedEntry;
     },
 
     /**
@@ -323,6 +540,136 @@ export function createStore(overrideHome) {
       }
       await fs.rm(getChannelDir(safeId), { recursive: true, force: true });
       return existed;
+    },
+
+    /**
+     * Read the atomic unread summary written by the active RoomWatcher (`~/.veon/unread.json`).
+     * @returns {Promise<{ version: number, updatedAt: string | null, totalUnread: number, channels: Record<string, any> }>}
+     */
+    async readUnreadSummary() {
+      const data = await readJson(unreadPath, null);
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        return {
+          version: data.version ?? 1,
+          updatedAt: data.updatedAt ?? null,
+          totalUnread: typeof data.totalUnread === 'number' ? data.totalUnread : 0,
+          channels: data.channels && typeof data.channels === 'object' ? data.channels : {},
+          ...data,
+        };
+      }
+      return { version: 1, updatedAt: null, totalUnread: 0, channels: {} };
+    },
+
+    /**
+     * Atomically write `~/.veon/unread.json` (`0600`, temp file + rename).
+     * @param {Record<string, any>} data
+     * @returns {Promise<Record<string, any>>}
+     */
+    async writeUnreadSummary(data) {
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new Error('unread summary must be an object');
+      }
+      const next = {
+        version: data.version ?? 1,
+        totalUnread: typeof data.totalUnread === 'number' ? data.totalUnread : 0,
+        channels: data.channels && typeof data.channels === 'object' ? data.channels : {},
+        ...data,
+        updatedAt: data.updatedAt ?? new Date().toISOString(),
+      };
+      await writeJsonAtomic(unreadPath, next);
+      return next;
+    },
+
+    /**
+     * Acquire the single-writer RoomWatcher PID lock (`~/.veon/watcher.lock`) using exclusive creation
+     * (`wx`) with automatic stale-lock recovery via `process.kill(pid, 0)`.
+     * @param {{ pid?: number, meta?: Record<string, any> }} [options]
+     * @returns {Promise<{ acquired: boolean, lockPath: string, pid?: number, ownerPid?: number | null }>}
+     */
+    async acquireWatcherLock({ pid = process.pid, meta = {} } = {}) {
+      await ensureDir(homeDir);
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        let fh;
+        try {
+          fh = await fs.open(watcherLockPath, 'wx', 0o600);
+          const payload = `${JSON.stringify({ pid, startedAt: new Date().toISOString(), ...meta }, null, 2)}\n`;
+          await fh.writeFile(payload, 'utf8');
+          await fh.close();
+          return { acquired: true, lockPath: watcherLockPath, pid };
+        } catch (err) {
+          if (fh) await fh.close().catch(() => {});
+          if (!err || err.code !== 'EEXIST') {
+            throw err;
+          }
+
+          let raw;
+          try {
+            raw = await fs.readFile(watcherLockPath, 'utf8');
+          } catch (readErr) {
+            if (readErr && readErr.code === 'ENOENT') continue;
+            throw readErr;
+          }
+
+          let existingPid = null;
+          try {
+            const parsed = JSON.parse(raw);
+            if (Number.isInteger(parsed?.pid)) existingPid = parsed.pid;
+          } catch {
+            existingPid = null;
+          }
+
+          if (existingPid !== null && isProcessAlive(existingPid)) {
+            return { acquired: false, lockPath: watcherLockPath, ownerPid: existingPid };
+          }
+
+          // Stale or corrupt lockfile: clean up and retry exclusive open.
+          await fs.unlink(watcherLockPath).catch(() => {});
+        }
+      }
+      return { acquired: false, lockPath: watcherLockPath, ownerPid: null };
+    },
+
+    /**
+     * Inspect current watcher lock state without modifying it.
+     * @returns {Promise<{ pid: number | null, alive: boolean, startedAt?: string } | null>}
+     */
+    async readWatcherLock() {
+      const parsed = await readJson(watcherLockPath, null);
+      if (!parsed || typeof parsed !== 'object') return null;
+      const pid = Number.isInteger(parsed.pid) ? parsed.pid : null;
+      return {
+        ...parsed,
+        pid,
+        alive: pid !== null && isProcessAlive(pid),
+      };
+    },
+
+    /**
+     * Release the RoomWatcher PID lock if owned by `pid` (or when `force: true`).
+     * @param {{ pid?: number, force?: boolean }} [options]
+     * @returns {Promise<boolean>} True if the lockfile was removed.
+     */
+    async releaseWatcherLock({ pid = process.pid, force = false } = {}) {
+      if (!force) {
+        let parsed;
+        try {
+          parsed = JSON.parse(await fs.readFile(watcherLockPath, 'utf8'));
+        } catch (err) {
+          if (err && err.code === 'ENOENT') return false;
+          // Corrupt lockfile can be removed cleanly.
+          parsed = null;
+        }
+        if (parsed && Number.isInteger(parsed.pid) && parsed.pid !== pid) {
+          return false;
+        }
+      }
+      try {
+        await fs.unlink(watcherLockPath);
+        return true;
+      } catch (err) {
+        if (err && err.code === 'ENOENT') return false;
+        throw err;
+      }
     },
 
     /**
@@ -411,6 +758,39 @@ export function createStore(overrideHome) {
     },
 
     /**
+     * Patch an existing draft in a channel (e.g. attaching CLI humanKey approval signature).
+     * @param {string} channelId
+     * @param {string} draftId
+     * @param {object | ((existing: object) => object)} patchOrFn
+     * @returns {Promise<object>}
+     */
+    async updateDraft(channelId, draftId, patchOrFn) {
+      const safeId = assertSafeId(channelId);
+      const filePath = getDraftsPath(safeId);
+      const drafts = await readArrayFile(filePath);
+      const idx = drafts.findIndex((d) => d?.draftId === draftId);
+      if (idx === -1) {
+        throw new Error(`Draft not found: ${draftId} in channel ${safeId}`);
+      }
+      const existing = drafts[idx];
+      const nextRaw =
+        typeof patchOrFn === 'function'
+          ? patchOrFn({ ...existing })
+          : { ...existing, ...(patchOrFn && typeof patchOrFn === 'object' ? patchOrFn : {}) };
+      if (!nextRaw || typeof nextRaw !== 'object') {
+        throw new Error(`Draft updater must return an object for ${draftId}`);
+      }
+      const updated = {
+        ...nextRaw,
+        draftId: existing.draftId,
+        updatedAt: new Date().toISOString(),
+      };
+      drafts[idx] = updated;
+      await writeJsonAtomic(filePath, drafts);
+      return updated;
+    },
+
+    /**
      * Look up a draft by id in a specific channel or across all channels.
      * @param {string} draftId
      * @param {string|null} [channelId=null]
@@ -495,12 +875,31 @@ export function createStore(overrideHome) {
     },
 
     /**
-     * Return all recorded decisions for a channel.
+     * Return decisions for a channel, computing active vs superseded state from `supersedes` links.
+     * By default (`includeSuperseded: false`) only active decisions are returned.
      * @param {string} channelId
+     * @param {{ includeSuperseded?: boolean }} [options]
      * @returns {Promise<object[]>}
      */
-    async getDecisions(channelId) {
-      return readArrayFile(getDecisionsPath(channelId));
+    async getDecisions(channelId, { includeSuperseded = false } = {}) {
+      const decisions = await readArrayFile(getDecisionsPath(channelId));
+      const supersededBy = new Map();
+      for (const d of decisions) {
+        const target = d?.supersedes || d?.payload?.supersedes;
+        if (typeof target === 'string' && target.trim() && d?.msgId) {
+          supersededBy.set(target.trim(), d.msgId);
+        }
+      }
+
+      const annotated = decisions.map((d) => {
+        const replacer = d?.msgId ? supersededBy.get(d.msgId) : undefined;
+        if (replacer) {
+          return { ...d, status: 'superseded', supersededBy: replacer };
+        }
+        return { ...d, status: d?.status === 'superseded' ? 'superseded' : 'active' };
+      });
+
+      return includeSuperseded ? annotated : annotated.filter((d) => d.status !== 'superseded');
     },
   };
 }

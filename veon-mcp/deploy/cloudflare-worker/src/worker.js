@@ -4,7 +4,7 @@ import { VeonRoomCore, createWorkerHandler } from './room-core.js';
 export class VeonRoomDO extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.core = new VeonRoomCore(ctx.storage, env);
+    this.core = new VeonRoomCore(ctx, env);
   }
 
   fetch(request) {
@@ -13,6 +13,18 @@ export class VeonRoomDO extends DurableObject {
 
   alarm() {
     return this.core.alarm();
+  }
+
+  webSocketMessage(ws, message) {
+    return this.core.webSocketMessage(ws, message);
+  }
+
+  webSocketClose(ws, code, reason, wasClean) {
+    return this.core.webSocketClose(ws, code, reason, wasClean);
+  }
+
+  webSocketError(ws, error) {
+    return this.core.webSocketError(ws, error);
   }
 }
 
