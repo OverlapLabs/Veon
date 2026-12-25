@@ -1,9 +1,10 @@
 use chrono::Utc;
 use veon_protocol::{
     DecisionAck, DecisionAckPayload, DecisionAckStatus, DecisionId, DecisionRecord,
-    DecisionSyncPayload, EngineEffect, MessageId, MessageKind, ParticipantId, ParticipantKind,
-    ParticipantStatus, RoomMessage, RoomStateChangedPayload, SessionAttachMode, TurnAbortPayload,
-    TurnRun, TurnRunId, TurnRunStatus, TurnStartPayload, UserId, WsEvent,
+    DecisionSyncPayload, DeviceId, EngineEffect, EngineInput, MessageId, MessageKind,
+    ParticipantId, ParticipantKind, ParticipantStatus, RoomMessage, RoomStateChangedPayload,
+    SessionAttachMode, TurnAbortPayload, TurnRun, TurnRunId, TurnRunStatus, TurnStartPayload,
+    UserId, WsEvent,
 };
 
 use crate::actor::runtime::RoomActor;
@@ -141,6 +142,48 @@ impl RoomActor {
         self.summary.updated_at = message.created_at;
         self.emit(WsEvent::MessageCreated(message.clone()));
         message
+    }
+
+    pub(super) fn on_device_connected(&mut self, user_id: UserId, device_id: DeviceId) {
+        let mut changed = Vec::new();
+        for p in &mut self.participants {
+            if p.kind == ParticipantKind::Agent
+                && p.owner_user_id == user_id
+                && p.device_id == Some(device_id)
+                && p.status == ParticipantStatus::Offline
+            {
+                p.status = ParticipantStatus::Live;
+                changed.push(p.clone());
+            }
+        }
+        for p in changed {
+            if let Ok(effects) = self.engine.handle(EngineInput::SetParticipantStatus {
+                participant_id: p.id,
+                status: ParticipantStatus::Live,
+            }) {
+                self.apply_effects(effects);
+            }
+            self.emit(WsEvent::ParticipantUpdated(p));
+        }
+    }
+
+    pub(super) fn on_device_disconnected(&mut self, device_id: DeviceId) {
+        let mut changed_participants = Vec::new();
+        for p in &mut self.participants {
+            if p.device_id == Some(device_id) && p.status == ParticipantStatus::Live {
+                p.status = ParticipantStatus::Offline;
+                changed_participants.push(p.clone());
+            }
+        }
+        for p in changed_participants {
+            self.emit(WsEvent::ParticipantUpdated(p));
+        }
+        if let Ok(effects) = self
+            .engine
+            .handle(EngineInput::DeviceDisconnected { device_id })
+        {
+            self.apply_effects(effects);
+        }
     }
 
     pub(super) fn apply_effects(&mut self, effects: Vec<EngineEffect>) {

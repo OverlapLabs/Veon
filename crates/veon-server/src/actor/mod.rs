@@ -1,12 +1,13 @@
 mod command;
 mod effects;
 mod handle;
+mod mentions;
 mod registry;
 mod runtime;
 
 pub use command::RoomCommand;
 pub use handle::RoomActorHandle;
-pub use registry::RoomRegistry;
+pub use registry::{RoomInvite, RoomRegistry};
 
 #[cfg(test)]
 mod tests {

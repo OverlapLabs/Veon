@@ -1,0 +1,237 @@
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use chrono::Utc;
+use serde::Deserialize;
+use veon_protocol::{
+    AdapterKind, ContextPacket, ContextPacketId, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, RoomId, RoomSnapshotPayload, RoomState, UserId,
+};
+
+use crate::actor::{RoomActorHandle, RoomInvite};
+use crate::error::ServerError;
+use crate::http::{AppState, authenticate_headers};
+
+#[derive(Debug, Default, Deserialize)]
+pub struct CreateInviteRequest {
+    pub ttl_seconds: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JoinRoomRequest {
+    pub invite_token: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PublishContextRequest {
+    pub participant_id: ParticipantId,
+    pub summary: String,
+    pub goal: String,
+    #[serde(default)]
+    pub findings: Vec<String>,
+    #[serde(default)]
+    pub contracts: Vec<String>,
+    #[serde(default)]
+    pub assumptions: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    #[serde(default)]
+    pub branch_name: Option<String>,
+}
+
+pub(crate) async fn create_invite(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<RoomId>,
+    body: Bytes,
+) -> Result<Json<RoomInvite>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let req: CreateInviteRequest = if body.is_empty() {
+        CreateInviteRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|err| ServerError::InvalidPayload(format!("invalid invite request: {err}")))?
+    };
+
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+    if snapshot.room.state == RoomState::Archived {
+        return Err(ServerError::Orchestrator(
+            veon_protocol::OrchestratorError::RoomArchived,
+        ));
+    }
+
+    let invite = state.rooms.create_invite(room_id, req.ttl_seconds).await?;
+    Ok(Json(invite))
+}
+
+pub(crate) async fn join_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<JoinRoomRequest>,
+) -> Result<Json<RoomSnapshotPayload>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let invite = state.rooms.resolve_invite(&req.invite_token).await?;
+    let handle = require_room(&state, invite.room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+
+    let requested_name = trim_non_empty(req.display_name);
+    let existing_human = snapshot
+        .participants
+        .iter()
+        .find(|p| p.kind == ParticipantKind::Human && p.owner_user_id == user.user_id)
+        .cloned();
+
+    if let Some(mut human) = existing_human {
+        let needs_update = human.status != ParticipantStatus::Live
+            || requested_name
+                .as_deref()
+                .is_some_and(|name| name != human.display_name);
+        if needs_update {
+            if let Some(name) = requested_name {
+                human.display_name = name;
+            }
+            human.status = ParticipantStatus::Live;
+            handle.upsert_participant(human).await?;
+        }
+    } else {
+        let participant = ParticipantSummary {
+            id: ParticipantId::new(),
+            room_id: invite.room_id,
+            kind: ParticipantKind::Human,
+            display_name: requested_name.unwrap_or(user.display_name),
+            owner_user_id: user.user_id,
+            device_id: None,
+            adapter_kind: None,
+            capability_mode: None,
+            attach_mode: None,
+            local_session_ref: None,
+            role_tag: None,
+            status: ParticipantStatus::Live,
+            has_approved_context: false,
+        };
+        handle.upsert_participant(participant).await?;
+    }
+
+    let updated = handle.snapshot(None).await?;
+    Ok(Json(updated))
+}
+
+pub(crate) async fn publish_context(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<RoomId>,
+    Json(req): Json<PublishContextRequest>,
+) -> Result<Json<ContextPacket>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+
+    let target = snapshot
+        .participants
+        .iter()
+        .find(|p| p.id == req.participant_id)
+        .ok_or_else(|| {
+            ServerError::NotFound(format!("participant {} not found", req.participant_id))
+        })?;
+    validate_agent_owner(target, user.user_id)?;
+
+    let summary = req.summary.trim().to_owned();
+    let goal = req.goal.trim().to_owned();
+    if summary.is_empty() || goal.is_empty() {
+        return Err(ServerError::InvalidPayload(
+            "context summary and goal cannot be empty".to_owned(),
+        ));
+    }
+
+    let tool_name = trim_non_empty(req.tool_name).unwrap_or_else(|| {
+        target
+            .adapter_kind
+            .map_or_else(|| "custom".to_owned(), adapter_kind_label)
+    });
+
+    let packet = ContextPacket {
+        id: ContextPacketId::new(),
+        room_id,
+        participant_id: req.participant_id,
+        version: 0,
+        summary,
+        goal,
+        findings: req.findings,
+        contracts: req.contracts,
+        assumptions: req.assumptions,
+        files: req.files,
+        tool_name,
+        branch_name: trim_non_empty(req.branch_name),
+        approved_at: Utc::now(),
+    };
+
+    let saved = handle.publish_context(packet).await?;
+    Ok(Json(saved))
+}
+
+pub(crate) async fn require_room(
+    state: &AppState,
+    room_id: RoomId,
+) -> Result<RoomActorHandle, ServerError> {
+    state
+        .rooms
+        .get_room(room_id)
+        .await
+        .ok_or_else(|| ServerError::NotFound(format!("room {room_id} not found")))
+}
+
+pub(crate) fn require_human_member(
+    participants: &[ParticipantSummary],
+    user_id: UserId,
+) -> Result<ParticipantId, ServerError> {
+    participants
+        .iter()
+        .find(|p| p.kind == ParticipantKind::Human && p.owner_user_id == user_id)
+        .map(|p| p.id)
+        .ok_or_else(|| {
+            ServerError::Forbidden("user is not a human participant in this room".to_owned())
+        })
+}
+
+pub(crate) fn validate_agent_owner(
+    participant: &ParticipantSummary,
+    user_id: UserId,
+) -> Result<(), ServerError> {
+    if participant.kind != ParticipantKind::Agent {
+        return Err(ServerError::InvalidPayload(
+            "target participant must be an agent".to_owned(),
+        ));
+    }
+    if participant.owner_user_id != user_id {
+        return Err(ServerError::Forbidden(
+            "only the agent owner can modify or approve this participant".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn trim_non_empty(value: Option<String>) -> Option<String> {
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+fn adapter_kind_label(kind: AdapterKind) -> String {
+    match kind {
+        AdapterKind::ClaudeCode => "claude_code",
+        AdapterKind::Codex => "codex",
+        AdapterKind::Cursor => "cursor",
+        AdapterKind::Antigravity => "antigravity",
+        AdapterKind::OpenCode => "open_code",
+        AdapterKind::Custom => "custom",
+    }
+    .to_owned()
+}

@@ -4,5 +4,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod http;
+pub mod http_participants;
+pub mod http_rooms;
 pub mod repo;
 pub mod ws;

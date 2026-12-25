@@ -23,5 +23,9 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 veon-protocol.workspace = true
 
+[dev-dependencies]
+reqwest.workspace = true
+tokio-tungstenite.workspace = true
+
 [lints]
 workspace = true

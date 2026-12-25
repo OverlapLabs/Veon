@@ -144,6 +144,13 @@ impl RoomActorHandle {
             .await
     }
 
+    pub async fn device_connected(&self, user_id: UserId, device_id: DeviceId) {
+        let _ = self
+            .tx
+            .send(RoomCommand::DeviceConnected { user_id, device_id })
+            .await;
+    }
+
     pub async fn device_disconnected(&self, device_id: DeviceId) {
         let _ = self
             .tx

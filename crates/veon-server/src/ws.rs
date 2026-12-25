@@ -6,7 +6,8 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, warn};
 use veon_protocol::{
-    DeviceId, HelloAckPayload, PROTOCOL_VERSION, ParticipantId, RoomId, WsEnvelope, WsEvent,
+    ClientCapability, DeviceId, HelloAckPayload, PROTOCOL_VERSION, ParticipantId, RoomId,
+    WsEnvelope, WsEvent,
 };
 
 use crate::actor::RoomActorHandle;
@@ -19,6 +20,7 @@ const OUTBOUND_QUEUE_CAPACITY: usize = 256;
 struct SessionContext {
     user: AuthenticatedUser,
     device_id: DeviceId,
+    capabilities: Vec<ClientCapability>,
     subscribed_room: Option<(RoomId, tokio::task::JoinHandle<()>)>,
 }
 
@@ -115,6 +117,7 @@ async fn dispatch_event(
         *session = Some(SessionContext {
             user,
             device_id: hello.device_id,
+            capabilities: hello.capabilities,
             subscribed_room: None,
         });
         let _ = out_tx.send(WsEnvelope::new(WsEvent::HelloAck(ack))).await;
@@ -208,6 +211,13 @@ async fn subscribe_room(
     last_seq: Option<i64>,
 ) -> Result<(), ServerError> {
     let room = require_room(state, room_id).await?;
+    let initial = room.snapshot(None).await?;
+    resolve_human_participant(&initial.participants, ctx.user.user_id)?;
+
+    if ctx.capabilities.contains(&ClientCapability::Bridge) {
+        room.device_connected(ctx.user.user_id, ctx.device_id).await;
+    }
+
     let mut rx = room.subscribe();
     let snapshot = room.snapshot(last_seq).await?;
     let _ = out_tx

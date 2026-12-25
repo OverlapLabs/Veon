@@ -3,14 +3,15 @@ use std::collections::HashMap;
 use tokio::sync::{broadcast, mpsc};
 use tracing::{Instrument, info_span, warn};
 use veon_protocol::{
-    ContextPacket, DecisionRecord, DeviceId, EngineInput, EngineParticipant, MessageKind,
-    ParticipantId, ParticipantStatus, ParticipantSummary, RoomEngine, RoomMessage,
-    RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
-    TurnRun, TurnRunId, TurnRunStatus, TurnStatusPayload, WsEnvelope, WsEvent,
+    ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageKind, ParticipantId,
+    ParticipantStatus, ParticipantSummary, RoomEngine, RoomMessage, RoomSnapshotPayload,
+    RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRun, TurnRunId,
+    TurnRunStatus, TurnStatusPayload, WsEnvelope, WsEvent,
 };
 
 use crate::actor::command::RoomCommand;
 use crate::actor::handle::RoomActorHandle;
+use crate::actor::mentions::resolve_agent_mentions;
 use crate::error::ServerError;
 
 const ACTOR_MAILBOX_CAPACITY: usize = 256;
@@ -121,6 +122,9 @@ impl RoomActor {
             RoomCommand::ReportDecisionAck { payload, reply } => {
                 let _ = reply.send(self.on_report_decision_ack(payload));
             }
+            RoomCommand::DeviceConnected { user_id, device_id } => {
+                self.on_device_connected(user_id, device_id);
+            }
             RoomCommand::DeviceDisconnected { device_id } => {
                 self.on_device_disconnected(device_id);
             }
@@ -167,9 +171,15 @@ impl RoomActor {
             status: participant.status,
             has_approved_context: participant.has_approved_context,
         };
-        let effects = self
+        let mut effects = self
             .engine
             .handle(EngineInput::UpsertParticipant(engine_participant))?;
+        if participant.status != ParticipantStatus::Live {
+            effects.extend(self.engine.handle(EngineInput::SetParticipantStatus {
+                participant_id: participant.id,
+                status: participant.status,
+            })?);
+        }
         if let Some(existing) = self
             .participants
             .iter_mut()
@@ -184,8 +194,23 @@ impl RoomActor {
         Ok(participant)
     }
 
-    fn on_publish_context(&mut self, packet: ContextPacket) -> Result<ContextPacket, ServerError> {
+    fn on_publish_context(
+        &mut self,
+        mut packet: ContextPacket,
+    ) -> Result<ContextPacket, ServerError> {
         let participant_id = packet.participant_id;
+        if !self.participants.iter().any(|p| p.id == participant_id) {
+            return Err(ServerError::NotFound(format!(
+                "participant {participant_id} not found"
+            )));
+        }
+        let next_version = self
+            .contexts
+            .get(&participant_id)
+            .map_or(1, |prev| prev.version.saturating_add(1));
+        if packet.version < next_version {
+            packet.version = next_version;
+        }
         let effects = self
             .engine
             .handle(EngineInput::MarkContextApproved { participant_id })?;
@@ -225,15 +250,22 @@ impl RoomActor {
                 "message content cannot be empty".to_owned(),
             ));
         }
+        let resolved_mentions = if mentions.is_empty() {
+            resolve_agent_mentions(&content, &self.participants)
+        } else {
+            mentions
+        };
         let message = self.append_message(
             Some(sender_participant_id),
             MessageKind::Chat,
             content,
             Vec::new(),
-            mentions.clone(),
+            resolved_mentions.clone(),
             None,
         );
-        let effects = self.engine.handle(EngineInput::HumanMessage { mentions })?;
+        let effects = self.engine.handle(EngineInput::HumanMessage {
+            mentions: resolved_mentions,
+        })?;
         self.apply_effects(effects);
         Ok(message)
     }
@@ -270,12 +302,17 @@ impl RoomActor {
                 veon_protocol::OrchestratorError::TurnMismatch(payload.turn_run_id),
             ));
         }
+        let resolved_mentions = if payload.mentions.is_empty() {
+            resolve_agent_mentions(&payload.content, &self.participants)
+        } else {
+            payload.mentions
+        };
         let message = self.append_message(
             Some(payload.participant_id),
             MessageKind::Chat,
             payload.content,
             payload.referenced_files,
-            payload.mentions.clone(),
+            resolved_mentions.clone(),
             Some(payload.turn_run_id),
         );
         self.last_seen_seq_by_agent
@@ -284,7 +321,7 @@ impl RoomActor {
 
         let effects = self.engine.handle(EngineInput::TurnCompleted {
             turn_run_id: payload.turn_run_id,
-            mentions: payload.mentions,
+            mentions: resolved_mentions,
         })?;
         self.apply_effects(effects);
         Ok(message)
@@ -303,25 +340,6 @@ impl RoomActor {
         );
         self.apply_effects(effects);
         Ok(())
-    }
-
-    fn on_device_disconnected(&mut self, device_id: DeviceId) {
-        let mut changed_participants = Vec::new();
-        for p in &mut self.participants {
-            if p.device_id == Some(device_id) && p.status == ParticipantStatus::Live {
-                p.status = ParticipantStatus::Offline;
-                changed_participants.push(p.clone());
-            }
-        }
-        for p in changed_participants {
-            self.emit(WsEvent::ParticipantUpdated(p));
-        }
-        if let Ok(effects) = self
-            .engine
-            .handle(EngineInput::DeviceDisconnected { device_id })
-        {
-            self.apply_effects(effects);
-        }
     }
 
     fn is_active_turn(&self, turn_run_id: TurnRunId) -> bool {

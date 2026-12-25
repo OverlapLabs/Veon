@@ -1,0 +1,628 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use futures_util::{SinkExt, StreamExt};
+use reqwest::{Client, StatusCode};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::Message;
+use veon_protocol::{
+    ClientCapability, ContextPacket, DecisionAckPayload, DecisionAckStatus, DecisionCreatePayload,
+    DeviceId, HelloPayload, MessageSendPayload, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, RoomId, RoomSnapshotPayload, RoomState, RoomSubscribePayload,
+    SessionAttachMode, TurnAbortReason, TurnDeltaPayload, TurnDonePayload, TurnStatusPayload,
+    WsEnvelope, WsEvent,
+};
+use veon_server::actor::{RoomInvite, RoomRegistry};
+use veon_server::auth::DevTokenAuthProvider;
+use veon_server::http::{AppState, build_router};
+
+type WsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+struct TestServer {
+    addr: SocketAddr,
+    client: Client,
+    task: JoinHandle<()>,
+}
+
+impl TestServer {
+    async fn start() -> Result<Self> {
+        let state = Arc::new(AppState {
+            auth: Arc::new(DevTokenAuthProvider),
+            rooms: RoomRegistry::new(),
+            db: None,
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let app = build_router(state);
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Ok(Self {
+            addr,
+            client: Client::new(),
+            task,
+        })
+    }
+
+    fn http_url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.addr)
+    }
+
+    fn ws_url(&self) -> String {
+        format!("ws://{}/ws", self.addr)
+    }
+
+    async fn post_json<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        token: &str,
+        body: &Value,
+    ) -> Result<T> {
+        let parsed = self
+            .client
+            .post(self.http_url(path))
+            .bearer_auth(token)
+            .json(body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(parsed)
+    }
+
+    async fn get_snapshot(&self, room_id: RoomId, token: &str) -> Result<RoomSnapshotPayload> {
+        let parsed = self
+            .client
+            .get(self.http_url(&format!("/api/v1/rooms/{room_id}")))
+            .bearer_auth(token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(parsed)
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn send_ws(ws: &mut WsStream, event: WsEvent) -> Result<()> {
+    let text = serde_json::to_string(&WsEnvelope::new(event))?;
+    ws.send(Message::Text(text.into())).await?;
+    Ok(())
+}
+
+async fn recv_ws(ws: &mut WsStream) -> Result<WsEvent> {
+    let next = timeout(Duration::from_secs(3), async {
+        while let Some(item) = ws.next().await {
+            let msg = item?;
+            if let Message::Text(text) = msg {
+                let env: WsEnvelope = serde_json::from_str(&text)?;
+                return Ok::<WsEvent, anyhow::Error>(env.event);
+            }
+        }
+        bail!("websocket closed before expected event")
+    })
+    .await
+    .context("timed out waiting for websocket event")??;
+    Ok(next)
+}
+
+async fn wait_for_event<T>(
+    ws: &mut WsStream,
+    mut matcher: impl FnMut(WsEvent) -> Option<T>,
+) -> Result<T> {
+    timeout(Duration::from_secs(3), async {
+        loop {
+            let event = recv_ws(ws).await?;
+            if let Some(matched) = matcher(event) {
+                return Ok::<T, anyhow::Error>(matched);
+            }
+        }
+    })
+    .await
+    .context("timed out waiting for matching websocket event")?
+}
+
+async fn connect_ws(
+    url: &str,
+    token: &str,
+    device_id: DeviceId,
+    room_id: RoomId,
+    capabilities: Vec<ClientCapability>,
+) -> Result<WsStream> {
+    let (mut ws, _) = connect_async(url).await?;
+    send_ws(
+        &mut ws,
+        WsEvent::Hello(HelloPayload {
+            token: token.to_owned(),
+            device_id,
+            hostname: "test-host".to_owned(),
+            os: "macos".to_owned(),
+            capabilities,
+        }),
+    )
+    .await?;
+    wait_for_event(&mut ws, |ev| {
+        matches!(ev, WsEvent::HelloAck(_)).then_some(())
+    })
+    .await?;
+
+    send_ws(
+        &mut ws,
+        WsEvent::RoomSubscribe(RoomSubscribePayload {
+            room_id,
+            last_seq: None,
+        }),
+    )
+    .await?;
+    wait_for_event(&mut ws, |ev| {
+        matches!(ev, WsEvent::RoomSnapshot(_)).then_some(())
+    })
+    .await?;
+    Ok(ws)
+}
+
+async fn setup_room_and_invites(server: &TestServer) -> Result<RoomId> {
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Pagination Alignment", "mode": "persistent" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+
+    let denied = server
+        .client
+        .get(server.http_url(&format!("/api/v1/rooms/{room_id}")))
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+    let invite: RoomInvite = server
+        .client
+        .post(server.http_url(&format!("/api/v1/rooms/{room_id}/invites")))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(invite.room_id, room_id);
+
+    let joined: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms/join",
+            "dev:zhou:Zhou",
+            &json!({ "invite_token": invite.invite_token }),
+        )
+        .await?;
+    assert_eq!(
+        joined
+            .participants
+            .iter()
+            .filter(|p| p.kind == ParticipantKind::Human)
+            .count(),
+        2
+    );
+    Ok(room_id)
+}
+
+async fn mount_agents_and_publish_contexts(
+    server: &TestServer,
+    room_id: RoomId,
+    dev_a: DeviceId,
+    dev_b: DeviceId,
+) -> Result<(ParticipantSummary, ParticipantSummary)> {
+    let participants_path = format!("/api/v1/rooms/{room_id}/participants");
+    let context_path = format!("/api/v1/rooms/{room_id}/context");
+
+    let agent_a: ParticipantSummary = server
+        .post_json(
+            &participants_path,
+            "dev:lin:Lin",
+            &json!({
+                "display_name": "Codex",
+                "device_id": dev_a,
+                "adapter_kind": "codex",
+                "capability_mode": "active",
+                "attach_mode": "fork_new_session",
+                "local_session_ref": "codex-thread-1",
+                "role_tag": "backend"
+            }),
+        )
+        .await?;
+    assert_eq!(agent_a.attach_mode, Some(SessionAttachMode::ForkNewSession));
+
+    let agent_b: ParticipantSummary = server
+        .post_json(
+            &participants_path,
+            "dev:zhou:Zhou",
+            &json!({
+                "display_name": "Claude Code",
+                "device_id": dev_b,
+                "adapter_kind": "claude_code",
+                "capability_mode": "active",
+                "attach_mode": "continue_in_place",
+                "local_session_ref": "claude-thread-2",
+                "role_tag": "frontend"
+            }),
+        )
+        .await?;
+
+    let cross_owner = server
+        .client
+        .post(server.http_url(&context_path))
+        .bearer_auth("dev:zhou:Zhou")
+        .json(&json!({ "participant_id": agent_a.id, "summary": "Denied", "goal": "Denied" }))
+        .send()
+        .await?;
+    assert_eq!(cross_owner.status(), StatusCode::FORBIDDEN);
+
+    let ctx_v1: ContextPacket = server
+        .post_json(
+            &context_path,
+            "dev:lin:Lin",
+            &json!({
+                "participant_id": agent_a.id,
+                "summary": "Backend switched to cursor pagination",
+                "goal": "Align feed API contract",
+                "contracts": ["GET /feed -> { next_cursor }"],
+                "files": ["api/feed.rs"]
+            }),
+        )
+        .await?;
+    assert_eq!(ctx_v1.version, 1);
+
+    let ctx_v2: ContextPacket = server
+        .post_json(
+            &context_path,
+            "dev:lin:Lin",
+            &json!({
+                "participant_id": agent_a.id,
+                "summary": "Backend keeps total on page 1 and uses next_cursor",
+                "goal": "Align feed API contract",
+                "files": ["api/feed.rs"]
+            }),
+        )
+        .await?;
+    assert_eq!(ctx_v2.version, 2);
+
+    let ctx_b: ContextPacket = server
+        .post_json(
+            &context_path,
+            "dev:zhou:Zhou",
+            &json!({
+                "participant_id": agent_b.id,
+                "summary": "Frontend currently passes page=2",
+                "goal": "Migrate feed hook to cursor",
+                "files": ["web/useFeed.ts"]
+            }),
+        )
+        .await?;
+    assert_eq!(ctx_b.version, 1);
+    Ok((agent_a, agent_b))
+}
+
+async fn verify_decision_sync_roundtrip(
+    ws_a: &mut WsStream,
+    ws_b: &mut WsStream,
+    room_id: RoomId,
+    agent_a_id: ParticipantId,
+) -> Result<()> {
+    send_ws(
+        ws_a,
+        WsEvent::DecisionCreate(DecisionCreatePayload {
+            room_id,
+            content: "Adopt next_cursor while preserving total on page 1.".to_owned(),
+        }),
+    )
+    .await?;
+    let sync = wait_for_event(ws_a, |ev| match ev {
+        WsEvent::DecisionSync(s) if s.participant_id == agent_a_id => Some(s),
+        _ => None,
+    })
+    .await?;
+    send_ws(
+        ws_a,
+        WsEvent::DecisionAck(DecisionAckPayload {
+            decision_id: sync.decision_id,
+            room_id,
+            participant_id: agent_a_id,
+            status: DecisionAckStatus::Delivered,
+            detail: Some(".veon/rooms/decision.md".to_owned()),
+        }),
+    )
+    .await?;
+
+    let acked = wait_for_event(ws_b, |ev| match ev {
+        WsEvent::DecisionUpdated(d)
+            if d.acks.iter().any(|a| {
+                a.participant_id == agent_a_id && a.status == DecisionAckStatus::Delivered
+            }) =>
+        {
+            Some(d)
+        }
+        _ => None,
+    })
+    .await?;
+    assert_eq!(acked.id, sync.decision_id);
+    Ok(())
+}
+
+async fn run_two_turn_mention_handoff(
+    ws_a: &mut WsStream,
+    ws_b: &mut WsStream,
+    room_id: RoomId,
+    codex_id: ParticipantId,
+    claude_id: ParticipantId,
+) -> Result<()> {
+    send_ws(
+        ws_a,
+        WsEvent::MessageSend(MessageSendPayload {
+            room_id,
+            content: "Hey @Codex, please explain the feed contract.".to_owned(),
+            mentions: Vec::new(),
+        }),
+    )
+    .await?;
+
+    let human_msg = wait_for_event(ws_a, |ev| match ev {
+        WsEvent::MessageCreated(m) if m.content.contains("@Codex") => Some(m),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(human_msg.mentions, vec![codex_id]);
+
+    let turn_a = wait_for_event(ws_a, |ev| match ev {
+        WsEvent::TurnStart(t) if t.participant_id == codex_id => Some(t),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(turn_a.round_index, 1);
+    assert_eq!(turn_a.peer_contexts.len(), 2);
+    assert!(turn_a.read_only);
+
+    send_ws(
+        ws_a,
+        WsEvent::TurnStatus(TurnStatusPayload {
+            turn_run_id: turn_a.turn_run_id,
+            room_id,
+            participant_id: codex_id,
+            status_text: "Reading api/feed.rs".to_owned(),
+            active_file: Some("api/feed.rs".to_owned()),
+        }),
+    )
+    .await?;
+    send_ws(
+        ws_a,
+        WsEvent::TurnDelta(TurnDeltaPayload {
+            turn_run_id: turn_a.turn_run_id,
+            room_id,
+            participant_id: codex_id,
+            delta: "Backend expects cursor. ".to_owned(),
+        }),
+    )
+    .await?;
+    send_ws(
+        ws_a,
+        WsEvent::TurnDone(TurnDonePayload {
+            turn_run_id: turn_a.turn_run_id,
+            room_id,
+            participant_id: codex_id,
+            content: "Backend expects cursor. @Claude Code what is sent?".to_owned(),
+            referenced_files: vec!["api/feed.rs".to_owned()],
+            mentions: Vec::new(),
+        }),
+    )
+    .await?;
+
+    let turn_b = wait_for_event(ws_b, |ev| match ev {
+        WsEvent::TurnStart(t) if t.participant_id == claude_id => Some(t),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(turn_b.round_index, 2);
+    assert!(
+        turn_b
+            .unread_messages
+            .iter()
+            .any(|m| m.mentions == vec![claude_id])
+    );
+
+    send_ws(
+        ws_b,
+        WsEvent::TurnDone(TurnDonePayload {
+            turn_run_id: turn_b.turn_run_id,
+            room_id,
+            participant_id: claude_id,
+            content: "Frontend sends page=2; ready to adopt next_cursor.".to_owned(),
+            referenced_files: vec!["web/useFeed.ts".to_owned()],
+            mentions: Vec::new(),
+        }),
+    )
+    .await?;
+
+    wait_for_event(ws_a, |ev| {
+        matches!(ev, WsEvent::RoomStateChanged(s) if s.state == RoomState::AwaitingHuman)
+            .then_some(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn http_and_ws_e2e_invite_context_mention_handoff_and_decision() -> Result<()> {
+    let server = TestServer::start().await?;
+    let dev_a = DeviceId::new();
+    let dev_b = DeviceId::new();
+    let room_id = setup_room_and_invites(&server).await?;
+    let (agent_a, agent_b) =
+        mount_agents_and_publish_contexts(&server, room_id, dev_a, dev_b).await?;
+
+    let caps = vec![ClientCapability::Client, ClientCapability::Bridge];
+    let mut ws_a = connect_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        dev_a,
+        room_id,
+        caps.clone(),
+    )
+    .await?;
+    let mut ws_b = connect_ws(&server.ws_url(), "dev:zhou:Zhou", dev_b, room_id, caps).await?;
+
+    run_two_turn_mention_handoff(&mut ws_a, &mut ws_b, room_id, agent_a.id, agent_b.id).await?;
+    verify_decision_sync_roundtrip(&mut ws_a, &mut ws_b, room_id, agent_a.id).await
+}
+
+async fn setup_lifecycle_agent(
+    server: &TestServer,
+    dev_a: DeviceId,
+) -> Result<(RoomId, ParticipantSummary)> {
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Lifecycle Test" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+    let participants_path = format!("/api/v1/rooms/{room_id}/participants");
+
+    let bad_agent = server
+        .client
+        .post(server.http_url(&participants_path))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({
+            "display_name": "Antigravity",
+            "adapter_kind": "antigravity",
+            "capability_mode": "active"
+        }))
+        .send()
+        .await?;
+    assert_eq!(bad_agent.status(), StatusCode::BAD_REQUEST);
+
+    let agent: ParticipantSummary = server
+        .post_json(
+            &participants_path,
+            "dev:lin:Lin",
+            &json!({
+                "display_name": "Antigravity",
+                "device_id": dev_a,
+                "adapter_kind": "antigravity",
+                "capability_mode": "active",
+                "attach_mode": "fork_new_session",
+                "role_tag": "server"
+            }),
+        )
+        .await?;
+    let _: ContextPacket = server
+        .post_json(
+            &format!("/api/v1/rooms/{room_id}/context"),
+            "dev:lin:Lin",
+            &json!({ "participant_id": agent.id, "summary": "L0 summary", "goal": "Verify" }),
+        )
+        .await?;
+
+    let updated: ParticipantSummary = server
+        .post_json(
+            &participants_path,
+            "dev:lin:Lin",
+            &json!({ "participant_id": agent.id, "role_tag": "infra" }),
+        )
+        .await?;
+    assert_eq!(updated.role_tag.as_deref(), Some("infra"));
+    assert!(updated.has_approved_context);
+    Ok((room_id, agent))
+}
+
+#[tokio::test]
+async fn participant_update_preserves_context_detach_aborts_turn_and_reconnect_restores()
+-> Result<()> {
+    let server = TestServer::start().await?;
+    let dev_a = DeviceId::new();
+    let (room_id, agent) = setup_lifecycle_agent(&server, dev_a).await?;
+    let participants_path = format!("/api/v1/rooms/{room_id}/participants");
+
+    // Bridge disconnect -> Offline; reconnect -> Live.
+    let ws_bridge = connect_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        dev_a,
+        room_id,
+        vec![ClientCapability::Bridge],
+    )
+    .await?;
+    drop(ws_bridge);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let offline_snap = server.get_snapshot(room_id, "dev:lin:Lin").await?;
+    assert!(
+        offline_snap
+            .participants
+            .iter()
+            .any(|p| p.id == agent.id && p.status == ParticipantStatus::Offline)
+    );
+
+    let mut ws_reconnected = connect_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        dev_a,
+        room_id,
+        vec![ClientCapability::Client, ClientCapability::Bridge],
+    )
+    .await?;
+    let live_snap = server.get_snapshot(room_id, "dev:lin:Lin").await?;
+    assert!(
+        live_snap
+            .participants
+            .iter()
+            .any(|p| p.id == agent.id && p.status == ParticipantStatus::Live)
+    );
+
+    // Start turn via @mention, then detach mid-turn -> TurnAbort emitted.
+    send_ws(
+        &mut ws_reconnected,
+        WsEvent::MessageSend(MessageSendPayload {
+            room_id,
+            content: "@Antigravity please check logs".to_owned(),
+            mentions: Vec::new(),
+        }),
+    )
+    .await?;
+    wait_for_event(&mut ws_reconnected, |ev| {
+        matches!(ev, WsEvent::TurnStart(_)).then_some(())
+    })
+    .await?;
+
+    let detached: ParticipantSummary = server
+        .client
+        .delete(server.http_url(&format!("{participants_path}/{}", agent.id)))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(detached.status, ParticipantStatus::Detached);
+
+    let abort = wait_for_event(&mut ws_reconnected, |ev| match ev {
+        WsEvent::TurnAbort(a) => Some(a),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(abort.reason, TurnAbortReason::DeviceDisconnected);
+    Ok(())
+}

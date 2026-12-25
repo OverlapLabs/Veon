@@ -63,6 +63,10 @@ pub enum RoomCommand {
         payload: DecisionAckPayload,
         reply: Reply<DecisionRecord>,
     },
+    DeviceConnected {
+        user_id: UserId,
+        device_id: DeviceId,
+    },
     DeviceDisconnected {
         device_id: DeviceId,
     },

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -17,6 +17,10 @@ use veon_protocol::{
 use crate::actor::RoomRegistry;
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
+use crate::http_participants::{detach_participant, upsert_participant};
+use crate::http_rooms::{
+    create_invite, join_room, publish_context, require_human_member, require_room,
+};
 use crate::ws::handle_socket;
 
 #[derive(Clone)]
@@ -54,7 +58,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/rooms", post(create_room))
+        .route("/api/v1/rooms/join", post(join_room))
         .route("/api/v1/rooms/{room_id}", get(get_room_snapshot))
+        .route("/api/v1/rooms/{room_id}/invites", post(create_invite))
+        .route(
+            "/api/v1/rooms/{room_id}/participants",
+            post(upsert_participant),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/participants/{participant_id}",
+            delete(detach_participant),
+        )
+        .route("/api/v1/rooms/{room_id}/context", post(publish_context))
         .route("/ws", get(ws_upgrade))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
@@ -69,7 +84,7 @@ async fn healthz(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
     })
 }
 
-async fn authenticate_headers(
+pub(crate) async fn authenticate_headers(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<AuthenticatedUser, ServerError> {
@@ -131,13 +146,10 @@ async fn get_room_snapshot(
     headers: HeaderMap,
     Path(room_id): Path<RoomId>,
 ) -> Result<Json<RoomSnapshotPayload>, ServerError> {
-    let _user = authenticate_headers(&state, &headers).await?;
-    let handle = state
-        .rooms
-        .get_room(room_id)
-        .await
-        .ok_or_else(|| ServerError::NotFound(format!("room {room_id} not found")))?;
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
     let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
     Ok(Json(snapshot))
 }
 
