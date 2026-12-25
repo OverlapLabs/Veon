@@ -14,7 +14,7 @@ pub mod writeback;
 pub use adapter::{AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome};
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;
-pub use extractor::{ContextPacketDraft, extract_antigravity_l0};
+pub use extractor::{ContextPacketDraft, draft_from_discovered_session, extract_antigravity_l0};
 pub use registry::AdapterRegistry;
 pub use runners::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
@@ -24,5 +24,7 @@ pub use sandbox::ReadOnlySandboxPolicy;
 pub use scrubber::{ScrubReport, SecretFinding, scrub_outbound_text};
 pub use session::{DiscoveredSession, RefreshMechanism, SessionSurface};
 pub use state::LocalStateStore;
-pub use transport::{BridgeClient, BridgeConnectionConfig, LocalParticipantBinding};
+pub use transport::{
+    BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding,
+};
 pub use writeback::write_decision_file;

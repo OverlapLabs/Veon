@@ -11,6 +11,7 @@ use veon_protocol::{
 use crate::adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
 use crate::discovery::{DiscoveryConfig, claude::discover_claude_sessions};
 use crate::error::BridgeError;
+use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
 use crate::runners::process::{ParsedStreamState, resolve_binary, run_streaming_cli};
 use crate::runners::prompt::build_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
@@ -140,6 +141,19 @@ impl AgentAdapter for ClaudeCodeAdapter {
         tokio::task::spawn_blocking(move || discover_claude_sessions(&home, 20))
             .await
             .map_err(|err| BridgeError::Internal(format!("claude discovery join: {err}")))?
+    }
+
+    async fn extract_l0(&self, session_id: &str) -> Result<ContextPacketDraft, BridgeError> {
+        let sessions = self.discover_sessions().await?;
+        let found = sessions
+            .into_iter()
+            .find(|s| s.session_id == session_id)
+            .ok_or_else(|| {
+                BridgeError::SessionNotFound(format!(
+                    "claude code session '{session_id}' not found"
+                ))
+            })?;
+        Ok(draft_from_discovered_session(&found))
     }
 
     async fn run_read_only_turn(

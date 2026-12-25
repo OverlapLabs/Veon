@@ -1,7 +1,9 @@
 mod client;
 mod executor;
+mod types;
 
-pub use client::{BridgeClient, BridgeConnectionConfig, LocalParticipantBinding};
+pub use client::BridgeClient;
+pub use types::{BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding};
 
 #[cfg(test)]
 mod tests {
@@ -29,7 +31,7 @@ mod tests {
     use crate::error::BridgeError;
     use crate::session::{DiscoveredSession, RefreshMechanism};
     use crate::state::LocalStateStore;
-    use crate::transport::client::send_raw_envelope;
+    use crate::transport::types::send_raw_envelope;
     use crate::writeback::write_decision_file;
 
     struct FakeAdapter {
@@ -369,6 +371,98 @@ mod tests {
             .await?;
         server_task.await?;
         assert!(was_cancelled.load(Ordering::SeqCst));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ws_client_supports_dynamic_subscribe_send_and_unsubscribe()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let room_id = RoomId::new();
+
+        let server_task = tokio::spawn(async move {
+            let Ok((stream, _)) = listener.accept().await else {
+                return Vec::new();
+            };
+            let Ok(ws) = accept_async(stream).await else {
+                return Vec::new();
+            };
+            let (mut tx, mut rx) = ws.split();
+            let mut seen = Vec::new();
+            while let Some(Ok(Message::Text(txt))) = rx.next().await {
+                if let Ok(env) = serde_json::from_str::<WsEnvelope>(&txt) {
+                    match env.event {
+                        WsEvent::Hello(h) => {
+                            let _ = send_raw_envelope(
+                                &mut tx,
+                                &WsEnvelope::new(WsEvent::HelloAck(HelloAckPayload {
+                                    user_id: UserId::new(),
+                                    display_name: "Lin".to_owned(),
+                                    device_id: h.device_id,
+                                    server_time: Utc::now(),
+                                })),
+                            )
+                            .await;
+                        }
+                        WsEvent::RoomSubscribe(sub) => {
+                            seen.push(format!("sub:{}", sub.room_id));
+                        }
+                        WsEvent::MessageSend(msg) => {
+                            seen.push(format!("msg:{}", msg.content));
+                        }
+                        WsEvent::RoomUnsubscribe(unsub) => {
+                            seen.push(format!("unsub:{}", unsub.room_id));
+                            let _ = tx.send(Message::Close(None)).await;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            seen
+        });
+
+        let temp_dir = tempfile::tempdir()?;
+        let state = LocalStateStore::open(temp_dir.path().join("bridge.db"))?;
+        let client = BridgeClient::new(
+            BridgeConnectionConfig::new(format!("ws://{addr}"), "dev:linxi"),
+            state,
+        );
+        let mut status_rx = client.subscribe_status();
+        let shutdown = CancellationToken::new();
+        let runner = {
+            let c = client.clone();
+            let s = shutdown.clone();
+            tokio::spawn(async move { c.run_once(&[], s).await })
+        };
+
+        while !matches!(
+            *status_rx.borrow(),
+            BridgeConnectionStatus::Connected { .. }
+        ) {
+            status_rx.changed().await?;
+        }
+        client.subscribe_room(room_id, None).await?;
+        client
+            .send_event(WsEvent::MessageSend(veon_protocol::MessageSendPayload {
+                room_id,
+                content: "hello desktop".to_owned(),
+                mentions: Vec::new(),
+            }))
+            .await?;
+        client.unsubscribe_room(room_id).await?;
+
+        runner.await??;
+        let seen = server_task.await?;
+        assert_eq!(
+            seen,
+            vec![
+                format!("sub:{room_id}"),
+                "msg:hello desktop".to_owned(),
+                format!("unsub:{room_id}"),
+            ]
+        );
         Ok(())
     }
 }

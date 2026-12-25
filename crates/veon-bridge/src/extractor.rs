@@ -12,6 +12,7 @@ use crate::discovery::{parse_file_uri, truncate_preview};
 use crate::error::BridgeError;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::scrubber::{SecretFinding, scrub_outbound_text};
+use crate::session::DiscoveredSession;
 
 const MAX_FINDINGS: usize = 5;
 const MAX_ASSUMPTIONS: usize = 3;
@@ -72,6 +73,64 @@ struct RawAntigravitySession {
     workspace_path: Option<PathBuf>,
     recent_user_chunks: Vec<String>,
     recent_agent_chunks: Vec<String>,
+}
+
+/// Builds a scrubbed editable L0 draft from discovered session metadata (used by Codex / Claude).
+pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPacketDraft {
+    let mut redactions = Vec::new();
+    let mut scrub = |text: &str| -> String {
+        let report = scrub_outbound_text(text);
+        redactions.extend(report.findings);
+        report.redacted_text
+    };
+
+    let raw_goal = if session.title.trim().is_empty() {
+        truncate_preview(&session.preview, 140)
+    } else {
+        session.title.trim().to_owned()
+    };
+    let goal = scrub(&raw_goal);
+    let preview_clean = scrub(&truncate_preview(&session.preview, 220));
+    let findings = if preview_clean.is_empty() || preview_clean == goal {
+        Vec::new()
+    } else {
+        vec![preview_clean.clone()]
+    };
+    let combined = format!("{}\n{}", session.title, session.preview);
+    let files = extract_safe_files(&combined, session.workspace_path.as_deref());
+    let branch_name = session.git_branch.clone().or_else(|| {
+        session
+            .workspace_path
+            .as_deref()
+            .and_then(detect_git_branch)
+    });
+    let summary_src = if findings.is_empty() {
+        goal.clone()
+    } else {
+        format!("{goal}. {preview_clean}")
+    };
+    let tool_name = match session.adapter_kind {
+        veon_protocol::AdapterKind::ClaudeCode => "claude_code",
+        veon_protocol::AdapterKind::Codex => "codex",
+        veon_protocol::AdapterKind::Cursor => "cursor",
+        veon_protocol::AdapterKind::Antigravity => "antigravity",
+        veon_protocol::AdapterKind::OpenCode => "open_code",
+        veon_protocol::AdapterKind::Custom => "custom",
+    }
+    .to_owned();
+
+    ContextPacketDraft {
+        session_id: session.session_id.clone(),
+        summary: truncate_preview(&summary_src, 260),
+        goal,
+        findings,
+        contracts: Vec::new(),
+        assumptions: Vec::new(),
+        files,
+        tool_name,
+        branch_name,
+        redactions,
+    }
 }
 
 /// Extracts a concise, scrubbed L0 context draft from an Antigravity GUI or CLI conversation.
