@@ -21,6 +21,8 @@ pub enum LocalTurnEvent {
     Done {
         content: String,
         referenced_files: Vec<String>,
+        /// Session/conversation ID returned by the runner (e.g. for subsequent `--resume`).
+        session_id: Option<String>,
     },
 }
 

@@ -14,6 +14,8 @@ use crate::scrubber::scrub_outbound_text;
 pub struct ParsedStreamState {
     pub full_text: String,
     pub referenced_files: Vec<String>,
+    pub session_id: Option<String>,
+    pub error_message: Option<String>,
 }
 
 impl ParsedStreamState {
@@ -113,6 +115,9 @@ where
     }
 
     let status = child.wait().await?;
+    if let Some(err_msg) = state.error_message {
+        return Err(BridgeError::Internal(err_msg));
+    }
     if !status.success() {
         return Err(BridgeError::Internal(format!(
             "agent process exited with status {status}"
@@ -131,6 +136,7 @@ where
         .send(LocalTurnEvent::Done {
             content: state.full_text,
             referenced_files: state.referenced_files,
+            session_id: state.session_id,
         })
         .await;
     Ok(())

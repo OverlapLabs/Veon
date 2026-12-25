@@ -4,10 +4,13 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 use veon_bridge::{
-    AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, DiscoveryConfig, discover_all_sessions,
-    scrub_outbound_text, write_decision_file,
+    AgentAdapter, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, DiscoveryConfig,
+    LocalTurnEvent, discover_all_sessions, scrub_outbound_text, write_decision_file,
 };
-use veon_protocol::{DecisionId, DecisionSyncPayload, ParticipantId, RoomId};
+use veon_protocol::{
+    DecisionId, DecisionSyncPayload, MessageId, MessageKind, ParticipantId, RoomId, RoomMessage,
+    TurnRunId, TurnStartPayload,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -47,6 +50,17 @@ enum Commands {
         #[arg(long)]
         content: String,
     },
+    /// Execute a real strictly read-only Antigravity (`agy`) turn and stream parsed Veon events.
+    TestAgy {
+        #[arg(long)]
+        workspace: PathBuf,
+        #[arg(long)]
+        prompt: String,
+        #[arg(long)]
+        resume: Option<String>,
+        #[arg(long, default_value = "low")]
+        effort: String,
+    },
 }
 
 #[tokio::main]
@@ -69,6 +83,12 @@ async fn main() -> Result<()> {
             session_ref,
             content,
         } => run_write_decision(&workspace, room_id, session_ref, content)?,
+        Commands::TestAgy {
+            workspace,
+            prompt,
+            resume,
+            effort,
+        } => run_test_agy(&workspace, prompt, resume, effort).await?,
     }
     Ok(())
 }
@@ -172,5 +192,74 @@ fn run_write_decision(
     };
     let path = write_decision_file(workspace, &payload)?;
     println!("Decision synced to {}", path.display());
+    Ok(())
+}
+
+async fn run_test_agy(
+    workspace: &std::path::Path,
+    prompt: String,
+    resume: Option<String>,
+    effort: String,
+) -> Result<()> {
+    let adapter = AntigravityAdapter::from_system()?.with_effort(effort);
+    let room_id = RoomId::new();
+    let participant_id = ParticipantId::new();
+    let request = TurnStartPayload {
+        turn_run_id: TurnRunId::new(),
+        room_id,
+        participant_id,
+        local_session_ref: resume,
+        round_index: 1,
+        round_limit: 2,
+        peer_contexts: Vec::new(),
+        unread_messages: vec![RoomMessage {
+            id: MessageId::new(),
+            room_id,
+            seq: 1,
+            sender_participant_id: None,
+            kind: MessageKind::Chat,
+            content: prompt,
+            referenced_files: Vec::new(),
+            mentions: Vec::new(),
+            turn_run_id: None,
+            created_at: chrono::Utc::now(),
+        }],
+        read_only: true,
+    };
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let cancel = tokio_util::sync::CancellationToken::new();
+
+    let printer = tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            match event {
+                LocalTurnEvent::Status {
+                    status_text,
+                    active_file,
+                } => {
+                    println!("\n[STATUS] {status_text} (file={active_file:?})");
+                }
+                LocalTurnEvent::Delta { text } => {
+                    use std::io::Write as _;
+                    print!("{text}");
+                    let _ = std::io::stdout().flush();
+                }
+                LocalTurnEvent::Done {
+                    referenced_files,
+                    session_id,
+                    ..
+                } => {
+                    println!(
+                        "\n[DONE] session_id={session_id:?} | referenced_files={referenced_files:?}"
+                    );
+                }
+            }
+        }
+    });
+
+    adapter
+        .run_read_only_turn(&request, workspace, tx, cancel)
+        .await?;
+    let _ = printer.await;
     Ok(())
 }

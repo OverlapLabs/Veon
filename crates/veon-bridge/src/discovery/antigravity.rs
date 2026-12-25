@@ -12,8 +12,9 @@ use crate::session::{DiscoveredSession, RefreshMechanism, SessionSurface};
 
 /// Discovers both Antigravity App (GUI) and Antigravity CLI (`agy`) local conversations.
 ///
-/// - GUI index: `~/.gemini/antigravity/conversation_summaries.db` (`conversation_summaries`)
-/// - CLI cache: `~/.gemini/antigravity-cli/cache/last_conversations.json`
+/// - GUI index: `~/.gemini/antigravity/conversation_summaries.db`
+/// - CLI index: `~/.gemini/antigravity-cli/conversation_summaries.db`
+/// - CLI fallback cache: `~/.gemini/antigravity-cli/cache/last_conversations.json`
 pub fn discover_antigravity_sessions(
     home_dir: &Path,
     limit: usize,
@@ -26,11 +27,21 @@ pub fn discover_antigravity_sessions(
         .join("antigravity")
         .join("conversation_summaries.db");
     if gui_db.exists() {
-        let mut from_db = read_summaries_db(&gui_db, limit)?;
-        for s in &from_db {
+        let mut from_gui = read_summaries_db(&gui_db, SessionSurface::Gui, limit)?;
+        for s in &from_gui {
             seen_ids.insert(s.session_id.clone());
         }
-        sessions.append(&mut from_db);
+        sessions.append(&mut from_gui);
+    }
+
+    let cli_db = home_dir
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("conversation_summaries.db");
+    if cli_db.exists() {
+        let mut from_cli_db = read_summaries_db(&cli_db, SessionSurface::Cli, limit)?;
+        from_cli_db.retain(|s| seen_ids.insert(s.session_id.clone()));
+        sessions.append(&mut from_cli_db);
     }
 
     let cli_cache = home_dir
@@ -49,7 +60,11 @@ pub fn discover_antigravity_sessions(
     Ok(sessions)
 }
 
-fn read_summaries_db(db_path: &Path, limit: usize) -> Result<Vec<DiscoveredSession>, BridgeError> {
+fn read_summaries_db(
+    db_path: &Path,
+    default_surface: SessionSurface,
+    limit: usize,
+) -> Result<Vec<DiscoveredSession>, BridgeError> {
     let conn = Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -97,7 +112,7 @@ fn read_summaries_db(db_path: &Path, limit: usize) -> Result<Vec<DiscoveredSessi
         let surface = if app_data_dir.contains("cli") {
             SessionSurface::Cli
         } else {
-            SessionSurface::Gui
+            default_surface
         };
         let refresh_mechanisms = match surface {
             SessionSurface::Cli => vec![
