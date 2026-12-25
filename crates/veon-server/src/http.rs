@@ -1,0 +1,145 @@
+use std::sync::Arc;
+
+use axum::extract::{Path, State, WebSocketUpgrade};
+use axum::http::HeaderMap;
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
+use veon_protocol::{
+    DEFAULT_TURN_LIMIT, PROTOCOL_VERSION, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, RoomId, RoomMode, RoomSnapshotPayload,
+};
+
+use crate::actor::RoomRegistry;
+use crate::auth::{AuthProvider, AuthenticatedUser};
+use crate::error::ServerError;
+use crate::ws::handle_socket;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub auth: Arc<dyn AuthProvider>,
+    pub rooms: RoomRegistry,
+    pub db: Option<PgPool>,
+}
+
+#[derive(Debug, Serialize)]
+struct HealthResponse {
+    status: &'static str,
+    protocol_version: u8,
+    database_connected: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRoomRequest {
+    pub title: String,
+    #[serde(default = "default_room_mode")]
+    pub mode: RoomMode,
+    #[serde(default = "default_turn_limit")]
+    pub default_turn_limit: u8,
+}
+
+const fn default_room_mode() -> RoomMode {
+    RoomMode::Ephemeral
+}
+
+const fn default_turn_limit() -> u8 {
+    DEFAULT_TURN_LIMIT
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/api/v1/rooms", post(create_room))
+        .route("/api/v1/rooms/{room_id}", get(get_room_snapshot))
+        .route("/ws", get(ws_upgrade))
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+async fn healthz(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok",
+        protocol_version: PROTOCOL_VERSION,
+        database_connected: state.db.is_some(),
+    })
+}
+
+async fn authenticate_headers(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AuthenticatedUser, ServerError> {
+    let raw = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| ServerError::Unauthorized("missing Authorization header".to_owned()))?;
+    let token = raw
+        .strip_prefix("Bearer ")
+        .ok_or_else(|| ServerError::Unauthorized("expected Bearer token".to_owned()))?;
+    state.auth.authenticate_token(token).await
+}
+
+async fn create_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<CreateRoomRequest>,
+) -> Result<Json<RoomSnapshotPayload>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    if req.title.trim().is_empty() {
+        return Err(ServerError::InvalidPayload(
+            "room title cannot be empty".to_owned(),
+        ));
+    }
+
+    let handle = state
+        .rooms
+        .create_room(
+            req.title.trim().to_owned(),
+            req.mode,
+            req.default_turn_limit,
+            user.user_id,
+        )
+        .await;
+
+    let creator = ParticipantSummary {
+        id: ParticipantId::new(),
+        room_id: handle.room_id(),
+        kind: ParticipantKind::Human,
+        display_name: user.display_name,
+        owner_user_id: user.user_id,
+        device_id: None,
+        adapter_kind: None,
+        capability_mode: None,
+        local_session_ref: None,
+        role_tag: None,
+        status: ParticipantStatus::Live,
+        has_approved_context: false,
+    };
+    handle.upsert_participant(creator).await?;
+
+    let snapshot = handle.snapshot(None).await?;
+    Ok(Json(snapshot))
+}
+
+async fn get_room_snapshot(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<RoomId>,
+) -> Result<Json<RoomSnapshotPayload>, ServerError> {
+    let _user = authenticate_headers(&state, &headers).await?;
+    let handle = state
+        .rooms
+        .get_room(room_id)
+        .await
+        .ok_or_else(|| ServerError::NotFound(format!("room {room_id} not found")))?;
+    let snapshot = handle.snapshot(None).await?;
+    Ok(Json(snapshot))
+}
+
+async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_socket(socket, state))
+}

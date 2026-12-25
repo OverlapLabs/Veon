@@ -1,0 +1,262 @@
+use std::sync::Arc;
+
+use axum::extract::ws::{Message, WebSocket};
+use chrono::Utc;
+use futures_util::{SinkExt, StreamExt};
+use tokio::sync::{broadcast, mpsc};
+use tracing::{debug, warn};
+use veon_protocol::{
+    DeviceId, HelloAckPayload, PROTOCOL_VERSION, ParticipantId, RoomId, WsEnvelope, WsEvent,
+};
+
+use crate::actor::RoomActorHandle;
+use crate::auth::AuthenticatedUser;
+use crate::error::ServerError;
+use crate::http::AppState;
+
+const OUTBOUND_QUEUE_CAPACITY: usize = 256;
+
+struct SessionContext {
+    user: AuthenticatedUser,
+    device_id: DeviceId,
+    subscribed_room: Option<(RoomId, tokio::task::JoinHandle<()>)>,
+}
+
+pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
+    let (mut ws_tx, mut ws_rx) = socket.split();
+    let (out_tx, mut out_rx) = mpsc::channel::<WsEnvelope>(OUTBOUND_QUEUE_CAPACITY);
+
+    let writer = tokio::spawn(async move {
+        while let Some(envelope) = out_rx.recv().await {
+            let Ok(text) = serde_json::to_string(&envelope) else {
+                continue;
+            };
+            if ws_tx.send(Message::Text(text.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut session: Option<SessionContext> = None;
+
+    while let Some(incoming) = ws_rx.next().await {
+        let Ok(msg) = incoming else {
+            break;
+        };
+
+        let text = match msg {
+            Message::Text(t) => t,
+            Message::Close(_) => break,
+            Message::Ping(_) | Message::Pong(_) | Message::Binary(_) => continue,
+        };
+
+        let envelope: WsEnvelope = match serde_json::from_str(&text) {
+            Ok(env) => env,
+            Err(err) => {
+                let err_payload = ServerError::InvalidPayload(format!("invalid json frame: {err}"))
+                    .to_protocol_payload(None);
+                let _ = out_tx
+                    .send(WsEnvelope::new(WsEvent::Error(err_payload)))
+                    .await;
+                continue;
+            }
+        };
+
+        if envelope.v != PROTOCOL_VERSION {
+            let err_payload = ServerError::VersionMismatch {
+                expected: PROTOCOL_VERSION,
+                got: envelope.v,
+            }
+            .to_protocol_payload(Some(envelope.id));
+            let _ = out_tx
+                .send(WsEnvelope::new(WsEvent::Error(err_payload)))
+                .await;
+            break;
+        }
+
+        if let Err(err) = dispatch_event(&state, &mut session, &out_tx, envelope.event).await {
+            let payload = err.to_protocol_payload(Some(envelope.id));
+            let _ = out_tx.send(WsEnvelope::new(WsEvent::Error(payload))).await;
+        }
+    }
+
+    if let Some(mut ctx) = session {
+        if let Some((_, forwarder)) = ctx.subscribed_room.take() {
+            forwarder.abort();
+        }
+        state.rooms.device_disconnected(ctx.device_id).await;
+        debug!(device_id = %ctx.device_id, "websocket session disconnected");
+    }
+
+    writer.abort();
+}
+
+async fn dispatch_event(
+    state: &Arc<AppState>,
+    session: &mut Option<SessionContext>,
+    out_tx: &mpsc::Sender<WsEnvelope>,
+    event: WsEvent,
+) -> Result<(), ServerError> {
+    if let WsEvent::Ping { timestamp_ms } = event {
+        let _ = out_tx
+            .send(WsEnvelope::new(WsEvent::Pong { timestamp_ms }))
+            .await;
+        return Ok(());
+    }
+
+    if let WsEvent::Hello(hello) = event {
+        let user = state.auth.authenticate_token(&hello.token).await?;
+        let ack = HelloAckPayload {
+            user_id: user.user_id,
+            display_name: user.display_name.clone(),
+            device_id: hello.device_id,
+            server_time: Utc::now(),
+        };
+        *session = Some(SessionContext {
+            user,
+            device_id: hello.device_id,
+            subscribed_room: None,
+        });
+        let _ = out_tx.send(WsEnvelope::new(WsEvent::HelloAck(ack))).await;
+        return Ok(());
+    }
+
+    let ctx = session.as_mut().ok_or_else(|| {
+        ServerError::Unauthorized("send 'hello' handshake before room operations".to_owned())
+    })?;
+
+    match event {
+        WsEvent::RoomSubscribe(sub) => {
+            subscribe_room(state, ctx, out_tx, sub.room_id, sub.last_seq).await?;
+        }
+        WsEvent::MessageSend(payload) => {
+            let room = require_room(state, payload.room_id).await?;
+            let snapshot = room.snapshot(None).await?;
+            let sender_id = resolve_human_participant(&snapshot.participants, ctx.user.user_id)?;
+            room.send_human_message(sender_id, payload.content, payload.mentions)
+                .await?;
+        }
+        WsEvent::AlignStart(payload) => {
+            require_room(state, payload.room_id)
+                .await?
+                .start_alignment()
+                .await?;
+        }
+        WsEvent::AlignContinue(payload) => {
+            require_room(state, payload.room_id)
+                .await?
+                .continue_alignment(payload.extra_turns)
+                .await?;
+        }
+        WsEvent::TurnStop(payload) => {
+            require_room(state, payload.room_id)
+                .await?
+                .manual_stop()
+                .await?;
+        }
+        WsEvent::TurnStatus(payload) => {
+            require_room(state, payload.room_id)
+                .await?
+                .relay_turn_status(payload)
+                .await?;
+        }
+        WsEvent::TurnDelta(payload) => {
+            require_room(state, payload.room_id)
+                .await?
+                .relay_turn_delta(payload)
+                .await?;
+        }
+        WsEvent::TurnDone(payload) => {
+            require_room(state, payload.room_id)
+                .await?
+                .complete_turn(payload)
+                .await?;
+        }
+        WsEvent::TurnFailed(payload) => {
+            require_room(state, payload.room_id)
+                .await?
+                .fail_turn(payload)
+                .await?;
+        }
+        WsEvent::DecisionCreate(payload) => {
+            require_room(state, payload.room_id)
+                .await?
+                .create_decision(ctx.user.user_id, payload.content)
+                .await?;
+        }
+        WsEvent::DecisionAck(payload) => {
+            require_room(state, payload.room_id)
+                .await?
+                .report_decision_ack(payload)
+                .await?;
+        }
+        _ => {
+            return Err(ServerError::InvalidPayload(
+                "event type is server-to-client only".to_owned(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+async fn subscribe_room(
+    state: &Arc<AppState>,
+    ctx: &mut SessionContext,
+    out_tx: &mpsc::Sender<WsEnvelope>,
+    room_id: RoomId,
+    last_seq: Option<i64>,
+) -> Result<(), ServerError> {
+    let room = require_room(state, room_id).await?;
+    let mut rx = room.subscribe();
+    let snapshot = room.snapshot(last_seq).await?;
+    let _ = out_tx
+        .send(WsEnvelope::new(WsEvent::RoomSnapshot(snapshot)))
+        .await;
+
+    if let Some((_, prev)) = ctx.subscribed_room.take() {
+        prev.abort();
+    }
+    let forward_tx = out_tx.clone();
+    let handle = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(env) => {
+                    if forward_tx.send(env).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    warn!(skipped, "ws subscriber lagged behind room broadcast");
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+    ctx.subscribed_room = Some((room_id, handle));
+    Ok(())
+}
+
+async fn require_room(
+    state: &Arc<AppState>,
+    room_id: RoomId,
+) -> Result<RoomActorHandle, ServerError> {
+    state
+        .rooms
+        .get_room(room_id)
+        .await
+        .ok_or_else(|| ServerError::NotFound(format!("room {room_id} not found")))
+}
+
+fn resolve_human_participant(
+    participants: &[veon_protocol::ParticipantSummary],
+    user_id: veon_protocol::UserId,
+) -> Result<ParticipantId, ServerError> {
+    participants
+        .iter()
+        .find(|p| p.kind == veon_protocol::ParticipantKind::Human && p.owner_user_id == user_id)
+        .map(|p| p.id)
+        .ok_or_else(|| {
+            ServerError::Forbidden("user is not a human participant in this room".to_owned())
+        })
+}
