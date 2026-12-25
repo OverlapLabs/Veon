@@ -1,0 +1,221 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::ids::{
+    ContextPacketId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId,
+};
+
+/// Wire protocol version incremented on breaking frame changes.
+pub const PROTOCOL_VERSION: u8 = 1;
+
+/// Default maximum consecutive agent replies before pausing for human input.
+pub const DEFAULT_TURN_LIMIT: u8 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ClientCapability {
+    Client,
+    Bridge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RoomMode {
+    Ephemeral,
+    Persistent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RoomState {
+    Idle,
+    AgentSpeaking,
+    AwaitingHuman,
+    Archived,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ParticipantKind {
+    Human,
+    Agent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum AdapterKind {
+    ClaudeCode,
+    Codex,
+    Cursor,
+    Antigravity,
+    OpenCode,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum AdapterCapabilityMode {
+    /// Push-driven session (headless resume / RPC) that can take turns autonomously.
+    Active,
+    /// Pull-driven / MCP or shadow-assisted session for GUI editors.
+    Passive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ParticipantStatus {
+    Live,
+    Offline,
+    Detached,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoomSummary {
+    pub id: RoomId,
+    pub title: String,
+    pub mode: RoomMode,
+    pub state: RoomState,
+    pub default_turn_limit: u8,
+    pub created_by: UserId,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ParticipantSummary {
+    pub id: ParticipantId,
+    pub room_id: RoomId,
+    pub kind: ParticipantKind,
+    pub display_name: String,
+    pub owner_user_id: UserId,
+    pub device_id: Option<DeviceId>,
+    pub adapter_kind: Option<AdapterKind>,
+    pub capability_mode: Option<AdapterCapabilityMode>,
+    pub local_session_ref: Option<String>,
+    pub role_tag: Option<String>,
+    pub status: ParticipantStatus,
+    pub has_approved_context: bool,
+}
+
+/// Human-approved L0 context packet shared into a room (~500-800 tokens).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ContextPacket {
+    pub id: ContextPacketId,
+    pub room_id: RoomId,
+    pub participant_id: ParticipantId,
+    pub version: u32,
+    /// Short 2-4 line human-facing summary shown in the session preview dialog.
+    pub summary: String,
+    pub goal: String,
+    pub findings: Vec<String>,
+    pub contracts: Vec<String>,
+    pub assumptions: Vec<String>,
+    pub files: Vec<String>,
+    pub tool_name: String,
+    pub branch_name: Option<String>,
+    pub approved_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum MessageKind {
+    Chat,
+    ContextCard,
+    Decision,
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoomMessage {
+    pub id: MessageId,
+    pub room_id: RoomId,
+    #[ts(type = "number")]
+    pub seq: i64,
+    pub sender_participant_id: Option<ParticipantId>,
+    pub kind: MessageKind,
+    pub content: String,
+    pub referenced_files: Vec<String>,
+    pub mentions: Vec<ParticipantId>,
+    pub turn_run_id: Option<TurnRunId>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TurnRunStatus {
+    Queued,
+    Streaming,
+    Done,
+    Aborted,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TurnAbortReason {
+    HumanInterrupt,
+    ManualStop,
+    LeaseExpired,
+    DeviceDisconnected,
+    PolicyBlocked,
+    BridgeError,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TurnRun {
+    pub id: TurnRunId,
+    pub room_id: RoomId,
+    pub participant_id: ParticipantId,
+    pub device_id: DeviceId,
+    pub round_index: u8,
+    pub round_limit: u8,
+    pub status: TurnRunStatus,
+    pub abort_reason: Option<TurnAbortReason>,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DecisionAckStatus {
+    Pending,
+    Delivered,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DecisionAck {
+    pub participant_id: ParticipantId,
+    pub status: DecisionAckStatus,
+    pub detail: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DecisionRecord {
+    pub id: DecisionId,
+    pub room_id: RoomId,
+    pub author_user_id: UserId,
+    pub content: String,
+    pub created_at: DateTime<Utc>,
+    pub acks: Vec<DecisionAck>,
+}
