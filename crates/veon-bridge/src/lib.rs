@@ -1,15 +1,17 @@
 pub mod adapter;
 pub mod discovery;
 pub mod error;
+pub mod runners;
 pub mod sandbox;
 pub mod scrubber;
 pub mod session;
 pub mod writeback;
 
-pub use adapter::*;
-pub use discovery::*;
-pub use error::*;
-pub use sandbox::*;
-pub use scrubber::*;
-pub use session::*;
-pub use writeback::*;
+pub use adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
+pub use discovery::{DiscoveryConfig, discover_all_sessions};
+pub use error::BridgeError;
+pub use runners::{AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter};
+pub use sandbox::ReadOnlySandboxPolicy;
+pub use scrubber::{ScrubReport, SecretFinding, scrub_outbound_text};
+pub use session::{DiscoveredSession, RefreshMechanism, SessionSurface};
+pub use writeback::write_decision_file;
