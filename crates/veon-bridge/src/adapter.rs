@@ -1,0 +1,58 @@
+use std::path::{Path, PathBuf};
+
+use async_trait::async_trait;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use veon_protocol::{AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, TurnStartPayload};
+
+use crate::error::BridgeError;
+use crate::session::{DiscoveredSession, RefreshMechanism};
+
+/// Streamed local turn events translated by `veon-bridge` into `veon-protocol` WS frames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalTurnEvent {
+    Status {
+        status_text: String,
+        active_file: Option<String>,
+    },
+    Delta {
+        text: String,
+    },
+    Done {
+        content: String,
+        referenced_files: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteBackOutcome {
+    pub decision_file: PathBuf,
+    pub refresh_applied: RefreshMechanism,
+    pub note: String,
+}
+
+/// Unified interface implemented by every local AI agent integration (Claude Code, Codex, Antigravity, Cursor).
+#[async_trait]
+pub trait AgentAdapter: Send + Sync {
+    fn kind(&self) -> AdapterKind;
+    fn capability_mode(&self) -> AdapterCapabilityMode;
+
+    /// Discovers existing local sessions (both GUI and CLI when supported) without reading secrets.
+    async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError>;
+
+    /// Executes a single strictly Read-Only A2A turn for an Active adapter.
+    async fn run_read_only_turn(
+        &self,
+        request: &TurnStartPayload,
+        workspace_root: &Path,
+        events_tx: mpsc::Sender<LocalTurnEvent>,
+        cancel: CancellationToken,
+    ) -> Result<(), BridgeError>;
+
+    /// Syncs an approved team decision back to the local workspace/session without mutating source code.
+    async fn write_back_decision(
+        &self,
+        workspace_root: &Path,
+        payload: &DecisionSyncPayload,
+    ) -> Result<WriteBackOutcome, BridgeError>;
+}
