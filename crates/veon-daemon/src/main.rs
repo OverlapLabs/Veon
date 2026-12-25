@@ -4,8 +4,9 @@ use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use tracing_subscriber::EnvFilter;
 use veon_bridge::{
-    AgentAdapter, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, DiscoveryConfig,
-    LocalTurnEvent, discover_all_sessions, scrub_outbound_text, write_decision_file,
+    AgentAdapter, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
+    DiscoveryConfig, LocalTurnEvent, discover_all_sessions, scrub_outbound_text,
+    write_decision_file,
 };
 use veon_protocol::{
     DecisionId, DecisionSyncPayload, MessageId, MessageKind, ParticipantId, RoomId, RoomMessage,
@@ -80,6 +81,17 @@ enum Commands {
         #[arg(long, default_value = "low")]
         effort: String,
     },
+    /// Write a decision file and fork a live Antigravity GUI follow-up via `ConversationService`.
+    SyncAgyGui {
+        #[arg(long)]
+        workspace: PathBuf,
+        #[arg(long)]
+        content: String,
+        #[arg(long, default_value = "flash_lite")]
+        model: String,
+        #[arg(long)]
+        delete_after: bool,
+    },
 }
 
 #[tokio::main]
@@ -110,6 +122,12 @@ async fn main() -> Result<()> {
             mode,
             effort,
         } => run_test_agy(&workspace, prompt, resume, mode.into(), effort).await?,
+        Commands::SyncAgyGui {
+            workspace,
+            content,
+            model,
+            delete_after,
+        } => run_sync_agy_gui(&workspace, content, model, delete_after).await?,
     }
     Ok(())
 }
@@ -292,5 +310,38 @@ async fn run_test_agy(
         .run_read_only_turn(&request, workspace, tx, cancel)
         .await?;
     let _ = printer.await;
+    Ok(())
+}
+
+async fn run_sync_agy_gui(
+    workspace: &std::path::Path,
+    content: String,
+    model: String,
+    delete_after: bool,
+) -> Result<()> {
+    let payload = DecisionSyncPayload {
+        decision_id: DecisionId::new(),
+        room_id: RoomId::new(),
+        participant_id: ParticipantId::new(),
+        local_session_ref: None,
+        attach_mode: SessionAttachMode::ForkNewSession,
+        content,
+    };
+    let decision_file = write_decision_file(workspace, &payload)?;
+    let client = ConversationServiceClient::from_env()?;
+    let created = client
+        .create_decision_followup(&payload, &decision_file, Some(&model), None)
+        .await?;
+    println!(
+        "Synced decision to {} and created Antigravity GUI conversation {} (title=\"{}\", project={:?})",
+        decision_file.display(),
+        created.id,
+        created.title,
+        created.project_id
+    );
+    if delete_after {
+        client.delete_conversation(&created.id).await?;
+        println!("Cleaned up test GUI conversation {}", created.id);
+    }
     Ok(())
 }

@@ -10,7 +10,10 @@ pub mod writeback;
 pub use adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;
-pub use runners::{AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter};
+pub use runners::{
+    AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
+    GuiConversationSummary,
+};
 pub use sandbox::ReadOnlySandboxPolicy;
 pub use scrubber::{ScrubReport, SecretFinding, scrub_outbound_text};
 pub use session::{DiscoveredSession, RefreshMechanism, SessionSurface};

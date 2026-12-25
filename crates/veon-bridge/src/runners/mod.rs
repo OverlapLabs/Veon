@@ -1,9 +1,11 @@
 pub mod antigravity;
+pub mod antigravity_api;
 pub mod claude;
 pub mod codex;
 pub mod process;
 pub mod prompt;
 
 pub use antigravity::AntigravityAdapter;
+pub use antigravity_api::{ConversationServiceClient, GuiConversationSummary};
 pub use claude::ClaudeCodeAdapter;
 pub use codex::CodexAdapter;

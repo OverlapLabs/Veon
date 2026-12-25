@@ -313,12 +313,37 @@ impl AgentAdapter for AntigravityAdapter {
     ) -> Result<WriteBackOutcome, BridgeError> {
         let decision_file = write_decision_file(workspace_root, payload)?;
         let (refresh_applied, note) = match payload.attach_mode {
-            SessionAttachMode::ForkNewSession => (
-                RefreshMechanism::SpawnGuiFollowUp {
-                    app_name: "Antigravity".to_owned(),
-                },
-                "Saved decision markdown; ready to spawn a forked Antigravity GUI conversation via ConversationService/CreateConversation.".to_owned(),
-            ),
+            SessionAttachMode::ForkNewSession => {
+                if let Ok(client) = crate::runners::antigravity_api::ConversationServiceClient::from_env() {
+                    match client
+                        .create_decision_followup(payload, &decision_file, Some("flash_lite"), None)
+                        .await
+                    {
+                        Ok(created) => (
+                            RefreshMechanism::SpawnGuiFollowUp {
+                                app_name: "Antigravity".to_owned(),
+                            },
+                            format!(
+                                "Saved decision markdown and spawned Antigravity GUI conversation {}",
+                                created.id
+                            ),
+                        ),
+                        Err(err) => (
+                            RefreshMechanism::WorkspaceFileAndMcp,
+                            format!(
+                                "Saved decision markdown; Antigravity GUI followup failed ({err})"
+                            ),
+                        ),
+                    }
+                } else {
+                    (
+                        RefreshMechanism::SpawnGuiFollowUp {
+                            app_name: "Antigravity".to_owned(),
+                        },
+                        "Saved decision markdown; set ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN to spawn a live Antigravity GUI thread.".to_owned(),
+                    )
+                }
+            }
             SessionAttachMode::ContinueInPlace => (
                 RefreshMechanism::WorkspaceFileAndMcp,
                 "Saved decision markdown at .veon/rooms/<id>/decision.md without mutating the original Antigravity GUI thread.".to_owned(),
