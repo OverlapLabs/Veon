@@ -5,8 +5,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use tracing_subscriber::EnvFilter;
 use veon_bridge::{
     AgentAdapter, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
-    DiscoveryConfig, LocalTurnEvent, discover_all_sessions, scrub_outbound_text,
-    write_decision_file,
+    DiscoveryConfig, LocalTurnEvent, discover_all_sessions, extract_antigravity_l0,
+    scrub_outbound_text, write_decision_file,
 };
 use veon_protocol::{
     DecisionId, DecisionSyncPayload, MessageId, MessageKind, ParticipantId, RoomId, RoomMessage,
@@ -92,6 +92,13 @@ enum Commands {
         #[arg(long)]
         delete_after: bool,
     },
+    /// Extract a scrubbed L0 context draft from a local Antigravity GUI or CLI session.
+    ExtractL0 {
+        #[arg(long)]
+        session_id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[tokio::main]
@@ -128,6 +135,7 @@ async fn main() -> Result<()> {
             model,
             delete_after,
         } => run_sync_agy_gui(&workspace, content, model, delete_after).await?,
+        Commands::ExtractL0 { session_id, json } => run_extract_l0(&session_id, json)?,
     }
     Ok(())
 }
@@ -343,5 +351,32 @@ async fn run_sync_agy_gui(
         client.delete_conversation(&created.id).await?;
         println!("Cleaned up test GUI conversation {}", created.id);
     }
+    Ok(())
+}
+
+fn run_extract_l0(session_id: &str, as_json: bool) -> Result<()> {
+    let cfg = DiscoveryConfig::from_system()?;
+    let draft = extract_antigravity_l0(&cfg.home_dir, session_id)?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&draft)?);
+        return Ok(());
+    }
+    println!("L0 Draft for session {}:", draft.session_id);
+    println!("  Goal      : {}", draft.goal);
+    println!("  Summary   : {}", draft.summary);
+    println!("  Branch    : {:?}", draft.branch_name);
+    println!("  Files     : {:?}", draft.files);
+    println!("  Findings  : {} item(s)", draft.findings.len());
+    for item in &draft.findings {
+        println!("    - {item}");
+    }
+    println!("  Questions : {} item(s)", draft.assumptions.len());
+    for q in &draft.assumptions {
+        println!("    - {q}");
+    }
+    println!(
+        "  Redactions: {} secret(s) scrubbed",
+        draft.redactions.len()
+    );
     Ok(())
 }

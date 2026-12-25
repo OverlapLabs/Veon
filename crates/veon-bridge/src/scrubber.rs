@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretFinding {
-    pub rule_id: &'static str,
-    pub description: &'static str,
+    pub rule_id: String,
+    pub description: String,
     pub sample_preview: String,
 }
 
@@ -115,8 +115,8 @@ pub fn scrub_outbound_text(input: &str) -> ScrubReport {
                 let raw = caps.get(0).map_or("", |m| m.as_str());
                 let preview = mask_preview(raw);
                 findings.push(SecretFinding {
-                    rule_id: rule.id,
-                    description: rule.description,
+                    rule_id: rule.id.to_owned(),
+                    description: rule.description.to_owned(),
                     sample_preview: preview,
                 });
                 rule.replacement
