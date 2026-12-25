@@ -1,0 +1,28 @@
+[Unit]
+Description=Veon Zero-Knowledge E2EE Async Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=veon
+Group=veon
+WorkingDirectory=/opt/veon-mcp
+ExecStart=/usr/bin/node /opt/veon-mcp/bin/veon.js relay --host 127.0.0.1 --port 8787 --data-dir /var/lib/veon-relay --ttl-hours 24
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+
+# 自动创建 /var/lib/veon-relay 并设为 veon:veon 0700
+StateDirectory=veon-relay
+StateDirectoryMode=0700
+
+# 进程安全加固
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/veon-relay
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

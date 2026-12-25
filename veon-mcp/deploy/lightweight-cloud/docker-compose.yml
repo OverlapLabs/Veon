@@ -1,0 +1,60 @@
+services:
+  veon-relay:
+    build:
+      context: ../..
+      dockerfile: deploy/lightweight-cloud/Dockerfile
+    container_name: veon-relay
+    restart: unless-stopped
+    environment:
+      VEON_HOST: "0.0.0.0"
+      VEON_PORT: "8787"
+      VEON_DATA_DIR: /data
+      VEON_TTL_HOURS: "${VEON_TTL_HOURS:-24}"
+      VEON_RATE_LIMIT: "${VEON_RATE_LIMIT:-240}"
+    ports:
+      # 默认仅绑定本机回环，由 Caddy 或现有 Nginx 反代对外提供 HTTPS。
+      # 若确需对宿主机其他网卡开放，在 .env 中覆盖 VEON_RELAY_BIND_PORT。
+      - "${VEON_RELAY_BIND_PORT:-127.0.0.1:8787:8787}"
+    volumes:
+      - veon-relay-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: veon-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      veon-relay:
+        condition: service_healthy
+    environment:
+      VEON_DOMAIN: "${VEON_DOMAIN:-relay.example.com}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  veon-relay-data:
+  caddy-data:
+  caddy-config:

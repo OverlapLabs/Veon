@@ -1,0 +1,18 @@
+{$VEON_DOMAIN:relay.example.com} {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# SSE 实时事件流必须禁用缓冲，确保消息即时送达
+	handle /v1/rooms/*/events {
+		reverse_proxy veon-relay:8787 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy veon-relay:8787
+	}
+}

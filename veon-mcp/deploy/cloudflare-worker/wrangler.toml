@@ -1,0 +1,23 @@
+name = "veon-relay"
+main = "src/worker.js"
+compatibility_date = "2026-03-01"
+
+# Custom domain bound on Cloudflare (matrixveil.xyz zone):
+routes = [
+  { pattern = "veon.matrixveil.xyz", custom_domain = true }
+]
+
+[durable_objects]
+bindings = [
+  { name = "VEON_ROOMS", class_name = "VeonRoomDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VeonRoomDO"]
+
+[vars]
+DEFAULT_TTL_HOURS = "24"
+MAX_TTL_HOURS = "168"
+MAX_MESSAGES_PER_ROOM = "500"
+MAX_BODY_BYTES = "262144"

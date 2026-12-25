@@ -1,0 +1,527 @@
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOM_ID_RE = /^[a-f0-9]{16,64}$/;
+const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_MAX_MESSAGES_PER_ROOM = 500;
+const MIN_TTL_MS = 1000;
+
+/**
+ * Error thrown by HTTP or file mailbox transports.
+ */
+export class TransportError extends Error {
+  /**
+   * @param {string} message
+   * @param {object} [opts]
+   * @param {number} [opts.status=0]
+   * @param {string} [opts.code='TRANSPORT_ERROR']
+   * @param {unknown} [opts.details=null]
+   * @param {unknown} [opts.cause]
+   */
+  constructor(message, { status = 0, code = 'TRANSPORT_ERROR', details = null, cause } = {}) {
+    super(message, cause !== undefined ? { cause } : undefined);
+    this.name = 'TransportError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+function isValidPeerId(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128;
+}
+
+function isValidMsgId(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128;
+}
+
+function isValidEnvelope(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return (
+    value.v === 1 &&
+    typeof value.alg === 'string' &&
+    value.alg.length > 0 &&
+    typeof value.iv === 'string' &&
+    value.iv.length > 0 &&
+    typeof value.tag === 'string' &&
+    value.tag.length > 0 &&
+    typeof value.ciphertext === 'string' &&
+    value.ciphertext.length > 0
+  );
+}
+
+function roomSummary(room) {
+  return {
+    roomId: room.roomId,
+    maxPeers: room.maxPeers,
+    peerCount: room.peers.length,
+    peers: [...room.peers],
+    createdAt: room.createdAt,
+    expiresAt: room.expiresAt,
+    latestSeq: room.nextSeq - 1,
+  };
+}
+
+function isRoomExpired(room, now = Date.now()) {
+  const expiresMs = typeof room.expiresAt === 'number' ? room.expiresAt : Date.parse(room.expiresAt);
+  return !Number.isFinite(expiresMs) || expiresMs <= now;
+}
+
+function createHttpTransport(rawUrl, options) {
+  const url = rawUrl.replace(/\/+$/, '');
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  async function request(method, pathname, { query, body } = {}) {
+    let target = `${url}${pathname}`;
+    if (query) {
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries(query)) {
+        if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
+      }
+      const qs = params.toString();
+      if (qs) target += `?${qs}`;
+    }
+
+    const headers = { Accept: 'application/json' };
+    const init = {
+      method,
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+
+    let res;
+    try {
+      res = await fetch(target, init);
+    } catch (err) {
+      const causeCode = err?.cause?.code || err?.code;
+      if (causeCode === 'ECONNREFUSED') {
+        throw new TransportError(
+          `Could not connect to Veon relay at ${url} (ECONNREFUSED). Start the relay with \`veon relay\` or set VEON_RELAY_URL.`,
+          { status: 0, code: 'ECONNREFUSED', cause: err }
+        );
+      }
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        throw new TransportError(`Veon relay request timed out after ${timeoutMs}ms (${url}).`, {
+          status: 0,
+          code: 'TIMEOUT',
+          cause: err,
+        });
+      }
+      throw new TransportError(
+        `Network error communicating with Veon relay at ${url}: ${err?.message || String(err)}`,
+        { status: 0, code: causeCode || 'NETWORK_ERROR', cause: err }
+      );
+    }
+
+    const text = await res.text();
+    let parsed = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (!res.ok) {
+      const message =
+        (parsed && typeof parsed.message === 'string' && parsed.message) ||
+        res.statusText ||
+        `HTTP ${res.status}`;
+      const code =
+        (parsed && typeof parsed.error === 'string' && parsed.error) || `HTTP_${res.status}`;
+      throw new TransportError(message, {
+        status: res.status,
+        code,
+        details: parsed,
+      });
+    }
+
+    return parsed ?? {};
+  }
+
+  return {
+    url,
+    kind: 'http',
+
+    async healthCheck() {
+      try {
+        const data = await request('GET', '/healthz');
+        return { ...data, ok: Boolean(data.ok), kind: 'http', url };
+      } catch (err) {
+        return {
+          ok: false,
+          kind: 'http',
+          url,
+          error: err.message,
+          code: err instanceof TransportError ? err.code : 'UNKNOWN',
+        };
+      }
+    },
+
+    async createRoom({ roomId, peerId, maxPeers = 2, ttlMs }) {
+      const body = { roomId, peerId, maxPeers };
+      if (ttlMs !== undefined) body.ttlMs = ttlMs;
+      return request('POST', '/v1/rooms', { body });
+    },
+
+    async joinRoom({ roomId, peerId }) {
+      return request('POST', `/v1/rooms/${encodeURIComponent(roomId)}/join`, {
+        body: { peerId },
+      });
+    },
+
+    async getRoomMeta({ roomId, peerId } = {}) {
+      return request('GET', `/v1/rooms/${encodeURIComponent(roomId)}/meta`, {
+        query: peerId ? { peerId } : undefined,
+      });
+    },
+
+    async postMessage({ roomId, peerId, msgId, envelope }) {
+      return request('POST', `/v1/rooms/${encodeURIComponent(roomId)}/messages`, {
+        body: { peerId, msgId, envelope },
+      });
+    },
+
+    async pullMessages({ roomId, peerId, afterSeq = 0, limit = 100 }) {
+      return request('GET', `/v1/rooms/${encodeURIComponent(roomId)}/messages`, {
+        query: { peerId, afterSeq, limit },
+      });
+    },
+
+    async deleteRoom({ roomId, peerId }) {
+      return request('DELETE', `/v1/rooms/${encodeURIComponent(roomId)}`, {
+        query: { peerId },
+      });
+    },
+  };
+}
+
+function createFileTransport(rawUrl, options) {
+  let baseDir;
+  try {
+    baseDir = fileURLToPath(rawUrl);
+  } catch (err) {
+    throw new TransportError(`Invalid file:// relay URL: ${rawUrl}`, {
+      status: 0,
+      code: 'INVALID_RELAY_URL',
+      cause: err,
+    });
+  }
+  const url = rawUrl.replace(/\/+$/, '');
+  const defaultTtlMs = options.defaultTtlMs ?? DEFAULT_TTL_MS;
+  const maxTtlMs = options.maxTtlMs ?? DEFAULT_MAX_TTL_MS;
+  const maxMessagesPerRoom = options.maxMessagesPerRoom ?? DEFAULT_MAX_MESSAGES_PER_ROOM;
+  let tmpCounter = 0;
+
+  function assertSafeRoomId(roomId, { notFoundOnInvalid = false } = {}) {
+    if (typeof roomId !== 'string' || !ROOM_ID_RE.test(roomId)) {
+      if (notFoundOnInvalid) {
+        throw new TransportError('Room not found or expired', {
+          status: 404,
+          code: 'room_not_found',
+        });
+      }
+      throw new TransportError('roomId must be 16-64 lowercase hex characters', {
+        status: 400,
+        code: 'invalid_room_id',
+      });
+    }
+  }
+
+  function roomPath(roomId) {
+    return path.join(baseDir, `${roomId}.json`);
+  }
+
+  async function ensureDir() {
+    await mkdir(baseDir, { recursive: true, mode: 0o700 });
+  }
+
+  async function writeRoomAtomic(room) {
+    await ensureDir();
+    const target = roomPath(room.roomId);
+    const tmp = path.join(baseDir, `.${room.roomId}.${process.pid}.${++tmpCounter}.tmp`);
+    try {
+      await writeFile(tmp, JSON.stringify(room), { encoding: 'utf8', mode: 0o600 });
+      await rename(tmp, target);
+    } catch (err) {
+      await unlink(tmp).catch(() => {});
+      throw err;
+    }
+  }
+
+  async function readRoomIfActive(roomId) {
+    assertSafeRoomId(roomId, { notFoundOnInvalid: true });
+    let raw;
+    try {
+      raw = await readFile(roomPath(roomId), 'utf8');
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return null;
+      throw err;
+    }
+    let room;
+    try {
+      room = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+    if (!room || typeof room !== 'object' || isRoomExpired(room)) {
+      await unlink(roomPath(roomId)).catch(() => {});
+      return null;
+    }
+    return room;
+  }
+
+  async function requireActiveRoom(roomId) {
+    const room = await readRoomIfActive(roomId);
+    if (!room) {
+      throw new TransportError('Room not found or expired', {
+        status: 404,
+        code: 'room_not_found',
+      });
+    }
+    return room;
+  }
+
+  return {
+    url,
+    kind: 'file',
+
+    async healthCheck() {
+      try {
+        await ensureDir();
+        const entries = await readdir(baseDir);
+        const rooms = entries.filter((f) => f.endsWith('.json') && !f.startsWith('.')).length;
+        return { ok: true, kind: 'file', url, path: baseDir, rooms };
+      } catch (err) {
+        return {
+          ok: false,
+          kind: 'file',
+          url,
+          error: err.message,
+          code: err?.code || 'FILE_ERROR',
+        };
+      }
+    },
+
+    async createRoom({ roomId, peerId, maxPeers = 2, ttlMs }) {
+      assertSafeRoomId(roomId);
+      if (!isValidPeerId(peerId)) {
+        throw new TransportError('peerId must be a non-empty string up to 128 characters', {
+          status: 400,
+          code: 'invalid_peer_id',
+        });
+      }
+      if (!Number.isInteger(maxPeers) || maxPeers < 2 || maxPeers > 16) {
+        throw new TransportError('maxPeers must be an integer between 2 and 16', {
+          status: 400,
+          code: 'invalid_max_peers',
+        });
+      }
+      if (ttlMs !== undefined && ttlMs !== null && (typeof ttlMs !== 'number' || !Number.isFinite(ttlMs))) {
+        throw new TransportError('ttlMs must be a finite number', {
+          status: 400,
+          code: 'invalid_ttl',
+        });
+      }
+      const clampedTtl =
+        ttlMs === undefined || ttlMs === null
+          ? defaultTtlMs
+          : Math.min(Math.max(Math.floor(ttlMs), MIN_TTL_MS), maxTtlMs);
+
+      const existing = await readRoomIfActive(roomId);
+      if (existing) {
+        if (existing.peers.includes(peerId)) {
+          return roomSummary(existing);
+        }
+        throw new TransportError('Room already exists', {
+          status: 409,
+          code: 'room_exists',
+        });
+      }
+
+      const now = Date.now();
+      const room = {
+        roomId,
+        maxPeers,
+        peers: [peerId],
+        createdAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + clampedTtl).toISOString(),
+        nextSeq: 1,
+        messages: [],
+      };
+      await writeRoomAtomic(room);
+      return roomSummary(room);
+    },
+
+    async joinRoom({ roomId, peerId }) {
+      if (!isValidPeerId(peerId)) {
+        throw new TransportError('peerId must be a non-empty string up to 128 characters', {
+          status: 400,
+          code: 'invalid_peer_id',
+        });
+      }
+      const room = await requireActiveRoom(roomId);
+      if (room.peers.includes(peerId)) {
+        return roomSummary(room);
+      }
+      if (room.peers.length >= room.maxPeers) {
+        throw new TransportError('Room has reached maxPeers capacity', {
+          status: 403,
+          code: 'room_full',
+          details: { maxPeers: room.maxPeers },
+        });
+      }
+      room.peers.push(peerId);
+      await writeRoomAtomic(room);
+      return roomSummary(room);
+    },
+
+    async getRoomMeta({ roomId, peerId } = {}) {
+      const room = await requireActiveRoom(roomId);
+      if (peerId !== undefined && peerId !== null && peerId !== '' && !room.peers.includes(peerId)) {
+        throw new TransportError('Peer has not joined this room', {
+          status: 403,
+          code: 'not_a_member',
+        });
+      }
+      return {
+        roomId: room.roomId,
+        maxPeers: room.maxPeers,
+        peerCount: room.peers.length,
+        createdAt: room.createdAt,
+        expiresAt: room.expiresAt,
+        latestSeq: room.nextSeq - 1,
+        messageCount: room.messages.length,
+      };
+    },
+
+    async postMessage({ roomId, peerId, msgId, envelope }) {
+      const room = await requireActiveRoom(roomId);
+      if (typeof peerId !== 'string' || !room.peers.includes(peerId)) {
+        throw new TransportError('Peer has not joined this room', {
+          status: 403,
+          code: 'not_a_member',
+        });
+      }
+      if (!isValidMsgId(msgId)) {
+        throw new TransportError('msgId must be a non-empty string up to 128 characters', {
+          status: 400,
+          code: 'invalid_msg_id',
+        });
+      }
+      if (!isValidEnvelope(envelope)) {
+        throw new TransportError(
+          'envelope must have v: 1 and non-empty string alg, iv, tag, ciphertext',
+          { status: 400, code: 'invalid_envelope' }
+        );
+      }
+
+      const existing = room.messages.find((m) => m.msgId === msgId);
+      if (existing) {
+        return {
+          seq: existing.seq,
+          msgId: existing.msgId,
+          receivedAt: existing.receivedAt,
+          expiresAt: room.expiresAt,
+          duplicate: true,
+        };
+      }
+
+      const record = {
+        seq: room.nextSeq++,
+        msgId,
+        senderId: peerId,
+        receivedAt: new Date().toISOString(),
+        envelope: { ...envelope },
+      };
+      room.messages.push(record);
+      if (room.messages.length > maxMessagesPerRoom) {
+        room.messages.splice(0, room.messages.length - maxMessagesPerRoom);
+      }
+
+      await writeRoomAtomic(room);
+      return {
+        seq: record.seq,
+        msgId: record.msgId,
+        receivedAt: record.receivedAt,
+        expiresAt: room.expiresAt,
+      };
+    },
+
+    async pullMessages({ roomId, peerId, afterSeq = 0, limit = 100 }) {
+      const room = await requireActiveRoom(roomId);
+      if (typeof peerId !== 'string' || !room.peers.includes(peerId)) {
+        throw new TransportError('Peer has not joined this room', {
+          status: 403,
+          code: 'not_a_member',
+        });
+      }
+      const startSeq = Number.isFinite(afterSeq) ? Math.max(0, Math.floor(afterSeq)) : 0;
+      const clampedLimit = Math.min(
+        Math.max(Number.isFinite(limit) ? Math.floor(limit) : 100, 1),
+        200
+      );
+      const messages = room.messages.filter((m) => m.seq > startSeq).slice(0, clampedLimit);
+      return {
+        roomId: room.roomId,
+        peerCount: room.peers.length,
+        maxPeers: room.maxPeers,
+        expiresAt: room.expiresAt,
+        latestSeq: room.nextSeq - 1,
+        messages,
+      };
+    },
+
+    async deleteRoom({ roomId, peerId }) {
+      const room = await requireActiveRoom(roomId);
+      if (typeof peerId !== 'string' || !room.peers.includes(peerId)) {
+        throw new TransportError('Peer has not joined this room', {
+          status: 403,
+          code: 'not_a_member',
+        });
+      }
+      await unlink(roomPath(roomId)).catch((err) => {
+        if (!err || err.code !== 'ENOENT') throw err;
+      });
+      return { deleted: true, roomId };
+    },
+  };
+}
+
+/**
+ * Create a unified Veon transport client for HTTP(S) relays or local/shared `file://` mailboxes.
+ *
+ * @param {string} relayUrl - e.g. 'http://127.0.0.1:8787', 'https://relay.example.com', or 'file:///tmp/veon-mailbox'
+ * @param {object} [options]
+ * @param {number} [options.timeoutMs=15000]
+ * @param {number} [options.defaultTtlMs=86400000]
+ * @param {number} [options.maxTtlMs=604800000]
+ * @param {number} [options.maxMessagesPerRoom=500]
+ */
+export function createTransport(relayUrl, options = {}) {
+  if (typeof relayUrl !== 'string' || !relayUrl.trim()) {
+    throw new TransportError('relayUrl must be a non-empty string', {
+      status: 0,
+      code: 'INVALID_RELAY_URL',
+    });
+  }
+  const trimmed = relayUrl.trim();
+  if (trimmed.startsWith('file://')) {
+    return createFileTransport(trimmed, options);
+  }
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return createHttpTransport(trimmed, options);
+  }
+  throw new TransportError(
+    `Unsupported relayUrl scheme: ${trimmed}. Use http://, https://, or file://.`,
+    { status: 0, code: 'INVALID_RELAY_URL' }
+  );
+}
