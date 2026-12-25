@@ -6,7 +6,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::adapter::LocalTurnEvent;
+use crate::adapter::{LocalTurnEvent, OutboundReviewPolicy};
 use crate::error::BridgeError;
 use crate::scrubber::scrub_outbound_text;
 
@@ -59,14 +59,39 @@ pub fn resolve_binary(
     None
 }
 
-/// Spawns a read-only agent CLI in an isolated process group, parses NDJSON stdout lines into
-/// `LocalTurnEvent`s, enforces immediate cancellation, and scrubs outbound text for secrets.
+/// Spawns a read-only agent CLI in an isolated process group using fail-closed `AutoBlock` policy.
 pub async fn run_streaming_cli<F>(
     binary: &Path,
     args: &[String],
     workspace_root: &Path,
     events_tx: &mpsc::Sender<LocalTurnEvent>,
     cancel: &CancellationToken,
+    on_line: F,
+) -> Result<(), BridgeError>
+where
+    F: FnMut(&str, &mut ParsedStreamState) -> Vec<LocalTurnEvent>,
+{
+    run_streaming_cli_with_policy(
+        binary,
+        args,
+        workspace_root,
+        events_tx,
+        cancel,
+        OutboundReviewPolicy::AutoBlock,
+        on_line,
+    )
+    .await
+}
+
+/// Spawns a read-only agent CLI in an isolated process group, scrubs every streamed delta chunk
+/// inline, enforces immediate cancellation, and applies `review_policy` on the final assembled reply.
+pub async fn run_streaming_cli_with_policy<F>(
+    binary: &Path,
+    args: &[String],
+    workspace_root: &Path,
+    events_tx: &mpsc::Sender<LocalTurnEvent>,
+    cancel: &CancellationToken,
+    review_policy: OutboundReviewPolicy,
     mut on_line: F,
 ) -> Result<(), BridgeError>
 where
@@ -105,7 +130,16 @@ where
                 match next? {
                     Some(line) => {
                         for event in on_line(&line, &mut state) {
-                            let _ = events_tx.send(event).await;
+                            let safe_event = match event {
+                                LocalTurnEvent::Delta { text } => {
+                                    let scrubbed = scrub_outbound_text(&text);
+                                    LocalTurnEvent::Delta {
+                                        text: scrubbed.redacted_text,
+                                    }
+                                }
+                                other => other,
+                            };
+                            let _ = events_tx.send(safe_event).await;
                         }
                     }
                     None => break,
@@ -124,12 +158,25 @@ where
         )));
     }
 
-    // Hard outbound secret check before allowing final reply to leave the machine.
+    // Hard outbound secret check on the complete assembled reply (catches multi-chunk secrets).
     let report = scrub_outbound_text(&state.full_text);
     if !report.is_clean() {
-        return Err(BridgeError::SecretDetected {
-            count: report.findings.len(),
-        });
+        return match review_policy {
+            OutboundReviewPolicy::AutoBlock => Err(BridgeError::SecretDetected {
+                count: report.findings.len(),
+            }),
+            OutboundReviewPolicy::RequestHumanApproval => {
+                let _ = events_tx
+                    .send(LocalTurnEvent::NeedsReview {
+                        redacted_content: report.redacted_text,
+                        findings: report.findings,
+                        referenced_files: state.referenced_files,
+                        session_id: state.session_id,
+                    })
+                    .await;
+                Ok(())
+            }
+        };
     }
 
     let _ = events_tx
@@ -189,6 +236,62 @@ mod tests {
         )
         .await;
         assert!(matches!(cancelled, Err(BridgeError::Cancelled(_))));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn human_approval_policy_scrubs_deltas_and_emits_needs_review()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let (tx, mut rx) = mpsc::channel(16);
+        let cancel = CancellationToken::new();
+
+        let secret_args = vec![
+            "-c".to_owned(),
+            "printf 'leaked sk-proj-abcdefghijklmnopqrstuvwxyz123456 here\\n'".to_owned(),
+        ];
+        run_streaming_cli_with_policy(
+            Path::new("/bin/sh"),
+            &secret_args,
+            dir.path(),
+            &tx,
+            &cancel,
+            OutboundReviewPolicy::RequestHumanApproval,
+            |line, state| {
+                state.full_text.push_str(line);
+                vec![LocalTurnEvent::Delta {
+                    text: line.to_owned(),
+                }]
+            },
+        )
+        .await?;
+
+        let mut saw_redacted_delta = false;
+        let mut saw_needs_review = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                LocalTurnEvent::Delta { text } => {
+                    assert!(!text.contains("abcdefghijklmnopqrstuvwxyz"));
+                    assert!(text.contains("[REDACTED_API_KEY]"));
+                    saw_redacted_delta = true;
+                }
+                LocalTurnEvent::NeedsReview {
+                    redacted_content,
+                    findings,
+                    ..
+                } => {
+                    assert_eq!(findings.len(), 1);
+                    assert!(!redacted_content.contains("abcdefghijklmnopqrstuvwxyz"));
+                    saw_needs_review = true;
+                }
+                LocalTurnEvent::Done { .. } => {
+                    panic!("flagged reply must not emit Done without approval");
+                }
+                LocalTurnEvent::Status { .. } => {}
+            }
+        }
+        assert!(saw_redacted_delta);
+        assert!(saw_needs_review);
         Ok(())
     }
 }

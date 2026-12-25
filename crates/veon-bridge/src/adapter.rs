@@ -6,7 +6,18 @@ use tokio_util::sync::CancellationToken;
 use veon_protocol::{AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, TurnStartPayload};
 
 use crate::error::BridgeError;
+use crate::scrubber::SecretFinding;
 use crate::session::{DiscoveredSession, RefreshMechanism};
+
+/// Controls what `veon-bridge` does when an agent's final reply triggers the local secret scrubber.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutboundReviewPolicy {
+    /// Fail closed (default for unattended daemons): return `BridgeError::SecretDetected`.
+    #[default]
+    AutoBlock,
+    /// Interactive desktop mode: emit `LocalTurnEvent::NeedsReview` with redacted draft & findings.
+    RequestHumanApproval,
+}
 
 /// Streamed local turn events translated by `veon-bridge` into `veon-protocol` WS frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +28,13 @@ pub enum LocalTurnEvent {
     },
     Delta {
         text: String,
+    },
+    /// Emitted instead of `Done` when `OutboundReviewPolicy::RequestHumanApproval` catches secrets.
+    NeedsReview {
+        redacted_content: String,
+        findings: Vec<SecretFinding>,
+        referenced_files: Vec<String>,
+        session_id: Option<String>,
     },
     Done {
         content: String,

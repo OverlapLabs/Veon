@@ -8,10 +8,10 @@ use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, SessionAttachMode, TurnStartPayload,
 };
 
-use crate::adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
+use crate::adapter::{AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome};
 use crate::discovery::{DiscoveryConfig, antigravity::discover_antigravity_sessions};
 use crate::error::BridgeError;
-use crate::runners::process::{ParsedStreamState, resolve_binary, run_streaming_cli};
+use crate::runners::process::{ParsedStreamState, resolve_binary, run_streaming_cli_with_policy};
 use crate::runners::prompt::build_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::session::{DiscoveredSession, RefreshMechanism, SessionSurface};
@@ -27,6 +27,7 @@ pub struct AntigravityAdapter {
     home_dir: PathBuf,
     binary_override: Option<PathBuf>,
     effort: Option<String>,
+    review_policy: OutboundReviewPolicy,
 }
 
 impl AntigravityAdapter {
@@ -36,6 +37,7 @@ impl AntigravityAdapter {
             home_dir: cfg.home_dir,
             binary_override: None,
             effort: None,
+            review_policy: OutboundReviewPolicy::AutoBlock,
         })
     }
 
@@ -44,11 +46,17 @@ impl AntigravityAdapter {
             home_dir,
             binary_override: None,
             effort: None,
+            review_policy: OutboundReviewPolicy::AutoBlock,
         }
     }
 
     pub fn with_effort(mut self, effort: impl Into<String>) -> Self {
         self.effort = Some(effort.into());
+        self
+    }
+
+    pub fn with_review_policy(mut self, policy: OutboundReviewPolicy) -> Self {
+        self.review_policy = policy;
         self
     }
 
@@ -295,12 +303,13 @@ impl AgentAdapter for AntigravityAdapter {
         };
         let args =
             Self::build_read_only_args(resumable_id.as_deref(), self.effort.as_deref(), &prompt);
-        run_streaming_cli(
+        run_streaming_cli_with_policy(
             &binary,
             &args,
             policy.workspace_root(),
             &events_tx,
             &cancel,
+            self.review_policy,
             parse_agy_stream_line,
         )
         .await

@@ -9,7 +9,7 @@ pub mod session;
 pub mod state;
 pub mod writeback;
 
-pub use adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
+pub use adapter::{AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome};
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;
 pub use extractor::{ContextPacketDraft, extract_antigravity_l0};

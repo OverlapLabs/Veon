@@ -301,6 +301,17 @@ async fn run_test_agy(
                     print!("{text}");
                     let _ = std::io::stdout().flush();
                 }
+                LocalTurnEvent::NeedsReview {
+                    redacted_content,
+                    findings,
+                    ..
+                } => {
+                    println!(
+                        "\n[REVIEW REQUIRED] {} secret(s) detected; redacted preview:\n{}",
+                        findings.len(),
+                        redacted_content
+                    );
+                }
                 LocalTurnEvent::Done {
                     referenced_files,
                     session_id,
