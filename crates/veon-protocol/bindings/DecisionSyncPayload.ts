@@ -2,5 +2,6 @@
 import type { DecisionId } from "./DecisionId";
 import type { ParticipantId } from "./ParticipantId";
 import type { RoomId } from "./RoomId";
+import type { SessionAttachMode } from "./SessionAttachMode";
 
-export type DecisionSyncPayload = { decision_id: DecisionId, room_id: RoomId, participant_id: ParticipantId, local_session_ref: string | null, content: string, };
+export type DecisionSyncPayload = { decision_id: DecisionId, room_id: RoomId, participant_id: ParticipantId, local_session_ref: string | null, attach_mode: SessionAttachMode, content: string, };

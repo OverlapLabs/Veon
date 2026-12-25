@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use veon_protocol::{AdapterCapabilityMode, AdapterKind};
+use veon_protocol::{AdapterCapabilityMode, AdapterKind, SessionAttachMode};
 
 /// Whether the discovered session originated from a desktop/IDE GUI or a terminal CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,5 +42,9 @@ pub struct DiscoveredSession {
     pub updated_at: DateTime<Utc>,
     /// True if the host tool appears to hold an active streaming writer lock on this thread.
     pub active_writer_detected: bool,
+    /// Attach modes supported by this adapter & surface (user chooses continue vs fork).
+    pub supported_attach_modes: Vec<SessionAttachMode>,
+    /// Default attach mode recommended by Veon for this session's surface and lock state.
+    pub recommended_attach_mode: SessionAttachMode,
     pub refresh_mechanisms: Vec<RefreshMechanism>,
 }

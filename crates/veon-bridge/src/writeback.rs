@@ -28,6 +28,7 @@ pub fn write_decision_file(
          - **Decision ID**: `{}`\n\
          - **Participant ID**: `{}`\n\
          - **Session Ref**: `{}`\n\
+         - **Attach Mode**: `{:?}`\n\
          - **Synced At**: `{}`\n\n\
          ## Agreed Decision\n\n\
          {}\n",
@@ -35,6 +36,7 @@ pub fn write_decision_file(
         payload.decision_id,
         payload.participant_id,
         payload.local_session_ref.as_deref().unwrap_or("unassigned"),
+        payload.attach_mode,
         Utc::now().to_rfc3339(),
         payload.content.trim(),
     );
@@ -46,7 +48,7 @@ pub fn write_decision_file(
 
 #[cfg(test)]
 mod tests {
-    use veon_protocol::{DecisionId, ParticipantId, RoomId};
+    use veon_protocol::{DecisionId, ParticipantId, RoomId, SessionAttachMode};
 
     use super::*;
 
@@ -58,6 +60,7 @@ mod tests {
             room_id: RoomId::new(),
             participant_id: ParticipantId::new(),
             local_session_ref: Some("codex-thread-123".to_owned()),
+            attach_mode: SessionAttachMode::ForkNewSession,
             content: "Keep total on page 1, use next_cursor for subsequent pages.".to_owned(),
         };
 

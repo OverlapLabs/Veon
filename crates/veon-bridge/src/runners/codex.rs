@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use veon_protocol::{AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, TurnStartPayload};
+use veon_protocol::{
+    AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, SessionAttachMode, TurnStartPayload,
+};
 
 use crate::adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
 use crate::discovery::{DiscoveryConfig, codex::discover_codex_sessions};
@@ -78,6 +80,18 @@ impl CodexAdapter {
             "jsonrpc": "2.0",
             "id": request_id,
             "method": "thread/resume",
+            "params": {
+                "threadId": thread_id
+            }
+        })
+    }
+
+    /// Branches a new Codex thread from `thread_id` without mutating or locking the original thread.
+    pub fn build_app_server_fork_rpc(request_id: u64, thread_id: &str) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "thread/fork",
             "params": {
                 "threadId": thread_id
             }
@@ -172,15 +186,17 @@ impl AgentAdapter for CodexAdapter {
     ) -> Result<(), BridgeError> {
         let policy = ReadOnlySandboxPolicy::new(workspace_root.to_path_buf())?;
 
-        // Guard against Codex's single-writer lockout when Desktop GUI is mid-stream.
-        if let Some(session_ref) = request.local_session_ref.as_deref() {
+        // Guard against Codex's single-writer lockout when continuing in-place while GUI is active.
+        if request.attach_mode == SessionAttachMode::ContinueInPlace
+            && let Some(session_ref) = request.local_session_ref.as_deref()
+        {
             let discovered = self.discover_sessions().await?;
             if discovered
                 .iter()
                 .any(|s| s.session_id == session_ref && s.active_writer_detected)
             {
                 return Err(BridgeError::ActiveWriterConflict(format!(
-                    "codex thread {session_ref} currently has an active writer in GUI"
+                    "codex thread {session_ref} has an active writer in GUI; switch attach_mode to fork_new_session or wait until idle"
                 )));
             }
         }
@@ -233,6 +249,7 @@ mod tests {
             room_id: RoomId::new(),
             participant_id: ParticipantId::new(),
             local_session_ref: Some("thr_123".to_owned()),
+            attach_mode: SessionAttachMode::ContinueInPlace,
             round_index: 1,
             round_limit: 2,
             peer_contexts: vec![],
@@ -257,10 +274,14 @@ mod tests {
         assert_eq!(resume_rpc["method"], "thread/resume");
         assert_eq!(resume_rpc["params"]["threadId"], "thr_123");
 
-        let start_rpc = CodexAdapter::build_app_server_turn_start_rpc(2, "thr_123", "hi");
+        let fork_rpc = CodexAdapter::build_app_server_fork_rpc(2, "thr_123");
+        assert_eq!(fork_rpc["method"], "thread/fork");
+        assert_eq!(fork_rpc["params"]["threadId"], "thr_123");
+
+        let start_rpc = CodexAdapter::build_app_server_turn_start_rpc(3, "thr_123", "hi");
         assert_eq!(start_rpc["params"]["sandboxPolicy"]["type"], "readOnly");
 
-        let interrupt_rpc = CodexAdapter::build_app_server_interrupt_rpc(3, "thr_123");
+        let interrupt_rpc = CodexAdapter::build_app_server_interrupt_rpc(4, "thr_123");
         assert_eq!(interrupt_rpc["method"], "turn/interrupt");
         Ok(())
     }

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use rusqlite::{Connection, OpenFlags};
-use veon_protocol::{AdapterCapabilityMode, AdapterKind};
+use veon_protocol::{AdapterCapabilityMode, AdapterKind, SessionAttachMode};
 
 use crate::discovery::{parse_file_uri, parse_flexible_timestamp, truncate_preview};
 use crate::error::BridgeError;
@@ -133,6 +133,23 @@ fn read_summaries_db(
             title.trim().to_owned()
         };
 
+        let (supported_attach_modes, recommended_attach_mode) = match surface {
+            SessionSurface::Cli => (
+                vec![
+                    SessionAttachMode::ContinueInPlace,
+                    SessionAttachMode::ForkNewSession,
+                ],
+                SessionAttachMode::ContinueInPlace,
+            ),
+            SessionSurface::Gui | SessionSurface::Unknown => (
+                vec![
+                    SessionAttachMode::ForkNewSession,
+                    SessionAttachMode::ContinueInPlace,
+                ],
+                SessionAttachMode::ForkNewSession,
+            ),
+        };
+
         out.push(DiscoveredSession {
             adapter_kind: AdapterKind::Antigravity,
             capability_mode: AdapterCapabilityMode::Active,
@@ -148,6 +165,8 @@ fn read_summaries_db(
                 .and_then(parse_flexible_timestamp)
                 .unwrap_or_else(Utc::now),
             active_writer_detected: not_fully_idle != 0,
+            supported_attach_modes,
+            recommended_attach_mode,
             refresh_mechanisms,
         });
     }
@@ -187,6 +206,11 @@ fn read_cli_cache(
             model: None,
             updated_at: mtime,
             active_writer_detected: false,
+            supported_attach_modes: vec![
+                SessionAttachMode::ContinueInPlace,
+                SessionAttachMode::ForkNewSession,
+            ],
+            recommended_attach_mode: SessionAttachMode::ContinueInPlace,
             refresh_mechanisms: vec![
                 RefreshMechanism::CliResumeSharedStore,
                 RefreshMechanism::WorkspaceFileAndMcp,

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use serde_json::Value;
-use veon_protocol::{AdapterCapabilityMode, AdapterKind};
+use veon_protocol::{AdapterCapabilityMode, AdapterKind, SessionAttachMode};
 
 use crate::discovery::{parse_flexible_timestamp, truncate_preview};
 use crate::error::BridgeError;
@@ -126,6 +126,11 @@ fn parse_claude_jsonl_metadata(path: &Path) -> Result<Option<DiscoveredSession>,
         model: None,
         updated_at: latest_ts.unwrap_or(fallback_mtime),
         active_writer_detected: false,
+        supported_attach_modes: vec![
+            SessionAttachMode::ContinueInPlace,
+            SessionAttachMode::ForkNewSession,
+        ],
+        recommended_attach_mode: SessionAttachMode::ContinueInPlace,
         refresh_mechanisms: vec![
             RefreshMechanism::CliResumeSharedStore,
             RefreshMechanism::WorkspaceFileAndMcp,

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use rusqlite::{Connection, OpenFlags};
-use veon_protocol::{AdapterCapabilityMode, AdapterKind};
+use veon_protocol::{AdapterCapabilityMode, AdapterKind, SessionAttachMode};
 
 use crate::discovery::{timestamp_from_epoch, truncate_preview};
 use crate::error::BridgeError;
@@ -81,11 +81,23 @@ pub fn discover_codex_sessions(
             title.trim().to_owned()
         };
 
+        let active_writer_detected = active_turns.contains(&id);
+        let recommended_attach_mode = if active_writer_detected {
+            SessionAttachMode::ForkNewSession
+        } else {
+            SessionAttachMode::ContinueInPlace
+        };
+
         out.push(DiscoveredSession {
             adapter_kind: AdapterKind::Codex,
             capability_mode: AdapterCapabilityMode::Active,
             surface,
-            active_writer_detected: active_turns.contains(&id),
+            active_writer_detected,
+            supported_attach_modes: vec![
+                SessionAttachMode::ContinueInPlace,
+                SessionAttachMode::ForkNewSession,
+            ],
+            recommended_attach_mode,
             session_id: id,
             title: display_title,
             preview: truncate_preview(&preview, 160),

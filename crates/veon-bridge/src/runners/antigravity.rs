@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use veon_protocol::{AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, TurnStartPayload};
+use veon_protocol::{
+    AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, SessionAttachMode, TurnStartPayload,
+};
 
 use crate::adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
 use crate::discovery::{DiscoveryConfig, antigravity::discover_antigravity_sessions};
@@ -284,9 +286,13 @@ impl AgentAdapter for AntigravityAdapter {
                 detail: "could not locate 'agy' CLI binary".to_owned(),
             })?;
         let prompt = build_turn_prompt(request);
-        let resumable_id = self
-            .resolve_resumable_cli_id(request.local_session_ref.as_deref())
-            .await;
+        let resumable_id = match request.attach_mode {
+            SessionAttachMode::ForkNewSession => None,
+            SessionAttachMode::ContinueInPlace => {
+                self.resolve_resumable_cli_id(request.local_session_ref.as_deref())
+                    .await
+            }
+        };
         let args =
             Self::build_read_only_args(resumable_id.as_deref(), self.effort.as_deref(), &prompt);
         run_streaming_cli(
@@ -306,12 +312,22 @@ impl AgentAdapter for AntigravityAdapter {
         payload: &DecisionSyncPayload,
     ) -> Result<WriteBackOutcome, BridgeError> {
         let decision_file = write_decision_file(workspace_root, payload)?;
+        let (refresh_applied, note) = match payload.attach_mode {
+            SessionAttachMode::ForkNewSession => (
+                RefreshMechanism::SpawnGuiFollowUp {
+                    app_name: "Antigravity".to_owned(),
+                },
+                "Saved decision markdown; ready to spawn a forked Antigravity GUI conversation via ConversationService/CreateConversation.".to_owned(),
+            ),
+            SessionAttachMode::ContinueInPlace => (
+                RefreshMechanism::WorkspaceFileAndMcp,
+                "Saved decision markdown at .veon/rooms/<id>/decision.md without mutating the original Antigravity GUI thread.".to_owned(),
+            ),
+        };
         Ok(WriteBackOutcome {
             decision_file,
-            refresh_applied: RefreshMechanism::SpawnGuiFollowUp {
-                app_name: "Antigravity".to_owned(),
-            },
-            note: "Saved decision markdown; GUI can open a live follow-up via ConversationService/CreateConversation or read .veon/rooms/<id>/decision.md.".to_owned(),
+            refresh_applied,
+            note,
         })
     }
 }
@@ -347,6 +363,7 @@ mod tests {
             room_id: RoomId::new(),
             participant_id: ParticipantId::new(),
             local_session_ref: Some("gui-123".to_owned()),
+            attach_mode: SessionAttachMode::ForkNewSession,
             content: "Add Retry-After header to 429 responses.".to_owned(),
         };
         let body = AntigravityAdapter::build_gui_followup_request(

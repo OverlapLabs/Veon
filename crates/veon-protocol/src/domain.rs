@@ -68,6 +68,17 @@ pub enum AdapterCapabilityMode {
     Passive,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SessionAttachMode {
+    /// Continue directly on the selected original session (appending to its trajectory).
+    #[default]
+    ContinueInPlace,
+    /// Fork into a new child session seeded from the original context; leaves original untouched.
+    ForkNewSession,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -101,6 +112,7 @@ pub struct ParticipantSummary {
     pub device_id: Option<DeviceId>,
     pub adapter_kind: Option<AdapterKind>,
     pub capability_mode: Option<AdapterCapabilityMode>,
+    pub attach_mode: Option<SessionAttachMode>,
     pub local_session_ref: Option<String>,
     pub role_tag: Option<String>,
     pub status: ParticipantStatus,

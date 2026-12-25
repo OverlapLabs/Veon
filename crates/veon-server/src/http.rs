@@ -114,6 +114,7 @@ async fn create_room(
         device_id: None,
         adapter_kind: None,
         capability_mode: None,
+        attach_mode: None,
         local_session_ref: None,
         role_tag: None,
         status: ParticipantStatus::Live,

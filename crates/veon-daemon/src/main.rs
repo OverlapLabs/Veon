@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use tracing_subscriber::EnvFilter;
 use veon_bridge::{
     AgentAdapter, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, DiscoveryConfig,
@@ -9,8 +9,23 @@ use veon_bridge::{
 };
 use veon_protocol::{
     DecisionId, DecisionSyncPayload, MessageId, MessageKind, ParticipantId, RoomId, RoomMessage,
-    TurnRunId, TurnStartPayload,
+    SessionAttachMode, TurnRunId, TurnStartPayload,
 };
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliAttachMode {
+    Continue,
+    Fork,
+}
+
+impl From<CliAttachMode> for SessionAttachMode {
+    fn from(value: CliAttachMode) -> Self {
+        match value {
+            CliAttachMode::Continue => Self::ContinueInPlace,
+            CliAttachMode::Fork => Self::ForkNewSession,
+        }
+    }
+}
 
 #[derive(Debug, Parser)]
 #[command(
@@ -47,6 +62,8 @@ enum Commands {
         room_id: Option<RoomId>,
         #[arg(long)]
         session_ref: Option<String>,
+        #[arg(long, value_enum, default_value_t = CliAttachMode::Fork)]
+        mode: CliAttachMode,
         #[arg(long)]
         content: String,
     },
@@ -58,6 +75,8 @@ enum Commands {
         prompt: String,
         #[arg(long)]
         resume: Option<String>,
+        #[arg(long, value_enum, default_value_t = CliAttachMode::Continue)]
+        mode: CliAttachMode,
         #[arg(long, default_value = "low")]
         effort: String,
     },
@@ -81,14 +100,16 @@ async fn main() -> Result<()> {
             workspace,
             room_id,
             session_ref,
+            mode,
             content,
-        } => run_write_decision(&workspace, room_id, session_ref, content)?,
+        } => run_write_decision(&workspace, room_id, session_ref, mode.into(), content)?,
         Commands::TestAgy {
             workspace,
             prompt,
             resume,
+            mode,
             effort,
-        } => run_test_agy(&workspace, prompt, resume, effort).await?,
+        } => run_test_agy(&workspace, prompt, resume, mode.into(), effort).await?,
     }
     Ok(())
 }
@@ -154,8 +175,14 @@ async fn run_discover(limit: usize, as_json: bool) -> Result<()> {
             "idle"
         };
         println!(
-            "- [{:?} | {:?} | {}] id={} | title=\"{}\" | workspace={}",
-            session.adapter_kind, session.surface, writer, session.session_id, session.title, ws
+            "- [{:?} | {:?} | {} | default={:?}] id={} | title=\"{}\" | workspace={}",
+            session.adapter_kind,
+            session.surface,
+            writer,
+            session.recommended_attach_mode,
+            session.session_id,
+            session.title,
+            ws
         );
     }
     Ok(())
@@ -181,6 +208,7 @@ fn run_write_decision(
     workspace: &std::path::Path,
     room_id: Option<RoomId>,
     session_ref: Option<String>,
+    attach_mode: SessionAttachMode,
     content: String,
 ) -> Result<()> {
     let payload = DecisionSyncPayload {
@@ -188,6 +216,7 @@ fn run_write_decision(
         room_id: room_id.unwrap_or_default(),
         participant_id: ParticipantId::new(),
         local_session_ref: session_ref,
+        attach_mode,
         content,
     };
     let path = write_decision_file(workspace, &payload)?;
@@ -199,6 +228,7 @@ async fn run_test_agy(
     workspace: &std::path::Path,
     prompt: String,
     resume: Option<String>,
+    attach_mode: SessionAttachMode,
     effort: String,
 ) -> Result<()> {
     let adapter = AntigravityAdapter::from_system()?.with_effort(effort);
@@ -209,6 +239,7 @@ async fn run_test_agy(
         room_id,
         participant_id,
         local_session_ref: resume,
+        attach_mode,
         round_index: 1,
         round_limit: 2,
         peer_contexts: Vec::new(),

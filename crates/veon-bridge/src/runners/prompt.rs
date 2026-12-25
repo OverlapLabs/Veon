@@ -56,7 +56,7 @@ mod tests {
     use chrono::Utc;
     use veon_protocol::{
         ContextPacket, ContextPacketId, MessageId, MessageKind, ParticipantId, RoomId, RoomMessage,
-        TurnRunId,
+        SessionAttachMode, TurnRunId,
     };
 
     use super::*;
@@ -70,6 +70,7 @@ mod tests {
             room_id,
             participant_id: pid,
             local_session_ref: Some("sess-1".to_owned()),
+            attach_mode: SessionAttachMode::ContinueInPlace,
             round_index: 1,
             round_limit: 2,
             peer_contexts: vec![ContextPacket {

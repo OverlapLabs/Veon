@@ -9,8 +9,9 @@ use veon_protocol::{
     DecisionSyncPayload, DeviceId, EngineEffect, EngineInput, EngineParticipant, MessageId,
     MessageKind, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomEngine,
     RoomId, RoomMessage, RoomMode, RoomSnapshotPayload, RoomState, RoomStateChangedPayload,
-    RoomSummary, TurnAbortPayload, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRun,
-    TurnRunId, TurnRunStatus, TurnStartPayload, TurnStatusPayload, UserId, WsEnvelope, WsEvent,
+    RoomSummary, SessionAttachMode, TurnAbortPayload, TurnDeltaPayload, TurnDonePayload,
+    TurnFailedPayload, TurnRun, TurnRunId, TurnRunStatus, TurnStartPayload, TurnStatusPayload,
+    UserId, WsEnvelope, WsEvent,
 };
 
 use crate::error::ServerError;
@@ -564,6 +565,7 @@ impl RoomActor {
                 room_id: self.summary.id,
                 participant_id: agent.id,
                 local_session_ref: agent.local_session_ref,
+                attach_mode: agent.attach_mode.unwrap_or_default(),
                 content: content.to_owned(),
             }));
         }
@@ -718,11 +720,11 @@ impl RoomActor {
                         .filter(|m| m.seq > last_seen)
                         .cloned()
                         .collect();
-                    let local_session_ref = self
-                        .participants
-                        .iter()
-                        .find(|p| p.id == participant_id)
-                        .and_then(|p| p.local_session_ref.clone());
+                    let participant = self.participants.iter().find(|p| p.id == participant_id);
+                    let local_session_ref = participant.and_then(|p| p.local_session_ref.clone());
+                    let attach_mode = participant
+                        .and_then(|p| p.attach_mode)
+                        .unwrap_or(SessionAttachMode::ContinueInPlace);
                     let mut peer_contexts: Vec<_> = self.contexts.values().cloned().collect();
                     peer_contexts.sort_by_key(|c| c.approved_at);
 
@@ -731,6 +733,7 @@ impl RoomActor {
                         room_id: self.summary.id,
                         participant_id,
                         local_session_ref,
+                        attach_mode,
                         round_index,
                         round_limit,
                         peer_contexts,
@@ -819,6 +822,7 @@ mod tests {
             device_id: Some(device_id),
             adapter_kind: Some(adapter),
             capability_mode: Some(AdapterCapabilityMode::Active),
+            attach_mode: Some(SessionAttachMode::ContinueInPlace),
             local_session_ref: Some(format!("session-{name}")),
             role_tag: Some("backend".to_owned()),
             status: ParticipantStatus::Live,
@@ -1038,6 +1042,7 @@ mod tests {
             device_id: None,
             adapter_kind: None,
             capability_mode: None,
+            attach_mode: None,
             local_session_ref: None,
             role_tag: None,
             status: ParticipantStatus::Live,

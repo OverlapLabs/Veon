@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use veon_protocol::{AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, TurnStartPayload};
+use veon_protocol::{
+    AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, SessionAttachMode, TurnStartPayload,
+};
 
 use crate::adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
 use crate::discovery::{DiscoveryConfig, claude::discover_claude_sessions};
@@ -52,6 +54,9 @@ impl ClaudeCodeAdapter {
         {
             args.push("--resume".to_owned());
             args.push(session_ref.to_owned());
+            if req.attach_mode == SessionAttachMode::ForkNewSession {
+                args.push("--fork-session".to_owned());
+            }
         }
         args.extend([
             "-p".to_owned(),
@@ -180,7 +185,32 @@ impl AgentAdapter for ClaudeCodeAdapter {
 
 #[cfg(test)]
 mod tests {
+    use veon_protocol::{ParticipantId, RoomId, TurnRunId};
+
     use super::*;
+
+    #[test]
+    fn builds_claude_continue_and_fork_session_args() {
+        let mut req = TurnStartPayload {
+            turn_run_id: TurnRunId::new(),
+            room_id: RoomId::new(),
+            participant_id: ParticipantId::new(),
+            local_session_ref: Some("claude-42".to_owned()),
+            attach_mode: SessionAttachMode::ContinueInPlace,
+            round_index: 1,
+            round_limit: 2,
+            peer_contexts: vec![],
+            unread_messages: vec![],
+            read_only: true,
+        };
+        let in_place = ClaudeCodeAdapter::build_read_only_args(&req, "check cache");
+        assert!(!in_place.contains(&"--fork-session".to_owned()));
+
+        req.attach_mode = SessionAttachMode::ForkNewSession;
+        let forked = ClaudeCodeAdapter::build_read_only_args(&req, "check cache");
+        assert!(forked.contains(&"--resume".to_owned()));
+        assert!(forked.contains(&"--fork-session".to_owned()));
+    }
 
     #[test]
     fn parses_claude_assistant_tool_use_and_text_stream_lines() {

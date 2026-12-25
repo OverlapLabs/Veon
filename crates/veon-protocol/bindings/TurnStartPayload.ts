@@ -3,12 +3,13 @@ import type { ContextPacket } from "./ContextPacket";
 import type { ParticipantId } from "./ParticipantId";
 import type { RoomId } from "./RoomId";
 import type { RoomMessage } from "./RoomMessage";
+import type { SessionAttachMode } from "./SessionAttachMode";
 import type { TurnRunId } from "./TurnRunId";
 
 /**
  * Server -> Bridge instruction granting the floor to a specific local agent session.
  */
-export type TurnStartPayload = { turn_run_id: TurnRunId, room_id: RoomId, participant_id: ParticipantId, local_session_ref: string | null, round_index: number, round_limit: number, 
+export type TurnStartPayload = { turn_run_id: TurnRunId, room_id: RoomId, participant_id: ParticipantId, local_session_ref: string | null, attach_mode: SessionAttachMode, round_index: number, round_limit: number, 
 /**
  * Approved L0 packets of all participating agents for cross-context grounding.
  */

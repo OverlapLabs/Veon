@@ -5,7 +5,8 @@ use uuid::Uuid;
 
 use crate::domain::{
     ClientCapability, ContextPacket, DecisionAckStatus, DecisionRecord, PROTOCOL_VERSION,
-    ParticipantSummary, RoomMessage, RoomState, RoomSummary, TurnAbortReason, TurnRun,
+    ParticipantSummary, RoomMessage, RoomState, RoomSummary, SessionAttachMode, TurnAbortReason,
+    TurnRun,
 };
 use crate::ids::{DecisionId, DeviceId, ParticipantId, RoomId, TurnRunId, UserId};
 
@@ -132,6 +133,7 @@ pub struct TurnStartPayload {
     pub room_id: RoomId,
     pub participant_id: ParticipantId,
     pub local_session_ref: Option<String>,
+    pub attach_mode: SessionAttachMode,
     pub round_index: u8,
     pub round_limit: u8,
     /// Approved L0 packets of all participating agents for cross-context grounding.
@@ -210,6 +212,7 @@ pub struct DecisionSyncPayload {
     pub room_id: RoomId,
     pub participant_id: ParticipantId,
     pub local_session_ref: Option<String>,
+    pub attach_mode: SessionAttachMode,
     pub content: String,
 }
 
