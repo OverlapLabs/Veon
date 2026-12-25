@@ -5,6 +5,7 @@ pub mod runners;
 pub mod sandbox;
 pub mod scrubber;
 pub mod session;
+pub mod state;
 pub mod writeback;
 
 pub use adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
@@ -17,4 +18,5 @@ pub use runners::{
 pub use sandbox::ReadOnlySandboxPolicy;
 pub use scrubber::{ScrubReport, SecretFinding, scrub_outbound_text};
 pub use session::{DiscoveredSession, RefreshMechanism, SessionSurface};
+pub use state::LocalStateStore;
 pub use writeback::write_decision_file;
