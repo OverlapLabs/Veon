@@ -281,7 +281,7 @@ export function Composer({
   if (isArchived) {
     return (
       <div className="composer-wrap">
-        <div className="composer-archived">该群聊已归档，当前为只读状态</div>
+        <div className="composer-archived">已归档</div>
       </div>
     );
   }
@@ -295,7 +295,7 @@ export function Composer({
           <div className="mention-popover" role="listbox" aria-label="提及或邀请 Agent 对话">
             {matchingRoomAgents.length > 0 && (
               <>
-                <div className="mention-group-label">群内 Agent 对话</div>
+                <div className="mention-group-label">群内对话</div>
                 {matchingRoomAgents.map((agent) => {
                   const idx = runningIndex;
                   runningIndex += 1;
@@ -334,7 +334,7 @@ export function Composer({
 
             {matchingLocalToInvite.length > 0 && (
               <>
-                <div className="mention-group-label">快捷邀请本地对话入群并 @</div>
+                <div className="mention-group-label">本地对话</div>
                 {matchingLocalToInvite.map((session) => {
                   const idx = runningIndex;
                   runningIndex += 1;
@@ -379,7 +379,7 @@ export function Composer({
                   onClick={() => handleSelectOption({ kind: 'browse_all' })}
                 >
                   <FolderPlus size={15} style={{ color: 'var(--accent-primary)', flex: 'none' }} />
-                  <span>按 Agent / 项目浏览并邀请对话入群...</span>
+                  <span>更多对话...</span>
                 </button>
               );
             })()}
@@ -396,19 +396,19 @@ export function Composer({
                 setPopoverOpen((v) => !v);
                 textareaRef.current?.focus();
               }}
-              title="提及群内对话，或通过 @ 邀请指定本地对话入群"
+              title="@ 对话"
             >
               <AtSign size={14} />
-              <span>@ 对话</span>
+              <span>@</span>
             </button>
             <button
               type="button"
               className="tool-btn"
               onClick={() => onOpenInviteModal({ fromMention: false })}
-              title="按 Agent → Project → 对话列表批量邀请进群"
+              title="邀请对话"
             >
               <Plus size={14} />
-              <span>邀请对话</span>
+              <span>对话</span>
             </button>
             <button
               type="button"
@@ -418,23 +418,29 @@ export function Composer({
                 setPopoverOpen(false);
                 textareaRef.current?.focus();
               }}
-              title="发送一条团队决策，自动同步回在线 Agent 的本地工作区"
+              title="群决策"
             >
               <CheckCircle2 size={14} />
-              <span>{decisionMode ? '决策模式' : '发起决策'}</span>
+              <span>决策</span>
             </button>
           </div>
 
           <div className="toolbar-group">
             {isSpeaking ? (
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                onClick={() => void onStopTurn()}
-              >
-                <Square size={11} fill="currentColor" />
-                <span>立即停止</span>
-              </button>
+              <>
+                <span className="interrupt-banner" style={{ fontSize: 12, marginRight: 4 }}>
+                  <Zap size={12} />
+                  发言中
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => void onStopTurn()}
+                >
+                  <Square size={11} fill="currentColor" />
+                  <span>停止</span>
+                </button>
+              </>
             ) : (
               <>
                 {room.state === 'awaiting_human' && hasActiveLiveAgent && (
@@ -444,7 +450,7 @@ export function Composer({
                     onClick={() => void onContinueAlignment(room.default_turn_limit)}
                   >
                     <FastForward size={13} />
-                    <span>继续 +{room.default_turn_limit} 轮</span>
+                    <span>+{room.default_turn_limit} 轮</span>
                   </button>
                 )}
                 {hasActiveLiveAgent && (
@@ -454,7 +460,7 @@ export function Composer({
                     onClick={() => void onStartAlignment()}
                   >
                     <Play size={12} />
-                    <span>开始对齐</span>
+                    <span>对齐</span>
                   </button>
                 )}
               </>
@@ -472,10 +478,10 @@ export function Composer({
             onKeyDown={handleKeyDown}
             placeholder={
               decisionMode
-                ? '写下确认的最终决定（发送后自动同步到本地 .veon/rooms/.../decision.md）'
+                ? '输入群决策...'
                 : isSpeaking
-                  ? 'Agent 正在发言：直接发送消息将立即打断并收回发言权...'
-                  : '发消息给群友，或输入 @ 提及/邀请指定 Agent 对话（Enter 发送）'
+                  ? '输入消息以打断当前发言...'
+                  : '发送消息，输入 @ 提及或邀请对话'
             }
           />
           <button
@@ -490,24 +496,8 @@ export function Composer({
             disabled={busy || !text.trim()}
           >
             {decisionMode ? <CheckCircle2 size={14} /> : <Send size={14} />}
-            <span>{decisionMode ? '确认同步' : '发送'}</span>
+            <span>{decisionMode ? '同步' : '发送'}</span>
           </button>
-        </div>
-
-        <div className="composer-hint">
-          {isSpeaking ? (
-            <span className="interrupt-banner">
-              <Zap size={12} />
-              人类优先：发送任意消息立即中断当前 Agent
-            </span>
-          ) : decisionMode ? (
-            <span style={{ color: 'var(--status-green-text)' }}>
-              仅写入 <code>.veon/rooms/&lt;id&gt;/decision.md</code>，绝不自动改动业务源码
-            </span>
-          ) : (
-            <span>输入 @ 可快速点名群内对话，或按项目邀请新对话入群</span>
-          )}
-          <span>自动熔断：{room.default_turn_limit} 轮</span>
         </div>
       </div>
     </div>

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowRight, CheckCircle2, RefreshCw } from 'lucide-react';
 import veonLogo from '../assets/veon.svg';
-import { isTauriRuntime, veonClient } from '../api/veonClient';
+import { veonClient } from '../api/veonClient';
 import type { HealthResponse } from '../types/protocol';
 
 interface ConnectScreenProps {
@@ -31,7 +31,7 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
       setHealth(res);
     } catch (err) {
       setHealth(null);
-      setError(`无法访问服务端：${String(err)}`);
+      setError(`连接失败：${String(err)}`);
     } finally {
       setChecking(false);
     }
@@ -47,7 +47,7 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
     e.preventDefault();
     const cleanHandle = handle.trim();
     if (!cleanHandle) {
-      setError('请输入英文 Handle（如 lin 或 zhou）');
+      setError('请输入账号');
       return;
     }
     const cleanName = displayName.trim() || cleanHandle;
@@ -70,63 +70,53 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
   return (
     <div className="connect-screen">
       <form className="connect-card" onSubmit={handleSubmit}>
-        <div className="connect-brand">
+        <div className="connect-brand" style={{ marginBottom: 22 }}>
           <img src={veonLogo} alt="Veon" />
           <h1>Veon</h1>
-          <span className="role-tag" style={{ marginLeft: 'auto' }}>
-            {isTauriRuntime() ? 'Tauri 本地 Bridge' : '浏览器预览'}
-          </span>
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+            <button type="button" className="preset-chip" onClick={() => applyPreset('lin', '林夕')}>
+              林夕
+            </button>
+            <button type="button" className="preset-chip" onClick={() => applyPreset('zhou', '周明')}>
+              周明
+            </button>
+          </div>
         </div>
-        <p className="connect-subtitle">你、队友和各自的 AI 会话，进同一个群协作。</p>
 
         <div className="field">
-          <label htmlFor="serverUrl">Veon Server 地址</label>
-          <input
-            id="serverUrl"
-            className="input"
-            value={serverUrl}
-            onChange={(e) => setServerUrl(e.target.value)}
-            placeholder="http://127.0.0.1:8787"
-            required
-          />
-        </div>
-
-        <div className="health-row">
-          <span>
-            {health ? (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--status-green-text)' }}>
-                <CheckCircle2 size={14} />
-                在线 · 协议 v{health.protocol_version} ·{' '}
-                {health.database_connected ? 'PostgreSQL' : '内存模式'}
-              </span>
-            ) : (
-              '点击右侧按钮可先测试服务端连通性'
-            )}
-          </span>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={checkServer}
-            disabled={checking}
-          >
-            <RefreshCw size={13} />
-            {checking ? '检测中' : '测试连通'}
-          </button>
-        </div>
-
-        <div className="preset-row">
-          <span>快速联调身份：</span>
-          <button type="button" className="preset-chip" onClick={() => applyPreset('lin', '林夕')}>
-            林夕 (lin)
-          </button>
-          <button type="button" className="preset-chip" onClick={() => applyPreset('zhou', '周明')}>
-            周明 (zhou)
-          </button>
+          <label htmlFor="serverUrl">服务端</label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              id="serverUrl"
+              className="input"
+              value={serverUrl}
+              onChange={(e) => {
+                setServerUrl(e.target.value);
+                setHealth(null);
+              }}
+              placeholder="http://127.0.0.1:8787"
+              required
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ height: 37, padding: '0 12px' }}
+              onClick={checkServer}
+              disabled={checking}
+              title="测试连通"
+            >
+              {health ? (
+                <CheckCircle2 size={15} style={{ color: 'var(--status-green)' }} />
+              ) : (
+                <RefreshCw size={14} className={checking ? 'spin' : undefined} />
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="field-row">
           <div className="field">
-            <label htmlFor="devHandle">Dev Handle</label>
+            <label htmlFor="devHandle">账号</label>
             <input
               id="devHandle"
               className="input"
@@ -138,7 +128,7 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
             />
           </div>
           <div className="field">
-            <label htmlFor="displayName">群内昵称</label>
+            <label htmlFor="displayName">昵称</label>
             <input
               id="displayName"
               className="input"
@@ -154,11 +144,11 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
         <button
           type="submit"
           className="btn btn-primary"
-          style={{ width: '100%', height: 40, marginTop: 4 }}
+          style={{ width: '100%', height: 40, marginTop: 6 }}
           disabled={submitting}
         >
-          <span>{submitting ? '正在连接工作区...' : '连接并进入 Veon'}</span>
-          <ArrowRight size={16} />
+          <span>{submitting ? '连接中...' : '进入 Veon'}</span>
+          <ArrowRight size={15} />
         </button>
       </form>
     </div>

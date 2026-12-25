@@ -144,7 +144,7 @@ export function RoomListPane({
         {filtered.length === 0 ? (
           <div className="empty-state" style={{ padding: '44px 16px' }}>
             <p style={{ margin: 0, fontSize: 13 }}>
-              {tab === 'active' ? '点击右上角 + 拉队友建群，再在群里邀请 AI 对话' : '暂无已归档群聊'}
+              {tab === 'active' ? '暂无群聊' : '暂无归档'}
             </p>
           </div>
         ) : (

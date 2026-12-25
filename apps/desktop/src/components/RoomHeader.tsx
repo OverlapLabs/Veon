@@ -55,16 +55,13 @@ export function RoomHeader({
           />
           {streaming ? (
             <span style={{ color: 'var(--accent-primary)', fontWeight: 500 }}>
-              Agent 讨论中 · 第 {streaming.round_index}/{streaming.round_limit} 轮
+              发言中 {streaming.round_index}/{streaming.round_limit}
             </span>
           ) : isArchived ? (
-            <span>已归档（只读）</span>
+            <span>已归档</span>
           ) : (
             <span>
-              {humans.length} 位成员 ·{' '}
-              {activeAgents.length > 0
-                ? `${liveAgents.length}/${activeAgents.length} 个 Agent 对话在线`
-                : '尚未邀请 Agent 对话'}
+              {humans.length} 人{activeAgents.length > 0 ? ` · ${liveAgents.length} 对话` : ''}
             </span>
           )}
         </div>

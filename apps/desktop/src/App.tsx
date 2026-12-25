@@ -175,27 +175,23 @@ export function App() {
             ) : (
               <div className="empty-state">
                 <div className="empty-icon-circle">
-                  <MessageSquarePlus size={28} />
+                  <MessageSquarePlus size={26} />
                 </div>
-                <h3>拉队友建群，开启人机协作</h3>
-                <p style={{ margin: 0, maxWidth: 400, fontSize: 13.5 }}>
-                  像飞书一样先和队友建群，进群后随时按 <code>Agent › Project › 对话</code>{' '}
-                  邀请你们各自的 AI 对话入群，并用 <code>@</code> 指定对话发言。
-                </p>
-                <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+                <h3>开始群聊</h3>
+                <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
                   <button
                     type="button"
                     className="btn btn-primary"
                     onClick={() => setRoomModal('create')}
                   >
-                    创建群聊
+                    新建群聊
                   </button>
                   <button
                     type="button"
                     className="btn btn-secondary"
                     onClick={() => setRoomModal('join')}
                   >
-                    邀请码加入
+                    加入群聊
                   </button>
                 </div>
               </div>

@@ -111,17 +111,13 @@ export function MessageFeed({
     <div className="message-feed" role="log" aria-label="群聊消息流">
       {messages.length === 0 && !streaming && (
         <div className="room-welcome-card">
-          <h3>群聊「{snapshot.room.title}」已创建</h3>
-          <p>
-            先邀请队友入群，再通过右上角「邀对话」或在输入框打 <code>@</code>{' '}
-            拉入你各自不同 Agent / 项目下的指定对话。
-          </p>
+          <h3>{snapshot.room.title}</h3>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenInviteTeammate}>
-              1. 复制邀请码邀队友
+              邀请队友
             </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={onOpenInviteAgent}>
-              2. 邀请我的 Agent 对话
+              邀请对话
             </button>
           </div>
         </div>
@@ -180,7 +176,7 @@ export function MessageFeed({
                         <strong>{senderName}</strong>
                         {ownerName && <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>}
                         <span className="l0-compact-verb">
-                          已加入群聊并共享 L0 摘要{linkedContext ? ` · v${linkedContext.version}` : ''}
+                          L0{linkedContext ? ` v${linkedContext.version}` : ''}
                         </span>
                       </span>
                     </button>
@@ -190,7 +186,7 @@ export function MessageFeed({
                       style={{ height: 24, fontSize: 11.5 }}
                       onClick={onInspectContext}
                     >
-                      侧栏查看
+                      详情
                     </button>
                   </div>
 
@@ -260,7 +256,7 @@ export function MessageFeed({
                   <div className="feishu-decision-head">
                     <span className="decision-badge">
                       <CheckCircle2 size={14} />
-                      团队决策 · 自动回写本地
+                      群决策
                     </span>
                     <button
                       type="button"
@@ -268,7 +264,7 @@ export function MessageFeed({
                       style={{ height: 24, fontSize: 12 }}
                       onClick={onInspectDecisions}
                     >
-                      查看回执
+                      详情
                     </button>
                   </div>
                   <div className="msg-text" style={{ fontWeight: 500 }}>

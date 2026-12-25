@@ -299,12 +299,7 @@ export function InviteAgentModal({
         onSubmit={handleSubmit}
       >
         <div className="modal-head">
-          <div>
-            <h3>邀请 Agent 对话加入「{roomTitle}」</h3>
-            <p className="modal-sub">
-              按 Agent → Project → 对话选择，支持一次拉入多个不同 Agent 或多个对话，仅上传经你确认的 L0 摘要
-            </p>
-          </div>
+          <h3>邀请对话 · {roomTitle}</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
             <X size={18} />
           </button>
@@ -313,13 +308,13 @@ export function InviteAgentModal({
         {manualMode ? (
           <div className="modal-body">
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-              <strong style={{ fontSize: 13.5 }}>手动添加自定义 Agent 会话</strong>
+              <strong style={{ fontSize: 13.5 }}>手动添加</strong>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={() => setManualMode(false)}
               >
-                返回目录选择
+                返回列表
               </button>
             </div>
             <div className="field-row">
@@ -350,7 +345,7 @@ export function InviteAgentModal({
             </div>
             <div className="field-row">
               <div className="field">
-                <label htmlFor="mWorkspace">项目路径（只读沙箱边界）</label>
+                <label htmlFor="mWorkspace">项目路径</label>
                 <input
                   id="mWorkspace"
                   className="input"
@@ -371,29 +366,29 @@ export function InviteAgentModal({
               </div>
             </div>
             <div className="field">
-              <label htmlFor="mGoal">当前目标（Goal）</label>
+              <label htmlFor="mGoal">目标</label>
               <input
                 id="mGoal"
                 className="input"
                 value={manualGoal}
                 onChange={(e) => setManualGoal(e.target.value)}
-                placeholder="例如：对齐首页游标分页 API 契约"
+                placeholder="目标"
                 required
               />
             </div>
             <div className="field">
-              <label htmlFor="mSummary">L0 分享摘要</label>
+              <label htmlFor="mSummary">摘要</label>
               <textarea
                 id="mSummary"
                 className="textarea"
                 value={manualSummary}
                 onChange={(e) => setManualSummary(e.target.value)}
-                placeholder="2-4 行核心背景与待对齐问题..."
+                placeholder="摘要"
                 required
               />
             </div>
             <div className="field">
-              <label htmlFor="mFiles">引用文件路径（逗号或换行分隔，可选）</label>
+              <label htmlFor="mFiles">关联文件（可选）</label>
               <input
                 id="mFiles"
                 className="input"
@@ -414,7 +409,7 @@ export function InviteAgentModal({
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="搜索项目名、对话标题或分支..."
+                    placeholder="搜索项目或对话"
                     autoFocus
                   />
                 </div>
@@ -461,13 +456,8 @@ export function InviteAgentModal({
               <div className="picker-tree-scroll">
                 {visibleGroups.length === 0 ? (
                   <div className="picker-empty">
-                    <p style={{ margin: '0 0 8px', fontWeight: 550, color: 'var(--text-primary)' }}>
-                      {isTauriRuntime() ? '未找到匹配的本地对话' : '当前为浏览器预览模式'}
-                    </p>
-                    <p style={{ margin: '0 0 12px', fontSize: 12.5 }}>
-                      {isTauriRuntime()
-                        ? '请确认本机已在 Antigravity、Codex 或 Claude Code 中开启过对话，或点击左下角手动添加。'
-                        : '本地目录自动扫描仅在 Tauri 桌面端生效，你可以在下方手动添加自定义会话测试。'}
+                    <p style={{ margin: '0 0 12px', fontSize: 13 }}>
+                      {isTauriRuntime() ? '暂无匹配对话' : '暂无本地对话'}
                     </p>
                     <button
                       type="button"
@@ -475,7 +465,7 @@ export function InviteAgentModal({
                       onClick={() => setManualMode(true)}
                     >
                       <Plus size={13} />
-                      <span>手动添加会话</span>
+                      <span>手动添加</span>
                     </button>
                   </div>
                 ) : (
@@ -581,7 +571,7 @@ export function InviteAgentModal({
             <div className="picker-right">
               <div className="picker-right-head">
                 <span>
-                  已选待入群 <strong>{selected.length}</strong> 个对话
+                  已选 <strong>{selected.length}</strong>
                 </span>
                 {selected.length > 0 && (
                   <button
@@ -596,13 +586,8 @@ export function InviteAgentModal({
 
               <div className="picker-selected-scroll">
                 {selected.length === 0 ? (
-                  <div className="picker-empty" style={{ paddingTop: 64 }}>
-                    <p style={{ margin: '0 0 6px', fontSize: 13, color: 'var(--text-secondary)' }}>
-                      从左侧勾选要拉进群的对话
-                    </p>
-                    <p style={{ margin: 0, fontSize: 12 }}>
-                      可同时选择不同 Agent 或同一项目下的多个对话，入群后可用 <code>@</code> 精准点名发言
-                    </p>
+                  <div className="picker-empty" style={{ paddingTop: 72 }}>
+                    <p style={{ margin: 0, fontSize: 13 }}>未选择对话</p>
                   </div>
                 ) : (
                   selected.map((item) => (
@@ -651,7 +636,7 @@ export function InviteAgentModal({
                             })
                           }
                         >
-                          <option value="fork_new_session">Fork 新会话（推荐）</option>
+                          <option value="fork_new_session">Fork 新会话</option>
                           <option value="continue_in_place">原地继续</option>
                         </select>
 
@@ -662,18 +647,18 @@ export function InviteAgentModal({
                           onClick={() => updateSelected(item.key, { expanded: !item.expanded })}
                         >
                           <SlidersHorizontal size={11} />
-                          <span>{item.expanded ? '收起 L0' : '微调 L0'}</span>
+                          <span>{item.expanded ? '收起' : 'L0'}</span>
                         </button>
                       </div>
 
                       {item.extracting ? (
-                        <div className="l0-mini-status">正在提取并本地脱敏 L0 摘要...</div>
+                        <div className="l0-mini-status">提取中...</div>
                       ) : (
                         <>
                           {item.redactions.length > 0 && (
                             <div className="l0-mini-alert">
                               <ShieldAlert size={12} />
-                              <span>已自动脱敏 {item.redactions.length} 处敏感信息</span>
+                              <span>已脱敏 {item.redactions.length} 处</span>
                             </div>
                           )}
                           {!item.expanded ? (
@@ -759,7 +744,7 @@ export function InviteAgentModal({
                 onClick={() => setManualMode(true)}
               >
                 <Plus size={13} />
-                <span>手动添加自定义会话</span>
+                <span>手动添加</span>
               </button>
             )}
           </div>
@@ -772,11 +757,7 @@ export function InviteAgentModal({
               className="btn btn-primary"
               disabled={submitting || (!manualMode && selected.length === 0)}
             >
-              {submitting
-                ? '正在邀请入群...'
-                : manualMode
-                  ? '确认并邀请入群'
-                  : `邀请入群 (${selected.length})`}
+              {submitting ? '邀请中...' : manualMode ? '邀请' : `邀请 (${selected.length})`}
             </button>
           </div>
         </div>

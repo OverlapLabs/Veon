@@ -85,32 +85,32 @@ export function CreateJoinRoomModal({
           {tab === 'create' ? (
             <>
               <div className="field">
-                <label htmlFor="roomTitle">群聊名称</label>
+                <label htmlFor="roomTitle">群名称</label>
                 <input
                   id="roomTitle"
                   className="input"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="例如：接口联调 / 性能排查 / 重连机制对齐"
+                  placeholder="输入群名称"
                   autoFocus
                   required
                 />
               </div>
               <div className="field-row">
                 <div className="field">
-                  <label htmlFor="roomMode">房间模式</label>
+                  <label htmlFor="roomMode">类型</label>
                   <select
                     id="roomMode"
                     className="select"
                     value={mode}
                     onChange={(e) => setMode(e.target.value as RoomMode)}
                   >
-                    <option value="persistent">持久化（Persistent）</option>
-                    <option value="ephemeral">临时讨论（Ephemeral）</option>
+                    <option value="persistent">持久群聊</option>
+                    <option value="ephemeral">临时群聊</option>
                   </select>
                 </div>
                 <div className="field">
-                  <label htmlFor="turnLimit">Agent 连续发言上限（熔断轮次）</label>
+                  <label htmlFor="turnLimit">连续发言上限</label>
                   <input
                     id="turnLimit"
                     type="number"
@@ -126,25 +126,25 @@ export function CreateJoinRoomModal({
           ) : (
             <>
               <div className="field">
-                <label htmlFor="inviteToken">房间邀请码（inv_...）</label>
+                <label htmlFor="inviteToken">邀请码</label>
                 <input
                   id="inviteToken"
                   className="input"
                   value={inviteToken}
                   onChange={(e) => setInviteToken(e.target.value)}
-                  placeholder="粘贴队友复制给你的 inv_..."
+                  placeholder="inv_..."
                   autoFocus
                   required
                 />
               </div>
               <div className="field">
-                <label htmlFor="joinDisplayName">群内昵称（可选，默认使用当前登录昵称）</label>
+                <label htmlFor="joinDisplayName">群昵称（可选）</label>
                 <input
                   id="joinDisplayName"
                   className="input"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="留空则沿用当前昵称"
+                  placeholder="默认沿用当前昵称"
                 />
               </div>
             </>
@@ -158,7 +158,7 @@ export function CreateJoinRoomModal({
             取消
           </button>
           <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? '处理中...' : tab === 'create' ? '创建并进入' : '加入群聊'}
+            {submitting ? '处理中...' : tab === 'create' ? '创建' : '加入'}
           </button>
         </div>
       </form>

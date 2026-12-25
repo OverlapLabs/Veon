@@ -119,7 +119,7 @@ export function RightDrawer({
                       />
                     </div>
                     <div className="member-sub">
-                      {h.owner_user_id === room.created_by ? '群主' : '成员'} · 最高发言优先级
+                      {h.owner_user_id === room.created_by ? '群主' : '成员'}
                     </div>
                   </div>
                 </div>
@@ -127,19 +127,10 @@ export function RightDrawer({
             </div>
 
             <div>
-              <div className="drawer-section-title">群内 Agent 对话 ({agents.length})</div>
+              <div className="drawer-section-title">对话 ({agents.length})</div>
               {agents.length === 0 ? (
                 <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                  <p style={{ margin: '0 0 10px' }}>暂未邀请 Agent 对话入群</p>
-                  {!isArchived && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={onOpenInviteAgent}
-                    >
-                      按 Agent / 项目选择对话
-                    </button>
-                  )}
+                  <p style={{ margin: 0 }}>暂无对话</p>
                 </div>
               ) : (
                 agents.map((a) => {
@@ -215,9 +206,7 @@ export function RightDrawer({
           <>
             {contexts.length === 0 ? (
               <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                <p style={{ margin: 0 }}>
-                  邀请 Agent 对话入群后，各自经确认的 L0 摘要卡片会汇总在这里。源码与完整私聊永不上传。
-                </p>
+                <p style={{ margin: 0 }}>暂无共享上下文</p>
               </div>
             ) : (
               contexts.map((ctx) => {
@@ -273,15 +262,13 @@ export function RightDrawer({
           <>
             {decisions.length === 0 ? (
               <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                <p style={{ margin: 0 }}>
-                  在输入框点击「发起决策」后，团队决议及每条 Agent 对话的本地回写回执会沉淀在这里。
-                </p>
+                <p style={{ margin: 0 }}>暂无决策</p>
               </div>
             ) : (
               [...decisions].reverse().map((d) => (
                 <div key={d.id} className="drawer-card">
                   <h4>
-                    <span style={{ color: 'var(--status-green-text)' }}>已达成决策</span>
+                    <span style={{ color: 'var(--status-green-text)' }}>决策</span>
                     <span className="msg-time">{formatShortTime(d.created_at)}</span>
                   </h4>
                   <p style={{ color: 'var(--text-primary)', whiteSpace: 'pre-wrap' }}>{d.content}</p>
