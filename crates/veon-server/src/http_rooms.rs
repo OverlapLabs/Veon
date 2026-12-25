@@ -186,7 +186,7 @@ pub(crate) async fn require_room(
     state
         .rooms
         .get_room(room_id)
-        .await
+        .await?
         .ok_or_else(|| ServerError::NotFound(format!("room {room_id} not found")))
 }
 

@@ -3,6 +3,7 @@ mod effects;
 mod handle;
 mod mentions;
 mod registry;
+mod restore;
 mod runtime;
 
 pub use command::RoomCommand;
@@ -80,7 +81,7 @@ mod tests {
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
-            .await;
+            .await?;
         let room_id = handle.room_id();
         let mut rx = handle.subscribe();
 
@@ -192,7 +193,7 @@ mod tests {
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
-            .await;
+            .await?;
         let room_id = handle.room_id();
         let agent_a = make_agent(room_id, lin, DeviceId::new(), "Codex", AdapterKind::Codex);
         let agent_b = make_agent(
@@ -245,7 +246,7 @@ mod tests {
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
-            .await;
+            .await?;
         let room_id = handle.room_id();
         let human = ParticipantSummary {
             id: ParticipantId::new(),

@@ -14,6 +14,7 @@ use crate::actor::RoomActorHandle;
 use crate::auth::AuthenticatedUser;
 use crate::error::ServerError;
 use crate::http::AppState;
+use crate::repo::DeviceRecord;
 
 const OUTBOUND_QUEUE_CAPACITY: usize = 256;
 
@@ -107,21 +108,7 @@ async fn dispatch_event(
     }
 
     if let WsEvent::Hello(hello) = event {
-        let user = state.auth.authenticate_token(&hello.token).await?;
-        let ack = HelloAckPayload {
-            user_id: user.user_id,
-            display_name: user.display_name.clone(),
-            device_id: hello.device_id,
-            server_time: Utc::now(),
-        };
-        *session = Some(SessionContext {
-            user,
-            device_id: hello.device_id,
-            capabilities: hello.capabilities,
-            subscribed_room: None,
-        });
-        let _ = out_tx.send(WsEnvelope::new(WsEvent::HelloAck(ack))).await;
-        return Ok(());
+        return handle_hello(state, session, out_tx, hello).await;
     }
 
     let ctx = session.as_mut().ok_or_else(|| {
@@ -203,6 +190,39 @@ async fn dispatch_event(
     Ok(())
 }
 
+async fn handle_hello(
+    state: &Arc<AppState>,
+    session: &mut Option<SessionContext>,
+    out_tx: &mpsc::Sender<WsEnvelope>,
+    hello: veon_protocol::HelloPayload,
+) -> Result<(), ServerError> {
+    let user = state.auth.authenticate_token(&hello.token).await?;
+    let repo = state.rooms.repository();
+    repo.upsert_user(&user, state.auth.mode()).await?;
+    repo.upsert_device(&DeviceRecord {
+        id: hello.device_id,
+        user_id: user.user_id,
+        hostname: hello.hostname,
+        os: hello.os,
+        capabilities: hello.capabilities.clone(),
+    })
+    .await?;
+    let ack = HelloAckPayload {
+        user_id: user.user_id,
+        display_name: user.display_name.clone(),
+        device_id: hello.device_id,
+        server_time: Utc::now(),
+    };
+    *session = Some(SessionContext {
+        user,
+        device_id: hello.device_id,
+        capabilities: hello.capabilities,
+        subscribed_room: None,
+    });
+    let _ = out_tx.send(WsEnvelope::new(WsEvent::HelloAck(ack))).await;
+    Ok(())
+}
+
 async fn subscribe_room(
     state: &Arc<AppState>,
     ctx: &mut SessionContext,
@@ -254,7 +274,7 @@ async fn require_room(
     state
         .rooms
         .get_room(room_id)
-        .await
+        .await?
         .ok_or_else(|| ServerError::NotFound(format!("room {room_id} not found")))
 }
 

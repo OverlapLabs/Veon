@@ -1,0 +1,206 @@
+use std::collections::HashMap;
+
+use sqlx::types::Json;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+use veon_protocol::{
+    ContextPacket, ContextPacketId, DecisionAck, DecisionId, DecisionRecord, DeviceId, MessageId,
+    ParticipantId, ParticipantSummary, RoomId, RoomMessage, TurnRunId, UserId,
+};
+
+use crate::error::ServerError;
+use crate::repo_pg_codec::{
+    parse_adapter_kind, parse_attach_mode, parse_capability_mode, parse_decision_ack_status,
+    parse_message_kind, parse_participant_kind, parse_participant_status,
+};
+
+pub(crate) async fn load_participants(
+    pool: &PgPool,
+    room_id: RoomId,
+) -> Result<Vec<ParticipantSummary>, ServerError> {
+    let rows = sqlx::query(
+        "SELECT id, room_id, kind, display_name, owner_user_id, device_id,
+                adapter_kind, capability_mode, attach_mode, local_session_ref,
+                role_tag, status, has_approved_context
+         FROM room_participants
+         WHERE room_id = $1
+         ORDER BY joined_at ASC, id ASC",
+    )
+    .bind(room_id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            let adapter_kind = row
+                .try_get::<Option<String>, _>("adapter_kind")?
+                .as_deref()
+                .map(parse_adapter_kind)
+                .transpose()?;
+            let capability_mode = row
+                .try_get::<Option<String>, _>("capability_mode")?
+                .as_deref()
+                .map(parse_capability_mode)
+                .transpose()?;
+            let attach_mode = row
+                .try_get::<Option<String>, _>("attach_mode")?
+                .as_deref()
+                .map(parse_attach_mode)
+                .transpose()?;
+            Ok(ParticipantSummary {
+                id: ParticipantId::from_uuid(row.try_get("id")?),
+                room_id: RoomId::from_uuid(row.try_get("room_id")?),
+                kind: parse_participant_kind(row.try_get::<String, _>("kind")?.as_str())?,
+                display_name: row.try_get("display_name")?,
+                owner_user_id: UserId::from_uuid(row.try_get("owner_user_id")?),
+                device_id: row
+                    .try_get::<Option<Uuid>, _>("device_id")?
+                    .map(DeviceId::from_uuid),
+                adapter_kind,
+                capability_mode,
+                attach_mode,
+                local_session_ref: row.try_get("local_session_ref")?,
+                role_tag: row.try_get("role_tag")?,
+                status: parse_participant_status(row.try_get::<String, _>("status")?.as_str())?,
+                has_approved_context: row.try_get("has_approved_context")?,
+            })
+        })
+        .collect()
+}
+
+pub(crate) async fn load_contexts(
+    pool: &PgPool,
+    room_id: RoomId,
+) -> Result<Vec<ContextPacket>, ServerError> {
+    let rows = sqlx::query(
+        "SELECT DISTINCT ON (participant_id)
+                id, room_id, participant_id, version, summary, goal,
+                findings, contracts, assumptions, files, tool_name, branch_name, approved_at
+         FROM context_packets
+         WHERE room_id = $1
+         ORDER BY participant_id, version DESC",
+    )
+    .bind(room_id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+
+    let mut packets: Vec<ContextPacket> = rows
+        .into_iter()
+        .map(|row| {
+            let version_i32: i32 = row.try_get("version")?;
+            let version = u32::try_from(version_i32).unwrap_or(1);
+            Ok(ContextPacket {
+                id: ContextPacketId::from_uuid(row.try_get("id")?),
+                room_id: RoomId::from_uuid(row.try_get("room_id")?),
+                participant_id: ParticipantId::from_uuid(row.try_get("participant_id")?),
+                version,
+                summary: row.try_get("summary")?,
+                goal: row.try_get("goal")?,
+                findings: row.try_get::<Json<Vec<String>>, _>("findings")?.0,
+                contracts: row.try_get::<Json<Vec<String>>, _>("contracts")?.0,
+                assumptions: row.try_get::<Json<Vec<String>>, _>("assumptions")?.0,
+                files: row.try_get::<Json<Vec<String>>, _>("files")?.0,
+                tool_name: row.try_get("tool_name")?,
+                branch_name: row.try_get("branch_name")?,
+                approved_at: row.try_get("approved_at")?,
+            })
+        })
+        .collect::<Result<_, ServerError>>()?;
+
+    packets.sort_by_key(|c| c.approved_at);
+    Ok(packets)
+}
+
+pub(crate) async fn load_messages(
+    pool: &PgPool,
+    room_id: RoomId,
+) -> Result<Vec<RoomMessage>, ServerError> {
+    let rows = sqlx::query(
+        "SELECT id, room_id, seq, sender_participant_id, kind, content,
+                referenced_files, mentions, turn_run_id, created_at
+         FROM messages
+         WHERE room_id = $1
+         ORDER BY seq ASC",
+    )
+    .bind(room_id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            let mentions: Vec<Uuid> = row.try_get("mentions")?;
+            Ok(RoomMessage {
+                id: MessageId::from_uuid(row.try_get("id")?),
+                room_id: RoomId::from_uuid(row.try_get("room_id")?),
+                seq: row.try_get("seq")?,
+                sender_participant_id: row
+                    .try_get::<Option<Uuid>, _>("sender_participant_id")?
+                    .map(ParticipantId::from_uuid),
+                kind: parse_message_kind(row.try_get::<String, _>("kind")?.as_str())?,
+                content: row.try_get("content")?,
+                referenced_files: row.try_get::<Json<Vec<String>>, _>("referenced_files")?.0,
+                mentions: mentions.into_iter().map(ParticipantId::from_uuid).collect(),
+                turn_run_id: row
+                    .try_get::<Option<Uuid>, _>("turn_run_id")?
+                    .map(TurnRunId::from_uuid),
+                created_at: row.try_get("created_at")?,
+            })
+        })
+        .collect()
+}
+
+pub(crate) async fn load_decisions(
+    pool: &PgPool,
+    room_id: RoomId,
+) -> Result<Vec<DecisionRecord>, ServerError> {
+    let decision_rows = sqlx::query(
+        "SELECT id, room_id, author_user_id, content, created_at
+         FROM decisions
+         WHERE room_id = $1
+         ORDER BY created_at ASC, id ASC",
+    )
+    .bind(room_id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+
+    let ack_rows = sqlx::query(
+        "SELECT a.decision_id, a.participant_id, a.status, a.detail, a.updated_at
+         FROM decision_acks a
+         INNER JOIN decisions d ON d.id = a.decision_id
+         WHERE d.room_id = $1
+         ORDER BY a.updated_at ASC, a.participant_id ASC",
+    )
+    .bind(room_id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+
+    let mut acks_by_decision: HashMap<Uuid, Vec<DecisionAck>> = HashMap::new();
+    for row in ack_rows {
+        let decision_id: Uuid = row.try_get("decision_id")?;
+        let status_raw: String = row.try_get("status")?;
+        acks_by_decision
+            .entry(decision_id)
+            .or_default()
+            .push(DecisionAck {
+                participant_id: ParticipantId::from_uuid(row.try_get("participant_id")?),
+                status: parse_decision_ack_status(status_raw.as_str())?,
+                detail: row.try_get("detail")?,
+                updated_at: row.try_get("updated_at")?,
+            });
+    }
+
+    decision_rows
+        .into_iter()
+        .map(|row| {
+            let id: Uuid = row.try_get("id")?;
+            Ok(DecisionRecord {
+                id: DecisionId::from_uuid(id),
+                room_id: RoomId::from_uuid(row.try_get("room_id")?),
+                author_user_id: UserId::from_uuid(row.try_get("author_user_id")?),
+                content: row.try_get("content")?,
+                created_at: row.try_get("created_at")?,
+                acks: acks_by_decision.remove(&id).unwrap_or_default(),
+            })
+        })
+        .collect()
+}

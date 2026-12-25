@@ -4,11 +4,23 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::RwLock;
 use veon_protocol::{
-    ContextPacket, DecisionAck, DecisionId, DecisionRecord, ParticipantSummary, RoomId,
-    RoomMessage, RoomSnapshotPayload, RoomSummary,
+    ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
+    ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnRun, UserId,
 };
 
+use crate::actor::RoomInvite;
+use crate::auth::AuthenticatedUser;
+use crate::config::AuthMode;
 use crate::error::ServerError;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceRecord {
+    pub id: DeviceId,
+    pub user_id: UserId,
+    pub hostname: String,
+    pub os: String,
+    pub capabilities: Vec<ClientCapability>,
+}
 
 /// Storage abstraction decoupling `RoomActor` orchestration from database persistence.
 ///
@@ -16,11 +28,20 @@ use crate::error::ServerError;
 /// servers plug in `PgRoomRepository` backed by PostgreSQL.
 #[async_trait]
 pub trait RoomRepository: Send + Sync {
+    async fn upsert_user(
+        &self,
+        user: &AuthenticatedUser,
+        auth_mode: AuthMode,
+    ) -> Result<(), ServerError>;
+    async fn upsert_device(&self, device: &DeviceRecord) -> Result<(), ServerError>;
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError>;
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError>;
+    async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError>;
+    async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError>;
     async fn upsert_participant(&self, participant: &ParticipantSummary)
     -> Result<(), ServerError>;
     async fn save_context_packet(&self, packet: &ContextPacket) -> Result<(), ServerError>;
+    async fn save_turn_run(&self, turn: &TurnRun) -> Result<(), ServerError>;
     async fn append_message(&self, message: &RoomMessage) -> Result<(), ServerError>;
     async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError>;
     async fn update_decision_ack(
@@ -34,6 +55,7 @@ pub trait RoomRepository: Send + Sync {
 #[derive(Clone, Default)]
 pub struct InMemoryRoomRepository {
     rooms: Arc<RwLock<HashMap<RoomId, RoomSnapshotPayload>>>,
+    invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
 }
 
 impl InMemoryRoomRepository {
@@ -44,6 +66,18 @@ impl InMemoryRoomRepository {
 
 #[async_trait]
 impl RoomRepository for InMemoryRoomRepository {
+    async fn upsert_user(
+        &self,
+        _user: &AuthenticatedUser,
+        _auth_mode: AuthMode,
+    ) -> Result<(), ServerError> {
+        Ok(())
+    }
+
+    async fn upsert_device(&self, _device: &DeviceRecord) -> Result<(), ServerError> {
+        Ok(())
+    }
+
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
         let mut guard = self.rooms.write().await;
         guard
@@ -62,6 +96,17 @@ impl RoomRepository for InMemoryRoomRepository {
 
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {
         Ok(self.rooms.read().await.get(&room_id).cloned())
+    }
+
+    async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError> {
+        let mut guard = self.invites.write().await;
+        guard.retain(|_, existing| existing.room_id != invite.room_id);
+        guard.insert(invite.invite_token.clone(), invite.clone());
+        Ok(())
+    }
+
+    async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError> {
+        Ok(self.invites.read().await.get(invite_token).cloned())
     }
 
     async fn upsert_participant(
@@ -92,6 +137,10 @@ impl RoomRepository for InMemoryRoomRepository {
         snap.contexts
             .retain(|c| c.participant_id != packet.participant_id);
         snap.contexts.push(packet.clone());
+        Ok(())
+    }
+
+    async fn save_turn_run(&self, _turn: &TurnRun) -> Result<(), ServerError> {
         Ok(())
     }
 

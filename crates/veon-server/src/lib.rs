@@ -7,4 +7,8 @@ pub mod http;
 pub mod http_participants;
 pub mod http_rooms;
 pub mod repo;
+pub mod repo_pg;
+mod repo_pg_codec;
+mod repo_pg_read;
+mod repo_pg_write;
 pub mod ws;

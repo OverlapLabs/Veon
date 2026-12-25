@@ -10,6 +10,7 @@ use veon_protocol::{DeviceId, RoomId, RoomMode, RoomState, RoomSummary, UserId};
 use crate::actor::handle::RoomActorHandle;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
+use crate::repo::{InMemoryRoomRepository, RoomRepository};
 
 pub const DEFAULT_INVITE_TTL_SECONDS: i64 = 86_400;
 pub const MIN_INVITE_TTL_SECONDS: i64 = 60;
@@ -22,15 +23,34 @@ pub struct RoomInvite {
     pub expires_at: DateTime<Utc>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct RoomRegistry {
     rooms: Arc<RwLock<HashMap<RoomId, RoomActorHandle>>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
+    repo: Arc<dyn RoomRepository>,
+}
+
+impl Default for RoomRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RoomRegistry {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_repository(Arc::new(InMemoryRoomRepository::new()))
+    }
+
+    pub fn with_repository(repo: Arc<dyn RoomRepository>) -> Self {
+        Self {
+            rooms: Arc::new(RwLock::new(HashMap::new())),
+            invites: Arc::new(RwLock::new(HashMap::new())),
+            repo,
+        }
+    }
+
+    pub fn repository(&self) -> &Arc<dyn RoomRepository> {
+        &self.repo
     }
 
     pub async fn create_room(
@@ -39,28 +59,43 @@ impl RoomRegistry {
         mode: RoomMode,
         default_turn_limit: u8,
         created_by: UserId,
-    ) -> RoomActorHandle {
+    ) -> Result<RoomActorHandle, ServerError> {
         let now = Utc::now();
         let summary = RoomSummary {
             id: RoomId::new(),
             title,
             mode,
             state: RoomState::Idle,
-            default_turn_limit: default_turn_limit.max(1),
+            default_turn_limit: default_turn_limit.clamp(1, 20),
             created_by,
             created_at: now,
             updated_at: now,
         };
-        let handle = RoomActor::spawn(summary);
+        self.repo.save_room(&summary).await?;
+        let handle = RoomActor::spawn(summary, Arc::clone(&self.repo));
         self.rooms
             .write()
             .await
             .insert(handle.room_id(), handle.clone());
-        handle
+        Ok(handle)
     }
 
-    pub async fn get_room(&self, room_id: RoomId) -> Option<RoomActorHandle> {
-        self.rooms.read().await.get(&room_id).cloned()
+    pub async fn get_room(&self, room_id: RoomId) -> Result<Option<RoomActorHandle>, ServerError> {
+        if let Some(handle) = self.rooms.read().await.get(&room_id).cloned() {
+            return Ok(Some(handle));
+        }
+
+        let Some(snapshot) = self.repo.load_room(room_id).await? else {
+            return Ok(None);
+        };
+
+        let mut guard = self.rooms.write().await;
+        if let Some(existing) = guard.get(&room_id).cloned() {
+            return Ok(Some(existing));
+        }
+        let handle = RoomActor::spawn_from_snapshot(snapshot, Arc::clone(&self.repo));
+        guard.insert(room_id, handle.clone());
+        Ok(Some(handle))
     }
 
     pub async fn list_room_ids(&self) -> Vec<RoomId> {
@@ -84,6 +119,8 @@ impl RoomRegistry {
             invite_token: format!("inv_{}", Uuid::now_v7().simple()),
             expires_at: Utc::now() + Duration::seconds(ttl),
         };
+        self.repo.save_invite(&invite).await?;
+
         let mut guard = self.invites.write().await;
         guard.retain(|_, existing| existing.room_id != room_id);
         guard.insert(invite.invite_token.clone(), invite.clone());
@@ -98,13 +135,21 @@ impl RoomRegistry {
             ));
         }
 
-        let invite = self
-            .invites
-            .read()
-            .await
-            .get(token)
-            .cloned()
-            .ok_or_else(|| ServerError::NotFound("invite token not found".to_owned()))?;
+        let cached = self.invites.read().await.get(token).cloned();
+        let invite = if let Some(found) = cached {
+            found
+        } else {
+            let loaded = self
+                .repo
+                .find_invite(token)
+                .await?
+                .ok_or_else(|| ServerError::NotFound("invite token not found".to_owned()))?;
+            self.invites
+                .write()
+                .await
+                .insert(loaded.invite_token.clone(), loaded.clone());
+            loaded
+        };
 
         if invite.expires_at <= Utc::now() {
             return Err(ServerError::Forbidden(

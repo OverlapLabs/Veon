@@ -95,7 +95,13 @@ pub(crate) async fn authenticate_headers(
     let token = raw
         .strip_prefix("Bearer ")
         .ok_or_else(|| ServerError::Unauthorized("expected Bearer token".to_owned()))?;
-    state.auth.authenticate_token(token).await
+    let user = state.auth.authenticate_token(token).await?;
+    state
+        .rooms
+        .repository()
+        .upsert_user(&user, state.auth.mode())
+        .await?;
+    Ok(user)
 }
 
 async fn create_room(
@@ -118,7 +124,7 @@ async fn create_room(
             req.default_turn_limit,
             user.user_id,
         )
-        .await;
+        .await?;
 
     let creator = ParticipantSummary {
         id: ParticipantId::new(),

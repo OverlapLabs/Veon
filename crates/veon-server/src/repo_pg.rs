@@ -1,0 +1,284 @@
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use sqlx::{PgPool, Row};
+use veon_protocol::{
+    ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId, ParticipantSummary, RoomId,
+    RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary, TurnRun, UserId,
+};
+
+use crate::actor::RoomInvite;
+use crate::auth::AuthenticatedUser;
+use crate::config::AuthMode;
+use crate::error::ServerError;
+use crate::repo::{DeviceRecord, RoomRepository};
+use crate::repo_pg_codec::{
+    adapter_kind_str, attach_mode_str, auth_mode_str, capability_mode_str, capability_str,
+    parse_room_mode, parse_room_state, participant_kind_str, participant_status_str, room_mode_str,
+    room_state_str,
+};
+use crate::repo_pg_read::{load_contexts, load_decisions, load_messages, load_participants};
+use crate::repo_pg_write;
+
+#[derive(Clone)]
+pub struct PgRoomRepository {
+    pool: PgPool,
+}
+
+impl PgRoomRepository {
+    pub const fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+#[async_trait]
+impl RoomRepository for PgRoomRepository {
+    async fn upsert_user(
+        &self,
+        user: &AuthenticatedUser,
+        auth_mode: AuthMode,
+    ) -> Result<(), ServerError> {
+        sqlx::query(
+            "INSERT INTO users (id, handle, display_name, auth_provider, provider_subject, updated_at)
+             VALUES ($1, $2, $3, $4, $5, NOW())
+             ON CONFLICT (id) DO UPDATE SET
+                 display_name = EXCLUDED.display_name,
+                 updated_at = NOW()",
+        )
+        .bind(user.user_id.as_uuid())
+        .bind(&user.handle)
+        .bind(&user.display_name)
+        .bind(auth_mode_str(auth_mode))
+        .bind(&user.handle)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn upsert_device(&self, device: &DeviceRecord) -> Result<(), ServerError> {
+        let caps: Vec<&str> = device
+            .capabilities
+            .iter()
+            .copied()
+            .map(capability_str)
+            .collect();
+        sqlx::query(
+            "INSERT INTO devices (id, user_id, hostname, os, capabilities, last_seen_at)
+             VALUES ($1, $2, $3, $4, $5, NOW())
+             ON CONFLICT (id) DO UPDATE SET
+                 user_id = EXCLUDED.user_id,
+                 hostname = EXCLUDED.hostname,
+                 os = EXCLUDED.os,
+                 capabilities = EXCLUDED.capabilities,
+                 last_seen_at = NOW()",
+        )
+        .bind(device.id.as_uuid())
+        .bind(device.user_id.as_uuid())
+        .bind(&device.hostname)
+        .bind(&device.os)
+        .bind(&caps)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
+        let archived_at = (room.state == RoomState::Archived).then_some(room.updated_at);
+        sqlx::query(
+            "INSERT INTO rooms (
+                 id, title, mode, state, default_turn_limit, created_by,
+                 created_at, updated_at, archived_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (id) DO UPDATE SET
+                 title = EXCLUDED.title,
+                 mode = EXCLUDED.mode,
+                 state = EXCLUDED.state,
+                 default_turn_limit = EXCLUDED.default_turn_limit,
+                 updated_at = EXCLUDED.updated_at,
+                 archived_at = EXCLUDED.archived_at",
+        )
+        .bind(room.id.as_uuid())
+        .bind(&room.title)
+        .bind(room_mode_str(room.mode))
+        .bind(room_state_str(room.state))
+        .bind(i16::from(room.default_turn_limit.clamp(1, 20)))
+        .bind(room.created_by.as_uuid())
+        .bind(room.created_at)
+        .bind(room.updated_at)
+        .bind(archived_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {
+        let maybe_room = sqlx::query(
+            "SELECT id, title, mode, state, default_turn_limit, created_by, created_at, updated_at
+             FROM rooms
+             WHERE id = $1",
+        )
+        .bind(room_id.as_uuid())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(row) = maybe_room else {
+            return Ok(None);
+        };
+
+        let limit_i16: i16 = row.try_get("default_turn_limit")?;
+        let room = RoomSummary {
+            id: RoomId::from_uuid(row.try_get("id")?),
+            title: row.try_get("title")?,
+            mode: parse_room_mode(row.try_get::<String, _>("mode")?.as_str())?,
+            state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
+            default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
+            created_by: UserId::from_uuid(row.try_get("created_by")?),
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        };
+
+        if room.state == RoomState::AgentSpeaking {
+            sqlx::query(
+                "UPDATE turn_runs
+                 SET status = 'aborted', abort_reason = 'device_disconnected', ended_at = NOW()
+                 WHERE room_id = $1 AND status IN ('queued', 'streaming')",
+            )
+            .bind(room_id.as_uuid())
+            .execute(&self.pool)
+            .await?;
+        }
+
+        let participants = load_participants(&self.pool, room_id).await?;
+        let contexts = load_contexts(&self.pool, room_id).await?;
+        let messages = load_messages(&self.pool, room_id).await?;
+        let decisions = load_decisions(&self.pool, room_id).await?;
+
+        Ok(Some(RoomSnapshotPayload {
+            room,
+            participants,
+            contexts,
+            messages,
+            active_turn: None,
+            decisions,
+        }))
+    }
+
+    async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError> {
+        sqlx::query(
+            "UPDATE rooms
+             SET invite_token = $2, invite_expires_at = $3, updated_at = NOW()
+             WHERE id = $1",
+        )
+        .bind(invite.room_id.as_uuid())
+        .bind(&invite.invite_token)
+        .bind(invite.expires_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError> {
+        let row = sqlx::query(
+            "SELECT id, invite_token, invite_expires_at
+             FROM rooms
+             WHERE invite_token = $1",
+        )
+        .bind(invite_token)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let Some(token) = row.try_get::<Option<String>, _>("invite_token")? else {
+            return Ok(None);
+        };
+        let Some(expires_at) = row.try_get::<Option<DateTime<Utc>>, _>("invite_expires_at")? else {
+            return Ok(None);
+        };
+
+        Ok(Some(RoomInvite {
+            room_id: RoomId::from_uuid(row.try_get("id")?),
+            invite_token: token,
+            expires_at,
+        }))
+    }
+
+    async fn upsert_participant(
+        &self,
+        participant: &ParticipantSummary,
+    ) -> Result<(), ServerError> {
+        if let Some(device_id) = participant.device_id {
+            sqlx::query(
+                "INSERT INTO devices (id, user_id, hostname, os, capabilities, last_seen_at)
+                 VALUES ($1, $2, 'pending-device', 'unknown', ARRAY['bridge']::TEXT[], NOW())
+                 ON CONFLICT (id) DO NOTHING",
+            )
+            .bind(device_id.as_uuid())
+            .bind(participant.owner_user_id.as_uuid())
+            .execute(&self.pool)
+            .await?;
+        }
+
+        sqlx::query(
+            "INSERT INTO room_participants (
+                 id, room_id, kind, display_name, owner_user_id, device_id,
+                 adapter_kind, capability_mode, attach_mode, local_session_ref,
+                 role_tag, status, has_approved_context, updated_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
+             ON CONFLICT (id) DO UPDATE SET
+                 display_name = EXCLUDED.display_name,
+                 device_id = EXCLUDED.device_id,
+                 adapter_kind = EXCLUDED.adapter_kind,
+                 capability_mode = EXCLUDED.capability_mode,
+                 attach_mode = EXCLUDED.attach_mode,
+                 local_session_ref = EXCLUDED.local_session_ref,
+                 role_tag = EXCLUDED.role_tag,
+                 status = EXCLUDED.status,
+                 has_approved_context = EXCLUDED.has_approved_context,
+                 updated_at = NOW()",
+        )
+        .bind(participant.id.as_uuid())
+        .bind(participant.room_id.as_uuid())
+        .bind(participant_kind_str(participant.kind))
+        .bind(&participant.display_name)
+        .bind(participant.owner_user_id.as_uuid())
+        .bind(participant.device_id.map(DeviceId::as_uuid))
+        .bind(participant.adapter_kind.map(adapter_kind_str))
+        .bind(participant.capability_mode.map(capability_mode_str))
+        .bind(participant.attach_mode.map(attach_mode_str))
+        .bind(&participant.local_session_ref)
+        .bind(&participant.role_tag)
+        .bind(participant_status_str(participant.status))
+        .bind(participant.has_approved_context)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn save_context_packet(&self, packet: &ContextPacket) -> Result<(), ServerError> {
+        repo_pg_write::save_context_packet(&self.pool, packet).await
+    }
+
+    async fn save_turn_run(&self, turn: &TurnRun) -> Result<(), ServerError> {
+        repo_pg_write::save_turn_run(&self.pool, turn).await
+    }
+
+    async fn append_message(&self, message: &RoomMessage) -> Result<(), ServerError> {
+        repo_pg_write::append_message(&self.pool, message).await
+    }
+
+    async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError> {
+        repo_pg_write::save_decision(&self.pool, decision).await
+    }
+
+    async fn update_decision_ack(
+        &self,
+        _room_id: RoomId,
+        decision_id: DecisionId,
+        ack: &DecisionAck,
+    ) -> Result<(), ServerError> {
+        repo_pg_write::update_decision_ack(&self.pool, decision_id, ack).await
+    }
+}

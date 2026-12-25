@@ -1,17 +1,18 @@
 use chrono::Utc;
+use tracing::warn;
 use veon_protocol::{
     DecisionAck, DecisionAckPayload, DecisionAckStatus, DecisionId, DecisionRecord,
     DecisionSyncPayload, DeviceId, EngineEffect, EngineInput, MessageId, MessageKind,
-    ParticipantId, ParticipantKind, ParticipantStatus, RoomMessage, RoomStateChangedPayload,
-    SessionAttachMode, TurnAbortPayload, TurnRun, TurnRunId, TurnRunStatus, TurnStartPayload,
-    UserId, WsEvent,
+    OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, RoomMessage, RoomState,
+    RoomStateChangedPayload, SessionAttachMode, TurnAbortPayload, TurnRun, TurnRunId,
+    TurnRunStatus, TurnStartPayload, UserId, WsEvent,
 };
 
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
 impl RoomActor {
-    pub(super) fn on_create_decision(
+    pub(super) async fn on_create_decision(
         &mut self,
         author_user_id: UserId,
         content: &str,
@@ -20,6 +21,9 @@ impl RoomActor {
             return Err(ServerError::InvalidPayload(
                 "decision content cannot be empty".to_owned(),
             ));
+        }
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
         }
         let now = Utc::now();
         let decision_id = DecisionId::new();
@@ -48,6 +52,7 @@ impl RoomActor {
             created_at: now,
             acks,
         };
+        self.repo.save_decision(&record).await?;
         self.decisions.push(record.clone());
 
         let author_participant = self
@@ -62,7 +67,8 @@ impl RoomActor {
             Vec::new(),
             Vec::new(),
             None,
-        );
+        )
+        .await?;
         self.emit(WsEvent::DecisionUpdated(record.clone()));
 
         for agent in target_agents {
@@ -79,10 +85,26 @@ impl RoomActor {
         Ok(record)
     }
 
-    pub(super) fn on_report_decision_ack(
+    pub(super) async fn on_report_decision_ack(
         &mut self,
         payload: DecisionAckPayload,
     ) -> Result<DecisionRecord, ServerError> {
+        if !self.decisions.iter().any(|d| d.id == payload.decision_id) {
+            return Err(ServerError::NotFound(format!(
+                "decision {} not found",
+                payload.decision_id
+            )));
+        }
+        let ack = DecisionAck {
+            participant_id: payload.participant_id,
+            status: payload.status,
+            detail: payload.detail,
+            updated_at: Utc::now(),
+        };
+        self.repo
+            .update_decision_ack(self.summary.id, payload.decision_id, &ack)
+            .await?;
+
         let Some(record) = self
             .decisions
             .iter_mut()
@@ -93,29 +115,21 @@ impl RoomActor {
                 payload.decision_id
             )));
         };
-        let now = Utc::now();
-        if let Some(ack) = record
+        if let Some(existing) = record
             .acks
             .iter_mut()
-            .find(|a| a.participant_id == payload.participant_id)
+            .find(|a| a.participant_id == ack.participant_id)
         {
-            ack.status = payload.status;
-            ack.detail = payload.detail;
-            ack.updated_at = now;
+            *existing = ack;
         } else {
-            record.acks.push(DecisionAck {
-                participant_id: payload.participant_id,
-                status: payload.status,
-                detail: payload.detail,
-                updated_at: now,
-            });
+            record.acks.push(ack);
         }
         let updated = record.clone();
         self.emit(WsEvent::DecisionUpdated(updated.clone()));
         Ok(updated)
     }
 
-    pub(super) fn append_message(
+    pub(super) async fn append_message(
         &mut self,
         sender_participant_id: Option<ParticipantId>,
         kind: MessageKind,
@@ -123,9 +137,8 @@ impl RoomActor {
         referenced_files: Vec<String>,
         mentions: Vec<ParticipantId>,
         turn_run_id: Option<TurnRunId>,
-    ) -> RoomMessage {
+    ) -> Result<RoomMessage, ServerError> {
         let seq = self.next_seq;
-        self.next_seq += 1;
         let message = RoomMessage {
             id: MessageId::new(),
             room_id: self.summary.id,
@@ -138,13 +151,15 @@ impl RoomActor {
             turn_run_id,
             created_at: Utc::now(),
         };
+        self.repo.append_message(&message).await?;
+        self.next_seq = seq.saturating_add(1);
         self.messages.push(message.clone());
         self.summary.updated_at = message.created_at;
         self.emit(WsEvent::MessageCreated(message.clone()));
-        message
+        Ok(message)
     }
 
-    pub(super) fn on_device_connected(&mut self, user_id: UserId, device_id: DeviceId) {
+    pub(super) async fn on_device_connected(&mut self, user_id: UserId, device_id: DeviceId) {
         let mut changed = Vec::new();
         for p in &mut self.participants {
             if p.kind == ParticipantKind::Agent
@@ -157,17 +172,20 @@ impl RoomActor {
             }
         }
         for p in changed {
+            if let Err(err) = self.repo.upsert_participant(&p).await {
+                warn!(error = %err, participant_id = %p.id, "failed to persist reconnected participant");
+            }
             if let Ok(effects) = self.engine.handle(EngineInput::SetParticipantStatus {
                 participant_id: p.id,
                 status: ParticipantStatus::Live,
             }) {
-                self.apply_effects(effects);
+                self.apply_effects(effects).await;
             }
             self.emit(WsEvent::ParticipantUpdated(p));
         }
     }
 
-    pub(super) fn on_device_disconnected(&mut self, device_id: DeviceId) {
+    pub(super) async fn on_device_disconnected(&mut self, device_id: DeviceId) {
         let mut changed_participants = Vec::new();
         for p in &mut self.participants {
             if p.device_id == Some(device_id) && p.status == ParticipantStatus::Live {
@@ -176,22 +194,28 @@ impl RoomActor {
             }
         }
         for p in changed_participants {
+            if let Err(err) = self.repo.upsert_participant(&p).await {
+                warn!(error = %err, participant_id = %p.id, "failed to persist offline participant");
+            }
             self.emit(WsEvent::ParticipantUpdated(p));
         }
         if let Ok(effects) = self
             .engine
             .handle(EngineInput::DeviceDisconnected { device_id })
         {
-            self.apply_effects(effects);
+            self.apply_effects(effects).await;
         }
     }
 
-    pub(super) fn apply_effects(&mut self, effects: Vec<EngineEffect>) {
+    pub(super) async fn apply_effects(&mut self, effects: Vec<EngineEffect>) {
         for effect in effects {
             match effect {
                 EngineEffect::StateChanged { state } => {
                     self.summary.state = state;
                     self.summary.updated_at = Utc::now();
+                    if let Err(err) = self.repo.save_room(&self.summary).await {
+                        warn!(error = %err, "failed to persist room state change");
+                    }
                     self.emit(WsEvent::RoomStateChanged(RoomStateChangedPayload {
                         room_id: self.summary.id,
                         state,
@@ -203,7 +227,14 @@ impl RoomActor {
                     reason,
                     ..
                 } => {
-                    self.active_turn = None;
+                    if let Some(mut turn) = self.active_turn.take() {
+                        turn.status = TurnRunStatus::Aborted;
+                        turn.abort_reason = Some(reason);
+                        turn.ended_at = Some(Utc::now());
+                        if let Err(err) = self.repo.save_turn_run(&turn).await {
+                            warn!(error = %err, %turn_run_id, "failed to persist aborted turn run");
+                        }
+                    }
                     self.emit(WsEvent::TurnAbort(TurnAbortPayload {
                         turn_run_id,
                         room_id: self.summary.id,
@@ -218,53 +249,74 @@ impl RoomActor {
                     round_index,
                     round_limit,
                 } => {
-                    let now = Utc::now();
-                    self.active_turn = Some(TurnRun {
-                        id: turn_run_id,
-                        room_id: self.summary.id,
+                    self.on_grant_floor(
+                        turn_run_id,
                         participant_id,
                         device_id,
                         round_index,
                         round_limit,
-                        status: TurnRunStatus::Queued,
-                        abort_reason: None,
-                        started_at: now,
-                        ended_at: None,
-                    });
-
-                    let last_seen = self
-                        .last_seen_seq_by_agent
-                        .get(&participant_id)
-                        .copied()
-                        .unwrap_or(0);
-                    let unread_messages = self
-                        .messages
-                        .iter()
-                        .filter(|m| m.seq > last_seen)
-                        .cloned()
-                        .collect();
-                    let participant = self.participants.iter().find(|p| p.id == participant_id);
-                    let local_session_ref = participant.and_then(|p| p.local_session_ref.clone());
-                    let attach_mode = participant
-                        .and_then(|p| p.attach_mode)
-                        .unwrap_or(SessionAttachMode::ContinueInPlace);
-                    let mut peer_contexts: Vec<_> = self.contexts.values().cloned().collect();
-                    peer_contexts.sort_by_key(|c| c.approved_at);
-
-                    self.emit(WsEvent::TurnStart(TurnStartPayload {
-                        turn_run_id,
-                        room_id: self.summary.id,
-                        participant_id,
-                        local_session_ref,
-                        attach_mode,
-                        round_index,
-                        round_limit,
-                        peer_contexts,
-                        unread_messages,
-                        read_only: true,
-                    }));
+                    )
+                    .await;
                 }
             }
         }
+    }
+
+    async fn on_grant_floor(
+        &mut self,
+        turn_run_id: TurnRunId,
+        participant_id: ParticipantId,
+        device_id: DeviceId,
+        round_index: u8,
+        round_limit: u8,
+    ) {
+        let turn = TurnRun {
+            id: turn_run_id,
+            room_id: self.summary.id,
+            participant_id,
+            device_id,
+            round_index,
+            round_limit,
+            status: TurnRunStatus::Queued,
+            abort_reason: None,
+            started_at: Utc::now(),
+            ended_at: None,
+        };
+        if let Err(err) = self.repo.save_turn_run(&turn).await {
+            warn!(error = %err, %turn_run_id, "failed to persist queued turn run");
+        }
+        self.active_turn = Some(turn);
+
+        let last_seen = self
+            .last_seen_seq_by_agent
+            .get(&participant_id)
+            .copied()
+            .unwrap_or(0);
+        let unread_messages = self
+            .messages
+            .iter()
+            .filter(|m| m.seq > last_seen)
+            .cloned()
+            .collect();
+        let participant = self.participants.iter().find(|p| p.id == participant_id);
+        let local_session_ref = participant.and_then(|p| p.local_session_ref.clone());
+        let attach_mode = participant
+            .and_then(|p| p.attach_mode)
+            .unwrap_or(SessionAttachMode::ContinueInPlace);
+        let mut peer_contexts: Vec<_> = self.contexts.values().cloned().collect();
+        peer_contexts.sort_by_key(|c| c.approved_at);
+
+        self.emit(WsEvent::TurnStart(TurnStartPayload {
+            turn_run_id,
+            room_id: self.summary.id,
+            participant_id,
+            local_session_ref,
+            attach_mode,
+            round_index,
+            round_limit,
+            peer_contexts,
+            unread_messages,
+            read_only: true,
+        }));
     }
 }
