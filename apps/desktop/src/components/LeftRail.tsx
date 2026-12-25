@@ -1,5 +1,6 @@
 import { MessageSquare, Moon, Settings, Sun } from 'lucide-react';
 import type { BridgeConnectionStatus, NavSection, ThemeMode } from '../types/protocol';
+import veonLogo from '../assets/veon.svg';
 import { Avatar } from './Avatar';
 
 interface LeftRailProps {
@@ -37,6 +38,9 @@ export function LeftRail({
 
   return (
     <aside className="left-rail" aria-label="主导航">
+      <div className="rail-brand" title="Veon">
+        <img src={veonLogo} alt="Veon" />
+      </div>
       <div className="rail-avatar-wrap" title={statusTitle}>
         <Avatar name={displayName} kind="human" size={36} round />
         <i className={`status-dot ${dotClass}`} />
@@ -47,11 +51,11 @@ export function LeftRail({
           type="button"
           className={`rail-btn${section === 'chats' ? ' active' : ''}`}
           onClick={() => onSelectSection('chats')}
-          title="消息与群聊"
-          aria-label="消息"
+          title="群聊工作区"
+          aria-label="群聊"
         >
           <MessageSquare size={20} strokeWidth={section === 'chats' ? 2.1 : 1.75} />
-          <span className="rail-label">消息</span>
+          <span className="rail-label">群聊</span>
           {totalUnread > 0 && (
             <span className="rail-badge">{totalUnread > 99 ? '99+' : totalUnread}</span>
           )}
@@ -61,7 +65,7 @@ export function LeftRail({
           type="button"
           className={`rail-btn${section === 'settings' ? ' active' : ''}`}
           onClick={() => onSelectSection('settings')}
-          title="工作区与 Bridge 设置"
+          title="工作区设置"
           aria-label="设置"
         >
           <Settings size={20} strokeWidth={section === 'settings' ? 2.1 : 1.75} />

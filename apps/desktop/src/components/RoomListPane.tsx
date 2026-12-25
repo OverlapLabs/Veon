@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquarePlus, Plus, Search, UserPlus } from 'lucide-react';
+import { Archive, ChevronDown, MessageSquarePlus, Plus, Search, UserPlus } from 'lucide-react';
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
 
@@ -36,7 +36,7 @@ export function RoomListPane({
   onOpenJoinModal,
 }: RoomListPaneProps) {
   const [query, setQuery] = useState('');
-  const [tab, setTab] = useState<'active' | 'archived'>('active');
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -51,23 +51,75 @@ export function RoomListPane({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [menuOpen]);
 
-  const activeCount = rooms.filter((r) => r.state !== 'archived').length;
-  const archivedCount = rooms.length - activeCount;
-
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rooms.filter((room) => {
-      const tabMatch = tab === 'archived' ? room.state === 'archived' : room.state !== 'archived';
-      if (!tabMatch) return false;
       if (!q) return true;
       return room.title.toLowerCase().includes(q);
     });
-  }, [rooms, query, tab]);
+  }, [rooms, query]);
+
+  const activeRooms = filtered.filter((room) => room.state !== 'archived');
+  const archivedRooms = filtered.filter((room) => room.state === 'archived');
+
+  const renderRoom = (room: RoomSummary) => {
+    const snap = snapshots[room.id];
+    const lastMsg = snap?.messages[snap.messages.length - 1];
+    const unread = unreadByRoom[room.id] ?? 0;
+    const badge = stateBadge(room.state);
+    const isArchived = room.state === 'archived';
+    const agentCount =
+      snap?.participants.filter((p) => p.kind === 'agent' && p.status !== 'detached').length ?? 0;
+    const humanCount = snap?.participants.filter((p) => p.kind === 'human').length ?? 0;
+
+    const lastSender = lastMsg?.sender_participant_id
+      ? snap?.participants.find((p) => p.id === lastMsg.sender_participant_id)?.display_name
+      : null;
+
+    const preview = lastMsg
+      ? `${lastSender ? `${lastSender}: ` : ''}${lastMsg.content.replace(/\s+/g, ' ').slice(0, 38)}`
+      : snap
+        ? `${humanCount} 人${agentCount > 0 ? ` · ${agentCount} 个对话` : ''}`
+        : '点击进入群聊';
+
+    return (
+      <button
+        key={room.id}
+        type="button"
+        className={`room-item${activeRoomId === room.id ? ' active' : ''}${isArchived ? ' archived' : ''}`}
+        onClick={() => onSelectRoom(room.id)}
+      >
+        <GroupAvatar
+          title={room.title}
+          participants={snap?.participants}
+          size={38}
+          archived={isArchived}
+        />
+        <span className="room-item-body">
+          <span className="room-item-head">
+            <span className="room-item-title">{room.title}</span>
+            <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
+          </span>
+          <span className="room-item-sub">
+            <span className="room-item-preview">{preview}</span>
+            {unread > 0 ? (
+              <span className="unread-pill">{unread}</span>
+            ) : (
+              badge && <span className={`state-tag ${badge.cls}`}>{badge.label}</span>
+            )}
+          </span>
+        </span>
+      </button>
+    );
+  };
 
   return (
     <section className="room-list-pane" aria-label="群聊列表">
       <div className="room-list-header">
-        <span className="room-list-heading">消息</span>
+        <div className="room-list-title-wrap">
+          <span className="pane-eyebrow">工作区</span>
+          <span className="room-list-heading">群聊</span>
+        </div>
         <div className="plus-menu-wrap" ref={menuRef}>
           <button
             type="button"
@@ -121,85 +173,36 @@ export function RoomListPane({
         </div>
       </div>
 
-      <div className="room-list-tabs">
-        <button
-          type="button"
-          className={`tab-pill${tab === 'active' ? ' active' : ''}`}
-          onClick={() => setTab('active')}
-        >
-          全部 ({activeCount})
-        </button>
-        {archivedCount > 0 && (
-          <button
-            type="button"
-            className={`tab-pill${tab === 'archived' ? ' active' : ''}`}
-            onClick={() => setTab('archived')}
-          >
-            已归档 ({archivedCount})
-          </button>
-        )}
-      </div>
-
       <div className="room-list-scroll">
-        {filtered.length === 0 ? (
-          <div className="empty-state" style={{ padding: '44px 16px' }}>
-            <p style={{ margin: 0, fontSize: 13 }}>
-              {tab === 'active' ? '暂无群聊' : '暂无归档'}
-            </p>
+        <div className="room-list-section">
+          <div className="room-list-section-head">
+            <span>进行中</span>
+            <span className="room-list-section-count">{activeRooms.length}</span>
           </div>
-        ) : (
-          filtered.map((room) => {
-            const snap = snapshots[room.id];
-            const lastMsg = snap?.messages[snap.messages.length - 1];
-            const unread = unreadByRoom[room.id] ?? 0;
-            const badge = stateBadge(room.state);
-            const isArchived = room.state === 'archived';
-            const agentCount =
-              snap?.participants.filter((p) => p.kind === 'agent' && p.status !== 'detached')
-                .length ?? 0;
-            const humanCount =
-              snap?.participants.filter((p) => p.kind === 'human').length ?? 0;
+          {activeRooms.length > 0 ? (
+            activeRooms.map(renderRoom)
+          ) : (
+            <div className="room-list-empty">{query ? '没有匹配的群聊' : '暂无群聊'}</div>
+          )}
+        </div>
 
-            const lastSender = lastMsg?.sender_participant_id
-              ? snap?.participants.find((p) => p.id === lastMsg.sender_participant_id)?.display_name
-              : null;
-
-            const preview = lastMsg
-              ? `${lastSender ? `${lastSender}: ` : ''}${lastMsg.content.replace(/\s+/g, ' ').slice(0, 38)}`
-              : snap
-                ? `${humanCount} 人${agentCount > 0 ? ` · ${agentCount} 个对话` : ''}`
-                : '点击进入群聊';
-
-            return (
-              <button
-                key={room.id}
-                type="button"
-                className={`room-item${activeRoomId === room.id ? ' active' : ''}${isArchived ? ' archived' : ''}`}
-                onClick={() => onSelectRoom(room.id)}
-              >
-                <GroupAvatar
-                  title={room.title}
-                  participants={snap?.participants}
-                  size={38}
-                  archived={isArchived}
-                />
-                <span className="room-item-body">
-                  <span className="room-item-head">
-                    <span className="room-item-title">{room.title}</span>
-                    <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
-                  </span>
-                  <span className="room-item-sub">
-                    <span className="room-item-preview">{preview}</span>
-                    {unread > 0 ? (
-                      <span className="unread-pill">{unread}</span>
-                    ) : (
-                      badge && <span className={`state-tag ${badge.cls}`}>{badge.label}</span>
-                    )}
-                  </span>
-                </span>
-              </button>
-            );
-          })
+        {archivedRooms.length > 0 && (
+          <div className="room-list-section archived-section">
+            <button
+              type="button"
+              className="room-list-section-toggle"
+              onClick={() => setArchivedOpen((open) => !open)}
+              aria-expanded={archivedOpen}
+            >
+              <span className="room-list-section-label">
+                <ChevronDown size={14} className={archivedOpen ? '' : 'collapsed'} />
+                <Archive size={13} />
+                已归档
+              </span>
+              <span className="room-list-section-count">{archivedRooms.length}</span>
+            </button>
+            {archivedOpen && archivedRooms.map(renderRoom)}
+          </div>
         )}
       </div>
     </section>

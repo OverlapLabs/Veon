@@ -6,9 +6,9 @@
 [data-theme='light'] {
   color-scheme: light;
 
-  /* Surfaces (Feishu light layering) */
-  --bg-rail: #eff1f5;
-  --bg-sidebar: #f7f8fa;
+  /* Surfaces (quiet workspace layering with Veon brand accents) */
+  --bg-rail: #f3f1f6;
+  --bg-sidebar: #faf9fb;
   --bg-canvas: #ffffff;
   --bg-drawer: #fafbfc;
   --bg-elevated: #ffffff;
@@ -19,9 +19,9 @@
   --bg-code: #f2f3f5;
 
   /* Borders */
-  --border-subtle: #e5e6eb;
-  --border-strong: #d0d3d9;
-  --border-focus: #3370ff;
+  --border-subtle: #e9e6ee;
+  --border-strong: #d6d1dc;
+  --border-focus: #6b5ce7;
 
   /* Typography */
   --text-primary: #1f2329;
@@ -29,10 +29,10 @@
   --text-muted: #86909c;
   --text-inverse: #ffffff;
 
-  /* Brand & Semantic Accents (Feishu Blue + Veon Cool/Warm/Emerald) */
-  --accent-primary: #3370ff;
-  --accent-primary-hover: #245bdb;
-  --accent-primary-soft: #eef4ff;
+  /* Veon brand accent with clear state semantics */
+  --accent-primary: #6b5ce7;
+  --accent-primary-hover: #5748d0;
+  --accent-primary-soft: #f0eeff;
 
   /* Veon H2H / A2A Ownership Tints */
   --owner-cool-text: #5146d8;
