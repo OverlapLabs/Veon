@@ -1,0 +1,153 @@
+use tokio::sync::{broadcast, mpsc, oneshot};
+use veon_protocol::{
+    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, ParticipantId, ParticipantSummary,
+    RoomId, RoomMessage, RoomSnapshotPayload, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
+    TurnStatusPayload, UserId, WsEnvelope,
+};
+
+use crate::actor::command::{Reply, RoomCommand};
+use crate::error::ServerError;
+
+#[derive(Clone)]
+pub struct RoomActorHandle {
+    room_id: RoomId,
+    tx: mpsc::Sender<RoomCommand>,
+    events_tx: broadcast::Sender<WsEnvelope>,
+}
+
+impl RoomActorHandle {
+    pub(crate) const fn new(
+        room_id: RoomId,
+        tx: mpsc::Sender<RoomCommand>,
+        events_tx: broadcast::Sender<WsEnvelope>,
+    ) -> Self {
+        Self {
+            room_id,
+            tx,
+            events_tx,
+        }
+    }
+
+    pub const fn room_id(&self) -> RoomId {
+        self.room_id
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<WsEnvelope> {
+        self.events_tx.subscribe()
+    }
+
+    async fn call<T>(&self, build: impl FnOnce(Reply<T>) -> RoomCommand) -> Result<T, ServerError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(build(reply_tx))
+            .await
+            .map_err(|_| ServerError::Internal("room actor mailbox closed".to_owned()))?;
+        reply_rx
+            .await
+            .map_err(|_| ServerError::Internal("room actor dropped reply".to_owned()))?
+    }
+
+    pub async fn snapshot(
+        &self,
+        last_seq: Option<i64>,
+    ) -> Result<RoomSnapshotPayload, ServerError> {
+        self.call(|reply| RoomCommand::Snapshot { last_seq, reply })
+            .await
+    }
+
+    pub async fn upsert_participant(
+        &self,
+        participant: ParticipantSummary,
+    ) -> Result<ParticipantSummary, ServerError> {
+        self.call(|reply| RoomCommand::UpsertParticipant { participant, reply })
+            .await
+    }
+
+    pub async fn publish_context(
+        &self,
+        packet: ContextPacket,
+    ) -> Result<ContextPacket, ServerError> {
+        self.call(|reply| RoomCommand::PublishContext { packet, reply })
+            .await
+    }
+
+    pub async fn send_human_message(
+        &self,
+        sender_participant_id: ParticipantId,
+        content: String,
+        mentions: Vec<ParticipantId>,
+    ) -> Result<RoomMessage, ServerError> {
+        self.call(|reply| RoomCommand::SendHumanMessage {
+            sender_participant_id,
+            content,
+            mentions,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn start_alignment(&self) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::StartAlignment { reply })
+            .await
+    }
+
+    pub async fn continue_alignment(&self, extra_turns: Option<u8>) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::ContinueAlignment { extra_turns, reply })
+            .await
+    }
+
+    pub async fn manual_stop(&self) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::ManualStop { reply }).await
+    }
+
+    pub async fn relay_turn_status(&self, payload: TurnStatusPayload) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::RelayTurnStatus { payload, reply })
+            .await
+    }
+
+    pub async fn relay_turn_delta(&self, payload: TurnDeltaPayload) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::RelayTurnDelta { payload, reply })
+            .await
+    }
+
+    pub async fn complete_turn(
+        &self,
+        payload: TurnDonePayload,
+    ) -> Result<RoomMessage, ServerError> {
+        self.call(|reply| RoomCommand::CompleteTurn { payload, reply })
+            .await
+    }
+
+    pub async fn fail_turn(&self, payload: TurnFailedPayload) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::FailTurn { payload, reply })
+            .await
+    }
+
+    pub async fn create_decision(
+        &self,
+        author_user_id: UserId,
+        content: String,
+    ) -> Result<DecisionRecord, ServerError> {
+        self.call(|reply| RoomCommand::CreateDecision {
+            author_user_id,
+            content,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn report_decision_ack(
+        &self,
+        payload: DecisionAckPayload,
+    ) -> Result<DecisionRecord, ServerError> {
+        self.call(|reply| RoomCommand::ReportDecisionAck { payload, reply })
+            .await
+    }
+
+    pub async fn device_disconnected(&self, device_id: DeviceId) {
+        let _ = self
+            .tx
+            .send(RoomCommand::DeviceDisconnected { device_id })
+            .await;
+    }
+}
