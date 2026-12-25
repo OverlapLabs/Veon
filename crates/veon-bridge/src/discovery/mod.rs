@@ -1,0 +1,157 @@
+pub mod antigravity;
+pub mod claude;
+pub mod codex;
+
+use std::path::PathBuf;
+
+use chrono::{DateTime, TimeZone, Utc};
+use tracing::warn;
+
+use crate::error::BridgeError;
+use crate::session::DiscoveredSession;
+
+#[derive(Debug, Clone)]
+pub struct DiscoveryConfig {
+    pub home_dir: PathBuf,
+    pub max_per_adapter: usize,
+}
+
+impl DiscoveryConfig {
+    pub fn from_system() -> Result<Self, BridgeError> {
+        let home_dir = dirs::home_dir()
+            .ok_or_else(|| BridgeError::Internal("unable to resolve user home directory".into()))?;
+        Ok(Self {
+            home_dir,
+            max_per_adapter: 20,
+        })
+    }
+
+    pub fn with_home(home_dir: PathBuf) -> Self {
+        Self {
+            home_dir,
+            max_per_adapter: 20,
+        }
+    }
+}
+
+/// Discovers local sessions across Antigravity (GUI + CLI), Codex (GUI + CLI), and Claude Code.
+///
+/// Missing tools or unreadable individual databases are logged and skipped rather than failing
+/// discovery for other installed tools.
+pub async fn discover_all_sessions(
+    config: &DiscoveryConfig,
+) -> Result<Vec<DiscoveredSession>, BridgeError> {
+    let cfg = config.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut sessions = Vec::new();
+
+        match antigravity::discover_antigravity_sessions(&cfg.home_dir, cfg.max_per_adapter) {
+            Ok(mut list) => sessions.append(&mut list),
+            Err(err) => warn!(error = %err, "antigravity discovery skipped"),
+        }
+        match codex::discover_codex_sessions(&cfg.home_dir, cfg.max_per_adapter) {
+            Ok(mut list) => sessions.append(&mut list),
+            Err(err) => warn!(error = %err, "codex discovery skipped"),
+        }
+        match claude::discover_claude_sessions(&cfg.home_dir, cfg.max_per_adapter) {
+            Ok(mut list) => sessions.append(&mut list),
+            Err(err) => warn!(error = %err, "claude code discovery skipped"),
+        }
+
+        sessions.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        Ok(sessions)
+    })
+    .await
+    .map_err(|err| BridgeError::Internal(format!("discovery task failed: {err}")))?
+}
+
+pub(crate) fn parse_flexible_timestamp(raw: &str) -> Option<DateTime<Utc>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return Some(dt.with_timezone(&Utc));
+    }
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S%.f",
+    ] {
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, fmt) {
+            return Some(Utc.from_utc_datetime(&naive));
+        }
+    }
+    if let Ok(num) = trimmed.parse::<i64>() {
+        return timestamp_from_epoch(num);
+    }
+    None
+}
+
+pub(crate) fn timestamp_from_epoch(raw: i64) -> Option<DateTime<Utc>> {
+    if raw <= 0 {
+        return None;
+    }
+    // Distinguish milliseconds (>= 10^12) from seconds.
+    if raw >= 1_000_000_000_000 {
+        DateTime::from_timestamp_millis(raw)
+    } else {
+        DateTime::from_timestamp(raw, 0)
+    }
+}
+
+pub(crate) fn truncate_preview(raw: &str, max_chars: usize) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}...")
+    } else {
+        head
+    }
+}
+
+pub(crate) fn parse_file_uri(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let stripped = trimmed
+        .strip_prefix("file://localhost")
+        .or_else(|| trimmed.strip_prefix("file://"))
+        .unwrap_or(trimmed);
+    let decoded = percent_decode_basic(stripped);
+    if decoded.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(decoded))
+    }
+}
+
+fn percent_decode_basic(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%'
+            && idx + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[idx + 1]), hex_val(bytes[idx + 2]))
+        {
+            out.push((hi << 4) | lo);
+            idx += 3;
+            continue;
+        }
+        out.push(bytes[idx]);
+        idx += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
