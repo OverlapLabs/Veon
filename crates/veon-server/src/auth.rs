@@ -78,10 +78,10 @@ impl AuthProvider for DevTokenAuthProvider {
 
         let display_name = parts
             .next()
-            .map(str::trim)
+            .map(percent_decode_utf8)
+            .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
-            .unwrap_or(handle)
-            .to_owned();
+            .unwrap_or_else(|| handle.to_owned());
 
         Ok(AuthenticatedUser {
             user_id: Self::deterministic_user_id(handle),
@@ -138,6 +138,34 @@ pub fn build_auth_provider(config: &ServerConfig) -> Result<Arc<dyn AuthProvider
     }
 }
 
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +178,17 @@ mod tests {
         assert_eq!(first.user_id, second.user_id);
         assert_eq!(first.display_name, "Lin Xi");
         assert_eq!(second.display_name, "linxi");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dev_token_decodes_percent_encoded_utf8_display_name() -> Result<(), ServerError> {
+        let provider = DevTokenAuthProvider;
+        let user = provider
+            .authenticate_token("dev:lin:%E6%9E%97%E5%A4%95")
+            .await?;
+        assert_eq!(user.handle, "lin");
+        assert_eq!(user.display_name, "林夕");
         Ok(())
     }
 
