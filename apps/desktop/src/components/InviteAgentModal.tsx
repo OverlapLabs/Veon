@@ -162,6 +162,14 @@ export function InviteAgentModal({
     return list;
   }, [cliByAdapter, manualAdapter, manualMode, selected]);
 
+  const visibleCliStatuses = useMemo(
+    () =>
+      relevantCliStatuses.filter(
+        (st) => !st.available || st.adapter_kind === 'antigravity',
+      ),
+    [relevantCliStatuses],
+  );
+
   const missingRequiredClis = useMemo(
     () => (isTauriRuntime() ? relevantCliStatuses.filter((st) => !st.available) : []),
     [relevantCliStatuses],
@@ -445,9 +453,9 @@ export function InviteAgentModal({
                 placeholder="api/feed.rs, web/useFeed.ts"
               />
             </div>
-            {isTauriRuntime() && relevantCliStatuses.length > 0 && (
+            {isTauriRuntime() && visibleCliStatuses.length > 0 && (
               <div className="picker-cli-stack">
-                {relevantCliStatuses.map((status) => (
+                {visibleCliStatuses.map((status) => (
                   <AdapterCliConfigBox
                     key={status.adapter_kind}
                     status={status}
@@ -646,9 +654,9 @@ export function InviteAgentModal({
               </div>
 
               <div className="picker-selected-scroll">
-                {isTauriRuntime() && relevantCliStatuses.length > 0 && (
+                {isTauriRuntime() && visibleCliStatuses.length > 0 && (
                   <div className="picker-cli-stack">
-                    {relevantCliStatuses.map((status) => (
+                    {visibleCliStatuses.map((status) => (
                       <AdapterCliConfigBox
                         key={status.adapter_kind}
                         status={status}

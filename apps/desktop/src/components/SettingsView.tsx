@@ -221,7 +221,7 @@ export function SettingsView({
                             {cli ? (cli.available ? '可接入' : `缺少 ${cli.cli_name}`) : '可接入'}
                           </span>
                         </div>
-                        {cli && (
+                        {cli && (kind === 'antigravity' || !cli.available) && (
                           <AdapterCliConfigBox
                             status={cli}
                             onSavePath={onConfigureCliPath}

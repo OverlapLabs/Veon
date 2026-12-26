@@ -21,6 +21,15 @@ use crate::writeback::write_decision_file;
 
 const CODEX_INSTALL_HINT: &str = "npm install -g @openai/codex";
 
+/// Bundled Codex binaries shipped inside macOS `ChatGPT` / Codex desktop apps so users do not need
+/// to install or configure a separate `codex` CLI when the desktop app is already present.
+const MACOS_CODEX_CANDIDATES: &[&str] = &[
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+    "/Applications/Codex.app/Contents/Resources/codex",
+    "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
+];
+
 #[derive(Debug, Clone)]
 pub struct CodexAdapter {
     home_dir: PathBuf,
@@ -54,36 +63,46 @@ impl CodexAdapter {
             "VEON_CODEX_BIN",
             "codex",
             Some(&self.home_dir),
-            &[],
+            MACOS_CODEX_CANDIDATES,
         )
     }
 
-    /// Builds `codex exec resume` arguments that preserve existing GUI/CLI thread lineage
-    /// (avoiding detached `source='exec'` threads hidden by the Codex GUI picker) under a read-only sandbox.
+    /// Builds `codex exec` arguments with OS-level `read-only` sandbox before the `resume`/`fork`
+    /// subcommand, preserving GUI/CLI thread lineage without interactive approval stalls.
     pub fn build_exec_resume_args(
         req: &TurnStartPayload,
         prompt: &str,
     ) -> Result<Vec<String>, BridgeError> {
-        let session_ref = req
-            .local_session_ref
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                BridgeError::SessionNotFound(
-                    "codex requires an existing thread_id so GUI/CLI lineage stays intact"
-                        .to_owned(),
-                )
-            })?;
-
-        Ok(vec![
+        let mut args = vec![
             "exec".to_owned(),
-            "resume".to_owned(),
-            session_ref.to_owned(),
             "--sandbox".to_owned(),
             "read-only".to_owned(),
+            "--skip-git-repo-check".to_owned(),
+            "-c".to_owned(),
+            r#"approval_policy="never""#.to_owned(),
             "--json".to_owned(),
-            prompt.to_owned(),
-        ])
+        ];
+
+        if let Some(session_ref) = req
+            .local_session_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let subcmd = match req.attach_mode {
+                SessionAttachMode::ForkNewSession => "fork",
+                SessionAttachMode::ContinueInPlace => "resume",
+            };
+            args.push(subcmd.to_owned());
+            args.push(session_ref.to_owned());
+        } else {
+            return Err(BridgeError::SessionNotFound(
+                "codex requires an existing thread_id so GUI/CLI lineage stays intact".to_owned(),
+            ));
+        }
+
+        args.push(prompt.to_owned());
+        Ok(args)
     }
 
     /// Builds official `codex app-server` JSON-RPC 2.0 request frames for live bidirectional
@@ -147,6 +166,26 @@ pub fn parse_codex_json_line(line: &str, state: &mut ParsedStreamState) -> Vec<L
     let mut events = Vec::new();
     let kind = val.get("type").and_then(Value::as_str).unwrap_or_default();
 
+    if kind == "thread.started"
+        && let Some(tid) = val.get("thread_id").and_then(Value::as_str)
+        && !tid.is_empty()
+    {
+        state.session_id = Some(tid.to_owned());
+        return events;
+    }
+
+    if (kind == "error" || kind == "turn.failed")
+        && let Some(msg) = val
+            .get("message")
+            .or_else(|| val.pointer("/error/message"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+    {
+        state.error_message = Some(msg.to_owned());
+        return events;
+    }
+
     if (kind == "item.started" || kind == "item.updated")
         && let Some(item) = val.get("item")
         && let Some(cmd) = item.get("command").and_then(Value::as_str)
@@ -157,16 +196,25 @@ pub fn parse_codex_json_line(line: &str, state: &mut ParsedStreamState) -> Vec<L
         });
     }
 
-    if let Some(delta) = val
-        .get("delta")
-        .or_else(|| val.pointer("/item/text"))
-        .and_then(Value::as_str)
+    if kind.contains("delta")
+        && let Some(delta) = val.get("delta").and_then(Value::as_str)
         && !delta.is_empty()
-        && (kind.contains("delta") || kind == "item.completed")
     {
         state.full_text.push_str(delta);
         events.push(LocalTurnEvent::Delta {
             text: delta.to_owned(),
+        });
+    } else if kind == "item.completed"
+        && val.pointer("/item/type").and_then(Value::as_str) == Some("agent_message")
+        && let Some(text) = val.pointer("/item/text").and_then(Value::as_str)
+        && !text.is_empty()
+    {
+        if !state.full_text.is_empty() {
+            state.full_text.push('\n');
+        }
+        state.full_text.push_str(text);
+        events.push(LocalTurnEvent::Delta {
+            text: text.to_owned(),
         });
     }
 
@@ -304,14 +352,39 @@ mod tests {
             args,
             vec![
                 "exec",
-                "resume",
-                "thr_123",
                 "--sandbox",
                 "read-only",
+                "--skip-git-repo-check",
+                "-c",
+                r#"approval_policy="never""#,
                 "--json",
+                "resume",
+                "thr_123",
                 "check retry"
             ]
         );
+
+        let mut fork_req = req.clone();
+        fork_req.attach_mode = SessionAttachMode::ForkNewSession;
+        let fork_args = CodexAdapter::build_exec_resume_args(&fork_req, "check retry")?;
+        assert_eq!(fork_args[7], "fork");
+
+        let mut state = ParsedStreamState::default();
+        parse_codex_json_line(
+            r#"{"type":"thread.started","thread_id":"thr_fork_9"}"#,
+            &mut state,
+        );
+        parse_codex_json_line(
+            r#"{"type":"item.completed","item":{"type":"reasoning","text":"internal thought"}}"#,
+            &mut state,
+        );
+        let evs = parse_codex_json_line(
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"Retry-After missing."}}"#,
+            &mut state,
+        );
+        assert_eq!(state.session_id.as_deref(), Some("thr_fork_9"));
+        assert_eq!(state.full_text, "Retry-After missing.");
+        assert_eq!(evs.len(), 1);
 
         let resume_rpc = CodexAdapter::build_app_server_resume_rpc(1, "thr_123");
         assert_eq!(resume_rpc["method"], "thread/resume");
