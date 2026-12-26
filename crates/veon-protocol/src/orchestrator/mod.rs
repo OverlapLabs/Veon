@@ -1,106 +1,14 @@
+mod queue;
+mod types;
+
 use std::collections::VecDeque;
 
-use thiserror::Error;
+pub use types::{ActiveTurn, EngineEffect, EngineInput, EngineParticipant, OrchestratorError};
 
 use crate::domain::{
-    AdapterCapabilityMode, DEFAULT_TURN_LIMIT, ParticipantKind, ParticipantStatus, RoomState,
-    TurnAbortReason,
+    DEFAULT_TURN_LIMIT, ParticipantKind, ParticipantStatus, RoomState, TurnAbortReason,
 };
 use crate::ids::{DeviceId, ParticipantId, RoomId, TurnRunId};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EngineParticipant {
-    pub id: ParticipantId,
-    pub kind: ParticipantKind,
-    pub device_id: Option<DeviceId>,
-    pub capability_mode: Option<AdapterCapabilityMode>,
-    pub status: ParticipantStatus,
-    pub has_approved_context: bool,
-}
-
-impl EngineParticipant {
-    pub fn is_live_active_agent(&self) -> bool {
-        self.kind == ParticipantKind::Agent
-            && self.capability_mode == Some(AdapterCapabilityMode::Active)
-            && self.status == ParticipantStatus::Live
-            && self.device_id.is_some()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ActiveTurn {
-    pub turn_run_id: TurnRunId,
-    pub participant_id: ParticipantId,
-    pub device_id: DeviceId,
-    pub round_index: u8,
-    pub round_limit: u8,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EngineInput {
-    UpsertParticipant(EngineParticipant),
-    SetParticipantStatus {
-        participant_id: ParticipantId,
-        status: ParticipantStatus,
-    },
-    MarkContextApproved {
-        participant_id: ParticipantId,
-    },
-    HumanMessage {
-        mentions: Vec<ParticipantId>,
-    },
-    StartAlignment,
-    ContinueAlignment {
-        extra_turns: Option<u8>,
-    },
-    ManualStop,
-    TurnCompleted {
-        turn_run_id: TurnRunId,
-        mentions: Vec<ParticipantId>,
-    },
-    TurnFailed {
-        turn_run_id: TurnRunId,
-        reason: TurnAbortReason,
-    },
-    DeviceDisconnected {
-        device_id: DeviceId,
-    },
-    ArchiveRoom,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EngineEffect {
-    GrantFloor {
-        turn_run_id: TurnRunId,
-        participant_id: ParticipantId,
-        device_id: DeviceId,
-        round_index: u8,
-        round_limit: u8,
-    },
-    AbortTurn {
-        turn_run_id: TurnRunId,
-        participant_id: ParticipantId,
-        device_id: DeviceId,
-        reason: TurnAbortReason,
-    },
-    StateChanged {
-        state: RoomState,
-    },
-}
-
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum OrchestratorError {
-    #[error("room is archived and no longer accepts actions")]
-    RoomArchived,
-    #[error("turn run {0} does not match the active turn")]
-    TurnMismatch(TurnRunId),
-    #[error("no eligible live active agent available to take the floor")]
-    NoEligibleAgent,
-    #[error("floor is already held by another agent")]
-    FloorBusy,
-    #[error("turn budget must be at least 1")]
-    InvalidBudget,
-}
 
 /// Pure, deterministic room scheduling state machine (zero IO).
 ///
@@ -111,16 +19,16 @@ pub enum OrchestratorError {
 /// - Graceful degradation when a local daemon disconnects.
 #[derive(Debug, Clone)]
 pub struct RoomEngine {
-    room_id: RoomId,
-    state: RoomState,
-    default_turn_limit: u8,
-    wave_limit: u8,
-    completed_in_wave: u8,
-    participants: Vec<EngineParticipant>,
-    active_turn: Option<ActiveTurn>,
-    last_speaker: Option<ParticipantId>,
-    pending_queue: VecDeque<ParticipantId>,
-    rotation_enabled: bool,
+    pub(super) room_id: RoomId,
+    pub(super) state: RoomState,
+    pub(super) default_turn_limit: u8,
+    pub(super) wave_limit: u8,
+    pub(super) completed_in_wave: u8,
+    pub(super) participants: Vec<EngineParticipant>,
+    pub(super) active_turn: Option<ActiveTurn>,
+    pub(super) last_speaker: Option<ParticipantId>,
+    pub(super) pending_queue: VecDeque<ParticipantId>,
+    pub(super) rotation_enabled: bool,
 }
 
 impl RoomEngine {
@@ -263,14 +171,12 @@ impl RoomEngine {
     }
 
     fn on_human_message(&mut self, mentions: &[ParticipantId], effects: &mut Vec<EngineEffect>) {
-        // Humans always hold highest priority: preempt any running or queued agent turn.
         self.abort_active_turn(TurnAbortReason::HumanInterrupt, effects);
         self.pending_queue.clear();
         self.rotation_enabled = false;
 
         let mentioned_agents = self.filter_live_active_agents(mentions);
         if mentioned_agents.is_empty() {
-            // Default: agents stay silent during normal human-to-human conversation.
             let next_state = if self.has_any_live_active_agent() {
                 RoomState::AwaitingHuman
             } else {
@@ -350,7 +256,6 @@ impl RoomEngine {
         self.last_speaker = Some(finished.participant_id);
         self.completed_in_wave = self.completed_in_wave.saturating_add(1);
 
-        // Circuit breaker: pause for humans once wave budget is exhausted.
         if self.completed_in_wave >= self.wave_limit {
             self.pending_queue.clear();
             self.rotation_enabled = false;
@@ -358,8 +263,6 @@ impl RoomEngine {
             return Ok(());
         }
 
-        // An agent asking a human for information ends the automatic handoff.
-        // The human can answer freely and explicitly resume the agent discussion.
         if mentions.iter().any(|id| {
             self.participants.iter().any(|participant| {
                 participant.id == *id && participant.kind == ParticipantKind::Human
@@ -371,8 +274,6 @@ impl RoomEngine {
             return Ok(());
         }
 
-        // Deterministic next-speaker selection:
-        // 1. Explicit `@OtherAgent` baton handoff in the reply (excluding self).
         let handoff = self
             .filter_live_active_agents(mentions)
             .into_iter()
@@ -383,10 +284,8 @@ impl RoomEngine {
             self.pending_queue.push_front(target);
             self.dispatch_next_from_queue(effects);
         } else if !self.pending_queue.is_empty() {
-            // 2. Next explicitly queued agent (e.g. human @A @B or StartAlignment).
             self.dispatch_next_from_queue(effects);
         } else if self.rotation_enabled && self.live_active_agent_count() == 2 {
-            // Explicit ContinueAlignment may rotate between two agents up to the wave limit.
             if let Some(counterpart) = self.pick_rotation_speaker(Some(finished.participant_id)) {
                 self.enqueue_unique(counterpart);
                 self.dispatch_next_from_queue(effects);
@@ -395,7 +294,6 @@ impl RoomEngine {
                 self.set_state(RoomState::AwaitingHuman, effects);
             }
         } else {
-            // Never force filler or rotation turns when no target is clear.
             self.rotation_enabled = false;
             self.set_state(RoomState::AwaitingHuman, effects);
         }
@@ -445,138 +343,12 @@ impl RoomEngine {
             self.set_state(RoomState::AwaitingHuman, effects);
         }
     }
-
-    fn begin_wave(&mut self, limit: u8) {
-        self.wave_limit = limit.max(1);
-        self.completed_in_wave = 0;
-    }
-
-    fn set_state(&mut self, next: RoomState, effects: &mut Vec<EngineEffect>) {
-        if self.state != next {
-            self.state = next;
-            effects.push(EngineEffect::StateChanged { state: next });
-        }
-    }
-
-    fn abort_active_turn(&mut self, reason: TurnAbortReason, effects: &mut Vec<EngineEffect>) {
-        if let Some(active) = self.active_turn.take() {
-            effects.push(EngineEffect::AbortTurn {
-                turn_run_id: active.turn_run_id,
-                participant_id: active.participant_id,
-                device_id: active.device_id,
-                reason,
-            });
-        }
-    }
-
-    fn enqueue_unique(&mut self, participant_id: ParticipantId) {
-        if !self.pending_queue.contains(&participant_id) {
-            self.pending_queue.push_back(participant_id);
-        }
-    }
-
-    fn dispatch_next_from_queue(&mut self, effects: &mut Vec<EngineEffect>) {
-        while let Some(next_id) = self.pending_queue.pop_front() {
-            let Some(device_id) = self
-                .participants
-                .iter()
-                .find(|p| p.id == next_id && p.is_live_active_agent())
-                .and_then(|p| p.device_id)
-            else {
-                continue;
-            };
-
-            let turn_run_id = TurnRunId::new();
-            let round_index = self.completed_in_wave.saturating_add(1);
-            let round_limit = self.wave_limit;
-            self.active_turn = Some(ActiveTurn {
-                turn_run_id,
-                participant_id: next_id,
-                device_id,
-                round_index,
-                round_limit,
-            });
-            self.set_state(RoomState::AgentSpeaking, effects);
-            effects.push(EngineEffect::GrantFloor {
-                turn_run_id,
-                participant_id: next_id,
-                device_id,
-                round_index,
-                round_limit,
-            });
-            return;
-        }
-
-        self.set_state(RoomState::AwaitingHuman, effects);
-    }
-
-    fn filter_live_active_agents(&self, ids: &[ParticipantId]) -> Vec<ParticipantId> {
-        let mut out = Vec::new();
-        for &id in ids {
-            if !out.contains(&id)
-                && self
-                    .participants
-                    .iter()
-                    .any(|p| p.id == id && p.is_live_active_agent())
-            {
-                out.push(id);
-            }
-        }
-        out
-    }
-
-    fn ready_alignment_agents(&self) -> Vec<ParticipantId> {
-        let approved: Vec<_> = self
-            .participants
-            .iter()
-            .filter(|p| p.is_live_active_agent() && p.has_approved_context)
-            .map(|p| p.id)
-            .collect();
-        if !approved.is_empty() {
-            return approved;
-        }
-        self.participants
-            .iter()
-            .filter(|p| p.is_live_active_agent())
-            .map(|p| p.id)
-            .collect()
-    }
-
-    fn has_any_live_active_agent(&self) -> bool {
-        self.participants
-            .iter()
-            .any(EngineParticipant::is_live_active_agent)
-    }
-
-    fn live_active_agent_count(&self) -> usize {
-        self.participants
-            .iter()
-            .filter(|p| p.is_live_active_agent())
-            .count()
-    }
-
-    fn pick_rotation_speaker(&self, previous: Option<ParticipantId>) -> Option<ParticipantId> {
-        let agents: Vec<_> = self
-            .participants
-            .iter()
-            .filter(|p| p.is_live_active_agent())
-            .map(|p| p.id)
-            .collect();
-        if agents.is_empty() {
-            return None;
-        }
-        let Some(prev) = previous else {
-            return agents.first().copied();
-        };
-        if let Some(pos) = agents.iter().position(|&id| id == prev) {
-            return Some(agents[(pos + 1) % agents.len()]);
-        }
-        agents.first().copied()
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::domain::AdapterCapabilityMode;
+
     use super::*;
 
     fn agent(id: ParticipantId, device_id: DeviceId, approved: bool) -> EngineParticipant {
@@ -624,7 +396,6 @@ mod tests {
         engine.handle(EngineInput::UpsertParticipant(agent(agent_a, dev_a, true)))?;
         engine.handle(EngineInput::UpsertParticipant(agent(agent_b, dev_b, true)))?;
 
-        // Start alignment -> Agent A gets 1/2
         let effects = engine.handle(EngineInput::StartAlignment)?;
         assert_eq!(engine.state(), RoomState::AgentSpeaking);
         let turn_1 = match effects.last() {
@@ -643,7 +414,6 @@ mod tests {
             other => panic!("expected GrantFloor for agent A, got {other:?}"),
         };
 
-        // Agent A finishes and @mentions Agent B -> Agent B gets 2/2
         let effects = engine.handle(EngineInput::TurnCompleted {
             turn_run_id: turn_1,
             mentions: vec![agent_b],
@@ -664,7 +434,6 @@ mod tests {
             other => panic!("expected GrantFloor for agent B, got {other:?}"),
         };
 
-        // Agent B finishes -> circuit breaker pauses at AwaitingHuman
         let effects = engine.handle(EngineInput::TurnCompleted {
             turn_run_id: turn_2,
             mentions: vec![agent_a],
@@ -820,7 +589,6 @@ mod tests {
         engine.handle(EngineInput::UpsertParticipant(agent(b, d, true)))?;
         engine.handle(EngineInput::UpsertParticipant(agent(c, d, true)))?;
 
-        // Human explicitly mentions A -> A speaks, then hands off baton to C
         let effects = engine.handle(EngineInput::HumanMessage { mentions: vec![a] })?;
         let turn_a = match effects.last() {
             Some(EngineEffect::GrantFloor {
@@ -850,7 +618,6 @@ mod tests {
             other => panic!("expected C via baton handoff, got {other:?}"),
         };
 
-        // C finishes without @mentioning anyone in a 3-agent room -> pauses early instead of filler
         engine.handle(EngineInput::TurnCompleted {
             turn_run_id: turn_c,
             mentions: vec![],
@@ -911,7 +678,6 @@ mod tests {
             passive_id, dev_b,
         )))?;
 
-        // Mentioning a passive agent does not grant autonomous floor
         let effects = engine.handle(EngineInput::HumanMessage {
             mentions: vec![passive_id],
         })?;
@@ -921,7 +687,6 @@ mod tests {
                 .any(|e| matches!(e, EngineEffect::GrantFloor { .. }))
         );
 
-        // Start active agent, then disconnect its device
         engine.handle(EngineInput::HumanMessage {
             mentions: vec![active_id],
         })?;

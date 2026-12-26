@@ -8,7 +8,7 @@ use tokio::time::Instant;
 use tracing::{Instrument, info_span, warn};
 use veon_protocol::{
     EngineInput, EngineParticipant, ParticipantKind, RoomEngine, RoomSnapshotPayload, RoomState,
-    RoomSummary, TurnAbortReason,
+    RoomSummary,
 };
 
 use crate::actor::handle::RoomActorHandle;
@@ -62,52 +62,6 @@ impl RoomActor {
         let effects = self.engine.handle(EngineInput::ArchiveRoom)?;
         self.apply_effects(effects).await;
         Ok(self.summary.clone())
-    }
-
-    pub(super) const fn active_turn_deadline(&self) -> Option<Instant> {
-        if self.active_turn.is_some() {
-            self.turn_lease_deadline
-        } else {
-            None
-        }
-    }
-
-    pub(super) fn arm_turn_deadlines(&mut self) {
-        let now = Instant::now();
-        self.turn_lease_deadline = Some(now + self.turn_lease);
-        self.turn_hard_deadline = Some(now + self.turn_lease.saturating_mul(3));
-    }
-
-    pub(super) fn renew_turn_lease(&mut self) {
-        if let Some(hard) = self.turn_hard_deadline {
-            let extended = Instant::now() + self.turn_lease;
-            self.turn_lease_deadline = Some(extended.min(hard));
-        }
-    }
-
-    pub(super) fn clear_turn_deadlines(&mut self) {
-        self.turn_lease_deadline = None;
-        self.turn_hard_deadline = None;
-    }
-
-    pub(super) async fn on_turn_lease_expired(&mut self) {
-        let Some(turn) = self.active_turn.clone() else {
-            self.clear_turn_deadlines();
-            return;
-        };
-        warn!(
-            turn_run_id = %turn.id,
-            participant_id = %turn.participant_id,
-            "active agent turn lease expired; reclaiming floor"
-        );
-        self.clear_turn_deadlines();
-        match self.engine.handle(EngineInput::TurnFailed {
-            turn_run_id: turn.id,
-            reason: TurnAbortReason::LeaseExpired,
-        }) {
-            Ok(effects) => self.apply_effects(effects).await,
-            Err(err) => warn!(error = %err, "failed to expire turn lease in orchestrator"),
-        }
     }
 
     pub(crate) fn spawn_from_snapshot(

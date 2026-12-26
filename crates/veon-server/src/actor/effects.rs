@@ -4,8 +4,7 @@ use veon_protocol::{
     DecisionAck, DecisionAckPayload, DecisionAckStatus, DecisionId, DecisionRecord,
     DecisionSyncPayload, DeviceId, EngineEffect, EngineInput, MessageId, MessageKind,
     OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, RoomMessage, RoomState,
-    RoomStateChangedPayload, SessionAttachMode, TurnAbortPayload, TurnRun, TurnRunId,
-    TurnRunStatus, TurnStartPayload, UserId, WsEvent,
+    RoomStateChangedPayload, TurnAbortPayload, TurnRunId, TurnRunStatus, UserId, WsEvent,
 };
 
 use crate::actor::runtime::RoomActor;
@@ -275,68 +274,5 @@ impl RoomActor {
                 }
             }
         }
-    }
-
-    async fn on_grant_floor(
-        &mut self,
-        turn_run_id: TurnRunId,
-        participant_id: ParticipantId,
-        device_id: DeviceId,
-        round_index: u8,
-        round_limit: u8,
-    ) {
-        let turn = TurnRun {
-            id: turn_run_id,
-            room_id: self.summary.id,
-            participant_id,
-            device_id,
-            round_index,
-            round_limit,
-            status: TurnRunStatus::Queued,
-            abort_reason: None,
-            started_at: Utc::now(),
-            ended_at: None,
-        };
-        if let Err(err) = self.repo.save_turn_run(&turn).await {
-            warn!(error = %err, %turn_run_id, "failed to persist queued turn run");
-        }
-        self.active_turn = Some(turn);
-        self.arm_turn_deadlines();
-
-        let last_seen = self
-            .last_seen_seq_by_agent
-            .get(&participant_id)
-            .copied()
-            .unwrap_or(0);
-        let unread_messages = self
-            .messages
-            .iter()
-            .filter(|m| m.seq > last_seen)
-            .cloned()
-            .collect();
-        let participant = self.participants.iter().find(|p| p.id == participant_id);
-        let local_session_ref = participant.and_then(|p| p.local_session_ref.clone());
-        let attach_mode = participant
-            .and_then(|p| p.attach_mode)
-            .unwrap_or(SessionAttachMode::ContinueInPlace);
-        let model = participant.and_then(|p| p.model.clone());
-        let reasoning_effort = participant.and_then(|p| p.reasoning_effort.clone());
-        let mut peer_contexts: Vec<_> = self.contexts.values().cloned().collect();
-        peer_contexts.sort_by_key(|c| c.approved_at);
-
-        self.emit(WsEvent::TurnStart(TurnStartPayload {
-            turn_run_id,
-            room_id: self.summary.id,
-            participant_id,
-            local_session_ref,
-            attach_mode,
-            model,
-            reasoning_effort,
-            round_index,
-            round_limit,
-            peer_contexts,
-            unread_messages,
-            read_only: true,
-        }));
     }
 }

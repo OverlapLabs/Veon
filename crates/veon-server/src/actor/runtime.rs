@@ -2,15 +2,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
 use tokio::sync::broadcast;
 use tokio::time::Instant;
-use tracing::warn;
 use veon_protocol::{
     ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageKind, OrchestratorError,
     ParticipantId, ParticipantStatus, ParticipantSummary, RoomEngine, RoomMessage, RoomState,
-    RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRun, TurnRunId,
-    TurnRunStatus, TurnStatusPayload, WsEnvelope, WsEvent,
+    RoomSummary, TurnRun, WsEnvelope, WsEvent,
 };
 
 use crate::actor::command::RoomCommand;
@@ -243,99 +240,9 @@ impl RoomActor {
         self.apply_effects(effects).await;
         Ok(message)
     }
-
-    fn on_relay_turn_status(&mut self, payload: TurnStatusPayload) -> Result<(), ServerError> {
-        if !self.is_active_turn(payload.turn_run_id) {
-            return Err(OrchestratorError::TurnMismatch(payload.turn_run_id).into());
-        }
-        if let Some(active) = &mut self.active_turn {
-            active.status = TurnRunStatus::Streaming;
-        }
-        self.renew_turn_lease();
-        self.emit(WsEvent::TurnStatus(payload));
-        Ok(())
-    }
-
-    fn on_relay_turn_delta(&mut self, payload: TurnDeltaPayload) -> Result<(), ServerError> {
-        if !self.is_active_turn(payload.turn_run_id) {
-            return Err(OrchestratorError::TurnMismatch(payload.turn_run_id).into());
-        }
-        if let Some(active) = &mut self.active_turn {
-            active.status = TurnRunStatus::Streaming;
-        }
-        self.renew_turn_lease();
-        self.emit(WsEvent::TurnDelta(payload));
-        Ok(())
-    }
-
-    async fn on_complete_turn(
-        &mut self,
-        payload: TurnDonePayload,
-    ) -> Result<RoomMessage, ServerError> {
-        if !self.is_active_turn(payload.turn_run_id) {
-            return Err(OrchestratorError::TurnMismatch(payload.turn_run_id).into());
-        }
-        if let Some(mut turn) = self.active_turn.clone() {
-            turn.status = TurnRunStatus::Done;
-            turn.ended_at = Some(Utc::now());
-            self.repo.save_turn_run(&turn).await?;
-        }
-        let resolved_mentions =
-            merge_mentions(&payload.content, payload.mentions, &self.participants);
-        let message = self
-            .append_message(
-                Some(payload.participant_id),
-                MessageKind::Chat,
-                payload.content,
-                payload.referenced_files,
-                resolved_mentions.clone(),
-                Some(payload.turn_run_id),
-            )
-            .await?;
-        self.last_seen_seq_by_agent
-            .insert(payload.participant_id, message.seq);
-        self.active_turn = None;
-        self.clear_turn_deadlines();
-
-        let effects = self.engine.handle(EngineInput::TurnCompleted {
-            turn_run_id: payload.turn_run_id,
-            mentions: resolved_mentions,
-        })?;
-        self.apply_effects(effects).await;
-        Ok(message)
-    }
-
-    async fn on_fail_turn(&mut self, payload: &TurnFailedPayload) -> Result<(), ServerError> {
-        let effects = self.engine.handle(EngineInput::TurnFailed {
-            turn_run_id: payload.turn_run_id,
-            reason: payload.reason,
-        })?;
-        if let Some(mut turn) = self.active_turn.take() {
-            self.clear_turn_deadlines();
-            turn.status = TurnRunStatus::Failed;
-            turn.abort_reason = Some(payload.reason);
-            turn.ended_at = Some(Utc::now());
-            if let Err(err) = self.repo.save_turn_run(&turn).await {
-                warn!(error = %err, "failed to persist failed turn run");
-            }
-        }
-        warn!(
-            turn_run_id = %payload.turn_run_id,
-            detail = %payload.detail,
-            "agent turn failed; releasing floor"
-        );
-        self.apply_effects(effects).await;
-        Ok(())
-    }
-
-    fn is_active_turn(&self, turn_run_id: TurnRunId) -> bool {
-        self.active_turn
-            .as_ref()
-            .is_some_and(|turn| turn.id == turn_run_id)
-    }
 }
 
-fn merge_mentions(
+pub(super) fn merge_mentions(
     content: &str,
     provided: Vec<ParticipantId>,
     participants: &[ParticipantSummary],

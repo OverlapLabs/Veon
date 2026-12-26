@@ -6,6 +6,7 @@ mod mentions;
 mod registry;
 mod restore;
 mod runtime;
+mod turns;
 
 pub use command::RoomCommand;
 pub use handle::RoomActorHandle;
