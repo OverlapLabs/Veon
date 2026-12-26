@@ -1,5 +1,6 @@
 pub mod antigravity;
 pub mod antigravity_api;
+pub mod antigravity_stream;
 pub mod claude;
 pub mod codex;
 pub mod process;
