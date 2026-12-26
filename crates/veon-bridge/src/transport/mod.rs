@@ -461,6 +461,7 @@ mod tests {
                 room_id,
                 content: "hello desktop".to_owned(),
                 mentions: Vec::new(),
+                attachments: Vec::new(),
             }))
             .await?;
         client.unsubscribe_room(room_id).await?;
