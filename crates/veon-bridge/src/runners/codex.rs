@@ -66,8 +66,7 @@ impl CodexAdapter {
         )
     }
 
-    /// Builds `codex exec` arguments with OS-level `read-only` sandbox before the `resume`/`fork`
-    /// subcommand, preserving GUI/CLI thread lineage without interactive approval stalls.
+    /// Builds `codex exec` arguments with OS-level `read-only` sandbox before `resume`/`fork`.
     pub fn build_exec_resume_args(
         req: &TurnStartPayload,
         prompt: &str,
@@ -79,6 +78,8 @@ impl CodexAdapter {
             "--skip-git-repo-check".to_owned(),
             "-c".to_owned(),
             r#"approval_policy="never""#.to_owned(),
+            "--thread-source".to_owned(),
+            "vscode".to_owned(),
             "--json".to_owned(),
         ];
 
@@ -378,6 +379,8 @@ mod tests {
                 "--skip-git-repo-check",
                 "-c",
                 r#"approval_policy="never""#,
+                "--thread-source",
+                "vscode",
                 "--json",
                 "resume",
                 "thr_123",
@@ -388,7 +391,7 @@ mod tests {
         let mut fork_req = req.clone();
         fork_req.attach_mode = SessionAttachMode::ForkNewSession;
         let fork_args = CodexAdapter::build_exec_resume_args(&fork_req, "check retry")?;
-        assert_eq!(fork_args[7], "fork");
+        assert_eq!(fork_args[9], "fork");
 
         let mut state = ParsedStreamState::default();
         parse_codex_json_line(
