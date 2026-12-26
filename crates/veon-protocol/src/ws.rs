@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::domain::{
     AdapterKind, ClientCapability, ContextPacket, DecisionAckStatus, DecisionRecord,
-    PROTOCOL_VERSION, ParticipantSummary, RoomMessage, RoomState, RoomSummary, SessionAttachMode,
-    TurnAbortReason, TurnRun,
+    MessageAttachment, PROTOCOL_VERSION, ParticipantSummary, RoomMessage, RoomState, RoomSummary,
+    SessionAttachMode, TurnAbortReason, TurnRun,
 };
 use crate::ids::{DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId};
 
@@ -110,6 +110,8 @@ pub struct MessageSendPayload {
     pub room_id: RoomId,
     pub content: String,
     pub mentions: Vec<ParticipantId>,
+    #[serde(default)]
+    pub attachments: Vec<MessageAttachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

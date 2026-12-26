@@ -6,6 +6,11 @@ use crate::ids::{
     ContextPacketId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId,
 };
 
+pub use crate::attachments::{
+    MAX_IMAGE_ATTACHMENT_BYTES, MAX_MESSAGE_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES,
+    MessageAttachment, validate_message_attachments,
+};
+
 /// Wire protocol version incremented on breaking frame changes.
 pub const PROTOCOL_VERSION: u8 = 1;
 
@@ -165,6 +170,8 @@ pub struct RoomMessage {
     pub sender_participant_id: Option<ParticipantId>,
     pub kind: MessageKind,
     pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<MessageAttachment>,
     pub referenced_files: Vec<String>,
     pub mentions: Vec<ParticipantId>,
     pub turn_run_id: Option<TurnRunId>,
