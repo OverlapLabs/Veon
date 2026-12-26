@@ -32,49 +32,39 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
 
     let writer = tokio::spawn(async move {
         while let Some(envelope) = out_rx.recv().await {
-            let Ok(text) = serde_json::to_string(&envelope) else {
-                continue;
-            };
-            if ws_tx.send(Message::Text(text.into())).await.is_err() {
+            if let Ok(text) = serde_json::to_string(&envelope)
+                && ws_tx.send(Message::Text(text.into())).await.is_err()
+            {
                 break;
             }
         }
     });
-
     let mut session: Option<SessionContext> = None;
 
-    while let Some(incoming) = ws_rx.next().await {
-        let Ok(msg) = incoming else {
-            break;
-        };
-
+    while let Some(Ok(msg)) = ws_rx.next().await {
         let text = match msg {
             Message::Text(t) => t,
             Message::Close(_) => break,
-            Message::Ping(_) | Message::Pong(_) | Message::Binary(_) => continue,
+            _ => continue,
         };
 
         let envelope: WsEnvelope = match serde_json::from_str(&text) {
             Ok(env) => env,
             Err(err) => {
-                let err_payload = ServerError::InvalidPayload(format!("invalid json frame: {err}"))
+                let payload = ServerError::InvalidPayload(format!("invalid json frame: {err}"))
                     .to_protocol_payload(None);
-                let _ = out_tx
-                    .send(WsEnvelope::new(WsEvent::Error(err_payload)))
-                    .await;
+                let _ = out_tx.send(WsEnvelope::new(WsEvent::Error(payload))).await;
                 continue;
             }
         };
 
         if envelope.v != PROTOCOL_VERSION {
-            let err_payload = ServerError::VersionMismatch {
+            let payload = ServerError::VersionMismatch {
                 expected: PROTOCOL_VERSION,
                 got: envelope.v,
             }
             .to_protocol_payload(Some(envelope.id));
-            let _ = out_tx
-                .send(WsEnvelope::new(WsEvent::Error(err_payload)))
-                .await;
+            let _ = out_tx.send(WsEnvelope::new(WsEvent::Error(payload))).await;
             break;
         }
 
@@ -89,7 +79,10 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             forwarder.abort();
         }
         if ctx.capabilities.contains(&ClientCapability::Bridge) {
-            state.rooms.device_disconnected(ctx.device_id).await;
+            state
+                .rooms
+                .unregister_bridge_connection(ctx.device_id)
+                .await;
         }
         debug!(device_id = %ctx.device_id, "websocket session disconnected");
     }
@@ -109,11 +102,9 @@ async fn dispatch_event(
             .await;
         return Ok(());
     }
-
     if let WsEvent::Hello(hello) = event {
         return handle_hello(state, session, out_tx, hello).await;
     }
-
     let ctx = session.as_mut().ok_or_else(|| {
         ServerError::Unauthorized("send 'hello' handshake before room operations".to_owned())
     })?;
@@ -133,17 +124,26 @@ async fn dispatch_event(
             room.send_human_message(sender_id, payload.content, payload.mentions)
                 .await?;
         }
-        WsEvent::AlignStart(payload) => {
-            let (room, _) = require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
-            room.start_alignment().await?;
+        WsEvent::AlignStart(p) => {
+            require_human_in_room(state, p.room_id, ctx.user.user_id)
+                .await?
+                .0
+                .start_alignment()
+                .await?;
         }
-        WsEvent::AlignContinue(payload) => {
-            let (room, _) = require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
-            room.continue_alignment(payload.extra_turns).await?;
+        WsEvent::AlignContinue(p) => {
+            require_human_in_room(state, p.room_id, ctx.user.user_id)
+                .await?
+                .0
+                .continue_alignment(p.extra_turns)
+                .await?;
         }
-        WsEvent::TurnStop(payload) => {
-            let (room, _) = require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
-            room.manual_stop().await?;
+        WsEvent::TurnStop(p) => {
+            require_human_in_room(state, p.room_id, ctx.user.user_id)
+                .await?
+                .0
+                .manual_stop_target(p.participant_id, p.turn_run_id)
+                .await?;
         }
         WsEvent::TurnStatus(payload) => {
             require_owned_bridge_agent(state, payload.room_id, payload.participant_id, ctx)
@@ -211,6 +211,17 @@ async fn handle_hello(
         capabilities: hello.capabilities.clone(),
     })
     .await?;
+    if hello.capabilities.contains(&ClientCapability::Bridge) {
+        state.rooms.register_bridge_connection(hello.device_id);
+    }
+    if let Some(prev) = session.take()
+        && prev.capabilities.contains(&ClientCapability::Bridge)
+    {
+        state
+            .rooms
+            .unregister_bridge_connection(prev.device_id)
+            .await;
+    }
     let ack = HelloAckPayload {
         user_id: user.user_id,
         display_name: user.display_name.clone(),
@@ -235,19 +246,15 @@ async fn subscribe_room(
     last_seq: Option<i64>,
 ) -> Result<(), ServerError> {
     let room = require_room(state, room_id).await?;
-    let initial = room.snapshot(None).await?;
-    resolve_human_participant(&initial.participants, ctx.user.user_id)?;
-
+    resolve_human_participant(&room.snapshot(None).await?.participants, ctx.user.user_id)?;
     if ctx.capabilities.contains(&ClientCapability::Bridge) {
         room.device_connected(ctx.user.user_id, ctx.device_id).await;
     }
-
     let mut rx = room.subscribe();
     let snapshot = room.snapshot(last_seq).await?;
     let _ = out_tx
         .send(WsEnvelope::new(WsEvent::RoomSnapshot(snapshot)))
         .await;
-
     if let Some(prev) = ctx.subscribed_rooms.remove(&room_id) {
         prev.abort();
     }
@@ -288,8 +295,8 @@ async fn require_human_in_room(
     user_id: veon_protocol::UserId,
 ) -> Result<(RoomActorHandle, ParticipantId), ServerError> {
     let room = require_room(state, room_id).await?;
-    let snapshot = room.snapshot(None).await?;
-    let participant_id = resolve_human_participant(&snapshot.participants, user_id)?;
+    let participant_id =
+        resolve_human_participant(&room.snapshot(None).await?.participants, user_id)?;
     Ok((room, participant_id))
 }
 
@@ -305,10 +312,11 @@ async fn require_owned_bridge_agent(
         ));
     }
     let room = require_room(state, room_id).await?;
-    let snapshot = room.snapshot(None).await?;
-    let participant = snapshot
+    let participant = room
+        .snapshot(None)
+        .await?
         .participants
-        .iter()
+        .into_iter()
         .find(|p| p.id == participant_id)
         .ok_or_else(|| ServerError::NotFound(format!("participant {participant_id} not found")))?;
     if participant.kind != veon_protocol::ParticipantKind::Agent {
@@ -316,17 +324,13 @@ async fn require_owned_bridge_agent(
             "target participant must be an agent".to_owned(),
         ));
     }
-    if participant.owner_user_id != ctx.user.user_id {
-        return Err(ServerError::Forbidden(
-            "only the owning user's bridge can report events for this agent".to_owned(),
-        ));
-    }
-    if participant
-        .device_id
-        .is_some_and(|dev| dev != ctx.device_id)
+    if participant.owner_user_id != ctx.user.user_id
+        || participant
+            .device_id
+            .is_some_and(|dev| dev != ctx.device_id)
     {
         return Err(ServerError::Forbidden(
-            "bridge device_id does not match the mounted agent device".to_owned(),
+            "bridge session does not own this mounted agent".to_owned(),
         ));
     }
     Ok(room)

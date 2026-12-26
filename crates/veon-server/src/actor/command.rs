@@ -2,7 +2,7 @@ use tokio::sync::oneshot;
 use veon_protocol::{
     ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageId, ParticipantId,
     ParticipantSummary, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload,
-    TurnDonePayload, TurnFailedPayload, TurnStatusPayload, UserId,
+    TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId,
 };
 
 use crate::error::ServerError;
@@ -36,6 +36,8 @@ pub enum RoomCommand {
         reply: Reply<()>,
     },
     ManualStop {
+        participant_id: Option<ParticipantId>,
+        turn_run_id: Option<TurnRunId>,
         reply: Reply<()>,
     },
     ArchiveRoom {

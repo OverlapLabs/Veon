@@ -35,6 +35,12 @@ pub enum OutboundReviewPolicy {
 /// Streamed local turn events translated by `veon-bridge` into `veon-protocol` WS frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalTurnEvent {
+    /// Emitted as soon as a runner establishes or forks a concrete runtime session/thread ID
+    /// (before turn completion) so `veon-bridge` persists it immediately even if the turn is
+    /// later interrupted or fails.
+    SessionBound {
+        session_id: String,
+    },
     Status {
         status_text: String,
         active_file: Option<String>,

@@ -4,9 +4,9 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::domain::{
-    AdapterKind, ClientCapability, ContextPacket, DecisionAckStatus, DecisionRecord,
-    PROTOCOL_VERSION, ParticipantSummary, RoomMessage, RoomState, RoomSummary, SessionAttachMode,
-    TurnAbortReason, TurnRun,
+    ActiveTurnSnapshot, AdapterKind, ClientCapability, ContextPacket, DecisionAckStatus,
+    DecisionRecord, PROTOCOL_VERSION, ParticipantSummary, QueuedAgentTurn, RoomMessage, RoomState,
+    RoomSummary, SessionAttachMode, TurnAbortReason, TurnRun,
 };
 use crate::ids::{DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId};
 
@@ -94,7 +94,19 @@ pub struct RoomSnapshotPayload {
     pub contexts: Vec<ContextPacket>,
     pub messages: Vec<RoomMessage>,
     pub active_turn: Option<TurnRun>,
+    #[serde(default)]
+    pub active_turns: Vec<ActiveTurnSnapshot>,
+    #[serde(default)]
+    pub queued_turns: Vec<QueuedAgentTurn>,
     pub decisions: Vec<DecisionRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoomQueueUpdatedPayload {
+    pub room_id: RoomId,
+    pub active_turns: Vec<ActiveTurnSnapshot>,
+    pub queued_turns: Vec<QueuedAgentTurn>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -129,6 +141,10 @@ pub struct AlignContinuePayload {
 #[ts(export)]
 pub struct TurnStopPayload {
     pub room_id: RoomId,
+    #[serde(default)]
+    pub participant_id: Option<ParticipantId>,
+    #[serde(default)]
+    pub turn_run_id: Option<TurnRunId>,
 }
 
 /// Server -> Bridge instruction granting the floor to a specific local agent session.
@@ -139,6 +155,9 @@ pub struct TurnStartPayload {
     pub room_id: RoomId,
     pub participant_id: ParticipantId,
     pub local_session_ref: Option<String>,
+    /// Runtime child/shadow ID learned locally by `veon-bridge` on prior turns.
+    #[serde(default)]
+    pub runtime_session_ref: Option<String>,
     pub attach_mode: SessionAttachMode,
     /// Optional model override selected for this participant.
     #[serde(default)]
@@ -148,6 +167,10 @@ pub struct TurnStartPayload {
     pub reasoning_effort: Option<String>,
     pub round_index: u8,
     pub round_limit: u8,
+    /// Message sequence number that triggered this turn, if any.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub trigger_seq: Option<i64>,
     /// Approved L0 packets of all participating agents for cross-context grounding.
     pub peer_contexts: Vec<ContextPacket>,
     /// Unread L1 room messages since this agent's previous turn.
@@ -197,6 +220,8 @@ pub struct TurnAbortPayload {
     pub room_id: RoomId,
     pub participant_id: ParticipantId,
     pub reason: TurnAbortReason,
+    #[serde(default)]
+    pub detail: Option<String>,
 }
 
 /// Bridge -> Server failure notification so the orchestrator releases the floor cleanly.
@@ -278,6 +303,7 @@ pub enum WsEvent {
     RoomUnsubscribe(RoomUnsubscribePayload),
     RoomSnapshot(RoomSnapshotPayload),
     RoomStateChanged(RoomStateChangedPayload),
+    RoomQueueUpdated(RoomQueueUpdatedPayload),
     ParticipantUpdated(ParticipantSummary),
     ContextPublished(ContextPacket),
 

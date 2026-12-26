@@ -393,7 +393,7 @@ mod tests {
                 LocalTurnEvent::Done { .. } => {
                     panic!("flagged reply must not emit Done without approval");
                 }
-                LocalTurnEvent::Status { .. } => {}
+                LocalTurnEvent::Status { .. } | LocalTurnEvent::SessionBound { .. } => {}
             }
         }
         assert!(saw_redacted_delta);

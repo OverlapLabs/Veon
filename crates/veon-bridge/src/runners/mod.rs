@@ -3,6 +3,9 @@ pub mod antigravity_api;
 pub mod antigravity_stream;
 pub mod claude;
 pub mod codex;
+pub(crate) mod codex_app_server;
+pub(crate) mod codex_rpc;
+pub(crate) mod codex_stream;
 pub mod process;
 pub mod prompt;
 

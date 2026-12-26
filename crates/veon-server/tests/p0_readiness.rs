@@ -677,3 +677,186 @@ async fn ws_enforces_room_membership_and_bridge_ownership() -> Result<()> {
     assert_eq!(err_spoof.code, ProtocolErrorCode::Forbidden);
     Ok(())
 }
+
+#[tokio::test]
+async fn overlapping_bridge_reconnect_keeps_agent_live() -> Result<()> {
+    let server = P0Server::start(Duration::from_secs(30)).await?;
+    let dev_bridge = DeviceId::new();
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Reconnect Guard" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+    let agent_a: ParticipantSummary = server
+        .post_json(
+            &format!("/api/v1/rooms/{room_id}/participants"),
+            "dev:lin:Lin",
+            &json!({
+                "display_name": "Codex",
+                "device_id": dev_bridge,
+                "adapter_kind": "codex",
+                "capability_mode": "active"
+            }),
+        )
+        .await?;
+
+    let ws_old = open_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        dev_bridge,
+        vec![ClientCapability::Bridge],
+    )
+    .await?;
+    let mut ws_new = open_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        dev_bridge,
+        vec![ClientCapability::Client, ClientCapability::Bridge],
+    )
+    .await?;
+    subscribe_ws(&mut ws_new, room_id).await?;
+
+    drop(ws_old);
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let snap: RoomSnapshotPayload = server
+        .client
+        .get(server.http_url(&format!("/api/v1/rooms/{room_id}")))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        snap.participants
+            .iter()
+            .any(|p| p.id == agent_a.id && p.status == ParticipantStatus::Live)
+    );
+    Ok(())
+}
+
+async fn mount_test_agent(
+    server: &P0Server,
+    room_id: RoomId,
+    dev_bridge: DeviceId,
+    name: &str,
+    adapter: &str,
+) -> Result<ParticipantSummary> {
+    server
+        .post_json(
+            &format!("/api/v1/rooms/{room_id}/participants"),
+            "dev:lin:Lin",
+            &json!({
+                "display_name": name,
+                "device_id": dev_bridge,
+                "adapter_kind": adapter,
+                "capability_mode": "active"
+            }),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn targeted_stop_saves_interrupted_draft_and_defers_queue() -> Result<()> {
+    let server = P0Server::start(Duration::from_secs(30)).await?;
+    let dev_bridge = DeviceId::new();
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Targeted Stop & Draft" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+    let agent_a = mount_test_agent(&server, room_id, dev_bridge, "Codex", "codex").await?;
+    let agent_b =
+        mount_test_agent(&server, room_id, dev_bridge, "Antigravity", "antigravity").await?;
+
+    let mut ws = open_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        dev_bridge,
+        vec![ClientCapability::Client, ClientCapability::Bridge],
+    )
+    .await?;
+    subscribe_ws(&mut ws, room_id).await?;
+
+    send_ws(
+        &mut ws,
+        WsEvent::MessageSend(MessageSendPayload {
+            room_id,
+            content: "@Codex @Antigravity check turn lifecycle".to_owned(),
+            mentions: Vec::new(),
+        }),
+    )
+    .await?;
+    let turn = wait_for_event(&mut ws, Duration::from_secs(2), |ev| match ev {
+        WsEvent::TurnStart(t) if t.participant_id == agent_a.id => Some(t),
+        _ => None,
+    })
+    .await?;
+    send_ws(
+        &mut ws,
+        WsEvent::TurnDelta(TurnDeltaPayload {
+            turn_run_id: turn.turn_run_id,
+            room_id,
+            participant_id: agent_a.id,
+            delta: "Partial investigation draft...".to_owned(),
+        }),
+    )
+    .await?;
+    send_ws(
+        &mut ws,
+        WsEvent::MessageSend(MessageSendPayload {
+            room_id,
+            content: "Adding extra context while Codex streams".to_owned(),
+            mentions: Vec::new(),
+        }),
+    )
+    .await?;
+    wait_for_event(&mut ws, Duration::from_secs(1), |ev| {
+        matches!(ev, WsEvent::MessageCreated(m) if m.content.contains("Adding extra context"))
+            .then_some(())
+    })
+    .await?;
+
+    send_ws(
+        &mut ws,
+        WsEvent::TurnStop(veon_protocol::TurnStopPayload {
+            room_id,
+            participant_id: Some(agent_a.id),
+            turn_run_id: Some(turn.turn_run_id),
+        }),
+    )
+    .await?;
+    let draft_msg = wait_for_event(&mut ws, Duration::from_secs(2), |ev| match ev {
+        WsEvent::MessageCreated(m) if m.turn_run_id == Some(turn.turn_run_id) => Some(m),
+        _ => None,
+    })
+    .await?;
+    assert!(draft_msg.is_interrupted);
+    assert_eq!(draft_msg.abort_reason, Some(TurnAbortReason::ManualStop));
+    assert_eq!(draft_msg.content, "Partial investigation draft...");
+
+    let after_stop: RoomSnapshotPayload = server
+        .client
+        .get(server.http_url(&format!("/api/v1/rooms/{room_id}")))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(after_stop.room.state, RoomState::AwaitingHuman);
+    assert_eq!(
+        after_stop.queued_turns,
+        vec![veon_protocol::QueuedAgentTurn {
+            participant_id: agent_b.id,
+            state: veon_protocol::AgentQueueState::Deferred,
+        }]
+    );
+    Ok(())
+}
