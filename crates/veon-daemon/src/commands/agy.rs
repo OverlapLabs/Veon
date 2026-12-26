@@ -32,6 +32,7 @@ pub fn run_write_decision(
         referenced_files: Vec::new(),
         runtime_session_ref: None,
         adapter_kind: Some(veon_protocol::AdapterKind::Antigravity),
+        ..Default::default()
     };
     let path = write_decision_file(workspace, &payload)?;
     println!("Decision synced to {}", path.display());
@@ -150,6 +151,7 @@ pub async fn run_sync_agy_gui(
         referenced_files: Vec::new(),
         runtime_session_ref: None,
         adapter_kind: Some(veon_protocol::AdapterKind::Antigravity),
+        ..Default::default()
     };
     let decision_file = write_decision_file(workspace, &payload)?;
     let client = ConversationServiceClient::from_env()?;

@@ -200,6 +200,7 @@ mod tests {
             referenced_files: Vec::new(),
             runtime_session_ref: None,
             adapter_kind: None,
+            ..Default::default()
         }));
         send_raw_envelope(&mut tx, &sync)
             .await

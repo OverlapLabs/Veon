@@ -212,6 +212,14 @@ pub(crate) async fn publish_context(
         files: req.files,
         tool_name,
         branch_name: trim_non_empty(req.branch_name),
+        repo_identifier: None,
+        head_commit: None,
+        dirty_files: Vec::new(),
+        local_session_ref: None,
+        last_handoff_at: None,
+        test_status: None,
+        build_status: None,
+        captured_at: Utc::now(),
         approved_at: Utc::now(),
     };
 

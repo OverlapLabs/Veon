@@ -56,6 +56,15 @@ impl RoomActor {
             discussion_summary: handoff.discussion_summary.clone(),
             agent_conclusions: handoff.agent_conclusions.clone(),
             referenced_files: handoff.referenced_files.clone(),
+            version: 1,
+            status: veon_protocol::DecisionStatus::Confirmed,
+            rejected_options: Vec::new(),
+            agent_actions: Vec::new(),
+            source_checkpoint_id: None,
+            evidence_refs: Vec::new(),
+            ai_provenance: None,
+            supersedes_decision_id: None,
+            verification_status: veon_protocol::VerificationStatus::Unknown,
             created_at: now,
             acks,
         };
@@ -95,6 +104,7 @@ impl RoomActor {
                 referenced_files: handoff.referenced_files.clone(),
                 runtime_session_ref: None,
                 adapter_kind: agent.adapter_kind,
+                ..Default::default()
             }));
         }
 

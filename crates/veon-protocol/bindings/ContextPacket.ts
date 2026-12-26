@@ -10,4 +10,12 @@ export type ContextPacket = { id: ContextPacketId, room_id: RoomId, participant_
 /**
  * Short 2-4 line human-facing summary shown in the session preview dialog.
  */
-summary: string, goal: string, findings: Array<string>, contracts: Array<string>, assumptions: Array<string>, files: Array<string>, tool_name: string, branch_name: string | null, approved_at: string, };
+summary: string, goal: string, findings: Array<string>, contracts: Array<string>, assumptions: Array<string>, files: Array<string>, tool_name: string, branch_name: string | null, 
+/**
+ * Sanitized repository identity. Absolute local paths and credentials are excluded.
+ */
+repo_identifier: string | null, 
+/**
+ * Short HEAD SHA captured with this packet for staleness detection.
+ */
+head_commit: string | null, dirty_files: Array<string>, local_session_ref: string | null, last_handoff_at: string | null, test_status: string | null, build_status: string | null, captured_at: string, approved_at: string, };

@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::ids::{
-    ContextPacketId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId,
+    ArtifactId, CheckpointId, ContextPacketId, DecisionId, DeviceId, EvidenceId, MessageId,
+    MilestoneId, ParticipantId, ProjectId, RoadmapPatchId, RoomId, TurnRunId, UserId, WorkItemId,
 };
 
 pub use crate::attachments::{
@@ -131,7 +132,7 @@ pub struct ParticipantSummary {
 }
 
 /// Human-approved L0 context packet shared into a room (~500-800 tokens).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ContextPacket {
     pub id: ContextPacketId,
@@ -147,7 +148,73 @@ pub struct ContextPacket {
     pub files: Vec<String>,
     pub tool_name: String,
     pub branch_name: Option<String>,
+    /// Sanitized repository identity. Absolute local paths and credentials are excluded.
+    #[serde(default)]
+    pub repo_identifier: Option<String>,
+    /// Short HEAD SHA captured with this packet for staleness detection.
+    #[serde(default)]
+    pub head_commit: Option<String>,
+    #[serde(default)]
+    pub dirty_files: Vec<String>,
+    #[serde(default)]
+    pub local_session_ref: Option<String>,
+    #[serde(default)]
+    pub last_handoff_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub test_status: Option<String>,
+    #[serde(default)]
+    pub build_status: Option<String>,
+    #[serde(default = "Utc::now")]
+    pub captured_at: DateTime<Utc>,
     pub approved_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CheckpointKind {
+    Decision,
+    Handoff,
+    ScopeChange,
+    ManualCheckpoint,
+    Artifact,
+    Blocked,
+}
+
+impl CheckpointKind {
+    pub const fn resets_context(self) -> bool {
+        matches!(
+            self,
+            Self::Decision | Self::Handoff | Self::ScopeChange | Self::ManualCheckpoint
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Checkpoint {
+    pub id: CheckpointId,
+    pub room_id: RoomId,
+    pub round_id: u32,
+    pub kind: CheckpointKind,
+    pub title: String,
+    pub summary: String,
+    #[serde(default)]
+    pub source_message_ids: Vec<MessageId>,
+    pub resets_context: bool,
+    #[serde(default)]
+    pub resolved_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoundContextCursor {
+    #[serde(default)]
+    pub checkpoint_id: Option<CheckpointId>,
+    pub round_id: u32,
+    #[ts(type = "number")]
+    pub last_seen_seq: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -271,8 +338,76 @@ pub struct TurnRun {
 pub enum DecisionAckStatus {
     Pending,
     Delivered,
+    Adopted,
+    Rejected,
     Failed,
 }
+
+/// Per-session handoff lifecycle. Kept as an alias for wire compatibility with v1 clients.
+pub type HandoffStatus = DecisionAckStatus;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DecisionStatus {
+    #[default]
+    Draft,
+    Confirmed,
+    HandedOff,
+    Verified,
+    Superseded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum VerificationStatus {
+    #[default]
+    Unknown,
+    Pending,
+    Verified,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RejectedOption {
+    pub option: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentActionItem {
+    #[serde(default)]
+    pub participant_id: Option<ParticipantId>,
+    #[serde(default)]
+    pub owner_user_id: Option<UserId>,
+    pub title: String,
+    #[serde(default)]
+    pub target_modules: Vec<String>,
+    pub expected_output: String,
+    #[serde(default)]
+    pub boundary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AiProvenance {
+    pub synthesizer: String,
+    #[serde(default)]
+    pub source_checkpoint_id: Option<CheckpointId>,
+    #[serde(default)]
+    pub source_message_ids: Vec<MessageId>,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
+    #[serde(default)]
+    pub inferred_fields: Vec<String>,
+    pub confidence: f32,
+    pub diff_summary: String,
+}
+
+impl Eq for AiProvenance {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -305,6 +440,138 @@ pub struct DecisionRecord {
     /// Deduplicated files cited by the selected messages and approved L0 packets.
     #[serde(default)]
     pub referenced_files: Vec<String>,
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub status: DecisionStatus,
+    #[serde(default)]
+    pub rejected_options: Vec<RejectedOption>,
+    #[serde(default)]
+    pub agent_actions: Vec<AgentActionItem>,
+    #[serde(default)]
+    pub source_checkpoint_id: Option<CheckpointId>,
+    #[serde(default)]
+    pub evidence_refs: Vec<EvidenceId>,
+    #[serde(default)]
+    pub ai_provenance: Option<AiProvenance>,
+    #[serde(default)]
+    pub supersedes_decision_id: Option<DecisionId>,
+    #[serde(default)]
+    pub verification_status: VerificationStatus,
     pub created_at: DateTime<Utc>,
     pub acks: Vec<DecisionAck>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Project {
+    pub id: ProjectId,
+    pub name: String,
+    pub repository: Option<String>,
+    pub created_by: UserId,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Milestone {
+    pub id: MilestoneId,
+    pub project_id: ProjectId,
+    pub title: String,
+    pub target_outcome: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum WorkItemStatus {
+    Backlog,
+    Ready,
+    InProgress,
+    InReview,
+    Blocked,
+    Verified,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum UncertaintyLevel {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EvidenceRecord {
+    pub id: EvidenceId,
+    pub kind: String,
+    pub reference: String,
+    pub summary: String,
+    pub verification_status: VerificationStatus,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkItem {
+    pub id: WorkItemId,
+    pub project_id: ProjectId,
+    pub milestone_id: Option<MilestoneId>,
+    pub title: String,
+    pub target_outcome: String,
+    pub acceptance_criteria: Vec<String>,
+    pub status: WorkItemStatus,
+    pub owner_user_id: Option<UserId>,
+    pub linked_decision_ids: Vec<DecisionId>,
+    pub task_room_id: Option<RoomId>,
+    pub depends_on_work_item_ids: Vec<WorkItemId>,
+    pub deliverables: Vec<ArtifactId>,
+    pub verification_evidences: Vec<EvidenceRecord>,
+    pub effort_estimate: Option<String>,
+    pub uncertainty: UncertaintyLevel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum RoadmapPatchOp {
+    CreateMilestone(Milestone),
+    CreateWorkItem(WorkItem),
+    UpdateWorkItemScope {
+        work_item_id: WorkItemId,
+        target_outcome: String,
+        acceptance_criteria: Vec<String>,
+    },
+    UpdateDependencies {
+        work_item_id: WorkItemId,
+        depends_on_work_item_ids: Vec<WorkItemId>,
+    },
+    ReassignOwner {
+        work_item_id: WorkItemId,
+        owner_user_id: Option<UserId>,
+    },
+    MarkBlocked {
+        work_item_id: WorkItemId,
+        reason: String,
+    },
+    CloseOrCancelWorkItem {
+        work_item_id: WorkItemId,
+        cancelled: bool,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoadmapPatch {
+    pub id: RoadmapPatchId,
+    pub project_id: ProjectId,
+    pub source_decision_id: DecisionId,
+    pub operations: Vec<RoadmapPatchOp>,
+    pub ai_provenance: Option<AiProvenance>,
+    pub created_at: DateTime<Utc>,
 }

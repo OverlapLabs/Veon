@@ -235,6 +235,7 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
             tool_name: "codex".to_owned(),
             branch_name: Some("main".to_owned()),
             approved_at: chrono::Utc::now(),
+            ..Default::default()
         })
         .await?;
     let msg_before = handle

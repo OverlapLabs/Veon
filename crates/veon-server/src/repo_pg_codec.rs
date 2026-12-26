@@ -214,6 +214,8 @@ pub(crate) const fn decision_ack_status_str(status: DecisionAckStatus) -> &'stat
     match status {
         DecisionAckStatus::Pending => "pending",
         DecisionAckStatus::Delivered => "delivered",
+        DecisionAckStatus::Adopted => "adopted",
+        DecisionAckStatus::Rejected => "rejected",
         DecisionAckStatus::Failed => "failed",
     }
 }
@@ -222,6 +224,8 @@ pub(crate) fn parse_decision_ack_status(raw: &str) -> Result<DecisionAckStatus, 
     match raw {
         "pending" => Ok(DecisionAckStatus::Pending),
         "delivered" => Ok(DecisionAckStatus::Delivered),
+        "adopted" => Ok(DecisionAckStatus::Adopted),
+        "rejected" => Ok(DecisionAckStatus::Rejected),
         "failed" => Ok(DecisionAckStatus::Failed),
         other => Err(ServerError::Internal(format!(
             "unexpected decision ack status in database: {other}"

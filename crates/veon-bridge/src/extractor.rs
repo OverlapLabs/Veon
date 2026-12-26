@@ -62,6 +62,14 @@ impl ContextPacketDraft {
             files: self.files,
             tool_name: self.tool_name,
             branch_name: self.branch_name,
+            repo_identifier: None,
+            head_commit: None,
+            dirty_files: Vec::new(),
+            local_session_ref: Some(self.session_id),
+            last_handoff_at: None,
+            test_status: None,
+            build_status: None,
+            captured_at: Utc::now(),
             approved_at: Utc::now(),
         }
     }

@@ -4,11 +4,14 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::domain::{
-    ActiveTurnSnapshot, AdapterKind, ClientCapability, ContextPacket, DecisionAckStatus,
-    DecisionRecord, MessageAttachment, PROTOCOL_VERSION, ParticipantSummary, QueuedAgentTurn,
-    RoomMessage, RoomState, RoomSummary, SessionAttachMode, TurnAbortReason, TurnRun,
+    ActiveTurnSnapshot, AdapterKind, AgentActionItem, Checkpoint, ClientCapability, ContextPacket,
+    DecisionAckStatus, DecisionRecord, DecisionStatus, MessageAttachment, PROTOCOL_VERSION,
+    ParticipantSummary, QueuedAgentTurn, RejectedOption, RoadmapPatch, RoomMessage, RoomState,
+    RoomSummary, SessionAttachMode, TurnAbortReason, TurnRun,
 };
-use crate::ids::{DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId};
+use crate::ids::{
+    CheckpointId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -247,7 +250,7 @@ pub struct DecisionCreatePayload {
     pub source_message_ids: Vec<MessageId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DecisionSyncPayload {
     pub decision_id: DecisionId,
@@ -271,6 +274,16 @@ pub struct DecisionSyncPayload {
     pub runtime_session_ref: Option<String>,
     #[serde(default)]
     pub adapter_kind: Option<AdapterKind>,
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub status: DecisionStatus,
+    #[serde(default)]
+    pub rejected_options: Vec<RejectedOption>,
+    #[serde(default)]
+    pub agent_actions: Vec<AgentActionItem>,
+    #[serde(default)]
+    pub source_checkpoint_id: Option<CheckpointId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -278,6 +291,35 @@ pub struct DecisionSyncPayload {
 pub struct DecisionAckPayload {
     pub decision_id: DecisionId,
     pub room_id: RoomId,
+    pub participant_id: ParticipantId,
+    pub status: DecisionAckStatus,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CheckpointCreatedPayload {
+    pub checkpoint: Checkpoint,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DecisionStatusPayload {
+    pub decision_id: DecisionId,
+    pub status: DecisionStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HandoffCreatedPayload {
+    pub decision_id: DecisionId,
+    pub participant_id: ParticipantId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HandoffStatusUpdatedPayload {
+    pub decision_id: DecisionId,
     pub participant_id: ParticipantId,
     pub status: DecisionAckStatus,
     pub detail: Option<String>,
@@ -329,4 +371,17 @@ pub enum WsEvent {
     DecisionSync(DecisionSyncPayload),
     DecisionAck(DecisionAckPayload),
     DecisionUpdated(DecisionRecord),
+    CheckpointCreated(CheckpointCreatedPayload),
+    DecisionDraftUpdated(DecisionRecord),
+    DecisionConfirmed(DecisionStatusPayload),
+    HandoffCreated(HandoffCreatedPayload),
+    HandoffStatusUpdated(HandoffStatusUpdatedPayload),
+    RoadmapPatchGenerated(RoadmapPatch),
+    RoadmapPatchApplied(RoadmapPatch),
+    DecisionVerified(DecisionStatusPayload),
+    DecisionSuperseded(DecisionStatusPayload),
+    WorkItemUpdated {
+        #[serde(flatten)]
+        patch: RoadmapPatch,
+    },
 }

@@ -70,6 +70,14 @@ mod tests {
             files: vec!["api/feed.ts".to_owned()],
             tool_name: "codex".to_owned(),
             branch_name: Some("main".to_owned()),
+            repo_identifier: None,
+            head_commit: None,
+            dirty_files: Vec::new(),
+            local_session_ref: None,
+            last_handoff_at: None,
+            test_status: None,
+            build_status: None,
+            captured_at: Utc::now(),
             approved_at: Utc::now(),
         }
     }

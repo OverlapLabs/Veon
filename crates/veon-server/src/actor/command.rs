@@ -21,7 +21,7 @@ pub enum RoomCommand {
         reply: Reply<ParticipantSummary>,
     },
     PublishContext {
-        packet: ContextPacket,
+        packet: Box<ContextPacket>,
         reply: Reply<ContextPacket>,
     },
     SendHumanMessage {

@@ -326,6 +326,7 @@ mod tests {
             referenced_files: Vec::new(),
             runtime_session_ref: None,
             adapter_kind: Some(veon_protocol::AdapterKind::Antigravity),
+            ..Default::default()
         };
 
         let created = client

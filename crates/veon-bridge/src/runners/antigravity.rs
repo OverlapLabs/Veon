@@ -350,6 +350,7 @@ mod tests {
             referenced_files: Vec::new(),
             runtime_session_ref: None,
             adapter_kind: Some(AdapterKind::Antigravity),
+            ..Default::default()
         };
         let body = AntigravityAdapter::build_gui_followup_request(
             Some("proj-1"),

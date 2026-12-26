@@ -191,6 +191,7 @@ mod tests {
             referenced_files: Vec::new(),
             runtime_session_ref: Some("agy-shadow-42".to_owned()),
             adapter_kind: Some(AdapterKind::Antigravity),
+            ..Default::default()
         }
     }
 

@@ -51,7 +51,7 @@ impl RoomActor {
                 let _ = reply.send(self.on_upsert_participant(participant).await);
             }
             RoomCommand::PublishContext { packet, reply } => {
-                let _ = reply.send(self.on_publish_context(packet).await);
+                let _ = reply.send(self.on_publish_context(*packet).await);
             }
             RoomCommand::SendHumanMessage {
                 sender_participant_id: sender,

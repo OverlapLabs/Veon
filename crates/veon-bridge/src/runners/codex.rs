@@ -432,6 +432,7 @@ for raw in sys.stdin:
             referenced_files: Vec::new(),
             runtime_session_ref: Some("codex-shadow-fork".to_owned()),
             adapter_kind: Some(AdapterKind::Codex),
+            ..Default::default()
         };
 
         let outcome = adapter.write_back_decision(dir.path(), &payload).await?;

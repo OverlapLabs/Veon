@@ -10,6 +10,7 @@ macro_rules! define_id {
         #[derive(
             Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS,
         )]
+        #[ts(export)]
         #[ts(type = "string")]
         pub struct $name(Uuid);
 
@@ -69,3 +70,10 @@ define_id!(ContextPacketId);
 define_id!(MessageId);
 define_id!(TurnRunId);
 define_id!(DecisionId);
+define_id!(ProjectId);
+define_id!(MilestoneId);
+define_id!(WorkItemId);
+define_id!(CheckpointId);
+define_id!(ArtifactId);
+define_id!(EvidenceId);
+define_id!(RoadmapPatchId);

@@ -184,6 +184,7 @@ mod tests {
             referenced_files: vec!["api/feed.ts".to_owned()],
             runtime_session_ref: Some("codex-fork-456".to_owned()),
             adapter_kind: Some(AdapterKind::Codex),
+            ..Default::default()
         };
 
         let path = write_decision_file(dir.path(), &payload)?;
@@ -216,6 +217,7 @@ mod tests {
             referenced_files: Vec::new(),
             runtime_session_ref: None,
             adapter_kind: Some(AdapterKind::Antigravity),
+            ..Default::default()
         };
 
         let body = fs::read_to_string(write_decision_file(dir.path(), &payload)?)?;

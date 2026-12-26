@@ -67,8 +67,11 @@ impl RoomActorHandle {
         &self,
         packet: ContextPacket,
     ) -> Result<ContextPacket, ServerError> {
-        self.call(|reply| RoomCommand::PublishContext { packet, reply })
-            .await
+        self.call(|reply| RoomCommand::PublishContext {
+            packet: Box::new(packet),
+            reply,
+        })
+        .await
     }
 
     pub async fn send_human_message(
