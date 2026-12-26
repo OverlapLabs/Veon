@@ -182,7 +182,7 @@ mod tests {
                 assert_eq!(start.participant_id, agent_a.id);
                 assert_eq!(start.round_index, 1);
                 assert_eq!(start.round_limit, 2);
-                assert_eq!(start.peer_contexts.len(), 2);
+                assert_eq!(start.code_contexts.len(), 2);
                 first_turn_id = Some(start.turn_run_id);
             }
         }
@@ -217,7 +217,7 @@ mod tests {
                 assert_eq!(start.round_index, 2);
                 assert!(
                     start
-                        .unread_messages
+                        .discussion_messages
                         .iter()
                         .any(|m| m.content.contains("Server expects cursor"))
                 );
@@ -660,7 +660,7 @@ mod tests {
                 }
                 WsEvent::TurnStart(start) => {
                     let unread = start
-                        .unread_messages
+                        .discussion_messages
                         .iter()
                         .find(|m| m.id == created.id)
                         .ok_or_else(|| {

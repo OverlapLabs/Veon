@@ -32,7 +32,7 @@ pub fn prepare_turn_prompt(
     let mut image_paths = Vec::new();
     let mut materialized_dir: Option<PathBuf> = None;
 
-    for message in &req.unread_messages {
+    for message in &req.discussion_messages {
         for (index, attachment) in message.attachments.iter().enumerate() {
             if attachment.data_base64.trim().is_empty() {
                 continue;
@@ -80,7 +80,6 @@ pub fn prepare_turn_prompt(
     let stale_context = req
         .code_contexts
         .iter()
-        .chain(req.peer_contexts.iter())
         .any(|context| context_packet_is_stale(context, workspace_root));
     if stale_context {
         prompt.push_str(
@@ -153,16 +152,11 @@ fn render_pinned_checkpoints(out: &mut String, req: &TurnStartPayload) {
 }
 
 fn render_code_state(out: &mut String, req: &TurnStartPayload) {
-    let contexts = if req.code_contexts.is_empty() {
-        &req.peer_contexts
-    } else {
-        &req.code_contexts
-    };
-    if contexts.is_empty() {
+    if req.code_contexts.is_empty() {
         return;
     }
     out.push_str("## Code State (L0)\n");
-    for ctx in contexts {
+    for ctx in &req.code_contexts {
         let dirty = if ctx.dirty_files.is_empty() {
             "clean"
         } else {
@@ -191,17 +185,12 @@ fn render_code_state(out: &mut String, req: &TurnStartPayload) {
 }
 
 fn render_discussion_delta(out: &mut String, req: &TurnStartPayload, image_paths: &[PathBuf]) {
-    let messages = if req.discussion_messages.is_empty() {
-        &req.unread_messages
-    } else {
-        &req.discussion_messages
-    };
-    if messages.is_empty() {
+    if req.discussion_messages.is_empty() {
         return;
     }
     out.push_str("## Recent Room Messages (L1 Delta)\n");
     let mut image_index = 0;
-    for msg in messages {
+    for msg in &req.discussion_messages {
         let text = msg.content.trim();
         let summary = format_attachment_summary(&msg.attachments, image_paths, &mut image_index);
         match (text.is_empty(), summary) {
@@ -385,8 +374,8 @@ mod tests {
             round_index: 1,
             round_limit: 2,
             trigger_seq: Some(1),
-            peer_contexts: vec![],
-            unread_messages: messages,
+            code_contexts: vec![],
+            discussion_messages: messages,
             read_only: true,
             ..Default::default()
         }
@@ -408,7 +397,7 @@ mod tests {
             round_index: 1,
             round_limit: 2,
             trigger_seq: Some(1),
-            peer_contexts: vec![ContextPacket {
+            code_contexts: vec![ContextPacket {
                 id: ContextPacketId::new(),
                 room_id,
                 participant_id: pid,
@@ -431,7 +420,7 @@ mod tests {
                 captured_at: Utc::now(),
                 approved_at: Utc::now(),
             }],
-            unread_messages: vec![RoomMessage {
+            discussion_messages: vec![RoomMessage {
                 id: MessageId::new(),
                 room_id,
                 seq: 1,

@@ -161,8 +161,8 @@ mod tests {
                 round_index,
                 round_limit: 2,
                 trigger_seq: None,
-                peer_contexts: Vec::new(),
-                unread_messages: Vec::new(),
+                code_contexts: Vec::new(),
+                discussion_messages: Vec::new(),
                 read_only: true,
                 ..Default::default()
             }));
@@ -340,8 +340,8 @@ mod tests {
                     round_index: 1,
                     round_limit: 2,
                     trigger_seq: None,
-                    peer_contexts: Vec::new(),
-                    unread_messages: Vec::new(),
+                    code_contexts: Vec::new(),
+                    discussion_messages: Vec::new(),
                     read_only: true,
                     ..Default::default()
                 })),
@@ -670,8 +670,8 @@ mod tests {
                 round_index: 1,
                 round_limit: 2,
                 trigger_seq: None,
-                peer_contexts: Vec::new(),
-                unread_messages: Vec::new(),
+                code_contexts: Vec::new(),
+                discussion_messages: Vec::new(),
                 read_only: true,
                 ..Default::default()
             })),
@@ -705,8 +705,8 @@ mod tests {
                 round_index: 1,
                 round_limit: 2,
                 trigger_seq: None,
-                peer_contexts: Vec::new(),
-                unread_messages: Vec::new(),
+                code_contexts: Vec::new(),
+                discussion_messages: Vec::new(),
                 read_only: true,
                 ..Default::default()
             })),

@@ -178,13 +178,9 @@ pub struct TurnStartPayload {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub trigger_seq: Option<i64>,
-    /// Approved L0 packets of all participating agents for cross-context grounding.
-    pub peer_contexts: Vec<ContextPacket>,
-    /// Unread L1 room messages since this agent's previous turn.
-    pub unread_messages: Vec<RoomMessage>,
     /// Hard read-only guard: always true during group A2A turns.
     pub read_only: bool,
-    /// Four-segment context assembly. The legacy peer/unread fields remain populated for v1 clients.
+    /// Four-segment context assembly for the turn.
     #[serde(default)]
     pub baseline_decisions: Vec<DecisionRecord>,
     #[serde(default)]

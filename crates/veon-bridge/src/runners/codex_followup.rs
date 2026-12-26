@@ -52,8 +52,8 @@ pub(crate) async fn run_codex_decision_followup(
         round_index: 0,
         round_limit: 0,
         trigger_seq: None,
-        peer_contexts: Vec::new(),
-        unread_messages: Vec::new(),
+        code_contexts: Vec::new(),
+        discussion_messages: Vec::new(),
         read_only: true,
         ..Default::default()
     };

@@ -239,8 +239,8 @@ mod tests {
             round_index: 1,
             round_limit: 2,
             trigger_seq: None,
-            peer_contexts: vec![],
-            unread_messages: vec![],
+            code_contexts: vec![],
+            discussion_messages: vec![],
             read_only: true,
             ..Default::default()
         }

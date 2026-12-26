@@ -283,15 +283,15 @@ impl RoomActor {
                 last_seen_seq: 0,
             })
             .clone();
-        let unread_messages: Vec<_> = self
+        let discussion_messages: Vec<_> = self
             .messages
             .iter()
             .filter(|m| m.seq > cursor.last_seen_seq)
             .cloned()
             .collect();
         let participant = self.participants.iter().find(|p| p.id == participant_id);
-        let mut peer_contexts: Vec<_> = self.contexts.values().cloned().collect();
-        peer_contexts.sort_by_key(|c| c.approved_at);
+        let mut code_contexts: Vec<_> = self.contexts.values().cloned().collect();
+        code_contexts.sort_by_key(|c| c.approved_at);
 
         self.emit(WsEvent::TurnStart(TurnStartPayload {
             turn_run_id,
@@ -307,13 +307,11 @@ impl RoomActor {
             round_index,
             round_limit,
             trigger_seq,
-            peer_contexts: peer_contexts.clone(),
-            unread_messages: unread_messages.clone(),
             read_only: true,
             baseline_decisions: self.active_decision_baseline(),
             pinned_checkpoints: self.active_pinned_checkpoints(cursor.round_id),
-            code_contexts: peer_contexts,
-            discussion_messages: unread_messages,
+            code_contexts,
+            discussion_messages,
             context_cursor: Some(cursor),
         }));
     }

@@ -30,18 +30,10 @@ reasoning_effort: string | null, round_index: number, round_limit: number,
  */
 trigger_seq: number | null, 
 /**
- * Approved L0 packets of all participating agents for cross-context grounding.
- */
-peer_contexts: Array<ContextPacket>, 
-/**
- * Unread L1 room messages since this agent's previous turn.
- */
-unread_messages: Array<RoomMessage>, 
-/**
  * Hard read-only guard: always true during group A2A turns.
  */
 read_only: boolean, 
 /**
- * Four-segment context assembly. The legacy peer/unread fields remain populated for v1 clients.
+ * Four-segment context assembly for the turn.
  */
 baseline_decisions: Array<DecisionRecord>, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, context_cursor: RoundContextCursor | null, };

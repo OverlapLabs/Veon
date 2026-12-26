@@ -61,8 +61,8 @@ pub async fn run_test_agy(
         round_index: 1,
         round_limit: 2,
         trigger_seq: Some(1),
-        peer_contexts: Vec::new(),
-        unread_messages: vec![RoomMessage {
+        code_contexts: Vec::new(),
+        discussion_messages: vec![RoomMessage {
             id: MessageId::new(),
             room_id,
             seq: 1,
