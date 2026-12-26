@@ -1453,6 +1453,21 @@ code {
   }
 }
 
+@media (max-width: 900px) {
+  .project-progress-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .inline-form {
+    flex-wrap: wrap;
+  }
+
+  .inline-form input,
+  .inline-form select {
+    flex: 1 1 140px;
+  }
+}
+
 .room-header {
   height: var(--header-h);
   flex: none;
