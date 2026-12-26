@@ -17,6 +17,8 @@ pub struct ParsedStreamState {
     pub session_id: Option<String>,
     pub error_message: Option<String>,
     pub last_tool_error: Option<String>,
+    pub thought_buffer: String,
+    pub thought_emitted_len: usize,
 }
 
 impl ParsedStreamState {
@@ -25,6 +27,92 @@ impl ParsedStreamState {
         if !trimmed.is_empty() && !self.referenced_files.iter().any(|f| f == trimmed) {
             self.referenced_files.push(trimmed.to_owned());
         }
+    }
+
+    pub(crate) fn has_unemitted_thought(&self) -> bool {
+        self.thought_buffer
+            .get(self.thought_emitted_len..)
+            .is_some_and(|tail| !tail.trim().is_empty())
+    }
+}
+
+const MAX_THOUGHT_SUMMARY_CHARS: usize = 120;
+const THOUGHT_FLUSH_MIN_BYTES: usize = 48;
+
+/// Normalizes and scrubs a thinking/reasoning snippet into a concise one-line status update.
+pub(crate) fn summarize_thought_text(raw: &str) -> Option<String> {
+    let scrubbed = scrub_outbound_text(raw).redacted_text;
+    let last_meaningful = scrubbed
+        .lines()
+        .rev()
+        .map(|line| {
+            line.trim()
+                .trim_start_matches(['#', '-', '*', '>', ' '])
+                .replace("**", "")
+        })
+        .find(|line| !line.trim().is_empty())?;
+    let collapsed = last_meaningful
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let truncated = if collapsed.chars().count() > MAX_THOUGHT_SUMMARY_CHARS {
+        let head: String = collapsed.chars().take(MAX_THOUGHT_SUMMARY_CHARS).collect();
+        format!("{head}…")
+    } else {
+        collapsed
+    };
+    Some(format!("思考：{truncated}"))
+}
+
+/// Buffers streamed thought deltas and flushes on newline, sentence punctuation, or >= 48 bytes.
+pub(crate) fn push_thought_delta(state: &mut ParsedStreamState, delta: &str) -> Option<String> {
+    if delta.is_empty() {
+        return None;
+    }
+    state.thought_buffer.push_str(delta);
+    let should_emit = delta.contains('\n')
+        || delta.trim_end().ends_with(['.', '。', '!', '?', '；', ';'])
+        || state
+            .thought_buffer
+            .len()
+            .saturating_sub(state.thought_emitted_len)
+            >= THOUGHT_FLUSH_MIN_BYTES;
+    if !state.has_unemitted_thought() || !should_emit {
+        return None;
+    }
+    let status = summarize_thought_text(&state.thought_buffer)?;
+    state.thought_emitted_len = state.thought_buffer.len();
+    Some(status)
+}
+
+/// Flushes any unemitted buffered thought text and clears the thought buffer.
+pub(crate) fn flush_thought_buffer(state: &mut ParsedStreamState) -> Option<String> {
+    let status = state
+        .has_unemitted_thought()
+        .then(|| summarize_thought_text(&state.thought_buffer))
+        .flatten();
+    state.thought_buffer.clear();
+    state.thought_emitted_len = 0;
+    status
+}
+
+/// Scrubs outbound streamed text and status payloads before forwarding to the event channel.
+pub(crate) fn scrub_turn_event(event: LocalTurnEvent) -> LocalTurnEvent {
+    match event {
+        LocalTurnEvent::Delta { text } => LocalTurnEvent::Delta {
+            text: scrub_outbound_text(&text).redacted_text,
+        },
+        LocalTurnEvent::Status {
+            status_text,
+            active_file,
+        } => LocalTurnEvent::Status {
+            status_text: scrub_outbound_text(&status_text).redacted_text,
+            active_file,
+        },
+        other => other,
     }
 }
 
@@ -37,13 +125,8 @@ pub fn resolve_binary(
     resolve_binary_with_home(None, env_override, name, None, extra_candidates)
 }
 
-/// Resolves a CLI binary in priority order:
-/// 1. User-configured override path (persisted in Veon settings)
-/// 2. Explicit environment variable (`env_override`)
-/// 3. `$PATH`
-/// 4. Standard user/system CLI locations (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`)
-///    so macOS GUI apps launched without a shell `$PATH` still find standalone CLIs
-/// 5. Adapter-specific `extra_candidates`
+/// Resolves a CLI binary in priority order: configured override, `env_override`, `$PATH`,
+/// standard user/system bins (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`), then extras.
 pub fn resolve_binary_with_home(
     configured_override: Option<&Path>,
     env_override: &str,
@@ -51,50 +134,33 @@ pub fn resolve_binary_with_home(
     home_dir: Option<&Path>,
     extra_candidates: &[&str],
 ) -> Option<PathBuf> {
-    if let Some(explicit) = configured_override
-        && explicit.is_file()
-    {
+    if let Some(explicit) = configured_override.filter(|p| p.is_file()) {
         return Some(explicit.to_path_buf());
     }
-
     if let Ok(explicit) = std::env::var(env_override) {
         let path = PathBuf::from(explicit.trim());
         if path.is_file() {
             return Some(path);
         }
     }
-
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
+    if let Ok(path_var) = std::env::var("PATH")
+        && let Some(found) = std::env::split_paths(&path_var)
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+    {
+        return Some(found);
     }
-
-    if let Some(home) = home_dir {
-        let local_bin = home.join(".local").join("bin").join(name);
-        if local_bin.is_file() {
-            return Some(local_bin);
-        }
+    if let Some(local_bin) = home_dir
+        .map(|home| home.join(".local").join("bin").join(name))
+        .filter(|p| p.is_file())
+    {
+        return Some(local_bin);
     }
-
-    for std_dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
-        let candidate = Path::new(std_dir).join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-
-    for candidate in extra_candidates {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-
-    None
+    ["/opt/homebrew/bin", "/usr/local/bin"]
+        .into_iter()
+        .map(|dir| Path::new(dir).join(name))
+        .chain(extra_candidates.iter().map(PathBuf::from))
+        .find(|p| p.is_file())
 }
 
 /// Spawns a read-only agent CLI in an isolated process group using fail-closed `AutoBlock` policy.
@@ -169,16 +235,7 @@ where
                 match next? {
                     Some(line) => {
                         for event in on_line(&line, &mut state) {
-                            let safe_event = match event {
-                                LocalTurnEvent::Delta { text } => {
-                                    let scrubbed = scrub_outbound_text(&text);
-                                    LocalTurnEvent::Delta {
-                                        text: scrubbed.redacted_text,
-                                    }
-                                }
-                                other => other,
-                            };
-                            let _ = events_tx.send(safe_event).await;
+                            let _ = events_tx.send(scrub_turn_event(event)).await;
                         }
                     }
                     None => break,
