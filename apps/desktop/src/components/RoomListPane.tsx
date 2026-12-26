@@ -219,6 +219,9 @@ export function RoomListPane({
             </span>
             <span className="room-item-sub">
               <span className="room-item-preview">{preview}</span>
+              <span className={`room-project-tag${room.project_id ? ' linked' : ''}`}>
+                {room.project_id ? '项目任务群' : '独立群聊'}
+              </span>
               {unread > 0 ? (
                 <span className="unread-pill">{unread}</span>
               ) : (
