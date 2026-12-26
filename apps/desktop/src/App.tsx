@@ -177,6 +177,7 @@ export function App() {
                 <MessageFeed
                   snapshot={activeSnapshot}
                   streaming={store.activeStreaming}
+                  preservedTurns={store.activePreservedTurns}
                   currentUserId={currentUser.user_id}
                   onInspectContext={() => {
                     setDrawerTab('context');
@@ -190,6 +191,16 @@ export function App() {
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
                   onSelectDecisionSource={selectDecisionSource}
+                  onStopTurn={async () => {
+                    try {
+                      await veonClient.stopTurn(activeSnapshot.room.id);
+                    } catch (err) {
+                      store.showToast('error', `停止回合失败：${String(err)}`);
+                    }
+                  }}
+                  onDismissPreservedTurn={(turnRunId) =>
+                    store.dismissPreservedTurn(activeSnapshot.room.id, turnRunId)
+                  }
                 />
 
                 <Composer
@@ -199,9 +210,10 @@ export function App() {
                   localSessions={store.localSessions}
                   pendingMention={pendingMention}
                   decisionSource={decisionSource}
-                  onSendMessage={(content, mentions) =>
-                    veonClient.sendMessage(activeSnapshot.room.id, content, mentions)
+                  onSendMessage={(content, mentions, attachments) =>
+                    veonClient.sendMessage(activeSnapshot.room.id, content, mentions, attachments)
                   }
+                  onNotifyError={(message) => store.showToast('error', message)}
                   onCreateDecision={async (content, sourceMessageIds) => {
                     await veonClient.createDecision(
                       activeSnapshot.room.id,
@@ -216,7 +228,13 @@ export function App() {
                   onContinueAlignment={(extra) =>
                     veonClient.continueAlignment(activeSnapshot.room.id, extra)
                   }
-                  onStopTurn={() => veonClient.stopTurn(activeSnapshot.room.id)}
+                  onStopTurn={async () => {
+                    try {
+                      await veonClient.stopTurn(activeSnapshot.room.id);
+                    } catch (err) {
+                      store.showToast('error', `停止回合失败：${String(err)}`);
+                    }
+                  }}
                   onOpenInviteModal={openInviteAgentModal}
                 />
               </>
