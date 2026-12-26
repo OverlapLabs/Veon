@@ -14,6 +14,7 @@ pub fn build_turn_prompt(req: &TurnStartPayload) -> String {
         "Rules:\n\
          - You are participating in a Veon team group chat alongside teammates and their agents.\n\
          - DO NOT edit files or run mutating commands. You may inspect local repository files read-only to verify facts.\n\
+         - Prefer built-in read-only file/search tools over shell commands when inspecting the workspace.\n\
          - Skip pleasantries or generic agreement. Provide concrete code facts (with exact file paths), highlight mismatches/blind spots, or ask a sharp question.\n\
          - Mention `@OtherAgent` if you want another agent to answer next.\n\n",
     );

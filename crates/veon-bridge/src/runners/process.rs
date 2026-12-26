@@ -16,6 +16,7 @@ pub struct ParsedStreamState {
     pub referenced_files: Vec<String>,
     pub session_id: Option<String>,
     pub error_message: Option<String>,
+    pub last_tool_error: Option<String>,
 }
 
 impl ParsedStreamState {
@@ -157,6 +158,13 @@ where
             "agent process exited with status {status}"
         )));
     }
+    if state.full_text.trim().is_empty() {
+        let detail = state.last_tool_error.map_or_else(
+            || "agent exited without returning a response".to_owned(),
+            |err| format!("agent exited without returning a response ({err})"),
+        );
+        return Err(BridgeError::Internal(detail));
+    }
 
     // Hard outbound secret check on the complete assembled reply (catches multi-chunk secrets).
     let report = scrub_outbound_text(&state.full_text);
@@ -236,6 +244,25 @@ mod tests {
         )
         .await;
         assert!(matches!(cancelled, Err(BridgeError::Cancelled(_))));
+
+        // Empty stdout with exit 0 (e.g., soft-denied headless run) must fail rather than emit Done.
+        let empty_args = vec!["-c".to_owned(), "true".to_owned()];
+        let empty_err = run_streaming_cli(
+            Path::new("/bin/sh"),
+            &empty_args,
+            dir.path(),
+            &tx,
+            &CancellationToken::new(),
+            |_, state| {
+                state.last_tool_error = Some("tool denied".to_owned());
+                Vec::new()
+            },
+        )
+        .await;
+        assert!(matches!(
+            empty_err,
+            Err(BridgeError::Internal(ref msg)) if msg.contains("empty") || msg.contains("without returning a response")
+        ));
         Ok(())
     }
 

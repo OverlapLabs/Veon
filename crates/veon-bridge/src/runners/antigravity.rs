@@ -22,6 +22,15 @@ const MACOS_AGY_CANDIDATES: &[&str] = &[
     "/Applications/Antigravity.app/Contents/Helpers/agy",
 ];
 
+/// Ephemeral per-session `agy --settings` policy for strictly read-only Veon group turns.
+///
+/// - Pins `agentMode` to default (`""`) and pairs with `--disable-slash-commands` so headless runs
+///   do not expand `/plan` artifact prompts or fall into `auto` file-edit mode.
+/// - Enforces read-only via `permissions.deny` (`write_file(*)`, web/browser, MCP) plus `--sandbox`.
+/// - Pre-approves safe read-only inspection commands under `toolPermission: "request-review"` so
+///   headless print mode does not soft-deny and cancel the turn when the model inspects the repo.
+const READ_ONLY_AGY_SETTINGS: &str = r#"{"agentMode":"","toolPermission":"request-review","artifactReviewPolicy":"always-proceed","allowNonWorkspaceAccess":false,"permissions":{"allow":["command(ls)","command(cat)","command(head)","command(tail)","command(wc)","command(rg)","command(grep)","command(pwd)","command(tree)","command(stat)","command(file)","command(git status)","command(git diff)","command(git log)","command(git show)","command(git rev-parse)","command(git ls-files)","command(git grep)"],"deny":["write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}"#;
+
 #[derive(Debug, Clone)]
 pub struct AntigravityAdapter {
     home_dir: PathBuf,
@@ -66,11 +75,13 @@ impl AntigravityAdapter {
             .or_else(|| resolve_binary("VEON_AGY_BIN", "agy", MACOS_AGY_CANDIDATES))
     }
 
-    /// Builds strictly read-only `agy` `stream-json` arguments verified against `agy 1.5.31`.
+    /// Builds strictly read-only `agy` `stream-json` arguments verified against `agy 1.6.4`.
     ///
     /// Important verified behaviors:
     /// - `--print` takes the prompt string directly as its flag argument, so `--output-format
     ///   stream-json` MUST precede `--print <prompt>`.
+    /// - Ephemeral `--settings` denies all file writes/network/MCP while allowing safe read-only
+    ///   shell commands inside `--sandbox` so headless print mode does not cancel on `Bash` review.
     /// - `agy --resume <id>` can only resume trajectories stored in `~/.gemini/antigravity-cli/`.
     ///   Passing an Antigravity GUI conversation ID returns `not_found: trajectory not found`;
     ///   for GUI sessions, Veon runs a workspace-scoped read-only `agy` shadow thread seeded with
@@ -86,9 +97,10 @@ impl AntigravityAdapter {
             args.push(session_ref.to_owned());
         }
         args.extend([
-            "--mode".to_owned(),
-            "plan".to_owned(),
             "--sandbox".to_owned(),
+            "--disable-slash-commands".to_owned(),
+            "--settings".to_owned(),
+            READ_ONLY_AGY_SETTINGS.to_owned(),
         ]);
         if let Some(level) = effort.filter(|s| !s.trim().is_empty()) {
             args.push("--effort".to_owned());
@@ -150,97 +162,130 @@ impl AntigravityAdapter {
 
 /// Parses verified `agy --output-format stream-json` NDJSON frames:
 /// - `event == "init"` -> captures `conversation_id`
-/// - `event == "step_update"` (`step_type == "tool"`, `state == "ACTIVE"`) -> emits `Status` + file path
+/// - `event == "step_update"` (`step_type == "tool"`) -> emits `Status` + captures tool errors
 /// - `event == "step_update"` (`step_type == "agent_response"`) -> streams `text_delta`
-/// - `event == "result"` -> captures `conversation_id`, fallback `response`, or `ERROR` detail
+/// - `event == "result"` -> captures `conversation_id`, fallback `response`, or non-`SUCCESS` error
 pub fn parse_agy_stream_line(line: &str, state: &mut ParsedStreamState) -> Vec<LocalTurnEvent> {
     let Ok(val) = serde_json::from_str::<Value>(line) else {
         return Vec::new();
     };
-    let mut events = Vec::new();
-    let event_kind = val.get("event").and_then(Value::as_str).unwrap_or_default();
-
-    match event_kind {
+    match val.get("event").and_then(Value::as_str).unwrap_or_default() {
         "init" => {
-            if let Some(cid) = val.get("conversation_id").and_then(Value::as_str)
-                && !cid.is_empty()
-            {
-                state.session_id = Some(cid.to_owned());
-            }
+            capture_agy_session_id(&val, state);
+            Vec::new()
         }
-        "step_update" => {
-            let Some(update) = val.get("step_update") else {
-                return events;
-            };
-            if state.session_id.is_none()
-                && let Some(cid) = update.get("conversation_id").and_then(Value::as_str)
-                && !cid.is_empty()
-            {
-                state.session_id = Some(cid.to_owned());
-            }
-
-            let step_type = update
-                .get("step_type")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let step_state = update
-                .get("state")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-
-            if step_type == "tool" && step_state == "ACTIVE" {
-                let tool_name = update
-                    .get("tool_name")
-                    .or_else(|| update.pointer("/tool_info/name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("tool");
-                let file = extract_agy_tool_path(update);
-                if let Some(path) = file.as_deref() {
-                    state.record_file(path);
-                }
-                let status_text = file.as_deref().map_or_else(
-                    || format!("Running {tool_name}"),
-                    |f| format!("Inspecting {f}"),
-                );
-                events.push(LocalTurnEvent::Status {
-                    status_text,
-                    active_file: file,
-                });
-            } else if step_type == "agent_response"
-                && let Some(delta) = update.get("text_delta").and_then(Value::as_str)
-                && !delta.is_empty()
-            {
-                state.full_text.push_str(delta);
-                events.push(LocalTurnEvent::Delta {
-                    text: delta.to_owned(),
-                });
-            }
-        }
+        "step_update" => val
+            .get("step_update")
+            .map_or_else(Vec::new, |u| parse_agy_step_update(u, state)),
         "result" => {
             if let Some(res) = val.get("result") {
-                if let Some(cid) = res.get("conversation_id").and_then(Value::as_str)
-                    && !cid.is_empty()
-                {
-                    state.session_id = Some(cid.to_owned());
-                }
-                if res.get("status").and_then(Value::as_str) == Some("ERROR") {
-                    let msg = res
-                        .get("error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("agy turn returned ERROR status");
-                    state.error_message = Some(msg.to_owned());
-                } else if state.full_text.is_empty()
-                    && let Some(resp) = res.get("response").and_then(Value::as_str)
-                    && !resp.is_empty()
-                {
-                    state.full_text.push_str(resp);
-                }
+                parse_agy_result(res, state);
             }
+            Vec::new()
         }
-        _ => {}
+        _ => Vec::new(),
+    }
+}
+
+fn capture_agy_session_id(obj: &Value, state: &mut ParsedStreamState) {
+    if let Some(cid) = obj.get("conversation_id").and_then(Value::as_str)
+        && !cid.is_empty()
+    {
+        state.session_id = Some(cid.to_owned());
+    }
+}
+
+fn parse_agy_step_update(update: &Value, state: &mut ParsedStreamState) -> Vec<LocalTurnEvent> {
+    if state.session_id.is_none() {
+        capture_agy_session_id(update, state);
     }
 
-    events
+    let step_type = update
+        .get("step_type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let step_state = update
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+
+    if step_type == "tool" && step_state == "ACTIVE" {
+        let tool_name = update
+            .get("tool_name")
+            .or_else(|| update.pointer("/tool_info/name"))
+            .and_then(Value::as_str)
+            .unwrap_or("tool");
+        let file = extract_agy_tool_path(update);
+        if let Some(path) = file.as_deref() {
+            state.record_file(path);
+        }
+        let status_text = file.as_deref().map_or_else(
+            || {
+                update
+                    .pointer("/tool_info/parameters/CommandLine")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|cmd| !cmd.is_empty())
+                    .map_or_else(
+                        || format!("Running {tool_name}"),
+                        |cmd| format!("Inspecting via: {cmd}"),
+                    )
+            },
+            |f| format!("Inspecting {f}"),
+        );
+        return vec![LocalTurnEvent::Status {
+            status_text,
+            active_file: file,
+        }];
+    }
+
+    if step_type == "tool"
+        && step_state == "ERROR"
+        && let Some(msg) = update
+            .pointer("/tool_info/error/message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+    {
+        state.last_tool_error = Some(msg.to_owned());
+    } else if step_type == "agent_response"
+        && let Some(delta) = update.get("text_delta").and_then(Value::as_str)
+        && !delta.is_empty()
+    {
+        state.full_text.push_str(delta);
+        return vec![LocalTurnEvent::Delta {
+            text: delta.to_owned(),
+        }];
+    }
+
+    Vec::new()
+}
+
+fn parse_agy_result(res: &Value, state: &mut ParsedStreamState) {
+    capture_agy_session_id(res, state);
+    let status = res.get("status").and_then(Value::as_str);
+    if let Some(status_str) = status
+        && status_str != "SUCCESS"
+    {
+        let explicit_err = res
+            .get("error")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty());
+        let detail = explicit_err.map_or_else(
+            || match state.last_tool_error.as_deref() {
+                Some(tool_err) => format!("agy turn ended with status {status_str}: {tool_err}"),
+                None => format!("agy turn ended with status {status_str}"),
+            },
+            str::to_owned,
+        );
+        state.error_message = Some(detail);
+    } else if state.full_text.is_empty()
+        && let Some(resp) = res.get("response").and_then(Value::as_str)
+        && !resp.is_empty()
+    {
+        state.full_text.push_str(resp);
+    }
 }
 
 fn extract_agy_tool_path(update: &Value) -> Option<String> {
@@ -384,16 +429,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_verified_agy_1_5_args_and_gui_followup_payload() {
+    fn builds_verified_agy_read_only_args_and_gui_followup_payload()
+    -> Result<(), Box<dyn std::error::Error>> {
         let args = AntigravityAdapter::build_read_only_args(Some("cli-123"), Some("low"), "hello");
         assert_eq!(
             args,
             vec![
                 "--resume",
                 "cli-123",
-                "--mode",
-                "plan",
                 "--sandbox",
+                "--disable-slash-commands",
+                "--settings",
+                READ_ONLY_AGY_SETTINGS,
                 "--effort",
                 "low",
                 "--output-format",
@@ -401,6 +448,20 @@ mod tests {
                 "--print",
                 "hello"
             ]
+        );
+        let settings: Value = serde_json::from_str(READ_ONLY_AGY_SETTINGS)?;
+        assert_eq!(settings["agentMode"], "");
+        assert_eq!(settings["toolPermission"], "request-review");
+        assert_eq!(settings["allowNonWorkspaceAccess"], false);
+        assert!(
+            settings["permissions"]["deny"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|v| v == "write_file(*)"))
+        );
+        assert!(
+            settings["permissions"]["allow"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|v| v == "command(ls)"))
         );
 
         let decision = DecisionSyncPayload {
@@ -422,6 +483,7 @@ mod tests {
                 .as_str()
                 .is_some_and(|s| s.contains("Retry-After"))
         );
+        Ok(())
     }
 
     #[test]
@@ -465,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn captures_agy_result_error_payload() {
+    fn captures_agy_result_error_and_canceled_tool_denial_payloads() {
         let mut state = ParsedStreamState::default();
         let err_line = r#"{"event":"result","result":{"conversation_id":"7cceba86","status":"ERROR","response":"","error":"failed to send message: not_found: trajectory not found"}}"#;
         parse_agy_stream_line(err_line, &mut state);
@@ -475,5 +537,23 @@ mod tests {
                 .as_deref()
                 .is_some_and(|e| e.contains("trajectory not found"))
         );
+
+        let mut canceled_state = ParsedStreamState::default();
+        let cmd_active = r#"{"event":"step_update","step_update":{"conversation_id":"f4b49a0c","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"}}}}"#;
+        let status_ev = parse_agy_stream_line(cmd_active, &mut canceled_state);
+        assert_eq!(
+            status_ev,
+            vec![LocalTurnEvent::Status {
+                status_text: "Inspecting via: ls -la".to_owned(),
+                active_file: None,
+            }]
+        );
+        let cmd_denied = r#"{"event":"step_update","step_update":{"conversation_id":"f4b49a0c","step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","error":{"type":"TOOL_ERROR","message":"user denied permission to run command"}}}}"#;
+        parse_agy_stream_line(cmd_denied, &mut canceled_state);
+        let canceled_res = r#"{"event":"result","result":{"conversation_id":"f4b49a0c","status":"CANCELED","response":""}}"#;
+        parse_agy_stream_line(canceled_res, &mut canceled_state);
+        assert!(canceled_state.error_message.as_deref().is_some_and(|e| {
+            e.contains("CANCELED") && e.contains("user denied permission to run command")
+        }));
     }
 }
