@@ -75,6 +75,7 @@ impl RoomActor {
             referenced_files: Vec::new(),
             mentions: Vec::new(),
             turn_run_id: None,
+            reply_to_seq: None,
         })
         .await?;
         self.emit(WsEvent::DecisionUpdated(record.clone()));
@@ -159,6 +160,7 @@ impl RoomActor {
             referenced_files: input.referenced_files,
             mentions: input.mentions,
             turn_run_id: input.turn_run_id,
+            reply_to_seq: input.reply_to_seq,
             is_interrupted: false,
             abort_reason: None,
             created_at: Utc::now(),
@@ -171,6 +173,7 @@ impl RoomActor {
         sender_participant_id: ParticipantId,
         content: String,
         turn_run_id: TurnRunId,
+        reply_to_seq: Option<i64>,
         reason: TurnAbortReason,
     ) -> Result<RoomMessage, ServerError> {
         let message = RoomMessage {
@@ -184,6 +187,7 @@ impl RoomActor {
             referenced_files: Vec::new(),
             mentions: Vec::new(),
             turn_run_id: Some(turn_run_id),
+            reply_to_seq,
             is_interrupted: true,
             abort_reason: Some(reason),
             created_at: Utc::now(),

@@ -62,6 +62,25 @@ pub(crate) async fn archive_room(
     Ok(Json(archived))
 }
 
+pub(crate) async fn unarchive_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<RoomId>,
+) -> Result<Json<RoomSummary>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+    if snapshot.room.created_by != user.user_id {
+        return Err(ServerError::Forbidden(
+            "only the room creator can unarchive this room".to_owned(),
+        ));
+    }
+
+    let unarchived = handle.unarchive_room().await?;
+    Ok(Json(unarchived))
+}
+
 pub(crate) async fn create_invite(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

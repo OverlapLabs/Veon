@@ -1,21 +1,24 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type WheelEvent } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   AtSign,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   FileCode2,
   GitBranch,
   Layers,
-  MessagesSquare,
   PauseCircle,
   Square,
   X,
   XCircle,
   ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type {
   ContextPacket,
@@ -23,12 +26,14 @@ import type {
   MessageAttachment,
   ParticipantSummary,
   PreservedTurn,
+  QueuedAgentTurn,
   RoomMessage,
   RoomSnapshotPayload,
   StreamingTurnState,
   TurnAbortReason,
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
+import { AgentReplyCard } from './AgentReplyCard';
 import {
   Avatar,
   adapterLabel,
@@ -37,26 +42,87 @@ import {
   stableOwnerTone,
 } from './Avatar';
 import { MarkdownMessage } from './MarkdownMessage';
+import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
+
+export interface StopTurnTarget {
+  participantId?: string;
+  turnRunId?: string;
+}
 
 interface MessageFeedProps {
   snapshot: RoomSnapshotPayload;
-  streaming: StreamingTurnState | null;
+  streamingTurns: StreamingTurnState[];
   preservedTurns: PreservedTurn[];
   currentUserId: string;
+  selectedAgentId: string | null;
+  onSelectAgent: (agentId: string | null) => void;
   onInspectContext: () => void;
   onInspectDecisions: () => void;
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
   onSelectDecisionSource: (message: RoomMessage) => void;
-  onStopTurn: () => Promise<void>;
+  onStopTurn: (target?: StopTurnTarget) => Promise<void>;
   onDismissPreservedTurn: (turnRunId: string) => void;
 }
+
+const NEAR_BOTTOM_THRESHOLD_PX = 64;
+const SCROLL_TO_BOTTOM_SHOW_PX = 120;
+const LIGHTBOX_MIN_ZOOM = 0.5;
+const LIGHTBOX_MAX_ZOOM = 3;
+const LIGHTBOX_ZOOM_STEP = 0.25;
 
 interface LightboxState {
   attachments: MessageAttachment[];
   index: number;
 }
+
+interface SavedFeedScroll {
+  scrollTop: number;
+  isNearBottom: boolean;
+}
+
+interface ScrollAnchor {
+  key: string;
+  offset: number;
+}
+
+function clampZoom(value: number): number {
+  return Math.min(LIGHTBOX_MAX_ZOOM, Math.max(LIGHTBOX_MIN_ZOOM, Math.round(value * 100) / 100));
+}
+
+function findTimelineNode(feed: HTMLElement, key: string): HTMLElement | null {
+  const nodes = feed.querySelectorAll<HTMLElement>('[data-timeline-key]');
+  for (let i = 0; i < nodes.length; i += 1) {
+    if (nodes[i].dataset.timelineKey === key) return nodes[i];
+  }
+  return null;
+}
+
+type TimelineItem =
+  | {
+      kind: 'message';
+      key: string;
+      msg: RoomMessage;
+      isAnchored: boolean;
+      isCompact: boolean;
+    }
+  | {
+      kind: 'preserved';
+      key: string;
+      turn: PreservedTurn;
+      isAnchored: boolean;
+    }
+  | {
+      kind: 'streaming';
+      key: string;
+      turn: StreamingTurnState;
+    }
+  | {
+      kind: 'queued';
+      key: string;
+      queued: QueuedAgentTurn;
+    };
 
 function findDecisionForMessage(
   msg: RoomMessage,
@@ -129,9 +195,11 @@ function preservedReasonLabel(reason: TurnAbortReason): string {
 
 export function MessageFeed({
   snapshot,
-  streaming,
+  streamingTurns,
   preservedTurns,
   currentUserId,
+  selectedAgentId,
+  onSelectAgent,
   onInspectContext,
   onInspectDecisions,
   onOpenInviteTeammate,
@@ -143,12 +211,33 @@ export function MessageFeed({
 }: MessageFeedProps) {
   const feedRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const autoScrollingUntilRef = useRef(0);
+  const isRestoringScrollRef = useRef(false);
+  const restoreRafRef = useRef<number | null>(null);
+  const lastFeedSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
+  const scrollMemoryRef = useRef<Map<string, SavedFeedScroll>>(new Map());
+  const activeContextKeyRef = useRef(`${snapshot.room.id}::${selectedAgentId ?? '__all__'}`);
+  const scrollTrackRef = useRef<{
+    roomId: string;
+    viewKey: string;
+    lastMessageId: string | null;
+  }>({
+    roomId: snapshot.room.id,
+    viewKey: selectedAgentId ?? '__all__',
+    lastMessageId: null,
+  });
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
-  const [stoppingTurn, setStoppingTurn] = useState(false);
+  const [stoppingKeys, setStoppingKeys] = useState<Record<string, boolean>>({});
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
+  const [lightboxZoom, setLightboxZoom] = useState(1);
+  const [lightboxDownloaded, setLightboxDownloaded] = useState(false);
+  const downloadFeedbackTimerRef = useRef<number | null>(null);
 
   const { room, messages, participants, contexts, decisions } = snapshot;
+  const isArchived = room.state === 'archived';
 
   const participantById = useMemo(
     () => new Map<string, ParticipantSummary>(participants.map((p) => [p.id, p])),
@@ -167,26 +256,37 @@ export function MessageFeed({
     [participants, currentUserId],
   );
 
-  // Reset per-agent view, lightbox, and stop state when switching rooms.
+  // Reset lightbox and in-flight stop markers when switching rooms.
   useEffect(() => {
-    setSelectedAgentId(null);
     setLightbox(null);
-    setStoppingTurn(false);
+    setStoppingKeys({});
   }, [room.id]);
 
-  // Reset per-agent view if the currently selected agent gets detached.
+  // Reset lightbox zoom & download state whenever lightbox opens/closes or image changes.
   useEffect(() => {
-    if (selectedAgentId && !mountedAgents.some((a) => a.id === selectedAgentId)) {
-      setSelectedAgentId(null);
+    setLightboxZoom(1);
+    setLightboxDownloaded(false);
+    if (downloadFeedbackTimerRef.current !== null) {
+      window.clearTimeout(downloadFeedbackTimerRef.current);
+      downloadFeedbackTimerRef.current = null;
     }
-  }, [mountedAgents, selectedAgentId]);
+  }, [lightbox]);
 
-  // Clear stop-in-flight state whenever the active streaming turn changes or ends.
+  // Clean up any pending timers / animation frames on unmount.
   useEffect(() => {
-    setStoppingTurn(false);
-  }, [streaming?.turn_run_id]);
+    return () => {
+      if (restoreRafRef.current !== null) {
+        window.cancelAnimationFrame(restoreRafRef.current);
+        restoreRafRef.current = null;
+      }
+      if (downloadFeedbackTimerRef.current !== null) {
+        window.clearTimeout(downloadFeedbackTimerRef.current);
+        downloadFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
-  // Lightbox keyboard navigation (Escape, ArrowLeft, ArrowRight).
+  // Lightbox keyboard navigation (Escape, ArrowLeft, ArrowRight, +, -, 0).
   useEffect(() => {
     if (!lightbox) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -213,6 +313,15 @@ export function MessageFeed({
               }
             : null,
         );
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setLightboxZoom((z) => clampZoom(z + LIGHTBOX_ZOOM_STEP));
+      } else if (e.key === '-') {
+        e.preventDefault();
+        setLightboxZoom((z) => clampZoom(z - LIGHTBOX_ZOOM_STEP));
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setLightboxZoom(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -224,14 +333,6 @@ export function MessageFeed({
     [mountedAgents, selectedAgentId],
   );
 
-  const selectedAgentContext = useMemo(
-    () =>
-      selectedAgent
-        ? contexts.find((c) => c.participant_id === selectedAgent.id)
-        : undefined,
-    [contexts, selectedAgent],
-  );
-
   const visibleMessages = useMemo(
     () =>
       selectedAgent
@@ -240,10 +341,34 @@ export function MessageFeed({
     [messages, selectedAgent, decisions],
   );
 
-  const visibleStreaming =
-    streaming && (!selectedAgent || streaming.participant_id === selectedAgent.id)
-      ? streaming
-      : null;
+  const activeStreamingParticipantIds = useMemo(
+    () => new Set(streamingTurns.map((t) => t.participant_id)),
+    [streamingTurns],
+  );
+
+  const allQueuedTurns = useMemo(
+    () =>
+      (snapshot.queued_turns ?? []).filter(
+        (q) => !activeStreamingParticipantIds.has(q.participant_id),
+      ),
+    [snapshot.queued_turns, activeStreamingParticipantIds],
+  );
+
+  const visibleStreamingTurns = useMemo(
+    () =>
+      selectedAgent
+        ? streamingTurns.filter((t) => t.participant_id === selectedAgent.id)
+        : streamingTurns,
+    [streamingTurns, selectedAgent],
+  );
+
+  const visibleQueuedTurns = useMemo(
+    () =>
+      selectedAgent
+        ? allQueuedTurns.filter((q) => q.participant_id === selectedAgent.id)
+        : allQueuedTurns,
+    [allQueuedTurns, selectedAgent],
+  );
 
   const visiblePreservedTurns = useMemo(() => {
     const filtered = selectedAgent
@@ -255,114 +380,569 @@ export function MessageFeed({
     });
   }, [preservedTurns, selectedAgent]);
 
-  // Interleave preserved turns directly after their corresponding `after_seq` message.
-  const { leadingPreserved, preservedAfterMessageId, trailingPreserved } = useMemo(() => {
-    const leading: PreservedTurn[] = [];
-    const afterMap = new Map<string, PreservedTurn[]>();
-    const trailing: PreservedTurn[] = [];
+  // Build anchored timeline so replies, preserved turns, working turns, and queued turns
+  // stay directly beneath their triggering message across multi-hop causal chains with zero jump.
+  const timelineItems = useMemo<TimelineItem[]>(() => {
+    const visibleSeqSet = new Set(visibleMessages.map((m) => m.seq));
+    const rootMessages: RoomMessage[] = [];
+    const repliesBySeq = new Map<number, RoomMessage[]>();
 
-    if (visiblePreservedTurns.length === 0) {
-      return {
-        leadingPreserved: leading,
-        preservedAfterMessageId: afterMap,
-        trailingPreserved: trailing,
-      };
-    }
-
-    if (visibleMessages.length === 0) {
-      return {
-        leadingPreserved: leading,
-        preservedAfterMessageId: afterMap,
-        trailingPreserved: visiblePreservedTurns,
-      };
-    }
-
-    const lastIdx = visibleMessages.length - 1;
-    for (const turn of visiblePreservedTurns) {
-      let anchorIdx = -1;
-      for (let i = 0; i < visibleMessages.length; i += 1) {
-        if (visibleMessages[i].seq <= turn.after_seq) {
-          anchorIdx = i;
+    for (const msg of visibleMessages) {
+      const anchorSeq = msg.reply_to_seq;
+      if (
+        anchorSeq !== null &&
+        anchorSeq !== undefined &&
+        anchorSeq !== msg.seq &&
+        visibleSeqSet.has(anchorSeq)
+      ) {
+        const list = repliesBySeq.get(anchorSeq);
+        if (list) {
+          list.push(msg);
         } else {
-          break;
+          repliesBySeq.set(anchorSeq, [msg]);
         }
-      }
-
-      if (anchorIdx === -1) {
-        leading.push(turn);
-      } else if (anchorIdx === lastIdx) {
-        trailing.push(turn);
       } else {
-        const anchorId = visibleMessages[anchorIdx].id;
-        const list = afterMap.get(anchorId);
+        rootMessages.push(msg);
+      }
+    }
+
+    const preservedBySeq = new Map<number, PreservedTurn[]>();
+    const trailingPreserved: PreservedTurn[] = [];
+    for (const turn of visiblePreservedTurns) {
+      if (visibleSeqSet.has(turn.after_seq)) {
+        const list = preservedBySeq.get(turn.after_seq);
         if (list) {
           list.push(turn);
         } else {
-          afterMap.set(anchorId, [turn]);
+          preservedBySeq.set(turn.after_seq, [turn]);
         }
+      } else {
+        trailingPreserved.push(turn);
       }
     }
 
-    return {
-      leadingPreserved: leading,
-      preservedAfterMessageId: afterMap,
-      trailingPreserved: trailing,
+    const streamingBySeq = new Map<number, StreamingTurnState[]>();
+    const trailingStreaming: StreamingTurnState[] = [];
+    for (const turn of visibleStreamingTurns) {
+      const anchorSeq = turn.trigger_seq;
+      if (anchorSeq !== null && anchorSeq !== undefined && visibleSeqSet.has(anchorSeq)) {
+        const list = streamingBySeq.get(anchorSeq);
+        if (list) {
+          list.push(turn);
+        } else {
+          streamingBySeq.set(anchorSeq, [turn]);
+        }
+      } else {
+        trailingStreaming.push(turn);
+      }
+    }
+
+    const queuedBySeq = new Map<number, QueuedAgentTurn[]>();
+    const trailingQueued: QueuedAgentTurn[] = [];
+    for (const queued of visibleQueuedTurns) {
+      const anchorSeq = queued.trigger_seq;
+      if (anchorSeq !== null && anchorSeq !== undefined && visibleSeqSet.has(anchorSeq)) {
+        const list = queuedBySeq.get(anchorSeq);
+        if (list) {
+          list.push(queued);
+        } else {
+          queuedBySeq.set(anchorSeq, [queued]);
+        }
+      } else {
+        trailingQueued.push(queued);
+      }
+    }
+
+    const items: TimelineItem[] = [];
+    const visitedMessageIds = new Set<string>();
+    let prevNonAnchoredMsg: RoomMessage | null = null;
+    let prevItemWasMessage = false;
+
+    const appendSubtree = (msg: RoomMessage, isAnchored: boolean) => {
+      if (visitedMessageIds.has(msg.id)) return;
+      visitedMessageIds.add(msg.id);
+
+      const isCompact =
+        !isAnchored &&
+        prevItemWasMessage &&
+        prevNonAnchoredMsg !== null &&
+        msg.kind === 'chat' &&
+        !msg.is_interrupted &&
+        !prevNonAnchoredMsg.is_interrupted &&
+        prevNonAnchoredMsg.kind === 'chat' &&
+        prevNonAnchoredMsg.sender_participant_id === msg.sender_participant_id &&
+        new Date(msg.created_at).getTime() - new Date(prevNonAnchoredMsg.created_at).getTime() <
+          120_000;
+
+      items.push({
+        kind: 'message',
+        key: msg.id,
+        msg,
+        isAnchored,
+        isCompact,
+      });
+
+      if (!isAnchored) {
+        prevNonAnchoredMsg = msg;
+        prevItemWasMessage = true;
+      } else {
+        prevItemWasMessage = false;
+      }
+
+      const childReplies = repliesBySeq.get(msg.seq);
+      if (childReplies) {
+        for (const child of childReplies) {
+          appendSubtree(child, true);
+        }
+      }
+
+      const anchoredPreserved = preservedBySeq.get(msg.seq);
+      if (anchoredPreserved) {
+        for (const turn of anchoredPreserved) {
+          items.push({
+            kind: 'preserved',
+            key: `preserved-${turn.turn_run_id}`,
+            turn,
+            isAnchored: true,
+          });
+          prevItemWasMessage = false;
+        }
+      }
+
+      const anchoredStreaming = streamingBySeq.get(msg.seq);
+      if (anchoredStreaming) {
+        for (const turn of anchoredStreaming) {
+          items.push({
+            kind: 'streaming',
+            key: `streaming-${turn.turn_run_id}`,
+            turn,
+          });
+          prevItemWasMessage = false;
+        }
+      }
+
+      const anchoredQueued = queuedBySeq.get(msg.seq);
+      if (anchoredQueued) {
+        anchoredQueued.forEach((queued, idx) => {
+          items.push({
+            kind: 'queued',
+            key: `queued-${queued.participant_id}-${queued.trigger_seq ?? 'anchor'}-${idx}`,
+            queued,
+          });
+          prevItemWasMessage = false;
+        });
+      }
     };
-  }, [visibleMessages, visiblePreservedTurns]);
+
+    for (const root of rootMessages) {
+      appendSubtree(root, false);
+    }
+
+    // Cycle safety guard: ensure every visible message renders even if reply_to_seq had a cycle.
+    for (const msg of visibleMessages) {
+      if (!visitedMessageIds.has(msg.id)) {
+        appendSubtree(msg, false);
+      }
+    }
+
+    for (const turn of trailingPreserved) {
+      items.push({
+        kind: 'preserved',
+        key: `preserved-${turn.turn_run_id}`,
+        turn,
+        isAnchored: false,
+      });
+    }
+
+    for (const turn of trailingStreaming) {
+      items.push({
+        kind: 'streaming',
+        key: `streaming-${turn.turn_run_id}`,
+        turn,
+      });
+    }
+
+    trailingQueued.forEach((queued, idx) => {
+      items.push({
+        kind: 'queued',
+        key: `queued-${queued.participant_id}-tail-${idx}`,
+        queued,
+      });
+    });
+
+    return items;
+  }, [visibleMessages, visiblePreservedTurns, visibleStreamingTurns, visibleQueuedTurns]);
+
+  const captureScrollAnchor = () => {
+    const feed = feedRef.current;
+    if (!feed) {
+      scrollAnchorRef.current = null;
+      return;
+    }
+    const feedRect = feed.getBoundingClientRect();
+    const nodes = feed.querySelectorAll<HTMLElement>('[data-timeline-key]');
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom > feedRect.top + 4) {
+        const key = node.dataset.timelineKey;
+        if (key) {
+          scrollAnchorRef.current = {
+            key,
+            offset: rect.top - feedRect.top,
+          };
+          return;
+        }
+      }
+    }
+    scrollAnchorRef.current = null;
+  };
 
   const scrollFeedToBottom = (behavior: ScrollBehavior) => {
     const feed = feedRef.current;
     if (feed) {
-      feed.scrollTo({ top: feed.scrollHeight, behavior });
+      if (behavior === 'auto') {
+        autoScrollingUntilRef.current = 0;
+        feed.scrollTop = feed.scrollHeight;
+      } else {
+        autoScrollingUntilRef.current = performance.now() + 900;
+        feed.scrollTo({ top: feed.scrollHeight, behavior });
+      }
       return;
     }
     bottomRef.current?.scrollIntoView({ behavior, block: 'end' });
   };
 
-  const hasWorkingFloat = Boolean(streaming);
+  const jumpToBottom = (behavior: ScrollBehavior) => {
+    isNearBottomRef.current = true;
+    scrollAnchorRef.current = null;
+    setShowScrollToBottom(false);
+    scrollFeedToBottom(behavior);
+    const feed = feedRef.current;
+    if (feed) {
+      scrollMemoryRef.current.set(activeContextKeyRef.current, {
+        scrollTop: behavior === 'auto' ? feed.scrollTop : feed.scrollHeight,
+        isNearBottom: true,
+      });
+    }
+  };
 
+  const handleFeedScroll = () => {
+    const feed = feedRef.current;
+    if (!feed || isRestoringScrollRef.current) return;
+
+    const prevSize = lastFeedSizeRef.current;
+    if (
+      (prevSize.width > 0 || prevSize.height > 0) &&
+      (feed.clientWidth !== prevSize.width || feed.clientHeight !== prevSize.height)
+    ) {
+      // Ignore transient clamp scroll events triggered mid-resize before ResizeObserver adjusts.
+      return;
+    }
+
+    const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+    if (distanceToBottom <= NEAR_BOTTOM_THRESHOLD_PX) {
+      autoScrollingUntilRef.current = 0;
+      isNearBottomRef.current = true;
+      scrollAnchorRef.current = null;
+      setShowScrollToBottom(false);
+      scrollMemoryRef.current.set(activeContextKeyRef.current, {
+        scrollTop: feed.scrollTop,
+        isNearBottom: true,
+      });
+      return;
+    }
+    if (performance.now() < autoScrollingUntilRef.current) {
+      return;
+    }
+    isNearBottomRef.current = false;
+    setShowScrollToBottom(distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX);
+    captureScrollAnchor();
+    scrollMemoryRef.current.set(activeContextKeyRef.current, {
+      scrollTop: feed.scrollTop,
+      isNearBottom: false,
+    });
+  };
+
+  const cancelAutoScrollOnUserInput = () => {
+    autoScrollingUntilRef.current = 0;
+  };
+
+  // Preserve reading position (or stay glued to bottom) when RightDrawer opens/closes or window resizes.
   useEffect(() => {
-    scrollFeedToBottom(visibleStreaming ? 'auto' : 'smooth');
-  }, [
-    visibleMessages.length,
-    hasWorkingFloat,
-    visibleStreaming?.delta_text,
-    visibleStreaming?.status_text,
-    visiblePreservedTurns.length,
-    selectedAgentId,
-  ]);
+    const feed = feedRef.current;
+    if (!feed || typeof ResizeObserver === 'undefined') return;
 
-  const streamingParticipant = streaming
-    ? participantById.get(streaming.participant_id)
-    : undefined;
-  const streamingParticipantMounted = streamingParticipant
-    ? mountedAgents.some((a) => a.id === streamingParticipant.id)
-    : false;
+    lastFeedSizeRef.current = {
+      width: feed.clientWidth,
+      height: feed.clientHeight,
+    };
+
+    const observer = new ResizeObserver(() => {
+      const currentFeed = feedRef.current;
+      if (!currentFeed) return;
+
+      const nextWidth = currentFeed.clientWidth;
+      const nextHeight = currentFeed.clientHeight;
+      const prevSize = lastFeedSizeRef.current;
+      if (prevSize.width === nextWidth && prevSize.height === nextHeight) {
+        return;
+      }
+      lastFeedSizeRef.current = { width: nextWidth, height: nextHeight };
+
+      if (prevSize.width === 0 && prevSize.height === 0) {
+        return;
+      }
+      if (isRestoringScrollRef.current) {
+        return;
+      }
+
+      if (isNearBottomRef.current) {
+        autoScrollingUntilRef.current = 0;
+        currentFeed.scrollTop = currentFeed.scrollHeight;
+        setShowScrollToBottom(false);
+        scrollMemoryRef.current.set(activeContextKeyRef.current, {
+          scrollTop: currentFeed.scrollTop,
+          isNearBottom: true,
+        });
+        return;
+      }
+
+      const anchor = scrollAnchorRef.current;
+      if (anchor) {
+        const anchorNode = findTimelineNode(currentFeed, anchor.key);
+        if (anchorNode) {
+          const nextOffset =
+            anchorNode.getBoundingClientRect().top - currentFeed.getBoundingClientRect().top;
+          const delta = nextOffset - anchor.offset;
+          if (Math.abs(delta) > 0.5) {
+            currentFeed.scrollTop += delta;
+          }
+        } else {
+          captureScrollAnchor();
+        }
+      }
+
+      const distanceToBottom =
+        currentFeed.scrollHeight - currentFeed.scrollTop - currentFeed.clientHeight;
+      setShowScrollToBottom(
+        !isNearBottomRef.current && distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX,
+      );
+      scrollMemoryRef.current.set(activeContextKeyRef.current, {
+        scrollTop: currentFeed.scrollTop,
+        isNearBottom: isNearBottomRef.current,
+      });
+    });
+
+    observer.observe(feed);
+    return () => observer.disconnect();
+  }, []);
+
+  const hasWorkingFloat = streamingTurns.length > 0 || allQueuedTurns.length > 0;
+  const lastVisibleMessage =
+    visibleMessages.length > 0 ? visibleMessages[visibleMessages.length - 1] : null;
+  const lastVisibleMessageId = lastVisibleMessage?.id ?? null;
+  const lastVisibleMessageIsMine = Boolean(
+    lastVisibleMessage &&
+      currentHumanParticipant &&
+      lastVisibleMessage.sender_participant_id === currentHumanParticipant.id,
+  );
+
+  const streamingFollowSignature = useMemo(
+    () =>
+      visibleStreamingTurns
+        .map(
+          (t) =>
+            `${t.turn_run_id}:${t.delta_text.length}:${t.activity_log.length}:${t.status_text}:${t.active_file ?? ''}`,
+        )
+        .join('|'),
+    [visibleStreamingTurns],
+  );
+
+  // Restore saved scroll position or jump to bottom on room/view switch; follow new messages while pinned near bottom.
+  useEffect(() => {
+    const viewKey = selectedAgentId ?? '__all__';
+    const nextContextKey = `${room.id}::${viewKey}`;
+    const prev = scrollTrackRef.current;
+    const switchedContext = prev.roomId !== room.id || prev.viewKey !== viewKey;
+    const hasNewLastMessage =
+      lastVisibleMessageId !== null && lastVisibleMessageId !== prev.lastMessageId;
+
+    scrollTrackRef.current = {
+      roomId: room.id,
+      viewKey,
+      lastMessageId: lastVisibleMessageId,
+    };
+
+    if (switchedContext) {
+      if (restoreRafRef.current !== null) {
+        window.cancelAnimationFrame(restoreRafRef.current);
+        restoreRafRef.current = null;
+      }
+      activeContextKeyRef.current = nextContextKey;
+
+      const saved = scrollMemoryRef.current.get(nextContextKey);
+      if (saved && !saved.isNearBottom) {
+        isRestoringScrollRef.current = true;
+        isNearBottomRef.current = saved.isNearBottom;
+        restoreRafRef.current = window.requestAnimationFrame(() => {
+          restoreRafRef.current = null;
+          const feed = feedRef.current;
+          if (feed) {
+            const maxScrollTop = Math.max(0, feed.scrollHeight - feed.clientHeight);
+            feed.scrollTop = Math.min(saved.scrollTop, maxScrollTop);
+            isNearBottomRef.current = saved.isNearBottom;
+            const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+            setShowScrollToBottom(
+              !isNearBottomRef.current && distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX,
+            );
+            captureScrollAnchor();
+            scrollMemoryRef.current.set(nextContextKey, {
+              scrollTop: feed.scrollTop,
+              isNearBottom: isNearBottomRef.current,
+            });
+          }
+          isRestoringScrollRef.current = false;
+        });
+      } else {
+        isRestoringScrollRef.current = false;
+        jumpToBottom('auto');
+      }
+      return;
+    }
+
+    if (!hasNewLastMessage) return;
+
+    const behavior: ScrollBehavior = prev.lastMessageId === null ? 'auto' : 'smooth';
+    if (lastVisibleMessageIsMine) {
+      jumpToBottom(behavior);
+    } else if (isNearBottomRef.current) {
+      scrollFeedToBottom(behavior);
+    } else {
+      const feed = feedRef.current;
+      if (feed) {
+        const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+        setShowScrollToBottom(distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX);
+      }
+    }
+  }, [room.id, selectedAgentId, lastVisibleMessageId, lastVisibleMessageIsMine]);
+
+  // Follow live multi-turn streaming, queued slots, and preserved turns only while pinned near bottom.
+  useEffect(() => {
+    if (isRestoringScrollRef.current) return;
+    if (!isNearBottomRef.current) {
+      const feed = feedRef.current;
+      if (feed) {
+        const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+        setShowScrollToBottom(distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX);
+      }
+      return;
+    }
+    scrollFeedToBottom('auto');
+  }, [
+    hasWorkingFloat,
+    streamingFollowSignature,
+    visibleQueuedTurns.length,
+    visiblePreservedTurns.length,
+  ]);
 
   const toggleCard = (id: string) => {
     setExpandedCards((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleStopTurn = async () => {
-    if (stoppingTurn) return;
-    setStoppingTurn(true);
+  const handleStopTurn = async (key: string, target?: StopTurnTarget) => {
+    if (stoppingKeys[key]) return;
+    setStoppingKeys((prev) => ({ ...prev, [key]: true }));
     try {
-      await onStopTurn();
+      await onStopTurn(target);
     } catch {
       // Errors are surfaced via store/client; keep UI responsive on retry.
     } finally {
-      setStoppingTurn(false);
+      setStoppingKeys((prev) => {
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
     }
   };
 
-  const renderPreservedTurn = (turn: PreservedTurn) => {
+  const primaryTurn = useMemo(() => {
+    if (streamingTurns.length === 0) return null;
+    if (selectedAgentId) {
+      const matched = streamingTurns.find((t) => t.participant_id === selectedAgentId);
+      if (matched) return matched;
+    }
+    return streamingTurns[0];
+  }, [streamingTurns, selectedAgentId]);
+
+  const primaryQueued = useMemo(() => {
+    if (primaryTurn || allQueuedTurns.length === 0) return null;
+    if (selectedAgentId) {
+      const matched = allQueuedTurns.find((q) => q.participant_id === selectedAgentId);
+      if (matched) return matched;
+    }
+    return allQueuedTurns[0];
+  }, [primaryTurn, allQueuedTurns, selectedAgentId]);
+
+  const primaryParticipantId = primaryTurn?.participant_id ?? primaryQueued?.participant_id ?? null;
+  const primaryParticipant = primaryParticipantId
+    ? participantById.get(primaryParticipantId)
+    : undefined;
+  const primaryParticipantMounted = primaryParticipant
+    ? mountedAgents.some((a) => a.id === primaryParticipant.id)
+    : false;
+
+  const floatStopKey = primaryTurn
+    ? `turn:${primaryTurn.turn_run_id}`
+    : primaryQueued
+      ? `queued:${primaryQueued.participant_id}`
+      : null;
+  const floatStopping = floatStopKey ? Boolean(stoppingKeys[floatStopKey]) : false;
+
+  const renderAttachments = (msg: RoomMessage, attachments: MessageAttachment[]) => (
+    <div className={`msg-attachments${attachments.length === 1 ? ' single' : ''}`}>
+      {attachments.map((att, attIdx) => {
+        const src = attachmentDataUrl(att);
+        const dims = att.width && att.height ? `${att.width} × ${att.height}` : null;
+        return (
+          <button
+            key={`${msg.id}-att-${attIdx}`}
+            type="button"
+            className="msg-attachment-btn"
+            onClick={() => setLightbox({ attachments, index: attIdx })}
+            title={`预览 ${att.file_name}${dims ? ` (${dims})` : ''} · ${formatBytes(att.size_bytes)}`}
+          >
+            {src ? (
+              <img src={src} alt={att.file_name} loading="lazy" />
+            ) : (
+              <span className="msg-attachment-fallback">{att.file_name}</span>
+            )}
+            <span className="msg-attachment-overlay" aria-hidden="true">
+              <ZoomIn size={15} />
+            </span>
+            <span className="msg-attachment-caption">
+              <span className="msg-attachment-name">{att.file_name}</span>
+              <span className="msg-attachment-size">{formatBytes(att.size_bytes)}</span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderPreservedTurn = (turn: PreservedTurn, isAnchored: boolean, timelineKey: string) => {
     const agent = participantById.get(turn.participant_id);
     const agentName = agent?.display_name ?? 'Agent';
     const ownerName = agent ? ownerNameForParticipant(agent, participants) : null;
     const tone = agent ? stableOwnerTone(agent.owner_user_id, currentUserId) : 'cool';
 
     return (
-      <article key={`preserved-${turn.turn_run_id}`} className="msg-row preserved-turn-row">
+      <article
+        key={timelineKey}
+        data-timeline-key={timelineKey}
+        className={`msg-row preserved-turn-row${isAnchored ? ' anchored-reply-row' : ''}`}
+      >
         <Avatar
           name={agentName}
           kind="agent"
@@ -407,156 +987,361 @@ export function MessageFeed({
     );
   };
 
-  const selectedOwnerName = selectedAgent
-    ? ownerNameForParticipant(selectedAgent, participants)
-    : null;
-  const selectedTone = selectedAgent
-    ? stableOwnerTone(selectedAgent.owner_user_id, currentUserId)
-    : 'cool';
+  const renderMessage = (
+    msg: RoomMessage,
+    isAnchored: boolean,
+    isCompactFollowUp: boolean,
+    timelineKey: string,
+  ) => {
+    if (msg.kind === 'system') {
+      return (
+        <div key={timelineKey} data-timeline-key={timelineKey} className="system-divider">
+          <span>{msg.content}</span>
+        </div>
+      );
+    }
+
+    const sender = msg.sender_participant_id
+      ? participantById.get(msg.sender_participant_id)
+      : undefined;
+    const senderName = sender?.display_name ?? '系统';
+    const isAgent = sender?.kind === 'agent';
+    const mentionsCurrentUser = currentHumanParticipant
+      ? msg.mentions.includes(currentHumanParticipant.id)
+      : false;
+    const tone = sender ? stableOwnerTone(sender.owner_user_id, currentUserId) : 'cool';
+    const ownerName =
+      sender && isAgent ? ownerNameForParticipant(sender, participants) : null;
+
+    const linkedContext =
+      msg.kind === 'context_card' ? findContextForMessage(msg, contexts) : undefined;
+    const linkedDecision =
+      msg.kind === 'decision' ? findDecisionForMessage(msg, decisions) : undefined;
+
+    if (msg.kind === 'context_card') {
+      const isExpanded = Boolean(expandedCards[msg.id]);
+      return (
+        <article
+          key={timelineKey}
+          data-timeline-key={timelineKey}
+          className={`msg-row context-notice-row${isAnchored ? ' anchored-reply-row' : ''}`}
+        >
+          <Avatar
+            name={senderName}
+            kind={sender?.kind ?? 'agent'}
+            adapterKind={sender?.adapter_kind}
+            size={32}
+          />
+          <div className="msg-body">
+            <div className="l0-compact-card">
+              <div className="l0-compact-top">
+                <button
+                  type="button"
+                  className="l0-compact-toggle"
+                  onClick={() => toggleCard(msg.id)}
+                  aria-expanded={isExpanded}
+                >
+                  {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <Layers size={13} style={{ color: 'var(--accent-primary)' }} />
+                  <span className="l0-compact-title">
+                    <strong>{senderName}</strong>
+                    {ownerName && (
+                      <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>
+                    )}
+                    <span className="l0-compact-verb">
+                      L0{linkedContext ? ` v${linkedContext.version}` : ''}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={onInspectContext}
+                >
+                  详情
+                </button>
+              </div>
+
+              <div className={`l0-compact-summary${isExpanded ? ' expanded' : ''}`}>
+                {msg.content}
+              </div>
+
+              {isExpanded &&
+                linkedContext?.findings &&
+                linkedContext.findings.length > 0 && (
+                  <ul className="l0-compact-findings">
+                    {linkedContext.findings.map((f, i) => (
+                      <li key={i}>{f}</li>
+                    ))}
+                  </ul>
+                )}
+
+              {(linkedContext?.branch_name || msg.referenced_files.length > 0) && (
+                <div className="msg-files" style={{ marginTop: 7 }}>
+                  {linkedContext?.branch_name && (
+                    <span className="file-pill" title={linkedContext.branch_name}>
+                      <GitBranch size={11} />
+                      {linkedContext.branch_name}
+                    </span>
+                  )}
+                  {msg.referenced_files.map((file) => (
+                    <span key={file} className="file-pill" title={file}>
+                      <FileCode2 size={11} />
+                      {file}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </article>
+      );
+    }
+
+    const hasText = msg.content.trim().length > 0;
+    const attachments = msg.attachments ?? [];
+    const hasAttachments = attachments.length > 0;
+    const showReplyAgentBtn = Boolean(mentionsCurrentUser && isAgent && sender);
+    const useAgentReplyCard = isAgent && msg.kind === 'chat' && !msg.is_interrupted && hasText;
+
+    return (
+      <article
+        key={timelineKey}
+        data-timeline-key={timelineKey}
+        className={`msg-row${isAnchored ? ' anchored-reply-row' : ''}${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
+      >
+        {isCompactFollowUp ? (
+          <span className="msg-avatar-spacer" />
+        ) : (
+          <Avatar
+            name={senderName}
+            kind={sender?.kind ?? 'human'}
+            adapterKind={sender?.adapter_kind}
+            size={36}
+          />
+        )}
+        <div className="msg-body">
+          {!isCompactFollowUp && (
+            <div className="msg-byline">
+              <span className="msg-author">{senderName}</span>
+              {isAgent && ownerName && (
+                <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>
+              )}
+              {isAgent && sender?.adapter_kind && (
+                <span className="role-tag">{adapterLabel(sender.adapter_kind)}</span>
+              )}
+              {sender?.role_tag && <span className="role-tag">{sender.role_tag}</span>}
+              {mentionsCurrentUser && <span className="mention-you-badge">提到你</span>}
+              <time className="msg-time">{formatShortTime(msg.created_at)}</time>
+            </div>
+          )}
+
+          {msg.kind === 'decision' ? (
+            <div className="feishu-decision-card">
+              <div className="feishu-decision-head">
+                <span className="decision-badge">
+                  <CheckCircle2 size={14} />
+                  群决策
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={onInspectDecisions}
+                >
+                  详情
+                </button>
+              </div>
+              <div className="msg-text" style={{ fontWeight: 500 }}>
+                <MarkdownMessage text={msg.content} participantNames={participantNames} />
+              </div>
+              {linkedDecision && linkedDecision.acks.length > 0 && (
+                <div className="ack-list">
+                  {linkedDecision.acks.map((ack) => {
+                    const target = participantById.get(ack.participant_id);
+                    const label = target?.display_name ?? adapterLabel(target?.adapter_kind);
+                    return (
+                      <span
+                        key={ack.participant_id}
+                        className={`ack-chip ${ack.status}`}
+                        title={ack.detail ?? undefined}
+                      >
+                        {ack.status === 'delivered' ? (
+                          <CheckCircle2 size={12} />
+                        ) : ack.status === 'failed' ? (
+                          <XCircle size={12} />
+                        ) : (
+                          <Clock size={12} />
+                        )}
+                        <span>
+                          {label} ·{' '}
+                          {ack.status === 'delivered'
+                            ? '已回写'
+                            : ack.status === 'failed'
+                              ? '失败'
+                              : '同步中'}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : useAgentReplyCard ? (
+            <>
+              <AgentReplyCard
+                message={msg}
+                participantNames={participantNames}
+                expanded={Boolean(expandedCards[msg.id])}
+                forceExpanded={Boolean(selectedAgent)}
+                onToggleExpand={() => toggleCard(msg.id)}
+                onSelectDecisionSource={() => onSelectDecisionSource(msg)}
+                onReplyToAgent={showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
+              />
+              {hasAttachments && renderAttachments(msg, attachments)}
+            </>
+          ) : (
+            <>
+              {msg.is_interrupted ? (
+                <div className="preserved-turn-card">
+                  <div className="preserved-turn-head">
+                    <span className="preserved-turn-badge">
+                      <PauseCircle size={13} />
+                      <span>{preservedReasonLabel(msg.abort_reason ?? 'manual_stop')}</span>
+                    </span>
+                  </div>
+                  {hasText && (
+                    <div className="msg-text">
+                      <MarkdownMessage text={msg.content} participantNames={participantNames} />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                hasText && (
+                  <div className="msg-text">
+                    <MarkdownMessage text={msg.content} participantNames={participantNames} />
+                  </div>
+                )
+              )}
+
+              {hasAttachments && renderAttachments(msg, attachments)}
+
+              {msg.referenced_files.length > 0 && (
+                <div className="msg-files">
+                  {msg.referenced_files.map((file) => (
+                    <span key={file} className="file-pill" title={file}>
+                      <FileCode2 size={12} />
+                      {file}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {(hasText || showReplyAgentBtn) && (
+                <div className="mention-actions">
+                  {hasText && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onSelectDecisionSource(msg)}
+                      title="把这条人类或 Agent 消息带入决策预览"
+                    >
+                      <CheckCircle2 size={12} />
+                      <span>设为方案</span>
+                    </button>
+                  )}
+                  {showReplyAgentBtn && sender && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onReplyToAgent(sender)}
+                    >
+                      回复 Agent
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </article>
+    );
+  };
 
   const activeLightboxAttachment = lightbox ? lightbox.attachments[lightbox.index] : null;
   const activeLightboxSrc = activeLightboxAttachment
     ? attachmentDataUrl(activeLightboxAttachment)
     : '';
 
+  const handleLightboxWheel = (e: WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (e.deltaY === 0) return;
+    const step = Math.abs(e.deltaY) < 20 ? 0.1 : LIGHTBOX_ZOOM_STEP;
+    const direction = e.deltaY < 0 ? 1 : -1;
+    setLightboxZoom((prev) => clampZoom(prev + direction * step));
+  };
+
+  const handleDownloadLightboxImage = () => {
+    if (!activeLightboxAttachment || !activeLightboxSrc) return;
+    const link = document.createElement('a');
+    link.href = activeLightboxSrc;
+    link.download = activeLightboxAttachment.file_name || 'image';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setLightboxDownloaded(true);
+    if (downloadFeedbackTimerRef.current !== null) {
+      window.clearTimeout(downloadFeedbackTimerRef.current);
+    }
+    downloadFeedbackTimerRef.current = window.setTimeout(() => {
+      setLightboxDownloaded(false);
+      downloadFeedbackTimerRef.current = null;
+    }, 1600);
+  };
+
   return (
     <div className="message-feed-shell">
-      {mountedAgents.length > 0 && (
-        <div className="feed-view-bar" role="tablist" aria-label="群聊与 Agent 独立视图切换">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedAgent === null}
-            className={`feed-view-tab${selectedAgent === null ? ' active' : ''}`}
-            onClick={() => setSelectedAgentId(null)}
-          >
-            <MessagesSquare size={13} />
-            <span>全部群聊</span>
-            <span className="feed-view-count">{messages.length}</span>
-          </button>
-
-          {mountedAgents.map((agent) => {
-            const isSelected = selectedAgent?.id === agent.id;
-            const isSpeaking = streaming?.participant_id === agent.id;
-            const tone = stableOwnerTone(agent.owner_user_id, currentUserId);
-            const ownerLabel =
-              agent.owner_user_id === currentUserId
-                ? '我的'
-                : ownerNameForParticipant(agent, participants);
-
-            return (
-              <button
-                key={agent.id}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                className={`feed-view-tab${isSelected ? ' active' : ''}${isSpeaking ? ' streaming' : ''}`}
-                onClick={() => setSelectedAgentId(agent.id)}
-                title={`切换到 ${agent.display_name} 的独立会话视图`}
-              >
-                <Avatar
-                  name={agent.display_name}
-                  kind="agent"
-                  adapterKind={agent.adapter_kind}
-                  size={18}
-                  round
-                />
-                <span className="feed-view-name">{agent.display_name}</span>
-                <span className={`owner-badge feed-view-owner ${tone}`}>{ownerLabel}</span>
-                {isSpeaking ? (
-                  <span className="pulse-dot feed-view-pulse" title="正在发言" />
-                ) : (
-                  <i
-                    className={`status-dot${agent.status === 'live' ? '' : ' offline'}`}
-                    title={agent.status === 'live' ? '在线' : '离线'}
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       {selectedAgent && (
-        <section className="agent-session-banner" aria-label={`${selectedAgent.display_name} 独立会话信息`}>
-          <div className="agent-session-head">
-            <div className="agent-session-identity">
-              <Avatar
-                name={selectedAgent.display_name}
-                kind="agent"
-                adapterKind={selectedAgent.adapter_kind}
-                size={36}
-              />
-              <div className="agent-session-info">
-                <div className="agent-session-title-row">
-                  <span className="agent-session-name">{selectedAgent.display_name}</span>
-                  {selectedOwnerName && (
-                    <span className={`owner-badge ${selectedTone}`}>{selectedOwnerName}的 Agent</span>
-                  )}
-                  <span
-                    className={`agent-status-pill ${selectedAgent.status === 'live' ? 'live' : 'offline'}`}
-                  >
-                    <i
-                      className={`status-dot${selectedAgent.status === 'live' ? '' : ' offline'}`}
-                    />
-                    <span>{selectedAgent.status === 'live' ? '在线' : '离线'}</span>
-                  </span>
-                </div>
-                <div className="agent-session-meta">
-                  {selectedAgent.adapter_kind && (
-                    <span className="role-tag">{adapterLabel(selectedAgent.adapter_kind)}</span>
-                  )}
-                  {selectedAgent.role_tag && (
-                    <span className="role-tag">{selectedAgent.role_tag}</span>
-                  )}
-                  {selectedAgent.model && (
-                    <span className="role-tag agent-meta-mono">{selectedAgent.model}</span>
-                  )}
-                  {selectedAgent.reasoning_effort && (
-                    <span className="role-tag">思考强度: {selectedAgent.reasoning_effort}</span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="agent-session-actions">
+        <div
+          className="agent-filter-strip"
+          role="region"
+          aria-label={`正在只看 ${selectedAgent.display_name}`}
+        >
+          <div className="agent-filter-strip-main">
+            <span className="agent-filter-strip-label">正在只看</span>
+            <Avatar
+              name={selectedAgent.display_name}
+              kind="agent"
+              adapterKind={selectedAgent.adapter_kind}
+              size={22}
+              round
+            />
+            <strong title={selectedAgent.display_name}>{selectedAgent.display_name}</strong>
+            <span className="agent-filter-strip-status">
+              <i className={`status-dot${selectedAgent.status === 'live' ? '' : ' offline'}`} />
+              <span>{selectedAgent.status === 'live' ? '在线' : '离线'}</span>
+            </span>
+          </div>
+          <div className="agent-filter-strip-actions">
+            {!isArchived && (
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => onReplyToAgent(selectedAgent)}
               >
-                <AtSign size={13} />
-                <span>@ 提及</span>
+                <AtSign size={12} />
+                <span>提及</span>
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setSelectedAgentId(null)}
-              >
-                <ArrowLeft size={13} />
-                <span>返回群聊</span>
-              </button>
-            </div>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => onSelectAgent(null)}
+            >
+              <ArrowLeft size={12} />
+              <span>返回全部群聊</span>
+            </button>
           </div>
-
-          {selectedAgentContext && (
-            <div className="agent-session-l0">
-              <span className="agent-session-l0-tag">
-                <Layers size={11} />
-                <span>L0 v{selectedAgentContext.version}</span>
-              </span>
-              <span className="agent-session-l0-text">{selectedAgentContext.summary}</span>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{ height: 22, padding: '0 6px', fontSize: 11.5, flex: 'none' }}
-                onClick={onInspectContext}
-              >
-                完整上下文
-              </button>
-            </div>
-          )}
-        </section>
+        </div>
       )}
 
       <div
@@ -564,8 +1349,14 @@ export function MessageFeed({
         className={`message-feed${hasWorkingFloat ? ' has-working-float' : ''}`}
         role="log"
         aria-label={selectedAgent ? `${selectedAgent.display_name} 独立消息流` : '群聊消息流'}
+        onScroll={handleFeedScroll}
+        onWheel={(e) => {
+          if (e.deltaY < 0) cancelAutoScrollOnUserInput();
+        }}
+        onTouchStart={cancelAutoScrollOnUserInput}
+        onPointerDown={cancelAutoScrollOnUserInput}
       >
-        {visibleMessages.length === 0 && !visibleStreaming && visiblePreservedTurns.length === 0 && (
+        {timelineItems.length === 0 && (
           selectedAgent ? (
             <div className="room-welcome-card">
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}>
@@ -581,466 +1372,176 @@ export function MessageFeed({
                 在输入框中 @{selectedAgent.display_name} 即可发起对话，与该 Agent 相关的回复、上下文与决策将汇聚在此视图中。
               </p>
               <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => onReplyToAgent(selectedAgent)}
-                >
-                  去 @{selectedAgent.display_name} 对话
-                </button>
+                {!isArchived && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onReplyToAgent(selectedAgent)}
+                  >
+                    去 @{selectedAgent.display_name} 对话
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => setSelectedAgentId(null)}
+                  onClick={() => onSelectAgent(null)}
                 >
-                  返回群聊
+                  返回全部群聊
                 </button>
               </div>
             </div>
           ) : (
             <div className="room-welcome-card">
               <h3>{room.title}</h3>
-              <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={onOpenInviteTeammate}
-                >
-                  邀请队友
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={onOpenInviteAgent}
-                >
-                  接入 Agent
-                </button>
-              </div>
+              {!isArchived && (
+                <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={onOpenInviteTeammate}
+                  >
+                    邀请队友
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={onOpenInviteAgent}
+                  >
+                    接入 Agent
+                  </button>
+                </div>
+              )}
             </div>
           )
         )}
 
-        {leadingPreserved.map(renderPreservedTurn)}
-
-        {visibleMessages.map((msg, index) => {
-          const afterTurns = preservedAfterMessageId.get(msg.id);
-
-          if (msg.kind === 'system') {
-            return (
-              <Fragment key={msg.id}>
-                <div className="system-divider">
-                  <span>{msg.content}</span>
-                </div>
-                {afterTurns?.map(renderPreservedTurn)}
-              </Fragment>
-            );
-          }
-
-          const sender = msg.sender_participant_id
-            ? participantById.get(msg.sender_participant_id)
-            : undefined;
-          const senderName = sender?.display_name ?? '系统';
-          const isAgent = sender?.kind === 'agent';
-          const mentionsCurrentUser = currentHumanParticipant
-            ? msg.mentions.includes(currentHumanParticipant.id)
-            : false;
-          const tone = sender ? stableOwnerTone(sender.owner_user_id, currentUserId) : 'cool';
-          const ownerName =
-            sender && isAgent ? ownerNameForParticipant(sender, participants) : null;
-
-          const linkedContext =
-            msg.kind === 'context_card' ? findContextForMessage(msg, contexts) : undefined;
-          const linkedDecision =
-            msg.kind === 'decision' ? findDecisionForMessage(msg, decisions) : undefined;
-
-          const prevMsg = index > 0 ? visibleMessages[index - 1] : null;
-          const prevHasPreservedAfter = prevMsg
-            ? preservedAfterMessageId.has(prevMsg.id)
-            : false;
-          const isCompactFollowUp =
-            msg.kind === 'chat' &&
-            !msg.is_interrupted &&
-            !prevMsg?.is_interrupted &&
-            !prevHasPreservedAfter &&
-            prevMsg?.kind === 'chat' &&
-            prevMsg.sender_participant_id === msg.sender_participant_id &&
-            new Date(msg.created_at).getTime() - new Date(prevMsg.created_at).getTime() < 120_000;
-
-          if (msg.kind === 'context_card') {
-            const isExpanded = Boolean(expandedCards[msg.id]);
-            return (
-              <Fragment key={msg.id}>
-                <article className="msg-row context-notice-row">
-                  <Avatar
-                    name={senderName}
-                    kind={sender?.kind ?? 'agent'}
-                    adapterKind={sender?.adapter_kind}
-                    size={32}
+        {timelineItems.map((item) => {
+          switch (item.kind) {
+            case 'message':
+              return renderMessage(item.msg, item.isAnchored, item.isCompact, item.key);
+            case 'preserved':
+              return renderPreservedTurn(item.turn, item.isAnchored, item.key);
+            case 'streaming': {
+              const stopKey = `turn:${item.turn.turn_run_id}`;
+              return (
+                <div key={item.key} data-timeline-key={item.key}>
+                  <WorkingTurnCard
+                    turn={item.turn}
+                    participant={participantById.get(item.turn.participant_id)}
+                    participants={participants}
+                    currentUserId={currentUserId}
+                    participantNames={participantNames}
+                    stopping={Boolean(stoppingKeys[stopKey])}
+                    onStop={() =>
+                      void handleStopTurn(stopKey, {
+                        participantId: item.turn.participant_id,
+                        turnRunId: item.turn.turn_run_id,
+                      })
+                    }
                   />
-                  <div className="msg-body">
-                    <div className="l0-compact-card">
-                      <div className="l0-compact-top">
-                        <button
-                          type="button"
-                          className="l0-compact-toggle"
-                          onClick={() => toggleCard(msg.id)}
-                        >
-                          {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                          <Layers size={13} style={{ color: 'var(--accent-primary)' }} />
-                          <span className="l0-compact-title">
-                            <strong>{senderName}</strong>
-                            {ownerName && (
-                              <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>
-                            )}
-                            <span className="l0-compact-verb">
-                              L0{linkedContext ? ` v${linkedContext.version}` : ''}
-                            </span>
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          style={{ height: 24, fontSize: 11.5 }}
-                          onClick={onInspectContext}
-                        >
-                          详情
-                        </button>
-                      </div>
-
-                      <div className={`l0-compact-summary${isExpanded ? ' expanded' : ''}`}>
-                        {msg.content}
-                      </div>
-
-                      {isExpanded &&
-                        linkedContext?.findings &&
-                        linkedContext.findings.length > 0 && (
-                          <ul className="l0-compact-findings">
-                            {linkedContext.findings.map((f, i) => (
-                              <li key={i}>{f}</li>
-                            ))}
-                          </ul>
-                        )}
-
-                      {(linkedContext?.branch_name || msg.referenced_files.length > 0) && (
-                        <div className="msg-files" style={{ marginTop: 7 }}>
-                          {linkedContext?.branch_name && (
-                            <span className="file-pill">
-                              <GitBranch size={11} />
-                              {linkedContext.branch_name}
-                            </span>
-                          )}
-                          {msg.referenced_files.map((file) => (
-                            <span key={file} className="file-pill">
-                              <FileCode2 size={11} />
-                              {file}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </article>
-                {afterTurns?.map(renderPreservedTurn)}
-              </Fragment>
-            );
-          }
-
-          const hasText = msg.content.trim().length > 0;
-          const attachments = msg.attachments ?? [];
-          const hasAttachments = attachments.length > 0;
-          const showReplyAgentBtn = Boolean(mentionsCurrentUser && isAgent && sender);
-
-          return (
-            <Fragment key={msg.id}>
-              <article
-                className={`msg-row${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
-              >
-                {isCompactFollowUp ? (
-                  <span className="msg-avatar-spacer" />
-                ) : (
-                  <Avatar
-                    name={senderName}
-                    kind={sender?.kind ?? 'human'}
-                    adapterKind={sender?.adapter_kind}
-                    size={36}
-                  />
-                )}
-                <div className="msg-body">
-                  {!isCompactFollowUp && (
-                    <div className="msg-byline">
-                      <span className="msg-author">{senderName}</span>
-                      {isAgent && ownerName && (
-                        <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>
-                      )}
-                      {isAgent && sender?.adapter_kind && (
-                        <span className="role-tag">{adapterLabel(sender.adapter_kind)}</span>
-                      )}
-                      {sender?.role_tag && <span className="role-tag">{sender.role_tag}</span>}
-                      {mentionsCurrentUser && <span className="mention-you-badge">提到你</span>}
-                      <time className="msg-time">{formatShortTime(msg.created_at)}</time>
-                    </div>
-                  )}
-
-                  {msg.kind === 'decision' ? (
-                    <div className="feishu-decision-card">
-                      <div className="feishu-decision-head">
-                        <span className="decision-badge">
-                          <CheckCircle2 size={14} />
-                          群决策
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          style={{ height: 24, fontSize: 12 }}
-                          onClick={onInspectDecisions}
-                        >
-                          详情
-                        </button>
-                      </div>
-                      <div className="msg-text" style={{ fontWeight: 500 }}>
-                        <MarkdownMessage text={msg.content} participantNames={participantNames} />
-                      </div>
-                      {linkedDecision && linkedDecision.acks.length > 0 && (
-                        <div className="ack-list">
-                          {linkedDecision.acks.map((ack) => {
-                            const target = participantById.get(ack.participant_id);
-                            const label = target?.display_name ?? adapterLabel(target?.adapter_kind);
-                            return (
-                              <span
-                                key={ack.participant_id}
-                                className={`ack-chip ${ack.status}`}
-                                title={ack.detail ?? undefined}
-                              >
-                                {ack.status === 'delivered' ? (
-                                  <CheckCircle2 size={12} />
-                                ) : ack.status === 'failed' ? (
-                                  <XCircle size={12} />
-                                ) : (
-                                  <Clock size={12} />
-                                )}
-                                <span>
-                                  {label} ·{' '}
-                                  {ack.status === 'delivered'
-                                    ? '已回写'
-                                    : ack.status === 'failed'
-                                      ? '失败'
-                                      : '同步中'}
-                                </span>
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <>
-                      {msg.is_interrupted ? (
-                        <div className="preserved-turn-card">
-                          <div className="preserved-turn-head">
-                            <span className="preserved-turn-badge">
-                              <PauseCircle size={13} />
-                              <span>
-                                {preservedReasonLabel(msg.abort_reason ?? 'manual_stop')}
-                              </span>
-                            </span>
-                          </div>
-                          {hasText && (
-                            <div className="msg-text">
-                              <MarkdownMessage
-                                text={msg.content}
-                                participantNames={participantNames}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        hasText && (
-                          <div className="msg-text">
-                            <MarkdownMessage
-                              text={msg.content}
-                              participantNames={participantNames}
-                            />
-                          </div>
-                        )
-                      )}
-
-                      {hasAttachments && (
-                        <div
-                          className={`msg-attachments${attachments.length === 1 ? ' single' : ''}`}
-                        >
-                          {attachments.map((att, attIdx) => {
-                            const src = attachmentDataUrl(att);
-                            const dims =
-                              att.width && att.height ? `${att.width} × ${att.height}` : null;
-                            return (
-                              <button
-                                key={`${msg.id}-att-${attIdx}`}
-                                type="button"
-                                className="msg-attachment-btn"
-                                onClick={() => setLightbox({ attachments, index: attIdx })}
-                                title={`预览 ${att.file_name}${dims ? ` (${dims})` : ''} · ${formatBytes(att.size_bytes)}`}
-                              >
-                                {src ? (
-                                  <img src={src} alt={att.file_name} loading="lazy" />
-                                ) : (
-                                  <span className="msg-attachment-fallback">{att.file_name}</span>
-                                )}
-                                <span className="msg-attachment-overlay" aria-hidden="true">
-                                  <ZoomIn size={15} />
-                                </span>
-                                <span className="msg-attachment-caption">
-                                  <span className="msg-attachment-name">{att.file_name}</span>
-                                  <span className="msg-attachment-size">
-                                    {formatBytes(att.size_bytes)}
-                                  </span>
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {msg.referenced_files.length > 0 && (
-                        <div className="msg-files">
-                          {msg.referenced_files.map((file) => (
-                            <span key={file} className="file-pill">
-                              <FileCode2 size={12} />
-                              {file}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {(hasText || showReplyAgentBtn) && (
-                        <div className="mention-actions">
-                          {hasText && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => onSelectDecisionSource(msg)}
-                              title="把这条人类或 Agent 消息带入决策预览"
-                            >
-                              <CheckCircle2 size={12} />
-                              <span>设为方案</span>
-                            </button>
-                          )}
-                          {showReplyAgentBtn && sender && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => onReplyToAgent(sender)}
-                            >
-                              回复 Agent
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
                 </div>
-              </article>
-              {afterTurns?.map(renderPreservedTurn)}
-            </Fragment>
-          );
+              );
+            }
+            case 'queued': {
+              const stopKey = `queued:${item.queued.participant_id}`;
+              return (
+                <div key={item.key} data-timeline-key={item.key}>
+                  <QueuedTurnCard
+                    queued={item.queued}
+                    participant={participantById.get(item.queued.participant_id)}
+                    participants={participants}
+                    currentUserId={currentUserId}
+                    stopping={Boolean(stoppingKeys[stopKey])}
+                    onStop={() =>
+                      void handleStopTurn(stopKey, {
+                        participantId: item.queued.participant_id,
+                      })
+                    }
+                  />
+                </div>
+              );
+            }
+          }
         })}
-
-        {trailingPreserved.map(renderPreservedTurn)}
-
-        {visibleStreaming && (
-          <article className="msg-row">
-            <Avatar
-              name={streamingParticipant?.display_name ?? 'Agent'}
-              kind="agent"
-              adapterKind={streamingParticipant?.adapter_kind}
-              size={36}
-            />
-            <div className="msg-body">
-              <div className="msg-byline">
-                <span className="msg-author">{streamingParticipant?.display_name ?? 'Agent'}</span>
-                {streamingParticipant && (
-                  <span
-                    className={`owner-badge ${stableOwnerTone(streamingParticipant.owner_user_id, currentUserId)}`}
-                  >
-                    {ownerNameForParticipant(streamingParticipant, participants)}的 Agent
-                  </span>
-                )}
-                <span className="state-tag speaking">
-                  第 {visibleStreaming.round_index}/{visibleStreaming.round_limit} 轮
-                </span>
-              </div>
-              <div className="streaming-card">
-                <div className="streaming-status">
-                  <span className="pulse-dot" />
-                  <span className="streaming-status-text">{visibleStreaming.status_text}</span>
-                  <div className="streaming-status-right">
-                    {visibleStreaming.active_file && (
-                      <span className="file-pill">
-                        <FileCode2 size={12} />
-                        {visibleStreaming.active_file}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-danger-soft btn-sm streaming-stop-btn"
-                      onClick={() => void handleStopTurn()}
-                      disabled={stoppingTurn}
-                      title="停止当前回合（已生成文本会保留在聊天流中）"
-                    >
-                      <Square size={10} fill="currentColor" />
-                      <span>{stoppingTurn ? '停止中…' : '停止'}</span>
-                    </button>
-                  </div>
-                </div>
-                {visibleStreaming.delta_text && (
-                  <div className="msg-text">
-                    <MarkdownMessage
-                      text={visibleStreaming.delta_text}
-                      participantNames={participantNames}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          </article>
-        )}
 
         <div ref={bottomRef} className="feed-bottom-anchor" />
       </div>
 
-      {streaming && (
+      {showScrollToBottom && !hasWorkingFloat && (
+        <div className="feed-scroll-bottom-wrap">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm feed-scroll-bottom-btn"
+            onClick={() => jumpToBottom('smooth')}
+            title="回到底部查看最新消息"
+          >
+            <ArrowDown size={13} />
+            <span>回到底部</span>
+          </button>
+        </div>
+      )}
+
+      {hasWorkingFloat && (primaryTurn || primaryQueued) && (
         <div className="working-status-float-wrap" role="status" aria-live="polite">
           <div className="working-status-float">
             <div className="working-status-main">
-              <span className="pulse-dot" />
+              {primaryTurn ? <span className="pulse-dot" /> : <span className="queued-dot" />}
               <Avatar
-                name={streamingParticipant?.display_name ?? 'Agent'}
+                name={primaryParticipant?.display_name ?? 'Agent'}
                 kind="agent"
-                adapterKind={streamingParticipant?.adapter_kind}
+                adapterKind={primaryParticipant?.adapter_kind}
                 size={26}
                 round
               />
               <div className="working-status-copy">
                 <div className="working-status-top">
                   <span className="working-status-name">
-                    {streamingParticipant?.display_name ?? 'Agent'}
+                    {primaryParticipant?.display_name ?? 'Agent'}
                   </span>
-                  {streamingParticipant && (
+                  {primaryParticipant && (
                     <span
-                      className={`owner-badge ${stableOwnerTone(streamingParticipant.owner_user_id, currentUserId)}`}
+                      className={`owner-badge ${stableOwnerTone(primaryParticipant.owner_user_id, currentUserId)}`}
                     >
-                      {ownerNameForParticipant(streamingParticipant, participants)}的 Agent
+                      {ownerNameForParticipant(primaryParticipant, participants)}的 Agent
                     </span>
                   )}
-                  <span className="state-tag speaking">
-                    第 {streaming.round_index}/{streaming.round_limit} 轮
-                  </span>
+                  {primaryTurn ? (
+                    <span className="state-tag speaking">
+                      第 {primaryTurn.round_index}/{primaryTurn.round_limit} 轮
+                    </span>
+                  ) : (
+                    <span className="state-tag awaiting">
+                      {primaryQueued?.state === 'deferred' ? '待继续' : '排队中'}
+                    </span>
+                  )}
+                  {streamingTurns.length > 1 && (
+                    <span className="working-float-count">
+                      +{streamingTurns.length - 1} 进行中
+                    </span>
+                  )}
+                  {primaryTurn && allQueuedTurns.length > 0 && (
+                    <span className="working-float-count queued">
+                      {allQueuedTurns.length} 排队中
+                    </span>
+                  )}
+                  {!primaryTurn && allQueuedTurns.length > 1 && (
+                    <span className="working-float-count queued">
+                      +{allQueuedTurns.length - 1} 排队中
+                    </span>
+                  )}
                 </div>
                 <div className="working-status-sub">
-                  <span className="working-status-text">{streaming.status_text}</span>
-                  {streaming.active_file && (
-                    <span className="file-pill">
+                  <span className="working-status-text">
+                    {primaryTurn
+                      ? primaryTurn.status_text
+                      : primaryQueued?.state === 'deferred'
+                        ? '已暂缓，等待继续触发'
+                        : '已预占输出位，排队等待上一位 Agent 完成…'}
+                  </span>
+                  {primaryTurn?.active_file && (
+                    <span className="file-pill" title={primaryTurn.active_file}>
                       <FileCode2 size={11} />
-                      {streaming.active_file}
+                      {primaryTurn.active_file}
                     </span>
                   )}
                 </div>
@@ -1048,35 +1549,60 @@ export function MessageFeed({
             </div>
 
             <div className="working-status-actions">
-              {streamingParticipant &&
-              streamingParticipantMounted &&
-              selectedAgent?.id !== streamingParticipant.id ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setSelectedAgentId(streamingParticipant.id)}
-                >
-                  查看会话
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => scrollFeedToBottom('smooth')}
-                >
-                  回到底部
-                </button>
-              )}
+              {primaryParticipant &&
+                primaryParticipantMounted &&
+                selectedAgent?.id !== primaryParticipant.id && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onSelectAgent(primaryParticipant.id)}
+                  >
+                    查看会话
+                  </button>
+                )}
               <button
                 type="button"
-                className="btn btn-danger btn-sm"
-                onClick={() => void handleStopTurn()}
-                disabled={stoppingTurn}
-                title="立即停止当前 Agent 回合，并保留已生成文本"
+                className="btn btn-ghost btn-sm"
+                onClick={() => jumpToBottom('smooth')}
               >
-                <Square size={11} fill="currentColor" />
-                <span>{stoppingTurn ? '停止中…' : '停止'}</span>
+                回到底部
               </button>
+              {floatStopKey && (
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() =>
+                    void handleStopTurn(
+                      floatStopKey,
+                      primaryTurn
+                        ? {
+                            participantId: primaryTurn.participant_id,
+                            turnRunId: primaryTurn.turn_run_id,
+                          }
+                        : primaryQueued
+                          ? { participantId: primaryQueued.participant_id }
+                          : undefined,
+                    )
+                  }
+                  disabled={floatStopping}
+                  title={
+                    primaryTurn
+                      ? '立即停止当前 Agent 回合，并保留已生成文本'
+                      : '取消当前排队的 Agent 回合'
+                  }
+                >
+                  <Square size={11} fill="currentColor" />
+                  <span>
+                    {primaryTurn
+                      ? floatStopping
+                        ? '停止中…'
+                        : '停止'
+                      : floatStopping
+                        ? '取消中…'
+                        : '取消'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1101,7 +1627,15 @@ export function MessageFeed({
               <X size={18} />
             </button>
 
-            <div className="image-lightbox-stage">
+            <div
+              className={`image-lightbox-stage zoomable${lightboxZoom > 1 ? ' zoomed' : ''}`}
+              onWheel={handleLightboxWheel}
+              onContextMenu={(e) => e.preventDefault()}
+              onDoubleClick={(e) => {
+                if ((e.target as HTMLElement).closest('button')) return;
+                setLightboxZoom((prev) => (prev === 1 ? 2 : 1));
+              }}
+            >
               {lightbox.attachments.length > 1 && (
                 <button
                   type="button"
@@ -1130,6 +1664,12 @@ export function MessageFeed({
                   className="image-lightbox-img"
                   src={activeLightboxSrc}
                   alt={activeLightboxAttachment.file_name}
+                  draggable={false}
+                  onContextMenu={(e) => e.preventDefault()}
+                  style={{
+                    transform: `scale(${lightboxZoom})`,
+                    cursor: lightboxZoom > 1 ? 'zoom-out' : 'zoom-in',
+                  }}
                 />
               ) : (
                 <div className="msg-attachment-fallback">无法预览此图片格式</div>
@@ -1158,7 +1698,13 @@ export function MessageFeed({
             </div>
 
             <div className="image-lightbox-bar">
-              <span className="image-lightbox-filename">{activeLightboxAttachment.file_name}</span>
+              <span
+                className="image-lightbox-filename"
+                style={{ flex: 1, minWidth: 0 }}
+                title={activeLightboxAttachment.file_name}
+              >
+                {activeLightboxAttachment.file_name}
+              </span>
               <span className="image-lightbox-meta">
                 {activeLightboxAttachment.width && activeLightboxAttachment.height && (
                   <span>
@@ -1172,6 +1718,48 @@ export function MessageFeed({
                   </span>
                 )}
               </span>
+              <div className="image-lightbox-toolbar">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setLightboxZoom((z) => clampZoom(z - LIGHTBOX_ZOOM_STEP))}
+                  disabled={lightboxZoom <= LIGHTBOX_MIN_ZOOM}
+                  title="缩小 (-)"
+                  aria-label="缩小图片"
+                >
+                  <ZoomOut size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm image-lightbox-zoom-label"
+                  onClick={() => setLightboxZoom(1)}
+                  title="重置缩放至 100% (0)"
+                  aria-label={`当前缩放 ${Math.round(lightboxZoom * 100)}%，点击重置`}
+                >
+                  {Math.round(lightboxZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setLightboxZoom((z) => clampZoom(z + LIGHTBOX_ZOOM_STEP))}
+                  disabled={lightboxZoom >= LIGHTBOX_MAX_ZOOM}
+                  title="放大 (+)"
+                  aria-label="放大图片"
+                >
+                  <ZoomIn size={13} />
+                </button>
+                {activeLightboxSrc && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleDownloadLightboxImage}
+                    title={`下载 ${activeLightboxAttachment.file_name}`}
+                  >
+                    {lightboxDownloaded ? <Check size={13} /> : <Download size={13} />}
+                    <span>{lightboxDownloaded ? '已下载' : '下载'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

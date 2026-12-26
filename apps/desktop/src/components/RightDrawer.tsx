@@ -1,14 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AtSign,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Copy,
+  Eye,
+  EyeOff,
   FileCode2,
   GitBranch,
   RefreshCw,
   Save,
+  SlidersHorizontal,
   Trash2,
   UserPlus,
   XCircle,
@@ -31,7 +36,9 @@ interface RightDrawerProps {
   snapshot: RoomSnapshotPayload;
   currentUserId: string;
   tab: DrawerTab;
+  selectedAgentId: string | null;
   onSelectTab: (tab: DrawerTab) => void;
+  onSelectAgent: (agentId: string | null) => void;
   onInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onMentionAgent: (agent: ParticipantSummary) => void;
@@ -49,7 +56,9 @@ export function RightDrawer({
   snapshot,
   currentUserId,
   tab,
+  selectedAgentId,
   onSelectTab,
+  onSelectAgent,
   onInviteTeammate,
   onOpenInviteAgent,
   onMentionAgent,
@@ -63,11 +72,55 @@ export function RightDrawer({
   const agents = participants.filter((p) => p.kind === 'agent' && p.status !== 'detached');
   const participantById = new Map(participants.map((p) => [p.id, p]));
   const isArchived = room.state === 'archived';
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const tabScrollCacheRef = useRef<Map<string, number>>(new Map());
+  const activeDrawerKeyRef = useRef(`${room.id}::${tab}`);
+  const restoringScrollRef = useRef(false);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState('');
   const [draftEffort, setDraftEffort] = useState('');
   const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [expandedProposals, setExpandedProposals] = useState<Record<string, boolean>>({});
+  const [expandedAckDetails, setExpandedAckDetails] = useState<Record<string, boolean>>({});
+
+  // Reset inline runtime editor when switching rooms.
+  useEffect(() => {
+    setExpandedAgentId(null);
+    setSettingsError(null);
+  }, [room.id]);
+
+  // Restore independent per-(roomId, tab) scroll offset when room or tab changes.
+  useLayoutEffect(() => {
+    const nextKey = `${room.id}::${tab}`;
+    activeDrawerKeyRef.current = nextKey;
+    const targetTop = tabScrollCacheRef.current.get(nextKey) ?? 0;
+    const el = contentRef.current;
+    if (!el) return;
+
+    restoringScrollRef.current = true;
+    el.scrollTop = targetTop;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const currentEl = contentRef.current;
+      if (currentEl) {
+        currentEl.scrollTop = targetTop;
+      }
+      restoringScrollRef.current = false;
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      restoringScrollRef.current = false;
+    };
+  }, [room.id, tab]);
+
+  const handleContentScroll = () => {
+    if (restoringScrollRef.current) return;
+    const el = contentRef.current;
+    if (!el) return;
+    tabScrollCacheRef.current.set(activeDrawerKeyRef.current, el.scrollTop);
+  };
 
   const toggleAgentSettings = (agent: ParticipantSummary) => {
     if (agent.owner_user_id !== currentUserId || isArchived) return;
@@ -121,7 +174,7 @@ export function RightDrawer({
         </button>
       </div>
 
-      <div className="drawer-content">
+      <div ref={contentRef} className="drawer-content" onScroll={handleContentScroll}>
         {tab === 'members' && (
           <>
             {!isArchived && (
@@ -154,7 +207,7 @@ export function RightDrawer({
                   <Avatar name={h.display_name} kind="human" size={32} round />
                   <div className="member-info">
                     <div className="member-name-row">
-                      <strong>{h.display_name}</strong>
+                      <strong title={h.display_name}>{h.display_name}</strong>
                       {h.owner_user_id === currentUserId && <span className="role-tag">你</span>}
                       <i
                         className={`status-dot${h.status === 'live' ? '' : ' offline'}`}
@@ -170,7 +223,18 @@ export function RightDrawer({
             </div>
 
             <div>
-              <div className="drawer-section-title">Agent 会话 ({agents.length})</div>
+              <div className="drawer-section-head">
+                <div className="drawer-section-title">Agent 会话 ({agents.length})</div>
+                {selectedAgentId !== null && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => onSelectAgent(null)}
+                  >
+                    恢复全部群聊
+                  </button>
+                )}
+              </div>
               {agents.length === 0 ? (
                 <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
                   <p style={{ margin: 0 }}>暂无 Agent 会话</p>
@@ -178,22 +242,35 @@ export function RightDrawer({
               ) : (
                 agents.map((a) => {
                   const isMine = a.owner_user_id === currentUserId;
+                  const canConfigure = isMine && !isArchived;
+                  const isFiltered = selectedAgentId === a.id;
                   const ownerName = ownerNameForParticipant(a, participants);
                   const tone = stableOwnerTone(a.owner_user_id, currentUserId);
+                  const isExpanded = expandedAgentId === a.id;
+                  const runtimeSummaryText = `${a.model ?? '默认模型'} · ${a.reasoning_effort ?? '官方默认思考'}`;
+                  const memberSubText = `${adapterLabel(a.adapter_kind)}${a.role_tag ? ` · ${a.role_tag}` : ''} · ${a.attach_mode === 'fork_new_session' ? 'Fork' : 'Continue'}`;
+                  const isDirty =
+                    draftModel.trim() !== (a.model ?? '').trim() ||
+                    draftEffort !== (a.reasoning_effort ?? '');
                   return (
                     <div
                       key={a.id}
-                      className={`member-card${isMine ? ' agent-member-card' : ''}`}
-                      onClick={() => toggleAgentSettings(a)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          toggleAgentSettings(a);
-                        }
-                      }}
-                      role={isMine ? 'button' : undefined}
-                      tabIndex={isMine ? 0 : undefined}
-                      title={isMine ? '点击配置模型和思考强度' : undefined}
+                      className={`member-card${canConfigure ? ' agent-member-card' : ''}${isFiltered ? ' selected-agent-filter' : ''}`}
+                      onClick={canConfigure ? () => toggleAgentSettings(a) : undefined}
+                      onKeyDown={
+                        canConfigure
+                          ? (event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                toggleAgentSettings(a);
+                              }
+                            }
+                          : undefined
+                      }
+                      role={canConfigure ? 'button' : undefined}
+                      tabIndex={canConfigure ? 0 : undefined}
+                      aria-expanded={canConfigure ? isExpanded : undefined}
+                      title={canConfigure ? '点击配置模型和思考强度' : undefined}
                     >
                       <Avatar
                         name={a.display_name}
@@ -204,60 +281,110 @@ export function RightDrawer({
                       <div className="member-info">
                         <div className="member-name-row">
                           <strong title={a.display_name}>{a.display_name}</strong>
-                          <span className={`owner-badge ${tone}`}>{ownerName}</span>
+                          <span className={`owner-badge ${tone}`} title={`${ownerName}的 Agent`}>
+                            {ownerName}
+                          </span>
                           <i
                             className={`status-dot${a.status === 'live' ? '' : ' offline'}`}
                             style={{ marginLeft: 'auto' }}
                             title={a.status}
                           />
                         </div>
-                        <div className="member-sub">
-                          {adapterLabel(a.adapter_kind)}
-                          {a.role_tag ? ` · ${a.role_tag}` : ''} ·{' '}
-                          {a.attach_mode === 'fork_new_session' ? 'Fork' : 'Continue'}
+                        <div className="member-sub" title={memberSubText}>
+                          {memberSubText}
                         </div>
                         {isMine && (
-                          <div className="member-runtime-summary">
-                            {a.model ?? '默认模型'} · {a.reasoning_effort ?? '官方默认思考'}
-                          </div>
-                        )}
-                        {!isArchived && (
                           <div
-                            className="member-actions"
-                            onClick={(event) => event.stopPropagation()}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 6,
+                              marginTop: 4,
+                            }}
                           >
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => onMentionAgent(a)}
-                              title={`在输入框中 @${a.display_name}`}
+                            <div
+                              className="member-runtime-summary"
+                              style={{ marginTop: 0, flex: 1, minWidth: 0 }}
+                              title={runtimeSummaryText}
                             >
-                              <AtSign size={12} />
-                              <span>提及</span>
-                            </button>
-                            {isMine && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() => onUpdateAgentContext(a)}
-                                >
-                                  <RefreshCw size={12} />
-                                  <span>更新 L0</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-danger-soft btn-sm"
-                                  onClick={() => onDetachAgent(a)}
-                                >
-                                  <Trash2 size={12} />
-                                  <span>移出</span>
-                                </button>
-                              </>
+                              {runtimeSummaryText}
+                            </div>
+                            {canConfigure && (
+                              <button
+                                type="button"
+                                className={`btn btn-sm member-config-btn ${isExpanded ? 'btn-filter-active' : 'btn-secondary'}`}
+                                style={{ height: 23, padding: '0 7px', fontSize: 11, flex: 'none' }}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  toggleAgentSettings(a);
+                                }}
+                                onKeyDown={(event) => event.stopPropagation()}
+                                aria-expanded={isExpanded}
+                                title={isExpanded ? '收起模型与思考强度配置' : '配置模型与思考强度'}
+                              >
+                                <SlidersHorizontal size={11} />
+                                <span>配置</span>
+                                {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                              </button>
                             )}
                           </div>
                         )}
-                        {isMine && expandedAgentId === a.id && !isArchived && (
+                        <div
+                          className="member-actions"
+                          onClick={(event) => event.stopPropagation()}
+                          onKeyDown={(event) => event.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${isFiltered ? 'btn-filter-active' : 'btn-secondary'}`}
+                            onClick={() => onSelectAgent(isFiltered ? null : a.id)}
+                            title={
+                              isFiltered
+                                ? `取消只看 ${a.display_name}，恢复全部群聊`
+                                : `只看与 ${a.display_name} 相关的消息`
+                            }
+                          >
+                            {isFiltered ? <EyeOff size={12} /> : <Eye size={12} />}
+                            <span>{isFiltered ? '取消只看' : '只看 TA'}</span>
+                          </button>
+                          {!isArchived && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => onMentionAgent(a)}
+                                title={`在输入框中 @${a.display_name}`}
+                              >
+                                <AtSign size={12} />
+                                <span>提及</span>
+                              </button>
+                              {isMine && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => onUpdateAgentContext(a)}
+                                    title="更新共享摘要 L0"
+                                  >
+                                    <RefreshCw size={12} />
+                                    <span>L0</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger-soft btn-sm member-detach-btn"
+                                    onClick={() => onDetachAgent(a)}
+                                    aria-label={`移出 ${a.display_name}`}
+                                    title="移出群聊"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          )}
+                        </div>
+                        {isMine && isExpanded && !isArchived && (
                           <div
                             className="agent-runtime-settings"
                             onClick={(event) => event.stopPropagation()}
@@ -293,7 +420,7 @@ export function RightDrawer({
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"
-                              disabled={savingAgentId === a.id}
+                              disabled={!isDirty || savingAgentId === a.id}
                               onClick={() => void saveAgentSettings(a)}
                             >
                               <Save size={12} />
@@ -322,10 +449,21 @@ export function RightDrawer({
             ) : (
               contexts.map((ctx) => {
                 const agent = participantById.get(ctx.participant_id);
+                const contextTitle = agent?.display_name ?? ctx.tool_name;
                 return (
                   <div key={ctx.id} className="drawer-card">
                     <h4>
-                      <span>{agent?.display_name ?? ctx.tool_name}</span>
+                      <span
+                        title={contextTitle}
+                        style={{
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          minWidth: 0,
+                        }}
+                      >
+                        {contextTitle}
+                      </span>
                       <span className="role-tag">v{ctx.version}</span>
                     </h4>
                     <p style={{ fontWeight: 550, color: 'var(--text-primary)' }}>{ctx.goal}</p>
@@ -346,16 +484,27 @@ export function RightDrawer({
                           fontSize: 11.5,
                           color: 'var(--text-muted)',
                           marginBottom: 6,
+                          minWidth: 0,
                         }}
                       >
-                        <GitBranch size={12} />
-                        <code>{ctx.branch_name}</code>
+                        <GitBranch size={12} style={{ flex: 'none' }} />
+                        <code
+                          title={ctx.branch_name}
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            minWidth: 0,
+                          }}
+                        >
+                          {ctx.branch_name}
+                        </code>
                       </div>
                     )}
                     {ctx.files.length > 0 && (
                       <div className="msg-files" style={{ marginTop: 4 }}>
                         {ctx.files.map((file) => (
-                          <span key={file} className="file-pill">
+                          <span key={file} className="file-pill" title={file}>
                             <FileCode2 size={11} />
                             {file}
                           </span>
@@ -376,73 +525,151 @@ export function RightDrawer({
                 <p style={{ margin: 0 }}>暂无决策</p>
               </div>
             ) : (
-              [...decisions].reverse().map((d) => (
-                <div key={d.id} className="drawer-card">
-                  <h4>
-                    <span style={{ color: 'var(--status-green-text)' }}>决策</span>
-                    <span className="msg-time">{formatShortTime(d.created_at)}</span>
-                  </h4>
-                  <p style={{ color: 'var(--text-primary)', whiteSpace: 'pre-wrap' }}>{d.content}</p>
-                  {d.selected_proposals.length > 0 && (
-                    <div className="decision-proposal-preview">
-                      <div className="drawer-section-title">方案来源</div>
-                      {d.selected_proposals.map((proposal, index) => (
-                        <p key={d.id + '-proposal-' + index} style={{ whiteSpace: 'pre-wrap' }}>
-                          {proposal}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onCopyHandoff(d)}
-                    title="复制给原 GUI 会话的交接指令"
-                  >
-                    <Copy size={12} />
-                    <span>复制交接指令</span>
-                  </button>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-                    {d.acks.map((ack) => {
-                      const target = participantById.get(ack.participant_id);
-                      return (
-                        <div key={ack.participant_id} style={{ fontSize: 12 }}>
-                          <span className={`ack-chip ${ack.status}`}>
-                            {ack.status === 'delivered' ? (
-                              <CheckCircle2 size={12} />
-                            ) : ack.status === 'failed' ? (
-                              <XCircle size={12} />
-                            ) : (
-                              <Clock size={12} />
-                            )}
-                            <span>
-                              {target?.display_name ?? 'Agent'} ·{' '}
-                              {ack.status === 'delivered'
-                                ? '已回写'
-                                : ack.status === 'failed'
-                                  ? '失败'
-                                  : '同步中'}
-                            </span>
+              [...decisions].reverse().map((d) => {
+                const distinctProposals: string[] = [];
+                const seenProposals = new Set<string>([d.content.trim()]);
+                for (const rawProposal of d.selected_proposals) {
+                  const trimmed = rawProposal.trim();
+                  if (!trimmed || seenProposals.has(trimmed)) continue;
+                  seenProposals.add(trimmed);
+                  distinctProposals.push(trimmed);
+                }
+                const proposalsExpanded = Boolean(expandedProposals[d.id]);
+
+                return (
+                  <div key={d.id} className="drawer-card">
+                    <h4>
+                      <span style={{ color: 'var(--status-green-text)' }}>决策</span>
+                      <span className="msg-time">{formatShortTime(d.created_at)}</span>
+                    </h4>
+                    <p style={{ color: 'var(--text-primary)', whiteSpace: 'pre-wrap' }}>
+                      {d.content}
+                    </p>
+                    {distinctProposals.length > 0 && (
+                      <div style={{ margin: '6px 0 8px' }}>
+                        <button
+                          type="button"
+                          className="drawer-inline-toggle"
+                          aria-expanded={proposalsExpanded}
+                          onClick={() =>
+                            setExpandedProposals((prev) => ({
+                              ...prev,
+                              [d.id]: !prev[d.id],
+                            }))
+                          }
+                        >
+                          {proposalsExpanded ? (
+                            <ChevronDown size={12} />
+                          ) : (
+                            <ChevronRight size={12} />
+                          )}
+                          <span>
+                            {proposalsExpanded
+                              ? '收起方案来源'
+                              : distinctProposals.length > 1
+                                ? `查看方案来源 (${distinctProposals.length})`
+                                : '查看方案来源'}
                           </span>
-                          {ack.detail && (
+                        </button>
+                        {proposalsExpanded && (
+                          <div className="decision-proposal-preview">
+                            <div className="drawer-section-title">方案来源</div>
+                            {distinctProposals.map((proposal, index) => (
+                              <p
+                                key={`${d.id}-proposal-${index}`}
+                                style={{ whiteSpace: 'pre-wrap' }}
+                              >
+                                {proposal}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onCopyHandoff(d)}
+                      title="复制给原 GUI 会话的交接指令"
+                    >
+                      <Copy size={12} />
+                      <span>复制交接指令</span>
+                    </button>
+                    <div
+                      style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}
+                    >
+                      {d.acks.map((ack) => {
+                        const target = participantById.get(ack.participant_id);
+                        const ackAgentName = target?.display_name ?? 'Agent';
+                        const ackKey = `${d.id}::${ack.participant_id}`;
+                        const detailExpanded = Boolean(expandedAckDetails[ackKey]);
+                        return (
+                          <div key={ack.participant_id} style={{ fontSize: 12 }}>
                             <div
                               style={{
-                                marginTop: 3,
-                                fontSize: 11,
-                                color: 'var(--text-muted)',
-                                fontFamily: 'var(--font-mono)',
-                                wordBreak: 'break-all',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                flexWrap: 'wrap',
                               }}
                             >
-                              {ack.detail}
+                              <span
+                                className={`ack-chip ${ack.status}`}
+                                title={
+                                  ack.detail ? `${ackAgentName} · ${ack.detail}` : ackAgentName
+                                }
+                              >
+                                {ack.status === 'delivered' ? (
+                                  <CheckCircle2 size={12} />
+                                ) : ack.status === 'failed' ? (
+                                  <XCircle size={12} />
+                                ) : (
+                                  <Clock size={12} />
+                                )}
+                                <span>
+                                  {ackAgentName} ·{' '}
+                                  {ack.status === 'delivered'
+                                    ? '已回写'
+                                    : ack.status === 'failed'
+                                      ? '失败'
+                                      : '同步中'}
+                                </span>
+                              </span>
+                              {ack.detail && (
+                                <button
+                                  type="button"
+                                  className="drawer-inline-toggle"
+                                  style={{ margin: 0 }}
+                                  aria-expanded={detailExpanded}
+                                  onClick={() =>
+                                    setExpandedAckDetails((prev) => ({
+                                      ...prev,
+                                      [ackKey]: !prev[ackKey],
+                                    }))
+                                  }
+                                  title={detailExpanded ? '收起路径详情' : ack.detail}
+                                >
+                                  {detailExpanded ? (
+                                    <ChevronDown size={11} />
+                                  ) : (
+                                    <ChevronRight size={11} />
+                                  )}
+                                  <span>{detailExpanded ? '收起' : '路径详情'}</span>
+                                </button>
+                              )}
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                            {ack.detail && detailExpanded && (
+                              <div className="drawer-ack-detail" title={ack.detail}>
+                                {ack.detail}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </>
         )}

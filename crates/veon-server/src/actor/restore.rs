@@ -7,10 +7,11 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 use tracing::{Instrument, info_span, warn};
 use veon_protocol::{
-    EngineInput, EngineParticipant, ParticipantKind, ParticipantSummary, RoomEngine,
-    RoomSnapshotPayload, RoomState, RoomSummary, TurnRunId,
+    EngineInput, EngineParticipant, MessageKind, ParticipantKind, ParticipantSummary, RoomEngine,
+    RoomSnapshotPayload, RoomState, RoomStateChangedPayload, RoomSummary, TurnRunId, WsEvent,
 };
 
+use crate::actor::command::AppendMessageInput;
 use crate::actor::handle::RoomActorHandle;
 use crate::actor::runtime::{ACTOR_MAILBOX_CAPACITY, ROOM_BROADCAST_CAPACITY, RoomActor};
 use crate::error::ServerError;
@@ -59,13 +60,56 @@ impl RoomActor {
             messages,
             active_turn,
             active_turns,
-            queued_turns: self.engine.queued_turns(),
+            queued_turns: self.queued_turn_snapshots(),
             decisions: self.decisions.clone(),
         }
     }
 
     pub(super) async fn on_archive_room(&mut self) -> Result<RoomSummary, ServerError> {
         self.dispatch_engine_input(EngineInput::ArchiveRoom).await?;
+        Ok(self.summary.clone())
+    }
+
+    pub(super) async fn on_unarchive_room(&mut self) -> Result<RoomSummary, ServerError> {
+        if self.summary.state != RoomState::Archived && self.engine.state() != RoomState::Archived {
+            return Ok(self.summary.clone());
+        }
+
+        let mut next_engine = RoomEngine::new(self.summary.id, self.summary.default_turn_limit);
+        restore_engine_participants(&mut next_engine, &self.participants);
+
+        let mut updated_summary = self.summary.clone();
+        updated_summary.state = RoomState::Idle;
+        updated_summary.updated_at = Utc::now();
+        self.repo.save_room(&updated_summary).await?;
+
+        self.engine = next_engine;
+        self.summary = updated_summary;
+        self.active_turns.clear();
+        self.pending_abort_details.clear();
+        self.queued_trigger_seqs.clear();
+
+        self.emit(WsEvent::RoomStateChanged(RoomStateChangedPayload {
+            room_id: self.summary.id,
+            state: RoomState::Idle,
+        }));
+
+        if let Err(err) = self
+            .append_message(AppendMessageInput {
+                sender_participant_id: None,
+                kind: MessageKind::System,
+                content: "已取消归档群聊".to_owned(),
+                attachments: Vec::new(),
+                referenced_files: Vec::new(),
+                mentions: Vec::new(),
+                turn_run_id: None,
+                reply_to_seq: None,
+            })
+            .await
+        {
+            warn!(error = %err, "failed to append unarchive system message");
+        }
+
         Ok(self.summary.clone())
     }
 
@@ -148,6 +192,7 @@ impl RoomActor {
             active_turns: HashMap::new(),
             pending_abort_details: HashMap::new(),
             last_trigger_seq: None,
+            queued_trigger_seqs: HashMap::new(),
             decisions: snapshot.decisions,
             last_seen_seq_by_agent,
             events_tx: events_tx.clone(),

@@ -1,5 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ChevronDown, MessageSquarePlus, Plus, Search, UserPlus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  Archive,
+  ChevronDown,
+  MessageSquarePlus,
+  Plus,
+  RotateCcw,
+  Search,
+  UserPlus,
+} from 'lucide-react';
 import type { RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
 
@@ -7,8 +15,10 @@ interface RoomListPaneProps {
   rooms: RoomSummary[];
   snapshots: Record<string, RoomSnapshotPayload>;
   activeRoomId: string | null;
+  currentUserId: string;
   unreadByRoom: Record<string, number>;
   onSelectRoom: (roomId: string) => void;
+  onUnarchiveRoom: (roomId: string) => void;
   onOpenCreateModal: () => void;
   onOpenJoinModal: () => void;
 }
@@ -42,15 +52,19 @@ export function RoomListPane({
   rooms,
   snapshots,
   activeRoomId,
+  currentUserId,
   unreadByRoom,
   onSelectRoom,
+  onUnarchiveRoom,
   onOpenCreateModal,
   onOpenJoinModal,
 }: RoomListPaneProps) {
   const [query, setQuery] = useState('');
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState(-1);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const roomItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -59,8 +73,17 @@ export function RoomListPane({
         setMenuOpen(false);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [menuOpen]);
 
   const filtered = useMemo(() => {
@@ -71,8 +94,84 @@ export function RoomListPane({
     });
   }, [rooms, query]);
 
-  const activeRooms = filtered.filter((room) => room.state !== 'archived');
-  const archivedRooms = filtered.filter((room) => room.state === 'archived');
+  const activeRooms = useMemo(
+    () => filtered.filter((room) => room.state !== 'archived'),
+    [filtered],
+  );
+  const archivedRooms = useMemo(
+    () => filtered.filter((room) => room.state === 'archived'),
+    [filtered],
+  );
+  const isArchivedExpanded = archivedOpen || Boolean(query.trim());
+  const visibleRooms = useMemo(
+    () => (isArchivedExpanded ? [...activeRooms, ...archivedRooms] : activeRooms),
+    [activeRooms, archivedRooms, isArchivedExpanded],
+  );
+
+  useEffect(() => {
+    if (visibleRooms.length === 0) {
+      setHighlightedIdx(-1);
+      return;
+    }
+    setHighlightedIdx((prev) => {
+      if (prev < 0) return -1;
+      return Math.min(prev, visibleRooms.length - 1);
+    });
+  }, [visibleRooms.length]);
+
+  const highlightedRoom =
+    highlightedIdx >= 0 && highlightedIdx < visibleRooms.length
+      ? visibleRooms[highlightedIdx]
+      : null;
+
+  useEffect(() => {
+    if (!highlightedRoom) return;
+    roomItemRefs.current[highlightedRoom.id]?.scrollIntoView({ block: 'nearest' });
+  }, [highlightedRoom]);
+
+  const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.key === 'Process') return;
+
+    if (e.key === 'Escape') {
+      if (query || highlightedIdx !== -1) {
+        e.preventDefault();
+        setQuery('');
+        setHighlightedIdx(-1);
+      }
+      return;
+    }
+
+    if (visibleRooms.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev < 0 ? 0 : (prev + 1) % visibleRooms.length));
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIdx((prev) =>
+        prev < 0
+          ? visibleRooms.length - 1
+          : (prev - 1 + visibleRooms.length) % visibleRooms.length,
+      );
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      const target =
+        highlightedIdx >= 0 && highlightedIdx < visibleRooms.length
+          ? visibleRooms[highlightedIdx]
+          : query.trim()
+            ? visibleRooms[0]
+            : null;
+      if (target) {
+        e.preventDefault();
+        onSelectRoom(target.id);
+      }
+    }
+  };
 
   const renderRoom = (room: RoomSummary) => {
     const snap = snapshots[room.id];
@@ -80,6 +179,8 @@ export function RoomListPane({
     const unread = unreadByRoom[room.id] ?? 0;
     const badge = stateBadge(room.state);
     const isArchived = room.state === 'archived';
+    const canRestore = isArchived && room.created_by === currentUserId;
+    const isHighlighted = highlightedRoom?.id === room.id;
     const agentCount =
       snap?.participants.filter((p) => p.kind === 'agent' && p.status !== 'detached').length ?? 0;
     const humanCount = snap?.participants.filter((p) => p.kind === 'human').length ?? 0;
@@ -95,33 +196,52 @@ export function RoomListPane({
         : '点击进入群聊';
 
     return (
-      <button
-        key={room.id}
-        type="button"
-        className={`room-item${activeRoomId === room.id ? ' active' : ''}${isArchived ? ' archived' : ''}`}
-        onClick={() => onSelectRoom(room.id)}
-      >
-        <GroupAvatar
-          title={room.title}
-          participants={snap?.participants}
-          size={38}
-          archived={isArchived}
-        />
-        <span className="room-item-body">
-          <span className="room-item-head">
-            <span className="room-item-title">{room.title}</span>
-            <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
+      <div key={room.id} className={`room-item-wrap${isArchived ? ' archived' : ''}`}>
+        <button
+          id={`room-item-${room.id}`}
+          ref={(el) => {
+            roomItemRefs.current[room.id] = el;
+          }}
+          type="button"
+          className={`room-item${activeRoomId === room.id ? ' active' : ''}${isHighlighted ? ' highlighted' : ''}${isArchived ? ' archived' : ''}`}
+          onClick={() => onSelectRoom(room.id)}
+        >
+          <GroupAvatar
+            title={room.title}
+            participants={snap?.participants}
+            size={38}
+            archived={isArchived}
+          />
+          <span className="room-item-body">
+            <span className="room-item-head">
+              <span className="room-item-title">{room.title}</span>
+              <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
+            </span>
+            <span className="room-item-sub">
+              <span className="room-item-preview">{preview}</span>
+              {unread > 0 ? (
+                <span className="unread-pill">{unread}</span>
+              ) : (
+                badge && <span className={`state-tag ${badge.cls}`}>{badge.label}</span>
+              )}
+            </span>
           </span>
-          <span className="room-item-sub">
-            <span className="room-item-preview">{preview}</span>
-            {unread > 0 ? (
-              <span className="unread-pill">{unread}</span>
-            ) : (
-              badge && <span className={`state-tag ${badge.cls}`}>{badge.label}</span>
-            )}
-          </span>
-        </span>
-      </button>
+        </button>
+        {canRestore && (
+          <button
+            type="button"
+            className="room-item-restore-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUnarchiveRoom(room.id);
+            }}
+            title="取消归档"
+            aria-label={`取消归档 ${room.title}`}
+          >
+            <RotateCcw size={13} />
+          </button>
+        )}
+      </div>
     );
   };
 
@@ -143,6 +263,8 @@ export function RoomListPane({
             onClick={() => setMenuOpen((v) => !v)}
             title="创建群聊或通过邀请码加入"
             aria-label="创建或加入群聊"
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
           >
             <Plus size={18} />
           </button>
@@ -182,9 +304,16 @@ export function RoomListPane({
           <Search size={14} />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setQuery(next);
+              setHighlightedIdx(next.trim() ? 0 : -1);
+            }}
+            onKeyDown={handleSearchKeyDown}
+            onBlur={() => setHighlightedIdx(-1)}
             placeholder="搜索群聊"
             aria-label="搜索群聊"
+            aria-activedescendant={highlightedRoom ? `room-item-${highlightedRoom.id}` : undefined}
           />
         </div>
       </div>
@@ -208,16 +337,16 @@ export function RoomListPane({
               type="button"
               className="room-list-section-toggle"
               onClick={() => setArchivedOpen((open) => !open)}
-              aria-expanded={archivedOpen}
+              aria-expanded={isArchivedExpanded}
             >
               <span className="room-list-section-label">
-                <ChevronDown size={14} className={archivedOpen ? '' : 'collapsed'} />
+                <ChevronDown size={14} className={isArchivedExpanded ? '' : 'collapsed'} />
                 <Archive size={13} />
                 已归档
               </span>
               <span className="room-list-section-count">{archivedRooms.length}</span>
             </button>
-            {archivedOpen && archivedRooms.map(renderRoom)}
+            {isArchivedExpanded && archivedRooms.map(renderRoom)}
           </div>
         )}
       </div>

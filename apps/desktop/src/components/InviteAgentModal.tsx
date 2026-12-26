@@ -237,6 +237,16 @@ export function InviteAgentModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSession]);
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing) {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const toggleSession = (session: DiscoveredSession) => {
     const key = sessionKey(session);
     if (selected.some((item) => item.key === key)) {
@@ -355,12 +365,21 @@ export function InviteAgentModal({
     <div className="modal-backdrop" onClick={onClose}>
       <form
         className="modal-card picker-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`接入 Agent · ${roomTitle}`}
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSubmit}
       >
         <div className="modal-head">
           <h3>接入 Agent · {roomTitle}</h3>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            aria-label="关闭"
+            title="关闭 (Esc)"
+          >
             <X size={18} />
           </button>
         </div>
@@ -483,6 +502,7 @@ export function InviteAgentModal({
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="搜索项目或会话"
+                    aria-label="搜索项目或会话"
                     autoFocus
                   />
                 </div>
@@ -492,6 +512,7 @@ export function InviteAgentModal({
                   onClick={onRefreshSessions}
                   disabled={discovering}
                   title="重新扫描本地会话"
+                  aria-label="重新扫描本地会话"
                 >
                   <RefreshCw size={15} className={discovering ? 'spin' : undefined} />
                 </button>
@@ -566,6 +587,7 @@ export function InviteAgentModal({
                             <button
                               type="button"
                               className="tree-project-row"
+                              aria-expanded={!isCollapsed}
                               onClick={() => toggleProjectCollapse(collapseKey)}
                             >
                               {isCollapsed ? (
@@ -701,14 +723,14 @@ export function InviteAgentModal({
                         </div>
                         <button
                           type="button"
-                          className="icon-btn"
-                          style={{ width: 26, height: 26 }}
+                          className="icon-btn selected-card-remove"
                           onClick={() =>
                             setSelected((prev) => prev.filter((x) => x.key !== item.key))
                           }
                           title="移除"
+                          aria-label={`移除 ${item.displayName}`}
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={14} />
                         </button>
                       </div>
 
@@ -724,6 +746,7 @@ export function InviteAgentModal({
                         ) : (
                           <select
                             className="mini-select"
+                            aria-label={`${item.displayName} 接入方式`}
                             value={item.attachMode}
                             onChange={(e) =>
                               updateSelected(item.key, {
@@ -742,11 +765,11 @@ export function InviteAgentModal({
 
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm"
-                          style={{ height: 24, padding: '0 7px', fontSize: 11.5 }}
+                          className="btn btn-ghost btn-sm selected-l0-toggle"
+                          aria-expanded={item.expanded}
                           onClick={() => updateSelected(item.key, { expanded: !item.expanded })}
                         >
-                          <SlidersHorizontal size={11} />
+                          <SlidersHorizontal size={12} />
                           <span>{item.expanded ? '收起' : 'L0'}</span>
                         </button>
                       </div>
@@ -769,14 +792,12 @@ export function InviteAgentModal({
                             <div className="l0-inline-editor">
                               <input
                                 className="input"
-                                style={{ padding: '6px 9px', fontSize: 12.5 }}
                                 value={item.goal}
                                 onChange={(e) => updateSelected(item.key, { goal: e.target.value })}
                                 placeholder="目标（Goal）"
                               />
                               <textarea
                                 className="textarea"
-                                style={{ minHeight: 58, padding: '6px 9px', fontSize: 12.5 }}
                                 value={item.summary}
                                 onChange={(e) =>
                                   updateSelected(item.key, { summary: e.target.value })
@@ -792,7 +813,6 @@ export function InviteAgentModal({
                                         key={file}
                                         type="button"
                                         className={`file-toggle${on ? ' selected' : ''}`}
-                                        style={{ fontSize: 11, padding: '2px 7px' }}
                                         onClick={() =>
                                           updateSelected(item.key, {
                                             selectedFiles: on

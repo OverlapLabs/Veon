@@ -70,6 +70,33 @@ export function sessionDisplayTitle(session: DiscoveredSession): string {
   return `会话 ${session.session_id.slice(0, 8)}`;
 }
 
+const MAX_MENTION_TAG_CHARS = 24;
+
+function truncateMentionTag(raw: string, maxChars = MAX_MENTION_TAG_CHARS): string {
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(normalized);
+  if (chars.length <= maxChars) {
+    return normalized;
+  }
+
+  const limit = Math.max(1, maxChars - 1);
+  let slice = chars.slice(0, limit).join('');
+  const nextChar = chars[limit] ?? '';
+  const lastChar = chars[limit - 1] ?? '';
+
+  // Avoid chopping mid-word on ASCII words when a clean boundary is reasonably close.
+  if (/[A-Za-z0-9_-]/.test(lastChar) && /[A-Za-z0-9_-]/.test(nextChar)) {
+    const minKeep = Math.floor(limit * 0.55);
+    const lastSpace = slice.lastIndexOf(' ');
+    if (lastSpace >= minKeep) {
+      slice = slice.slice(0, lastSpace);
+    }
+  }
+
+  const cleaned = slice.replace(/[\s·,:;、，。/\\-]+$/, '').trim() || slice.trim();
+  return `${cleaned}…`;
+}
+
 /**
  * Generates a concise, human-friendly @mentionable name for a mounted agent conversation,
  * ensuring uniqueness even when multiple sessions from the same adapter join one room.
@@ -82,9 +109,9 @@ export function suggestAgentMentionName(
   const rawTitle = session.title.trim();
   const project = extractProjectName(session.workspace_path);
   const shortTag = rawTitle
-    ? rawTitle.replace(/\s+/g, ' ').slice(0, 14).trim()
+    ? truncateMentionTag(rawTitle)
     : project !== '未绑定工作区'
-      ? project
+      ? truncateMentionTag(project)
       : session.session_id.slice(0, 6);
 
   const primary = `${baseTool}·${shortTag}`;

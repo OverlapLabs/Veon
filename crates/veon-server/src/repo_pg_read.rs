@@ -160,7 +160,7 @@ pub(crate) async fn load_messages(
     let rows = sqlx::query(
         "SELECT id, room_id, seq, sender_participant_id, kind, content,
                 attachments, referenced_files, mentions, turn_run_id,
-                is_interrupted, abort_reason, created_at
+                reply_to_seq, is_interrupted, abort_reason, created_at
          FROM messages
          WHERE room_id = $1
          ORDER BY seq ASC",
@@ -194,6 +194,7 @@ pub(crate) async fn load_messages(
                 turn_run_id: row
                     .try_get::<Option<Uuid>, _>("turn_run_id")?
                     .map(TurnRunId::from_uuid),
+                reply_to_seq: row.try_get("reply_to_seq")?,
                 is_interrupted: row.try_get("is_interrupted")?,
                 abort_reason,
                 created_at: row.try_get("created_at")?,

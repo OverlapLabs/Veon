@@ -10,6 +10,7 @@ impl RoomEngine {
             items.push(QueuedAgentTurn {
                 participant_id,
                 state: AgentQueueState::Queued,
+                trigger_seq: None,
             });
         }
         for &participant_id in &self.deferred_queue {
@@ -17,6 +18,7 @@ impl RoomEngine {
                 items.push(QueuedAgentTurn {
                     participant_id,
                     state: AgentQueueState::Deferred,
+                    trigger_seq: None,
                 });
             }
         }

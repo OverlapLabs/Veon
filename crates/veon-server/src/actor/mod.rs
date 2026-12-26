@@ -17,10 +17,10 @@ mod tests {
     use chrono::Utc;
     use veon_protocol::{
         AdapterCapabilityMode, AdapterKind, ContextPacket, ContextPacketId, DEFAULT_TURN_LIMIT,
-        DecisionAckPayload, DecisionAckStatus, DeviceId, MessageAttachment, ParticipantId,
-        ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomMessage, RoomMode,
-        RoomState, SessionAttachMode, TurnAbortReason, TurnDonePayload, TurnStatusPayload, UserId,
-        WsEvent,
+        DecisionAckPayload, DecisionAckStatus, DeviceId, MessageAttachment, MessageKind,
+        OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary,
+        RoomId, RoomMessage, RoomMode, RoomState, SessionAttachMode, TurnAbortReason,
+        TurnDonePayload, TurnStatusPayload, UserId, WsEvent,
     };
 
     use super::*;
@@ -506,6 +506,7 @@ mod tests {
             vec![veon_protocol::QueuedAgentTurn {
                 participant_id: agent_b.id,
                 state: veon_protocol::AgentQueueState::Deferred,
+                trigger_seq: None,
             }]
         );
 
@@ -679,6 +680,234 @@ mod tests {
             decision.selected_proposals,
             vec!["[附带 1 张图片]".to_owned()]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rementioning_queued_agent_broadcasts_updated_trigger_seq() -> Result<(), ServerError> {
+        let registry = RoomRegistry::new();
+        let lin = UserId::new();
+        let handle = registry
+            .create_room(
+                "Queued Trigger Seq Broadcast".to_owned(),
+                RoomMode::Ephemeral,
+                DEFAULT_TURN_LIMIT,
+                lin,
+            )
+            .await?;
+        let room_id = handle.room_id();
+        let human = make_human(room_id, lin, "Lin");
+        let agent_a = make_agent(room_id, lin, DeviceId::new(), "Codex", AdapterKind::Codex);
+        let agent_b = make_agent(
+            room_id,
+            lin,
+            DeviceId::new(),
+            "Claude Code",
+            AdapterKind::ClaudeCode,
+        );
+        handle.upsert_participant(human.clone()).await?;
+        handle.upsert_participant(agent_a.clone()).await?;
+        handle.upsert_participant(agent_b.clone()).await?;
+
+        let mut rx = handle.subscribe();
+        let msg1 = handle
+            .send_human_message(
+                human.id,
+                "@Codex @Claude Code check queue anchoring".to_owned(),
+                vec![agent_a.id, agent_b.id],
+                Vec::new(),
+            )
+            .await?;
+        let mut initial_queue = None;
+        while let Ok(env) = rx.try_recv() {
+            if let WsEvent::RoomQueueUpdated(q) = env.event {
+                initial_queue = Some(q.queued_turns);
+            }
+        }
+        assert_eq!(
+            initial_queue,
+            Some(vec![veon_protocol::QueuedAgentTurn {
+                participant_id: agent_b.id,
+                state: veon_protocol::AgentQueueState::Queued,
+                trigger_seq: Some(msg1.seq),
+            }])
+        );
+
+        // Re-mentioning already-queued Agent B in a newer message must emit RoomQueueUpdated
+        // with the updated trigger_seq even though queue membership/order did not change.
+        let msg2 = handle
+            .send_human_message(
+                human.id,
+                "@Claude Code also check the latest comment".to_owned(),
+                vec![agent_b.id],
+                Vec::new(),
+            )
+            .await?;
+        let mut updated_queue = None;
+        while let Ok(env) = rx.try_recv() {
+            if let WsEvent::RoomQueueUpdated(q) = env.event {
+                updated_queue = Some(q.queued_turns);
+            }
+        }
+        assert_eq!(
+            updated_queue,
+            Some(vec![veon_protocol::QueuedAgentTurn {
+                participant_id: agent_b.id,
+                state: veon_protocol::AgentQueueState::Queued,
+                trigger_seq: Some(msg2.seq),
+            }])
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn alignment_in_non_empty_room_seeds_queued_trigger_seq() -> Result<(), ServerError> {
+        let registry = RoomRegistry::new();
+        let lin = UserId::new();
+        let handle = registry
+            .create_room(
+                "Alignment Trigger Anchor".to_owned(),
+                RoomMode::Ephemeral,
+                DEFAULT_TURN_LIMIT,
+                lin,
+            )
+            .await?;
+        let room_id = handle.room_id();
+        let human = make_human(room_id, lin, "Lin");
+        let agent_a = make_agent(room_id, lin, DeviceId::new(), "Codex", AdapterKind::Codex);
+        let agent_b = make_agent(
+            room_id,
+            lin,
+            DeviceId::new(),
+            "Claude Code",
+            AdapterKind::ClaudeCode,
+        );
+        handle.upsert_participant(human.clone()).await?;
+        handle.upsert_participant(agent_a.clone()).await?;
+        handle.upsert_participant(agent_b.clone()).await?;
+
+        let intro = handle
+            .send_human_message(
+                human.id,
+                "Let's align on the API contract.".to_owned(),
+                Vec::new(),
+                Vec::new(),
+            )
+            .await?;
+
+        let mut rx = handle.subscribe();
+        handle.start_alignment().await?;
+        let mut emitted_queue = None;
+        while let Ok(env) = rx.try_recv() {
+            if let WsEvent::RoomQueueUpdated(q) = env.event {
+                emitted_queue = Some(q.queued_turns);
+            }
+        }
+        assert_eq!(
+            emitted_queue,
+            Some(vec![veon_protocol::QueuedAgentTurn {
+                participant_id: agent_b.id,
+                state: veon_protocol::AgentQueueState::Queued,
+                trigger_seq: Some(intro.seq),
+            }])
+        );
+
+        let snap = handle.snapshot(None).await?;
+        assert_eq!(snap.active_turns.len(), 1);
+        assert_eq!(snap.active_turns[0].trigger_seq, Some(intro.seq));
+        assert_eq!(
+            snap.queued_turns,
+            vec![veon_protocol::QueuedAgentTurn {
+                participant_id: agent_b.id,
+                state: veon_protocol::AgentQueueState::Queued,
+                trigger_seq: Some(intro.seq),
+            }]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn archive_and_unarchive_roundtrip_restores_state_and_messaging()
+    -> Result<(), ServerError> {
+        let registry = RoomRegistry::new();
+        let lin = UserId::new();
+        let handle = registry
+            .create_room(
+                "Unarchive Roundtrip".to_owned(),
+                RoomMode::Persistent,
+                DEFAULT_TURN_LIMIT,
+                lin,
+            )
+            .await?;
+        let room_id = handle.room_id();
+        let human = make_human(room_id, lin, "Lin");
+        let agent = make_agent(room_id, lin, DeviceId::new(), "Codex", AdapterKind::Codex);
+        handle.upsert_participant(human.clone()).await?;
+        handle.upsert_participant(agent.clone()).await?;
+
+        let archived = handle.archive_room().await?;
+        assert_eq!(archived.state, RoomState::Archived);
+        let blocked = handle
+            .send_human_message(human.id, "blocked".to_owned(), Vec::new(), Vec::new())
+            .await;
+        assert!(matches!(
+            blocked,
+            Err(ServerError::Orchestrator(OrchestratorError::RoomArchived))
+        ));
+
+        let mut rx = handle.subscribe();
+        let restored = handle.unarchive_room().await?;
+        assert_eq!(restored.state, RoomState::Idle);
+
+        let mut saw_idle = false;
+        let mut saw_system_msg = false;
+        while let Ok(env) = rx.try_recv() {
+            match env.event {
+                WsEvent::RoomStateChanged(ev) if ev.state == RoomState::Idle => saw_idle = true,
+                WsEvent::MessageCreated(msg)
+                    if msg.kind == MessageKind::System && msg.content == "已取消归档群聊" =>
+                {
+                    saw_system_msg = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_idle);
+        assert!(saw_system_msg);
+
+        let persisted = registry
+            .repository()
+            .load_room(room_id)
+            .await?
+            .ok_or_else(|| ServerError::NotFound("room missing".to_owned()))?;
+        assert_eq!(persisted.room.state, RoomState::Idle);
+
+        let idempotent = handle.unarchive_room().await?;
+        assert_eq!(idempotent.state, RoomState::Idle);
+        let snap = handle.snapshot(None).await?;
+        let sys_count = snap
+            .messages
+            .iter()
+            .filter(|m| m.kind == MessageKind::System && m.content == "已取消归档群聊")
+            .count();
+        assert_eq!(sys_count, 1);
+
+        let msg = handle
+            .send_human_message(
+                human.id,
+                "@Codex resume work".to_owned(),
+                vec![agent.id],
+                Vec::new(),
+            )
+            .await?;
+        assert_eq!(msg.content, "@Codex resume work");
+        let mut granted_agent = None;
+        while let Ok(env) = rx.try_recv() {
+            if let WsEvent::TurnStart(start) = env.event {
+                granted_agent = Some(start.participant_id);
+            }
+        }
+        assert_eq!(granted_agent, Some(agent.id));
         Ok(())
     }
 }

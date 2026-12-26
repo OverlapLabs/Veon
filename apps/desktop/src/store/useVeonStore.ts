@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type {
+  ActiveTurnSnapshot,
   AdapterCliStatus,
   AdapterKind,
   BridgeConnectionStatus,
@@ -8,22 +9,90 @@ import type {
   ContextPacket,
   DecisionRecord,
   DiscoveredSession,
+  MessageAttachment,
   MountSessionArgs,
   ParticipantSummary,
   PreservedTurn,
   RoomMessage,
   RoomMode,
   RoomSnapshotPayload,
+  RoomState,
   RoomSummary,
   SessionAttachMode,
   StreamingTurnState,
   ThemeMode,
   TurnAbortReason,
+  TurnActivityEntry,
   WsEnvelope,
 } from '../types/protocol';
 
 const THEME_STORAGE_KEY = 'veon_theme_mode';
 const ATTACH_MODE_STORAGE_KEY = 'veon_default_attach_mode';
+const MAX_ACTIVITY_LOG_ENTRIES = 24;
+
+export interface DecisionSourceDraft {
+  messageId: string;
+  authorName: string;
+  content: string;
+}
+
+export interface RoomDraft {
+  text: string;
+  decisionMode: boolean;
+  decisionSource: DecisionSourceDraft | null;
+  explicitMentions: Record<string, string>;
+  attachments: MessageAttachment[];
+}
+
+export const EMPTY_ROOM_DRAFT: RoomDraft = {
+  text: '',
+  decisionMode: false,
+  decisionSource: null,
+  explicitMentions: {},
+  attachments: [],
+};
+
+function isRoomDraftEmpty(draft: RoomDraft): boolean {
+  return (
+    !draft.text &&
+    !draft.decisionMode &&
+    draft.decisionSource === null &&
+    Object.keys(draft.explicitMentions).length === 0 &&
+    draft.attachments.length === 0
+  );
+}
+
+type RoomStreamingMap = Record<string, StreamingTurnState>;
+
+function appendActivityLog(
+  log: TurnActivityEntry[],
+  statusText: string,
+  activeFile: string | null,
+): TurnActivityEntry[] {
+  if (!statusText.trim()) return log;
+  const last = log[log.length - 1];
+  if (last && last.status_text === statusText && last.active_file === activeFile) {
+    return log;
+  }
+  const nextEntry: TurnActivityEntry = {
+    status_text: statusText,
+    active_file: activeFile,
+    timestamp: new Date().toISOString(),
+  };
+  const next = [...log, nextEntry];
+  return next.length > MAX_ACTIVITY_LOG_ENTRIES
+    ? next.slice(next.length - MAX_ACTIVITY_LOG_ENTRIES)
+    : next;
+}
+
+function mergeActivityLogs(
+  existing: TurnActivityEntry[],
+  incoming: TurnActivityEntry[],
+): TurnActivityEntry[] {
+  if (incoming.length === 0) return existing;
+  if (existing.length === 0) return incoming;
+  return incoming.length >= existing.length ? incoming : existing;
+}
 
 function upsertById<T extends { id: string }>(items: T[], next: T): T[] {
   const idx = items.findIndex((item) => item.id === next.id);
@@ -54,7 +123,8 @@ export function useVeonStore() {
   const [snapshots, setSnapshots] = useState<Record<string, RoomSnapshotPayload>>({});
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
-  const [streamingByRoom, setStreamingByRoom] = useState<Record<string, StreamingTurnState>>({});
+  const [draftsByRoom, setDraftsByRoom] = useState<Record<string, RoomDraft>>({});
+  const [streamingByRoom, setStreamingByRoom] = useState<Record<string, RoomStreamingMap>>({});
   const [preservedTurnsByRoom, setPreservedTurnsByRoom] = useState<
     Record<string, PreservedTurn[]>
   >({});
@@ -77,7 +147,7 @@ export function useVeonStore() {
   activeRoomRef.current = activeRoomId;
 
   const snapshotsRef = useRef<Record<string, RoomSnapshotPayload>>({});
-  const streamingByRoomRef = useRef<Record<string, StreamingTurnState>>({});
+  const streamingByRoomRef = useRef<Record<string, RoomStreamingMap>>({});
   const preservedTurnsRef = useRef<Record<string, PreservedTurn[]>>({});
   const pendingMessagesByRoomRef = useRef<Record<string, RoomMessage[]>>({});
 
@@ -98,8 +168,8 @@ export function useVeonStore() {
   const updateStreaming = useCallback(
     (
       updater: (
-        prev: Record<string, StreamingTurnState>,
-      ) => Record<string, StreamingTurnState>,
+        prev: Record<string, RoomStreamingMap>,
+      ) => Record<string, RoomStreamingMap>,
     ) => {
       const next = updater(streamingByRoomRef.current);
       if (next === streamingByRoomRef.current) return;
@@ -130,7 +200,9 @@ export function useVeonStore() {
       if (messages.some((m) => m.turn_run_id === cur.turn_run_id)) {
         return false;
       }
-      const afterSeq = messages.reduce((max, m) => (m.seq > max ? m.seq : max), 0);
+      const afterSeq =
+        cur.trigger_seq ??
+        messages.reduce((max, m) => (m.seq > max ? m.seq : max), 0);
       const entry: PreservedTurn = {
         turn_run_id: cur.turn_run_id,
         room_id: roomId,
@@ -170,6 +242,79 @@ export function useVeonStore() {
       });
     },
     [updatePreservedTurns],
+  );
+
+  const reconcileActiveTurns = useCallback(
+    (
+      roomId: string,
+      activeTurns: ActiveTurnSnapshot[],
+      completedTurnIds: Set<string>,
+      roomState?: RoomState,
+    ) => {
+      const existingRoom = streamingByRoomRef.current[roomId] ?? {};
+      const nextRoom: RoomStreamingMap = {};
+
+      for (const snapTurn of activeTurns) {
+        const { turn } = snapTurn;
+        if (
+          completedTurnIds.has(turn.id) ||
+          (turn.status !== 'queued' && turn.status !== 'streaming')
+        ) {
+          continue;
+        }
+        const prevTurn = existingRoom[turn.id];
+        const fallbackStatus =
+          turn.status === 'queued' ? '等待 Agent 开始发言...' : 'Agent 正在工作中...';
+        const statusText = snapTurn.status_text || prevTurn?.status_text || fallbackStatus;
+        const activeFile = snapTurn.active_file ?? prevTurn?.active_file ?? null;
+        const serverLog = snapTurn.activity_log ?? [];
+        const baseLog = mergeActivityLogs(prevTurn?.activity_log ?? [], serverLog);
+        const activityLog =
+          baseLog.length > 0
+            ? baseLog
+            : snapTurn.status_text
+              ? appendActivityLog([], snapTurn.status_text, activeFile)
+              : [];
+        const partial = snapTurn.partial_content ?? '';
+        const deltaText =
+          prevTurn && prevTurn.delta_text.length > partial.length
+            ? prevTurn.delta_text
+            : partial;
+        nextRoom[turn.id] = {
+          turn_run_id: turn.id,
+          room_id: roomId,
+          participant_id: turn.participant_id,
+          round_index: turn.round_index,
+          round_limit: turn.round_limit,
+          trigger_seq: snapTurn.trigger_seq ?? prevTurn?.trigger_seq ?? null,
+          status_text: statusText,
+          active_file: activeFile,
+          activity_log: activityLog,
+          delta_text: deltaText,
+          started_at: turn.started_at,
+        };
+      }
+
+      if (roomState && roomState !== 'agent_speaking') {
+        for (const [turnId, prevTurn] of Object.entries(existingRoom)) {
+          if (!nextRoom[turnId] && !completedTurnIds.has(turnId) && prevTurn.delta_text.trim()) {
+            preserveStreamingTurn(roomId, prevTurn, 'manual_stop');
+          }
+        }
+      }
+
+      updateStreaming((prev) => {
+        const nextIds = Object.keys(nextRoom);
+        if (nextIds.length === 0) {
+          if (!prev[roomId]) return prev;
+          const copy = { ...prev };
+          delete copy[roomId];
+          return copy;
+        }
+        return { ...prev, [roomId]: nextRoom };
+      });
+    },
+    [preserveStreamingTurn, updateStreaming],
   );
 
   const storeRoomSnapshot = useCallback(
@@ -224,54 +369,24 @@ export function useVeonStore() {
         });
       }
 
-      const activeSnapshotTurn = snap.active_turns?.[0] ?? null;
-      const activeTurn = activeSnapshotTurn?.turn ?? snap.active_turn;
-      const isActiveTurnRunning =
-        activeTurn !== null &&
-        (activeTurn.status === 'queued' || activeTurn.status === 'streaming');
-      const existingStreaming = streamingByRoomRef.current[roomId];
-
-      if (isActiveTurnRunning && activeTurn) {
-        if (!existingStreaming || existingStreaming.turn_run_id !== activeTurn.id) {
-          updateStreaming((prev) => ({
-            ...prev,
-            [roomId]: {
-              turn_run_id: activeTurn.id,
-              room_id: roomId,
-              participant_id: activeTurn.participant_id,
-              round_index: activeTurn.round_index,
-              round_limit: activeTurn.round_limit,
-              trigger_seq: activeSnapshotTurn?.trigger_seq ?? null,
-              status_text:
-                activeSnapshotTurn?.status_text ||
-                (activeTurn.status === 'queued'
-                  ? '等待 Agent 开始发言...'
-                  : 'Agent 正在工作中...'),
-              active_file: activeSnapshotTurn?.active_file ?? null,
-              delta_text: activeSnapshotTurn?.partial_content ?? '',
-            },
-          }));
-        }
-      } else if (
-        existingStreaming &&
-        (completedTurnIds.has(existingStreaming.turn_run_id) ||
-          snap.room.state !== 'agent_speaking')
-      ) {
-        if (
-          !completedTurnIds.has(existingStreaming.turn_run_id) &&
-          existingStreaming.delta_text.trim()
-        ) {
-          preserveStreamingTurn(roomId, existingStreaming, 'manual_stop');
-        }
-        updateStreaming((prev) => {
-          if (!prev[roomId]) return prev;
-          const copy = { ...prev };
-          delete copy[roomId];
-          return copy;
-        });
-      }
+      const incomingActiveTurns: ActiveTurnSnapshot[] =
+        snap.active_turns && snap.active_turns.length > 0
+          ? snap.active_turns
+          : snap.active_turn
+            ? [
+                {
+                  turn: snap.active_turn,
+                  status_text: '',
+                  active_file: null,
+                  activity_log: [],
+                  partial_content: '',
+                  trigger_seq: null,
+                },
+              ]
+            : [];
+      reconcileActiveTurns(roomId, incomingActiveTurns, completedTurnIds, snap.room.state);
     },
-    [preserveStreamingTurn, updatePreservedTurns, updateSnapshots, updateStreaming],
+    [reconcileActiveTurns, updatePreservedTurns, updateSnapshots],
   );
 
   const showToast = useCallback((kind: 'error' | 'success' | 'info', message: string) => {
@@ -296,6 +411,36 @@ export function useVeonStore() {
   const setDefaultAttachMode = useCallback((mode: SessionAttachMode) => {
     setDefaultAttachModeState(mode);
     localStorage.setItem(ATTACH_MODE_STORAGE_KEY, mode);
+  }, []);
+
+  const updateRoomDraft = useCallback(
+    (
+      roomId: string,
+      updater: Partial<RoomDraft> | ((prev: RoomDraft) => RoomDraft),
+    ) => {
+      setDraftsByRoom((prev) => {
+        const current = prev[roomId] ?? EMPTY_ROOM_DRAFT;
+        const next =
+          typeof updater === 'function' ? updater(current) : { ...current, ...updater };
+        if (isRoomDraftEmpty(next)) {
+          if (!(roomId in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[roomId];
+          return copy;
+        }
+        return { ...prev, [roomId]: next };
+      });
+    },
+    [],
+  );
+
+  const clearRoomDraft = useCallback((roomId: string) => {
+    setDraftsByRoom((prev) => {
+      if (!(roomId in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[roomId];
+      return copy;
+    });
   }, []);
 
   const refreshCliStatuses = useCallback(async () => {
@@ -388,6 +533,12 @@ export function useVeonStore() {
               },
             };
           });
+          const completedTurnIds = new Set(
+            (snapshotsRef.current[q.room_id]?.messages ?? [])
+              .map((m) => m.turn_run_id)
+              .filter((id): id is string => Boolean(id)),
+          );
+          reconcileActiveTurns(q.room_id, q.active_turns, completedTurnIds);
           break;
         }
         case 'room_state_changed': {
@@ -404,14 +555,18 @@ export function useVeonStore() {
                 ...existing,
                 room: { ...existing.room, state },
                 active_turn: state === 'agent_speaking' ? existing.active_turn : null,
+                active_turns: state === 'agent_speaking' ? existing.active_turns : [],
+                queued_turns: state === 'archived' ? [] : existing.queued_turns,
               },
             };
           });
           if (state !== 'agent_speaking') {
-            const cur = streamingByRoomRef.current[room_id];
-            if (cur) {
-              if (cur.delta_text.trim()) {
-                preserveStreamingTurn(room_id, cur, 'manual_stop');
+            const roomTurns = streamingByRoomRef.current[room_id];
+            if (roomTurns) {
+              for (const cur of Object.values(roomTurns)) {
+                if (cur.delta_text.trim()) {
+                  preserveStreamingTurn(room_id, cur, 'manual_stop');
+                }
               }
               updateStreaming((prev) => {
                 if (!prev[room_id]) return prev;
@@ -486,11 +641,16 @@ export function useVeonStore() {
           if (msg.turn_run_id) {
             const completedTurnRunId = msg.turn_run_id;
             updateStreaming((prev) => {
-              const current = prev[msg.room_id];
-              if (!current || current.turn_run_id !== completedTurnRunId) return prev;
-              const copy = { ...prev };
-              delete copy[msg.room_id];
-              return copy;
+              const roomMap = prev[msg.room_id];
+              if (!roomMap || !roomMap[completedTurnRunId]) return prev;
+              const nextRoom = { ...roomMap };
+              delete nextRoom[completedTurnRunId];
+              if (Object.keys(nextRoom).length === 0) {
+                const copy = { ...prev };
+                delete copy[msg.room_id];
+                return copy;
+              }
+              return { ...prev, [msg.room_id]: nextRoom };
             });
             dismissPreservedTurn(msg.room_id, completedTurnRunId);
           }
@@ -505,33 +665,52 @@ export function useVeonStore() {
         }
         case 'turn_start': {
           const t = env.payload;
-          updateStreaming((prev) => ({
-            ...prev,
-            [t.room_id]: {
+          updateStreaming((prev) => {
+            const existingRoom = prev[t.room_id] ?? {};
+            const existingTurn = existingRoom[t.turn_run_id];
+            const nextTurn: StreamingTurnState = {
               turn_run_id: t.turn_run_id,
               room_id: t.room_id,
               participant_id: t.participant_id,
               round_index: t.round_index,
               round_limit: t.round_limit,
-              trigger_seq: t.trigger_seq,
-              status_text: '正在思考并准备只读检查...',
-              active_file: null,
-              delta_text: '',
-            },
-          }));
+              trigger_seq: t.trigger_seq ?? existingTurn?.trigger_seq ?? null,
+              status_text: existingTurn?.status_text || '正在思考并准备只读检查...',
+              active_file: existingTurn?.active_file ?? null,
+              activity_log: existingTurn?.activity_log ?? [],
+              delta_text: existingTurn?.delta_text ?? '',
+              started_at: existingTurn?.started_at ?? new Date().toISOString(),
+            };
+            return {
+              ...prev,
+              [t.room_id]: {
+                ...existingRoom,
+                [t.turn_run_id]: nextTurn,
+              },
+            };
+          });
           break;
         }
         case 'turn_status': {
           const s = env.payload;
           updateStreaming((prev) => {
-            const cur = prev[s.room_id];
-            if (!cur || cur.turn_run_id !== s.turn_run_id) return prev;
+            const roomMap = prev[s.room_id];
+            const cur = roomMap?.[s.turn_run_id];
+            if (!roomMap || !cur) return prev;
             return {
               ...prev,
               [s.room_id]: {
-                ...cur,
-                status_text: s.status_text,
-                active_file: s.active_file,
+                ...roomMap,
+                [s.turn_run_id]: {
+                  ...cur,
+                  status_text: s.status_text,
+                  active_file: s.active_file,
+                  activity_log: appendActivityLog(
+                    cur.activity_log,
+                    s.status_text,
+                    s.active_file,
+                  ),
+                },
               },
             };
           });
@@ -540,13 +719,17 @@ export function useVeonStore() {
         case 'turn_delta': {
           const d = env.payload;
           updateStreaming((prev) => {
-            const cur = prev[d.room_id];
-            if (!cur || cur.turn_run_id !== d.turn_run_id) return prev;
+            const roomMap = prev[d.room_id];
+            const cur = roomMap?.[d.turn_run_id];
+            if (!roomMap || !cur) return prev;
             return {
               ...prev,
               [d.room_id]: {
-                ...cur,
-                delta_text: cur.delta_text + d.delta,
+                ...roomMap,
+                [d.turn_run_id]: {
+                  ...cur,
+                  delta_text: cur.delta_text + d.delta,
+                },
               },
             };
           });
@@ -554,18 +737,23 @@ export function useVeonStore() {
         }
         case 'turn_abort': {
           const a = env.payload;
-          const cur = streamingByRoomRef.current[a.room_id];
+          const cur = streamingByRoomRef.current[a.room_id]?.[a.turn_run_id];
           let preserved = false;
-          if (cur && cur.turn_run_id === a.turn_run_id) {
+          if (cur) {
             if (cur.delta_text.trim()) {
               preserved = preserveStreamingTurn(a.room_id, cur, a.reason);
             }
             updateStreaming((prev) => {
-              const current = prev[a.room_id];
-              if (!current || current.turn_run_id !== a.turn_run_id) return prev;
-              const copy = { ...prev };
-              delete copy[a.room_id];
-              return copy;
+              const roomMap = prev[a.room_id];
+              if (!roomMap || !roomMap[a.turn_run_id]) return prev;
+              const nextRoom = { ...roomMap };
+              delete nextRoom[a.turn_run_id];
+              if (Object.keys(nextRoom).length === 0) {
+                const copy = { ...prev };
+                delete copy[a.room_id];
+                return copy;
+              }
+              return { ...prev, [a.room_id]: nextRoom };
             });
           } else {
             const existingPreserved = preservedTurnsRef.current[a.room_id]?.find(
@@ -668,6 +856,7 @@ export function useVeonStore() {
     [
       dismissPreservedTurn,
       preserveStreamingTurn,
+      reconcileActiveTurns,
       showToast,
       storeRoomSnapshot,
       updatePreservedTurns,
@@ -762,6 +951,7 @@ export function useVeonStore() {
     setSnapshots({});
     setActiveRoomId(null);
     setUnreadByRoom({});
+    setDraftsByRoom({});
     setStreamingByRoom({});
     setPreservedTurnsByRoom({});
   }, []);
@@ -801,16 +991,70 @@ export function useVeonStore() {
 
   const archiveRoom = useCallback(
     async (roomId: string) => {
-      const archived = await veonClient.archiveRoom(roomId);
-      setRooms((prev) => prev.map((r) => (r.id === roomId ? archived : r)));
-      updateSnapshots((prev) => {
-        const cur = prev[roomId];
-        if (!cur) return prev;
-        return { ...prev, [roomId]: { ...cur, room: archived, active_turn: null } };
-      });
-      showToast('info', `群聊「${archived.title}」已归档`);
+      try {
+        const archived = await veonClient.archiveRoom(roomId);
+        setRooms((prev) => prev.map((r) => (r.id === roomId ? archived : r)));
+        updateSnapshots((prev) => {
+          const cur = prev[roomId];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [roomId]: {
+              ...cur,
+              room: archived,
+              active_turn: null,
+              active_turns: [],
+              queued_turns: [],
+            },
+          };
+        });
+        showToast('info', `群聊「${archived.title}」已归档`);
+      } catch (err) {
+        showToast(
+          'error',
+          `归档群聊失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     },
     [showToast, updateSnapshots],
+  );
+
+  const unarchiveRoom = useCallback(
+    async (roomId: string) => {
+      try {
+        const restored = await veonClient.unarchiveRoom(roomId);
+        setRooms((prev) =>
+          upsertById(prev, restored).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+        );
+        updateSnapshots((prev) => {
+          const cur = prev[roomId];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [roomId]: {
+              ...cur,
+              room: restored,
+            },
+          };
+        });
+        showToast('success', '已取消归档，群聊已恢复');
+        void Promise.all([
+          refreshRooms().catch(() => {}),
+          snapshotsRef.current[roomId] || activeRoomRef.current === roomId
+            ? veonClient
+                .getRoomSnapshot(roomId)
+                .then((snap) => storeRoomSnapshot(snap))
+                .catch(() => {})
+            : Promise.resolve(),
+        ]);
+      } catch (err) {
+        showToast(
+          'error',
+          `取消归档失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    },
+    [refreshRooms, showToast, storeRoomSnapshot, updateSnapshots],
   );
 
   const mountSessionsBatch = useCallback(
@@ -864,10 +1108,23 @@ export function useVeonStore() {
   const currentUser =
     connection?.status.state === 'connected' ? connection.status.ack : null;
   const activeSnapshot = activeRoomId ? (snapshots[activeRoomId] ?? null) : null;
-  const activeStreaming = activeRoomId ? (streamingByRoom[activeRoomId] ?? null) : null;
+  const activeStreamingTurns = useMemo(() => {
+    if (!activeRoomId) return [] as StreamingTurnState[];
+    const roomMap = streamingByRoom[activeRoomId];
+    if (!roomMap) return [] as StreamingTurnState[];
+    return Object.values(roomMap).sort((a, b) => {
+      const timeCmp = (a.started_at ?? '').localeCompare(b.started_at ?? '');
+      if (timeCmp !== 0) return timeCmp;
+      return a.turn_run_id.localeCompare(b.turn_run_id);
+    });
+  }, [activeRoomId, streamingByRoom]);
+  const activeStreaming = activeStreamingTurns[0] ?? null;
   const activePreservedTurns = activeRoomId
     ? (preservedTurnsByRoom[activeRoomId] ?? [])
     : [];
+  const activeDraft = activeRoomId
+    ? (draftsByRoom[activeRoomId] ?? EMPTY_ROOM_DRAFT)
+    : EMPTY_ROOM_DRAFT;
 
   return {
     connection,
@@ -876,9 +1133,12 @@ export function useVeonStore() {
     snapshots,
     activeRoomId,
     activeSnapshot,
+    activeDraft,
     activeStreaming,
+    activeStreamingTurns,
     activePreservedTurns,
     unreadByRoom,
+    draftsByRoom,
     streamingByRoom,
     preservedTurnsByRoom,
     localSessions,
@@ -889,6 +1149,8 @@ export function useVeonStore() {
     defaultAttachMode,
     setTheme,
     setDefaultAttachMode,
+    updateRoomDraft,
+    clearRoomDraft,
     showToast,
     dismissPreservedTurn,
     connect,
@@ -901,6 +1163,7 @@ export function useVeonStore() {
     createRoom,
     joinRoomByInvite,
     archiveRoom,
+    unarchiveRoom,
     mountSessionsBatch,
     unmountSession,
   };

@@ -47,6 +47,8 @@ export function SettingsView({
   const [activePanel, setActivePanel] = useState<SettingsPanel>('connection');
   const ack = connection.status.state === 'connected' ? connection.status.ack : null;
   const agentGroups = groupSessionsByAgentAndProject(localSessions);
+  const attachableCount = agentGroups.reduce((sum, g) => sum + g.totalCount, 0);
+  const filteredInternalCount = Math.max(0, localSessions.length - attachableCount);
   const groupByAdapter = new Map(agentGroups.map((g) => [g.adapterKind, g]));
   const orderedAdapters: AdapterKind[] =
     cliStatuses.length > 0
@@ -92,7 +94,7 @@ export function SettingsView({
             <Bot size={16} />
             <span>
               <strong>本地 Agent</strong>
-              <small>{agentGroups.length > 0 ? `${localSessions.length} 个本地会话` : '发现本地会话'}</small>
+              <small>{attachableCount > 0 ? `${attachableCount} 个本地会话` : '发现本地会话'}</small>
             </span>
             <ChevronRight size={14} className="settings-nav-arrow" />
           </button>
@@ -187,9 +189,13 @@ export function SettingsView({
                 <div className="settings-card-title-row">
                   <div>
                     <div className="settings-label">已发现的本地会话</div>
-                    <div className="settings-meta">接入群聊时会在选择器中按 Agent、项目、会话展开。</div>
+                    <div className="settings-meta">
+                      接入群聊时会在选择器中按 Agent、项目、会话展开。
+                      {filteredInternalCount > 0 &&
+                        ` 已过滤 ${filteredInternalCount} 个 Veon 内部同步线程。`}
+                    </div>
                   </div>
-                  <span className="settings-count-badge">{localSessions.length}</span>
+                  <span className="settings-count-badge">{attachableCount}</span>
                 </div>
               </div>
 
@@ -278,6 +284,7 @@ export function SettingsView({
                   </div>
                   <select
                     className="select settings-select"
+                    aria-label="默认会话模式"
                     value={defaultAttachMode}
                     onChange={(e) => onChangeAttachMode(e.target.value as SessionAttachMode)}
                   >
