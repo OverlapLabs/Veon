@@ -1,21 +1,40 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
 import {
   AtSign,
   CheckCircle2,
   FastForward,
   FolderPlus,
+  ImagePlus,
   Play,
   Plus,
   Send,
   Square,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
   DiscoveredSession,
+  MessageAttachment,
   ParticipantSummary,
   RoomSnapshotPayload,
   StreamingTurnState,
 } from '../types/protocol';
+import {
+  ALLOWED_IMAGE_MIME_TYPES,
+  MAX_MESSAGE_ATTACHMENTS,
+  attachmentDataUrl,
+  formatBytes,
+  prepareImageAttachments,
+} from '../utils/imageAttachment';
 import {
   extractProjectName,
   isInternalVeonSession,
@@ -41,7 +60,12 @@ interface ComposerProps {
   localSessions: DiscoveredSession[];
   pendingMention: PendingMention | null;
   decisionSource: DecisionSource | null;
-  onSendMessage: (content: string, mentions: string[]) => Promise<void>;
+  onSendMessage: (
+    content: string,
+    mentions: string[],
+    attachments: MessageAttachment[],
+  ) => Promise<void>;
+  onNotifyError?: (message: string) => void;
   onCreateDecision: (content: string, sourceMessageIds: string[]) => Promise<void>;
   onClearDecisionSource: () => void;
   onStartAlignment: () => Promise<void>;
@@ -59,15 +83,72 @@ type MentionOption =
   | { kind: 'invite_local'; session: DiscoveredSession }
   | { kind: 'browse_all' };
 
-function parseActiveMentionTrigger(value: string): { start: number; query: string } | null {
-  const atIdx = value.lastIndexOf('@');
-  if (atIdx === -1) return null;
-  if (atIdx > 0 && /[A-Za-z0-9_]/.test(value[atIdx - 1])) return null;
-  const tail = value.slice(atIdx + 1);
-  if (/[\n]/.test(tail)) return null;
-  // Close popover if user already typed a space after a long word
-  if (tail.includes('  ')) return null;
-  return { start: atIdx, query: tail };
+interface MentionTrigger {
+  start: number;
+  end: number;
+  query: string;
+}
+
+function parseActiveMentionTrigger(value: string, caretPos: number): MentionTrigger | null {
+  const safeCaret = Math.max(0, Math.min(caretPos, value.length));
+  let i = safeCaret - 1;
+  while (i >= 0) {
+    const ch = value[i];
+    if (ch === '@') {
+      if (i > 0 && /[A-Za-z0-9_]/.test(value[i - 1])) {
+        return null;
+      }
+      return {
+        start: i,
+        end: safeCaret,
+        query: value.slice(i + 1, safeCaret),
+      };
+    }
+    if (/\s/.test(ch)) {
+      return null;
+    }
+    i -= 1;
+  }
+  return null;
+}
+
+function hasDraggedFiles(dt: DataTransfer | null): boolean {
+  if (!dt) return false;
+  return Array.from(dt.types).includes('Files');
+}
+
+function isLikelyImageFile(file: File): boolean {
+  return (
+    file.type.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name)
+  );
+}
+
+function computeMentionInsertion(
+  prev: string,
+  curPos: number,
+  tags: string,
+): { nextText: string; nextCaret: number } {
+  const safePos = Math.max(0, Math.min(curPos, prev.length));
+  const trigger = parseActiveMentionTrigger(prev, safePos);
+  if (trigger) {
+    const after = prev.slice(trigger.end);
+    const trailingSpace = after.startsWith(' ') ? '' : ' ';
+    const insert = `${tags}${trailingSpace}`;
+    return {
+      nextText: `${prev.slice(0, trigger.start)}${insert}${after}`,
+      nextCaret: trigger.start + insert.length + (after.startsWith(' ') ? 1 : 0),
+    };
+  }
+  const before = prev.slice(0, safePos);
+  const after = prev.slice(safePos);
+  const leadingSpace = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+  const trailingSpace = after.startsWith(' ') ? '' : ' ';
+  const insert = `${leadingSpace}${tags}${trailingSpace}`;
+  return {
+    nextText: `${before}${insert}${after}`,
+    nextCaret: safePos + insert.length + (after.startsWith(' ') ? 1 : 0),
+  };
 }
 
 export function Composer({
@@ -78,6 +159,7 @@ export function Composer({
   pendingMention,
   decisionSource,
   onSendMessage,
+  onNotifyError,
   onCreateDecision,
   onClearDecisionSource,
   onStartAlignment,
@@ -86,15 +168,32 @@ export function Composer({
   onOpenInviteModal,
 }: ComposerProps) {
   const [text, setText] = useState('');
+  const [caretPos, setCaretPos] = useState(0);
   const [decisionMode, setDecisionMode] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
+  const [hasNavigatedPopover, setHasNavigatedPopover] = useState(false);
   const [explicitMentions, setExplicitMentions] = useState<Map<string, string>>(new Map());
+  const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
+  const [processingImages, setProcessingImages] = useState(false);
+  const [draggingImages, setDraggingImages] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const composerBoxRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSeqRef = useRef(0);
+  const isComposingRef = useRef(false);
+  const lastCompositionEndRef = useRef(0);
+  const dragDepthRef = useRef(0);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const attachmentsRef = useRef<MessageAttachment[]>([]);
+  attachmentsRef.current = attachments;
 
   const { room, participants } = snapshot;
+  const roomIdRef = useRef(room.id);
+  roomIdRef.current = room.id;
   const isArchived = room.state === 'archived';
   const isSpeaking = room.state === 'agent_speaking' || Boolean(streaming);
 
@@ -121,8 +220,8 @@ export function Composer({
   );
 
   const activeTrigger = useMemo(
-    () => (decisionMode ? null : parseActiveMentionTrigger(text)),
-    [text, decisionMode],
+    () => (decisionMode ? null : parseActiveMentionTrigger(text, caretPos)),
+    [text, caretPos, decisionMode],
   );
   const filterQuery = (activeTrigger?.query ?? '').trim().toLowerCase();
 
@@ -161,176 +260,447 @@ export function Composer({
   }, [localSessions, mountedSessionRefs, filterQuery]);
 
   const options = useMemo<MentionOption[]>(() => {
-    const list: MentionOption[] = [
+    return [
       ...matchingRoomHumans.map((person): MentionOption => ({ kind: 'human', person })),
       ...matchingRoomAgents.map((agent): MentionOption => ({ kind: 'in_room', agent })),
       ...matchingLocalToInvite.map((session): MentionOption => ({ kind: 'invite_local', session })),
       { kind: 'browse_all' },
     ];
-    return list;
   }, [matchingRoomAgents, matchingRoomHumans, matchingLocalToInvite]);
 
+  const highlightedOption = options[highlightIdx] ?? options[0];
+  const willEnterSelectMention =
+    popoverOpen &&
+    options.length > 0 &&
+    (hasNavigatedPopover ||
+      (activeTrigger !== null &&
+        activeTrigger.query.length > 0 &&
+        highlightedOption?.kind !== 'browse_all'));
+
+  const focusAndPlaceCaret = useCallback((nextPos: number) => {
+    setCaretPos(nextPos);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const clamped = Math.max(0, Math.min(nextPos, el.value.length));
+      el.setSelectionRange(clamped, clamped);
+    });
+  }, []);
+
+  // Reset per-room transient composer state on room switch.
+  useEffect(() => {
+    setPopoverOpen(false);
+    setHasNavigatedPopover(false);
+    setExplicitMentions(new Map());
+    setAttachments([]);
+    setProcessingImages(false);
+    setDraggingImages(false);
+    dragDepthRef.current = 0;
+  }, [room.id]);
+
+  // Reset popover highlight & navigation state whenever popover opens or query changes.
   useEffect(() => {
     setHighlightIdx(0);
+    setHasNavigatedPopover(false);
   }, [filterQuery, popoverOpen]);
 
-  // Insert newly invited or drawer-triggered @mentions cleanly into the composer
+  // Auto-resize textarea height smoothly to fit multi-line content (24px..150px).
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(150, Math.max(24, el.scrollHeight));
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 150 ? 'auto' : 'hidden';
+  }, [text, room.id]);
+
+  // Close popover when clicking outside the composer.
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && composerBoxRef.current?.contains(target)) return;
+      setPopoverOpen(false);
+      setHasNavigatedPopover(false);
+    };
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    return () => document.removeEventListener('mousedown', handleOutsideMouseDown);
+  }, [popoverOpen]);
+
+  // Insert newly invited or drawer-triggered @mentions cleanly into the composer.
   useEffect(() => {
     if (!pendingMention || pendingMention.seq === lastSeqRef.current) return;
     lastSeqRef.current = pendingMention.seq;
     if (pendingMention.participants.length === 0) return;
 
+    setDecisionMode(false);
     const tags = pendingMention.participants.map((p) => `@${p.display_name}`).join(' ');
-    setText((prev) => {
-      const trigger = parseActiveMentionTrigger(prev);
-      if (trigger) {
-        return `${prev.slice(0, trigger.start)}${tags} `;
-      }
-      const needsSpace = prev.length > 0 && !prev.endsWith(' ') && !prev.endsWith('\n');
-      return `${prev}${needsSpace ? ' ' : ''}${tags} `;
-    });
-    setExplicitMentions((prev) => {
-      const next = new Map(prev);
+    const prev = textRef.current;
+    const el = textareaRef.current;
+    const curPos =
+      el && document.activeElement === el ? (el.selectionStart ?? prev.length) : prev.length;
+    const { nextText, nextCaret } = computeMentionInsertion(prev, curPos, tags);
+    textRef.current = nextText;
+    setText(nextText);
+    setExplicitMentions((prevMap) => {
+      const next = new Map(prevMap);
       for (const p of pendingMention.participants) {
         next.set(p.display_name, p.id);
       }
       return next;
     });
     setPopoverOpen(false);
-    textareaRef.current?.focus();
-  }, [pendingMention]);
+    setHasNavigatedPopover(false);
+    focusAndPlaceCaret(nextCaret);
+  }, [focusAndPlaceCaret, pendingMention]);
 
   useEffect(() => {
     if (!decisionSource) return;
     setDecisionMode(true);
     setPopoverOpen(false);
+    setHasNavigatedPopover(false);
+    textRef.current = decisionSource.content;
     setText(decisionSource.content);
     setExplicitMentions(new Map());
-    textareaRef.current?.focus();
-  }, [decisionSource]);
+    focusAndPlaceCaret(decisionSource.content.length);
+  }, [decisionSource, focusAndPlaceCaret]);
 
-  const selectInRoomAgent = (agent: ParticipantSummary) => {
-    const tag = `@${agent.display_name} `;
-    setText((prev) => {
-      const trigger = parseActiveMentionTrigger(prev);
-      if (trigger) {
-        return `${prev.slice(0, trigger.start)}${tag}`;
-      }
-      const needsSpace = prev.length > 0 && !prev.endsWith(' ') && !prev.endsWith('\n');
-      return `${prev}${needsSpace ? ' ' : ''}${tag}`;
-    });
-    setExplicitMentions((prev) => {
-      const next = new Map(prev);
-      next.set(agent.display_name, agent.id);
+  const insertMentionParticipant = (participant: ParticipantSummary) => {
+    const tag = `@${participant.display_name}`;
+    const prev = textRef.current;
+    const el = textareaRef.current;
+    const curPos = el?.selectionStart ?? caretPos;
+    const { nextText, nextCaret } = computeMentionInsertion(prev, curPos, tag);
+    textRef.current = nextText;
+    setText(nextText);
+    setExplicitMentions((prevMap) => {
+      const next = new Map(prevMap);
+      next.set(participant.display_name, participant.id);
       return next;
     });
     setPopoverOpen(false);
-    textareaRef.current?.focus();
-  };
-
-  const selectRoomHuman = (person: ParticipantSummary) => {
-    const tag = `@${person.display_name} `;
-    setText((prev) => {
-      const trigger = parseActiveMentionTrigger(prev);
-      if (trigger) {
-        return `${prev.slice(0, trigger.start)}${tag}`;
-      }
-      const needsSpace = prev.length > 0 && !prev.endsWith(' ') && !prev.endsWith('\n');
-      return `${prev}${needsSpace ? ' ' : ''}${tag}`;
-    });
-    setExplicitMentions((prev) => {
-      const next = new Map(prev);
-      next.set(person.display_name, person.id);
-      return next;
-    });
-    setPopoverOpen(false);
-    textareaRef.current?.focus();
+    setHasNavigatedPopover(false);
+    focusAndPlaceCaret(nextCaret);
   };
 
   const handleSelectOption = (option: MentionOption) => {
     if (option.kind === 'human') {
-      selectRoomHuman(option.person);
+      insertMentionParticipant(option.person);
     } else if (option.kind === 'in_room') {
-      selectInRoomAgent(option.agent);
+      insertMentionParticipant(option.agent);
     } else if (option.kind === 'invite_local') {
       setPopoverOpen(false);
+      setHasNavigatedPopover(false);
       onOpenInviteModal({ fromMention: true, preselected: option.session });
     } else {
       setPopoverOpen(false);
+      setHasNavigatedPopover(false);
       onOpenInviteModal({ fromMention: true });
     }
   };
 
-  const submit = async () => {
-    const trimmed = text.trim();
-    if (!trimmed || busy || isArchived) return;
-    setBusy(true);
-    try {
+  const addImageFiles = useCallback(
+    async (files: File[]) => {
+      if (isArchived || files.length === 0) return;
       if (decisionMode) {
+        onNotifyError?.('群决策模式暂不支持发送图片，请先切回普通消息');
+        return;
+      }
+      const targetRoomId = roomIdRef.current;
+      setProcessingImages(true);
+      try {
+        const { added, errors } = await prepareImageAttachments(files, attachmentsRef.current);
+        if (roomIdRef.current !== targetRoomId) return;
+        if (added.length > 0) {
+          setAttachments((prev) => [...prev, ...added].slice(0, MAX_MESSAGE_ATTACHMENTS));
+        }
+        if (errors.length > 0) {
+          onNotifyError?.(errors.join('；'));
+        }
+      } catch (err) {
+        if (roomIdRef.current !== targetRoomId) return;
+        onNotifyError?.(`处理图片失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        if (roomIdRef.current === targetRoomId) {
+          setProcessingImages(false);
+        }
+      }
+    },
+    [decisionMode, isArchived, onNotifyError],
+  );
+
+  const removeAttachment = (index: number) => {
+    setAttachments((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const imageFiles: File[] = [];
+    if (dt.items && dt.items.length > 0) {
+      for (const item of Array.from(dt.items)) {
+        if (item.kind !== 'file') continue;
+        const file = item.getAsFile();
+        if (file && isLikelyImageFile(file)) {
+          imageFiles.push(file);
+        }
+      }
+    }
+    if (imageFiles.length === 0 && dt.files && dt.files.length > 0) {
+      for (const file of Array.from(dt.files)) {
+        if (isLikelyImageFile(file)) {
+          imageFiles.push(file);
+        }
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      void addImageFiles(imageFiles);
+    }
+  };
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (decisionMode || isArchived || !hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    setDraggingImages(true);
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (decisionMode || isArchived || !hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!draggingImages) setDraggingImages(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setDraggingImages(false);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setDraggingImages(false);
+    if (decisionMode || isArchived) return;
+    const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+    if (files.length > 0) {
+      void addImageFiles(files);
+    }
+  };
+
+  const isImeEvent = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    const native = e.nativeEvent;
+    const legacyKeyCode = (native as unknown as { keyCode?: number }).keyCode;
+    return (
+      isComposingRef.current ||
+      native.isComposing ||
+      e.key === 'Process' ||
+      legacyKeyCode === 229 ||
+      performance.now() - lastCompositionEndRef.current < 80
+    );
+  };
+
+  const submit = async () => {
+    if (busy || processingImages || isArchived) return;
+    const trimmed = text.trim();
+
+    if (decisionMode) {
+      if (!trimmed) return;
+      setBusy(true);
+      try {
         await onCreateDecision(trimmed, decisionSource ? [decisionSource.messageId] : []);
         setDecisionMode(false);
-      } else {
-        // Resolve explicit participant IDs in order of textual appearance
-        const resolvedIds: string[] = [];
-        const candidates = Array.from(explicitMentions.entries())
-          .map(([name, id]) => ({
-            id,
-            idx: trimmed.toLowerCase().indexOf(`@${name.toLowerCase()}`),
-          }))
-          .filter((entry) => entry.idx !== -1)
-          .sort((a, b) => a.idx - b.idx);
-        for (const c of candidates) {
-          if (!resolvedIds.includes(c.id)) resolvedIds.push(c.id);
-        }
-        await onSendMessage(trimmed, resolvedIds);
+        setText('');
+        setCaretPos(0);
+        setExplicitMentions(new Map());
+        setPopoverOpen(false);
+        setHasNavigatedPopover(false);
+      } catch (err) {
+        onNotifyError?.(`发布决策失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setBusy(false);
       }
+      return;
+    }
+
+    if (trimmed === '@' && attachments.length === 0) {
+      setPopoverOpen(false);
+      setHasNavigatedPopover(false);
+      onNotifyError?.('请选择要 @ 的成员，或继续输入消息内容');
+      return;
+    }
+
+    if (!trimmed && attachments.length === 0) return;
+
+    setBusy(true);
+    try {
+      const resolvedIds: string[] = [];
+      const candidates = Array.from(explicitMentions.entries())
+        .map(([name, id]) => ({
+          id,
+          idx: trimmed.toLowerCase().indexOf(`@${name.toLowerCase()}`),
+        }))
+        .filter((entry) => entry.idx !== -1)
+        .sort((a, b) => a.idx - b.idx);
+      for (const c of candidates) {
+        if (!resolvedIds.includes(c.id)) resolvedIds.push(c.id);
+      }
+      await onSendMessage(trimmed, resolvedIds, attachments);
       setText('');
+      setCaretPos(0);
+      setAttachments([]);
       setExplicitMentions(new Map());
       setPopoverOpen(false);
+      setHasNavigatedPopover(false);
+    } catch (err) {
+      onNotifyError?.(`发送消息失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy(false);
     }
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeEvent(e)) return;
+
+    // Cmd+Enter / Ctrl+Enter: close popover and send immediately.
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      setPopoverOpen(false);
+      setHasNavigatedPopover(false);
+      void submit();
+      return;
+    }
+
+    // Shift+Enter: insert newline natively and close popover.
+    if (e.key === 'Enter' && e.shiftKey) {
+      if (popoverOpen) {
+        setPopoverOpen(false);
+        setHasNavigatedPopover(false);
+      }
+      return;
+    }
+
     if (popoverOpen && options.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setHighlightIdx((i) => (i + 1) % options.length);
+        if (!willEnterSelectMention) {
+          setHighlightIdx(0);
+        } else {
+          setHighlightIdx((i) => (i + 1) % options.length);
+        }
+        setHasNavigatedPopover(true);
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setHighlightIdx((i) => (i - 1 + options.length) % options.length);
+        if (!willEnterSelectMention) {
+          setHighlightIdx(options.length - 1);
+        } else {
+          setHighlightIdx((i) => (i - 1 + options.length) % options.length);
+        }
+        setHasNavigatedPopover(true);
         return;
       }
-      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      if (e.key === 'Tab') {
         e.preventDefault();
-        handleSelectOption(options[highlightIdx] ?? options[0]);
+        handleSelectOption(highlightedOption);
         return;
       }
       if (e.key === 'Escape') {
         e.preventDefault();
         setPopoverOpen(false);
+        setHasNavigatedPopover(false);
+        return;
+      }
+      if (e.key === 'Enter' && !e.altKey) {
+        e.preventDefault();
+        if (willEnterSelectMention) {
+          handleSelectOption(highlightedOption);
+        } else {
+          setPopoverOpen(false);
+          setHasNavigatedPopover(false);
+          void submit();
+        }
         return;
       }
     }
 
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === 'Enter' && !e.altKey) {
       e.preventDefault();
       void submit();
     }
   };
 
-  const handleChange = (val: string) => {
-    setText(val);
-    if (decisionMode) return;
-    const trigger = parseActiveMentionTrigger(val);
-    if (trigger && !trigger.query.includes(' ')) {
-      setPopoverOpen(true);
-    } else if (!trigger) {
-      setPopoverOpen(false);
+  const syncCaretFromTarget = (el: HTMLTextAreaElement, syncPopover: boolean) => {
+    const pos = el.selectionStart ?? el.value.length;
+    setCaretPos(pos);
+    if (syncPopover && !decisionMode) {
+      const trigger = parseActiveMentionTrigger(el.value, pos);
+      setPopoverOpen(Boolean(trigger));
     }
+  };
+
+  const handleChange = (val: string, selectionStart: number) => {
+    setText(val);
+    setCaretPos(selectionStart);
+    if (decisionMode) {
+      setPopoverOpen(false);
+      return;
+    }
+    const trigger = parseActiveMentionTrigger(val, selectionStart);
+    setPopoverOpen(Boolean(trigger));
+  };
+
+  const handleMentionButtonClick = () => {
+    setDecisionMode(false);
+    const el = textareaRef.current;
+    const curPos = el?.selectionStart ?? caretPos;
+    const safePos = Math.max(0, Math.min(curPos, text.length));
+    const currentTrigger = parseActiveMentionTrigger(text, safePos);
+
+    if (popoverOpen) {
+      // Closing via toolbar button: clean up a bare empty '@' at caret so nothing gets stuck.
+      if (currentTrigger && currentTrigger.query === '') {
+        const nextText = `${text.slice(0, currentTrigger.start)}${text.slice(currentTrigger.end)}`;
+        setText(nextText);
+        setPopoverOpen(false);
+        setHasNavigatedPopover(false);
+        focusAndPlaceCaret(currentTrigger.start);
+      } else {
+        setPopoverOpen(false);
+        setHasNavigatedPopover(false);
+        el?.focus();
+      }
+      return;
+    }
+
+    if (currentTrigger) {
+      setPopoverOpen(true);
+      setHasNavigatedPopover(false);
+      el?.focus();
+      return;
+    }
+
+    const before = text.slice(0, safePos);
+    const after = text.slice(safePos);
+    const needsLeadingSpace = before.length > 0 && /[A-Za-z0-9_]$/.test(before);
+    const insert = `${needsLeadingSpace ? ' ' : ''}@`;
+    const nextText = `${before}${insert}${after}`;
+    const nextPos = safePos + insert.length;
+    setText(nextText);
+    setPopoverOpen(true);
+    setHasNavigatedPopover(false);
+    focusAndPlaceCaret(nextPos);
   };
 
   if (isArchived) {
@@ -341,11 +711,36 @@ export function Composer({
     );
   }
 
+  const trimmedText = text.trim();
+  const canSubmit = decisionMode
+    ? trimmedText.length > 0
+    : attachments.length > 0 || (trimmedText.length > 0 && trimmedText !== '@');
+
   let runningIndex = 0;
 
   return (
     <div className="composer-wrap">
-      <div className={`composer-box${decisionMode ? ' decision-mode' : ''}`}>
+      <div
+        ref={composerBoxRef}
+        className={`composer-box${decisionMode ? ' decision-mode' : ''}${draggingImages ? ' dragging-images' : ''}`}
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={ALLOWED_IMAGE_MIME_TYPES.join(',')}
+          multiple
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const files = e.target.files ? Array.from(e.target.files) : [];
+            e.target.value = '';
+            if (files.length > 0) void addImageFiles(files);
+          }}
+        />
+
         {popoverOpen && !decisionMode && (
           <div className="mention-popover" role="listbox" aria-label="提及成员或接入 Agent 会话">
             {matchingRoomHumans.length > 0 && (
@@ -355,13 +750,18 @@ export function Composer({
                   const idx = runningIndex;
                   runningIndex += 1;
                   const isCurrentUser = person.owner_user_id === currentUserId;
+                  const isHighlighted = willEnterSelectMention && highlightIdx === idx;
                   return (
                     <button
                       key={person.id}
                       type="button"
-                      className={`mention-option${highlightIdx === idx ? ' highlighted' : ''}`}
-                      onMouseEnter={() => setHighlightIdx(idx)}
-                      onClick={() => selectRoomHuman(person)}
+                      className={`mention-option${isHighlighted ? ' highlighted' : ''}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => {
+                        setHighlightIdx(idx);
+                        setHasNavigatedPopover(true);
+                      }}
+                      onClick={() => insertMentionParticipant(person)}
                     >
                       <Avatar name={person.display_name} kind="human" size={22} round />
                       <span className="mention-opt-main">
@@ -384,13 +784,18 @@ export function Composer({
                   const idx = runningIndex;
                   runningIndex += 1;
                   const owner = ownerNameForParticipant(agent, participants);
+                  const isHighlighted = willEnterSelectMention && highlightIdx === idx;
                   return (
                     <button
                       key={agent.id}
                       type="button"
-                      className={`mention-option${highlightIdx === idx ? ' highlighted' : ''}`}
-                      onMouseEnter={() => setHighlightIdx(idx)}
-                      onClick={() => selectInRoomAgent(agent)}
+                      className={`mention-option${isHighlighted ? ' highlighted' : ''}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => {
+                        setHighlightIdx(idx);
+                        setHasNavigatedPopover(true);
+                      }}
+                      onClick={() => insertMentionParticipant(agent)}
                     >
                       <Avatar
                         name={agent.display_name}
@@ -422,12 +827,17 @@ export function Composer({
                 {matchingLocalToInvite.map((session) => {
                   const idx = runningIndex;
                   runningIndex += 1;
+                  const isHighlighted = willEnterSelectMention && highlightIdx === idx;
                   return (
                     <button
                       key={`${session.adapter_kind}:${session.session_id}`}
                       type="button"
-                      className={`mention-option${highlightIdx === idx ? ' highlighted' : ''}`}
-                      onMouseEnter={() => setHighlightIdx(idx)}
+                      className={`mention-option${isHighlighted ? ' highlighted' : ''}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => {
+                        setHighlightIdx(idx);
+                        setHasNavigatedPopover(true);
+                      }}
                       onClick={() =>
                         handleSelectOption({ kind: 'invite_local', session })
                       }
@@ -455,11 +865,16 @@ export function Composer({
 
             {(() => {
               const idx = runningIndex;
+              const isHighlighted = willEnterSelectMention && highlightIdx === idx;
               return (
                 <button
                   type="button"
-                  className={`mention-option mention-browse-btn${highlightIdx === idx ? ' highlighted' : ''}`}
-                  onMouseEnter={() => setHighlightIdx(idx)}
+                  className={`mention-option mention-browse-btn${isHighlighted ? ' highlighted' : ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => {
+                    setHighlightIdx(idx);
+                    setHasNavigatedPopover(true);
+                  }}
                   onClick={() => handleSelectOption({ kind: 'browse_all' })}
                 >
                   <FolderPlus size={15} style={{ color: 'var(--accent-primary)', flex: 'none' }} />
@@ -475,15 +890,25 @@ export function Composer({
             <button
               type="button"
               className={`tool-btn${popoverOpen ? ' active-blue' : ''}`}
-              onClick={() => {
-                setDecisionMode(false);
-                setPopoverOpen((v) => !v);
-                textareaRef.current?.focus();
-              }}
-              title="@ Agent"
+              onClick={handleMentionButtonClick}
+              title="@ 成员或 Agent"
             >
               <AtSign size={14} />
               <span>@</span>
+            </button>
+            <button
+              type="button"
+              className="tool-btn"
+              disabled={
+                decisionMode ||
+                processingImages ||
+                attachments.length >= MAX_MESSAGE_ATTACHMENTS
+              }
+              onClick={() => fileInputRef.current?.click()}
+              title={`上传图片（最多 ${MAX_MESSAGE_ATTACHMENTS} 张，支持粘贴或拖拽）`}
+            >
+              <ImagePlus size={14} />
+              <span>图片{attachments.length > 0 ? ` (${attachments.length})` : ''}</span>
             </button>
             <button
               type="button"
@@ -500,6 +925,7 @@ export function Composer({
               onClick={() => {
                 setDecisionMode((v) => !v);
                 setPopoverOpen(false);
+                setHasNavigatedPopover(false);
                 textareaRef.current?.focus();
               }}
               title="群决策"
@@ -561,6 +987,7 @@ export function Composer({
               className="btn btn-ghost btn-sm"
               onClick={() => {
                 setText('');
+                setCaretPos(0);
                 setDecisionMode(false);
                 onClearDecisionSource();
               }}
@@ -569,20 +996,71 @@ export function Composer({
             </button>
           </div>
         )}
+
+        {!decisionMode && attachments.length > 0 && (
+          <div className="composer-attachments" aria-label="待发送图片">
+            {attachments.map((att, index) => (
+              <div
+                key={`${att.file_name}-${att.size_bytes}-${index}`}
+                className="composer-attachment-item"
+                title={`${att.file_name}（${formatBytes(att.size_bytes)}${att.width && att.height ? ` · ${att.width}×${att.height}` : ''}）`}
+              >
+                <img
+                  className="composer-attachment-thumb"
+                  src={attachmentDataUrl(att)}
+                  alt={att.file_name}
+                />
+                <div className="composer-attachment-meta">
+                  <span>{att.file_name}</span>
+                  <span>
+                    {formatBytes(att.size_bytes)}
+                    {att.width && att.height ? ` · ${att.width}×${att.height}` : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="composer-attachment-remove"
+                  onClick={() => removeAttachment(index)}
+                  aria-label={`移除 ${att.file_name}`}
+                  title="移除图片"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="composer-input-row">
           <textarea
             ref={textareaRef}
             className="composer-textarea"
-            rows={2}
+            rows={1}
             value={text}
-            onChange={(e) => handleChange(e.target.value)}
+            onChange={(e) => handleChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+            onClick={(e) => syncCaretFromTarget(e.currentTarget, popoverOpen)}
+            onSelect={(e) => syncCaretFromTarget(e.currentTarget, false)}
+            onKeyUp={(e) => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+                syncCaretFromTarget(e.currentTarget, popoverOpen);
+              }
+            }}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              isComposingRef.current = false;
+              lastCompositionEndRef.current = performance.now();
+              syncCaretFromTarget(e.currentTarget, !decisionMode);
+            }}
+            onPaste={handlePaste}
             onKeyDown={handleKeyDown}
             placeholder={
               decisionMode
-                ? '输入群决策...'
+                ? '输入群决策...（Enter 发送，Shift+Enter 换行）'
                 : isSpeaking
-                  ? '输入消息以打断当前发言...'
-                  : '发送消息，输入 @ 提及或接入 Agent'
+                  ? '输入消息以打断当前发言...（支持粘贴或拖拽图片）'
+                  : '发送消息，@ 提及成员或 Agent，支持粘贴/拖拽图片（Enter 发送，Shift+Enter 换行）'
             }
           />
           <button
@@ -594,10 +1072,10 @@ export function Composer({
                 : undefined
             }
             onClick={() => void submit()}
-            disabled={busy || !text.trim()}
+            disabled={busy || processingImages || !canSubmit}
           >
             {decisionMode ? <CheckCircle2 size={14} /> : <Send size={14} />}
-            <span>{decisionMode ? '同步' : '发送'}</span>
+            <span>{decisionMode ? '同步' : processingImages ? '处理中' : '发送'}</span>
           </button>
         </div>
       </div>
