@@ -54,7 +54,7 @@ impl BridgeClient {
     }
 
     /// Rehydrates persisted `(room_id, participant_id)` bindings from `~/.veon/bridge.db` using
-    /// `registry` and ensures their rooms are auto-subscribed on connect.
+    /// `registry` without eagerly subscribing to potentially deleted/ephemeral room IDs.
     pub async fn restore_bindings_from_registry(
         &self,
         registry: &AdapterRegistry,
@@ -63,7 +63,6 @@ impl BridgeClient {
         let mut restored = 0usize;
         let mut bindings = self.bindings.write().await;
         let mut owned = self.owned_participants.write().await;
-        let mut rooms = self.subscribed_rooms.write().await;
 
         for item in persisted {
             let Some(adapter) = registry.get(item.adapter_kind) else {
@@ -76,7 +75,6 @@ impl BridgeClient {
                 continue;
             };
             let key = (item.room_id, item.participant_id);
-            rooms.insert(item.room_id);
             owned.insert(key);
             bindings.insert(
                 key,
