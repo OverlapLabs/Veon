@@ -118,10 +118,10 @@ async fn dispatch_event(
                 prev.abort();
             }
         }
-        WsEvent::MessageSend(payload) => {
+        WsEvent::MessageSend(p) => {
             let (room, sender_id) =
-                require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
-            room.send_human_message(sender_id, payload.content, payload.mentions)
+                require_human_in_room(state, p.room_id, ctx.user.user_id).await?;
+            room.send_human_message(sender_id, p.content, p.mentions, p.attachments)
                 .await?;
         }
         WsEvent::AlignStart(p) => {

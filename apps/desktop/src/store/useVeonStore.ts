@@ -10,6 +10,7 @@ import type {
   DiscoveredSession,
   MountSessionArgs,
   ParticipantSummary,
+  PreservedTurn,
   RoomMessage,
   RoomMode,
   RoomSnapshotPayload,
@@ -17,6 +18,7 @@ import type {
   SessionAttachMode,
   StreamingTurnState,
   ThemeMode,
+  TurnAbortReason,
   WsEnvelope,
 } from '../types/protocol';
 
@@ -53,6 +55,9 @@ export function useVeonStore() {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
   const [streamingByRoom, setStreamingByRoom] = useState<Record<string, StreamingTurnState>>({});
+  const [preservedTurnsByRoom, setPreservedTurnsByRoom] = useState<
+    Record<string, PreservedTurn[]>
+  >({});
   const [localSessions, setLocalSessions] = useState<DiscoveredSession[]>([]);
   const [cliStatuses, setCliStatuses] = useState<AdapterCliStatus[]>([]);
   const [discovering, setDiscovering] = useState(false);
@@ -69,8 +74,205 @@ export function useVeonStore() {
   });
 
   const activeRoomRef = useRef<string | null>(null);
-  const pendingMessagesRef = useRef<Record<string, RoomMessage[]>>({});
   activeRoomRef.current = activeRoomId;
+
+  const snapshotsRef = useRef<Record<string, RoomSnapshotPayload>>({});
+  const streamingByRoomRef = useRef<Record<string, StreamingTurnState>>({});
+  const preservedTurnsRef = useRef<Record<string, PreservedTurn[]>>({});
+  const pendingMessagesByRoomRef = useRef<Record<string, RoomMessage[]>>({});
+
+  const updateSnapshots = useCallback(
+    (
+      updater: (
+        prev: Record<string, RoomSnapshotPayload>,
+      ) => Record<string, RoomSnapshotPayload>,
+    ) => {
+      const next = updater(snapshotsRef.current);
+      if (next === snapshotsRef.current) return;
+      snapshotsRef.current = next;
+      setSnapshots(next);
+    },
+    [],
+  );
+
+  const updateStreaming = useCallback(
+    (
+      updater: (
+        prev: Record<string, StreamingTurnState>,
+      ) => Record<string, StreamingTurnState>,
+    ) => {
+      const next = updater(streamingByRoomRef.current);
+      if (next === streamingByRoomRef.current) return;
+      streamingByRoomRef.current = next;
+      setStreamingByRoom(next);
+    },
+    [],
+  );
+
+  const updatePreservedTurns = useCallback(
+    (
+      updater: (
+        prev: Record<string, PreservedTurn[]>,
+      ) => Record<string, PreservedTurn[]>,
+    ) => {
+      const next = updater(preservedTurnsRef.current);
+      if (next === preservedTurnsRef.current) return;
+      preservedTurnsRef.current = next;
+      setPreservedTurnsByRoom(next);
+    },
+    [],
+  );
+
+  const preserveStreamingTurn = useCallback(
+    (roomId: string, cur: StreamingTurnState, reason: TurnAbortReason): boolean => {
+      if (!cur.delta_text.trim()) return false;
+      const messages = snapshotsRef.current[roomId]?.messages ?? [];
+      if (messages.some((m) => m.turn_run_id === cur.turn_run_id)) {
+        return false;
+      }
+      const afterSeq = messages.reduce((max, m) => (m.seq > max ? m.seq : max), 0);
+      const entry: PreservedTurn = {
+        turn_run_id: cur.turn_run_id,
+        room_id: roomId,
+        participant_id: cur.participant_id,
+        round_index: cur.round_index,
+        round_limit: cur.round_limit,
+        content: cur.delta_text,
+        reason,
+        after_seq: afterSeq,
+        created_at: new Date().toISOString(),
+      };
+      updatePreservedTurns((prev) => {
+        const list = prev[roomId] ?? [];
+        if (list.some((item) => item.turn_run_id === entry.turn_run_id)) {
+          return prev;
+        }
+        return { ...prev, [roomId]: [...list, entry] };
+      });
+      return true;
+    },
+    [updatePreservedTurns],
+  );
+
+  const dismissPreservedTurn = useCallback(
+    (roomId: string, turnRunId: string) => {
+      updatePreservedTurns((prev) => {
+        const list = prev[roomId];
+        if (!list) return prev;
+        const filtered = list.filter((item) => item.turn_run_id !== turnRunId);
+        if (filtered.length === list.length) return prev;
+        if (filtered.length === 0) {
+          const copy = { ...prev };
+          delete copy[roomId];
+          return copy;
+        }
+        return { ...prev, [roomId]: filtered };
+      });
+    },
+    [updatePreservedTurns],
+  );
+
+  const storeRoomSnapshot = useCallback(
+    (snap: RoomSnapshotPayload) => {
+      const roomId = snap.room.id;
+      const buffered = pendingMessagesByRoomRef.current[roomId];
+      if (buffered) {
+        delete pendingMessagesByRoomRef.current[roomId];
+      }
+
+      let mergedMessages = snap.messages;
+      updateSnapshots((prev) => {
+        const existing = prev[roomId];
+        mergedMessages = existing
+          ? mergeMessages(existing.messages, snap.messages)
+          : snap.messages;
+        if (buffered && buffered.length > 0) {
+          mergedMessages = mergeMessages(mergedMessages, buffered);
+        }
+        const latestMessageAt = mergedMessages[mergedMessages.length - 1]?.created_at;
+        const updatedAt =
+          latestMessageAt && latestMessageAt > snap.room.updated_at
+            ? latestMessageAt
+            : snap.room.updated_at;
+        return {
+          ...prev,
+          [roomId]: {
+            ...snap,
+            room: { ...snap.room, updated_at: updatedAt },
+            messages: mergedMessages,
+          },
+        };
+      });
+
+      const completedTurnIds = new Set(
+        mergedMessages
+          .map((m) => m.turn_run_id)
+          .filter((id): id is string => Boolean(id)),
+      );
+      if (completedTurnIds.size > 0 && preservedTurnsRef.current[roomId]?.length) {
+        updatePreservedTurns((prev) => {
+          const list = prev[roomId];
+          if (!list) return prev;
+          const filtered = list.filter((item) => !completedTurnIds.has(item.turn_run_id));
+          if (filtered.length === list.length) return prev;
+          if (filtered.length === 0) {
+            const copy = { ...prev };
+            delete copy[roomId];
+            return copy;
+          }
+          return { ...prev, [roomId]: filtered };
+        });
+      }
+
+      const activeSnapshotTurn = snap.active_turns?.[0] ?? null;
+      const activeTurn = activeSnapshotTurn?.turn ?? snap.active_turn;
+      const isActiveTurnRunning =
+        activeTurn !== null &&
+        (activeTurn.status === 'queued' || activeTurn.status === 'streaming');
+      const existingStreaming = streamingByRoomRef.current[roomId];
+
+      if (isActiveTurnRunning && activeTurn) {
+        if (!existingStreaming || existingStreaming.turn_run_id !== activeTurn.id) {
+          updateStreaming((prev) => ({
+            ...prev,
+            [roomId]: {
+              turn_run_id: activeTurn.id,
+              room_id: roomId,
+              participant_id: activeTurn.participant_id,
+              round_index: activeTurn.round_index,
+              round_limit: activeTurn.round_limit,
+              trigger_seq: activeSnapshotTurn?.trigger_seq ?? null,
+              status_text:
+                activeSnapshotTurn?.status_text ||
+                (activeTurn.status === 'queued'
+                  ? '等待 Agent 开始发言...'
+                  : 'Agent 正在工作中...'),
+              active_file: activeSnapshotTurn?.active_file ?? null,
+              delta_text: activeSnapshotTurn?.partial_content ?? '',
+            },
+          }));
+        }
+      } else if (
+        existingStreaming &&
+        (completedTurnIds.has(existingStreaming.turn_run_id) ||
+          snap.room.state !== 'agent_speaking')
+      ) {
+        if (
+          !completedTurnIds.has(existingStreaming.turn_run_id) &&
+          existingStreaming.delta_text.trim()
+        ) {
+          preserveStreamingTurn(roomId, existingStreaming, 'manual_stop');
+        }
+        updateStreaming((prev) => {
+          if (!prev[roomId]) return prev;
+          const copy = { ...prev };
+          delete copy[roomId];
+          return copy;
+        });
+      }
+    },
+    [preserveStreamingTurn, updatePreservedTurns, updateSnapshots, updateStreaming],
+  );
 
   const showToast = useCallback((kind: 'error' | 'success' | 'info', message: string) => {
     setToast({ kind, message });
@@ -153,13 +355,13 @@ export function useVeonStore() {
       setUnreadByRoom((prev) => ({ ...prev, [roomId]: 0 }));
       try {
         const snapshot = await veonClient.getRoomSnapshot(roomId);
-        setSnapshots((prev) => ({ ...prev, [roomId]: snapshot }));
+        storeRoomSnapshot(snapshot);
         await veonClient.subscribeRoom(roomId, null);
       } catch (err) {
         showToast('error', `加载群聊失败：${String(err)}`);
       }
     },
-    [showToast],
+    [showToast, storeRoomSnapshot],
   );
 
   const handleWsEnvelope = useCallback(
@@ -167,40 +369,13 @@ export function useVeonStore() {
       switch (env.type) {
         case 'room_snapshot': {
           const snap = env.payload;
-          const pending = pendingMessagesRef.current[snap.room.id] ?? [];
-          if (pending.length > 0) {
-            delete pendingMessagesRef.current[snap.room.id];
-          }
-          setSnapshots((prev) => {
-            const existing = prev[snap.room.id];
-            const messages = existing
-              ? mergeMessages(existing.messages, [...snap.messages, ...pending])
-              : mergeMessages(snap.messages, pending);
-            return { ...prev, [snap.room.id]: { ...snap, messages } };
-          });
-          if (snap.active_turns && snap.active_turns.length > 0) {
-            const active = snap.active_turns[0];
-            setStreamingByRoom((prev) => ({
-              ...prev,
-              [snap.room.id]: {
-                turn_run_id: active.turn.id,
-                room_id: snap.room.id,
-                participant_id: active.turn.participant_id,
-                round_index: active.turn.round_index,
-                round_limit: active.turn.round_limit,
-                trigger_seq: active.trigger_seq,
-                status_text: active.status_text || '正在思考并准备只读检查...',
-                active_file: active.active_file,
-                delta_text: active.partial_content,
-              },
-            }));
-          }
+          storeRoomSnapshot(snap);
           setRooms((prev) => upsertById(prev, snap.room));
           break;
         }
         case 'room_queue_updated': {
           const q = env.payload;
-          setSnapshots((prev) => {
+          updateSnapshots((prev) => {
             const existing = prev[q.room_id];
             if (!existing) return prev;
             return {
@@ -220,7 +395,7 @@ export function useVeonStore() {
           setRooms((prev) =>
             prev.map((r) => (r.id === room_id ? { ...r, state } : r)),
           );
-          setSnapshots((prev) => {
+          updateSnapshots((prev) => {
             const existing = prev[room_id];
             if (!existing) return prev;
             return {
@@ -233,18 +408,24 @@ export function useVeonStore() {
             };
           });
           if (state !== 'agent_speaking') {
-            setStreamingByRoom((prev) => {
-              if (!prev[room_id]) return prev;
-              const copy = { ...prev };
-              delete copy[room_id];
-              return copy;
-            });
+            const cur = streamingByRoomRef.current[room_id];
+            if (cur) {
+              if (cur.delta_text.trim()) {
+                preserveStreamingTurn(room_id, cur, 'manual_stop');
+              }
+              updateStreaming((prev) => {
+                if (!prev[room_id]) return prev;
+                const copy = { ...prev };
+                delete copy[room_id];
+                return copy;
+              });
+            }
           }
           break;
         }
         case 'participant_updated': {
           const participant: ParticipantSummary = env.payload;
-          setSnapshots((prev) => {
+          updateSnapshots((prev) => {
             const existing = prev[participant.room_id];
             if (!existing) return prev;
             return {
@@ -259,7 +440,7 @@ export function useVeonStore() {
         }
         case 'context_published': {
           const packet = env.payload;
-          setSnapshots((prev) => {
+          updateSnapshots((prev) => {
             const existing = prev[packet.room_id];
             if (!existing) return prev;
             return {
@@ -274,39 +455,46 @@ export function useVeonStore() {
         }
         case 'message_created': {
           const msg = env.payload;
-          setSnapshots((prev) => {
-            const existing = prev[msg.room_id];
-            if (!existing) {
-              pendingMessagesRef.current[msg.room_id] = mergeMessages(
-                pendingMessagesRef.current[msg.room_id] ?? [],
-                [msg],
-              );
-              return prev;
-            }
-            return {
-              ...prev,
-              [msg.room_id]: {
-                ...existing,
-                room: { ...existing.room, updated_at: msg.created_at },
-                messages: mergeMessages(existing.messages, [msg]),
-              },
-            };
-          });
+          const existingSnap = snapshotsRef.current[msg.room_id];
+          if (!existingSnap) {
+            pendingMessagesByRoomRef.current[msg.room_id] = mergeMessages(
+              pendingMessagesByRoomRef.current[msg.room_id] ?? [],
+              [msg],
+            );
+          } else {
+            updateSnapshots((prev) => {
+              const existing = prev[msg.room_id];
+              if (!existing) return prev;
+              return {
+                ...prev,
+                [msg.room_id]: {
+                  ...existing,
+                  room: { ...existing.room, updated_at: msg.created_at },
+                  messages: mergeMessages(existing.messages, [msg]),
+                },
+              };
+            });
+          }
+
           setRooms((prev) => {
             const updated = prev.map((r) =>
               r.id === msg.room_id ? { ...r, updated_at: msg.created_at } : r,
             );
             return updated.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
           });
+
           if (msg.turn_run_id) {
-            setStreamingByRoom((prev) => {
+            const completedTurnRunId = msg.turn_run_id;
+            updateStreaming((prev) => {
               const current = prev[msg.room_id];
-              if (!current || current.turn_run_id !== msg.turn_run_id) return prev;
+              if (!current || current.turn_run_id !== completedTurnRunId) return prev;
               const copy = { ...prev };
               delete copy[msg.room_id];
               return copy;
             });
+            dismissPreservedTurn(msg.room_id, completedTurnRunId);
           }
+
           if (activeRoomRef.current !== msg.room_id) {
             setUnreadByRoom((prev) => ({
               ...prev,
@@ -317,7 +505,7 @@ export function useVeonStore() {
         }
         case 'turn_start': {
           const t = env.payload;
-          setStreamingByRoom((prev) => ({
+          updateStreaming((prev) => ({
             ...prev,
             [t.room_id]: {
               turn_run_id: t.turn_run_id,
@@ -335,7 +523,7 @@ export function useVeonStore() {
         }
         case 'turn_status': {
           const s = env.payload;
-          setStreamingByRoom((prev) => {
+          updateStreaming((prev) => {
             const cur = prev[s.room_id];
             if (!cur || cur.turn_run_id !== s.turn_run_id) return prev;
             return {
@@ -351,7 +539,7 @@ export function useVeonStore() {
         }
         case 'turn_delta': {
           const d = env.payload;
-          setStreamingByRoom((prev) => {
+          updateStreaming((prev) => {
             const cur = prev[d.room_id];
             if (!cur || cur.turn_run_id !== d.turn_run_id) return prev;
             return {
@@ -366,19 +554,69 @@ export function useVeonStore() {
         }
         case 'turn_abort': {
           const a = env.payload;
-          setStreamingByRoom((prev) => {
-            const cur = prev[a.room_id];
-            if (!cur || cur.turn_run_id !== a.turn_run_id) return prev;
-            const copy = { ...prev };
-            delete copy[a.room_id];
-            return copy;
-          });
-          if (a.reason === 'bridge_error') {
+          const cur = streamingByRoomRef.current[a.room_id];
+          let preserved = false;
+          if (cur && cur.turn_run_id === a.turn_run_id) {
+            if (cur.delta_text.trim()) {
+              preserved = preserveStreamingTurn(a.room_id, cur, a.reason);
+            }
+            updateStreaming((prev) => {
+              const current = prev[a.room_id];
+              if (!current || current.turn_run_id !== a.turn_run_id) return prev;
+              const copy = { ...prev };
+              delete copy[a.room_id];
+              return copy;
+            });
+          } else {
+            const existingPreserved = preservedTurnsRef.current[a.room_id]?.find(
+              (item) => item.turn_run_id === a.turn_run_id,
+            );
+            if (existingPreserved) {
+              preserved = true;
+              if (existingPreserved.reason !== a.reason) {
+                updatePreservedTurns((prev) => {
+                  const list = prev[a.room_id];
+                  if (!list) return prev;
+                  return {
+                    ...prev,
+                    [a.room_id]: list.map((item) =>
+                      item.turn_run_id === a.turn_run_id
+                        ? { ...item, reason: a.reason }
+                        : item,
+                    ),
+                  };
+                });
+              }
+            }
+          }
+
+          const hasPersistedDraft = Boolean(
+            snapshotsRef.current[a.room_id]?.messages.some(
+              (m) => m.turn_run_id === a.turn_run_id && m.is_interrupted,
+            ),
+          );
+          const hasSavedDraft = preserved || hasPersistedDraft;
+
+          if (a.reason === 'manual_stop') {
+            showToast(
+              'info',
+              hasSavedDraft ? '已停止 Agent 发言，已保留已生成内容' : '已停止 Agent 发言',
+            );
+          } else if (a.reason === 'human_interrupt') {
+            showToast(
+              'info',
+              hasSavedDraft
+                ? '已因新消息打断 Agent，已保留已生成内容'
+                : '已因新消息打断当前 Agent 发言',
+            );
+          } else if (a.reason === 'bridge_error') {
             showToast(
               'error',
               a.detail
                 ? `本地 Agent 执行失败：${a.detail}`
-                : '本地 Agent 执行失败，请检查日志或重新挂载该会话',
+                : hasSavedDraft
+                  ? '本地 Agent 执行失败，已保留已生成内容'
+                  : '本地 Agent 执行失败，请检查日志或重新挂载该会话',
             );
           } else if (a.reason === 'policy_blocked') {
             showToast(
@@ -388,15 +626,25 @@ export function useVeonStore() {
                 : '回复触发本地安全策略拦截，已阻止发送',
             );
           } else if (a.reason === 'lease_expired') {
-            showToast('error', '本地 Agent 响应超时，已释放发言权');
+            showToast(
+              'error',
+              hasSavedDraft
+                ? '本地 Agent 响应超时，已保留已生成内容并释放发言权'
+                : '本地 Agent 响应超时，已释放发言权',
+            );
           } else if (a.reason === 'device_disconnected') {
-            showToast('info', '本地 Agent 所在设备已离线，回合已中断');
+            showToast(
+              'info',
+              hasSavedDraft
+                ? '本地 Agent 所在设备已离线，已保留已生成内容'
+                : '本地 Agent 所在设备已离线，回合已中断',
+            );
           }
           break;
         }
         case 'decision_updated': {
           const decision: DecisionRecord = env.payload;
-          setSnapshots((prev) => {
+          updateSnapshots((prev) => {
             const existing = prev[decision.room_id];
             if (!existing) return prev;
             return {
@@ -417,18 +665,32 @@ export function useVeonStore() {
           break;
       }
     },
-    [showToast],
+    [
+      dismissPreservedTurn,
+      preserveStreamingTurn,
+      showToast,
+      storeRoomSnapshot,
+      updatePreservedTurns,
+      updateSnapshots,
+      updateStreaming,
+    ],
   );
 
   useEffect(() => {
+    let disposed = false;
     let unlistenWs: (() => void) | null = null;
     let unlistenStatus: (() => void) | null = null;
 
     void veonClient.listenWsEvents(handleWsEnvelope).then((fn) => {
-      unlistenWs = fn;
+      if (disposed) {
+        fn();
+      } else {
+        unlistenWs = fn;
+      }
     });
     void veonClient
       .listenStatus((status: BridgeConnectionStatus) => {
+        if (disposed) return;
         setConnection((prev) =>
           prev
             ? { ...prev, connected: status.state === 'connected', status }
@@ -436,12 +698,17 @@ export function useVeonStore() {
         );
       })
       .then((fn) => {
-        unlistenStatus = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unlistenStatus = fn;
+        }
       });
 
     void veonClient
       .getConnectionInfo()
       .then((info) => {
+        if (disposed) return;
         setConnection(info);
         if (info.connected) {
           void refreshRooms();
@@ -451,6 +718,7 @@ export function useVeonStore() {
       .catch(() => {});
 
     return () => {
+      disposed = true;
       unlistenWs?.();
       unlistenStatus?.();
     };
@@ -486,11 +754,16 @@ export function useVeonStore() {
         ? { ...prev, connected: false, server_url: null, status: { state: 'disconnected' } }
         : null,
     );
+    pendingMessagesByRoomRef.current = {};
+    snapshotsRef.current = {};
+    streamingByRoomRef.current = {};
+    preservedTurnsRef.current = {};
     setRooms([]);
     setSnapshots({});
-    pendingMessagesRef.current = {};
     setActiveRoomId(null);
+    setUnreadByRoom({});
     setStreamingByRoom({});
+    setPreservedTurnsByRoom({});
   }, []);
 
   const createRoom = useCallback(
@@ -501,13 +774,13 @@ export function useVeonStore() {
         default_turn_limit: defaultTurnLimit,
       });
       setRooms((prev) => [snap.room, ...prev.filter((r) => r.id !== snap.room.id)]);
-      setSnapshots((prev) => ({ ...prev, [snap.room.id]: snap }));
+      storeRoomSnapshot(snap);
       setActiveRoomId(snap.room.id);
       await veonClient.subscribeRoom(snap.room.id, null);
       showToast('success', `已创建群聊「${snap.room.title}」`);
       return snap;
     },
-    [showToast],
+    [showToast, storeRoomSnapshot],
   );
 
   const joinRoomByInvite = useCallback(
@@ -517,27 +790,27 @@ export function useVeonStore() {
         display_name: displayName?.trim() || undefined,
       });
       setRooms((prev) => [snap.room, ...prev.filter((r) => r.id !== snap.room.id)]);
-      setSnapshots((prev) => ({ ...prev, [snap.room.id]: snap }));
+      storeRoomSnapshot(snap);
       setActiveRoomId(snap.room.id);
       await veonClient.subscribeRoom(snap.room.id, null);
       showToast('success', `已加入群聊「${snap.room.title}」`);
       return snap;
     },
-    [showToast],
+    [showToast, storeRoomSnapshot],
   );
 
   const archiveRoom = useCallback(
     async (roomId: string) => {
       const archived = await veonClient.archiveRoom(roomId);
       setRooms((prev) => prev.map((r) => (r.id === roomId ? archived : r)));
-      setSnapshots((prev) => {
+      updateSnapshots((prev) => {
         const cur = prev[roomId];
         if (!cur) return prev;
         return { ...prev, [roomId]: { ...cur, room: archived, active_turn: null } };
       });
       showToast('info', `群聊「${archived.title}」已归档`);
     },
-    [showToast],
+    [showToast, updateSnapshots],
   );
 
   const mountSessionsBatch = useCallback(
@@ -546,7 +819,7 @@ export function useVeonStore() {
       for (const args of items) {
         const result = await veonClient.mountLocalSession(args);
         mounted.push(result.participant);
-        setSnapshots((prev) => {
+        updateSnapshots((prev) => {
           const cur = prev[args.room_id];
           if (!cur) return prev;
           return {
@@ -566,13 +839,13 @@ export function useVeonStore() {
       }
       return mounted;
     },
-    [showToast],
+    [showToast, updateSnapshots],
   );
 
   const unmountSession = useCallback(
     async (roomId: string, participantId: string) => {
       const detached = await veonClient.unmountLocalSession(roomId, participantId);
-      setSnapshots((prev) => {
+      updateSnapshots((prev) => {
         const cur = prev[roomId];
         if (!cur) return prev;
         return {
@@ -585,13 +858,16 @@ export function useVeonStore() {
       });
       showToast('info', `已将 ${detached.display_name} 移出当前群聊`);
     },
-    [showToast],
+    [showToast, updateSnapshots],
   );
 
   const currentUser =
     connection?.status.state === 'connected' ? connection.status.ack : null;
   const activeSnapshot = activeRoomId ? (snapshots[activeRoomId] ?? null) : null;
   const activeStreaming = activeRoomId ? (streamingByRoom[activeRoomId] ?? null) : null;
+  const activePreservedTurns = activeRoomId
+    ? (preservedTurnsByRoom[activeRoomId] ?? [])
+    : [];
 
   return {
     connection,
@@ -601,8 +877,10 @@ export function useVeonStore() {
     activeRoomId,
     activeSnapshot,
     activeStreaming,
+    activePreservedTurns,
     unreadByRoom,
     streamingByRoom,
+    preservedTurnsByRoom,
     localSessions,
     cliStatuses,
     discovering,
@@ -612,6 +890,7 @@ export function useVeonStore() {
     setTheme,
     setDefaultAttachMode,
     showToast,
+    dismissPreservedTurn,
     connect,
     disconnect,
     refreshRooms,

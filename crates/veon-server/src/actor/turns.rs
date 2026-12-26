@@ -8,7 +8,9 @@ use veon_protocol::{
     TurnStartPayload, TurnStatusPayload, WsEvent,
 };
 
-use crate::actor::runtime::{RoomActor, merge_mentions};
+use crate::actor::command::{AppendMessageInput, strip_attachment_data};
+use crate::actor::mentions::merge_mentions;
+use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
 pub(crate) struct ActiveTurnRuntime {
@@ -104,14 +106,15 @@ impl RoomActor {
         let resolved_mentions =
             merge_mentions(&payload.content, payload.mentions, &self.participants);
         let message = self
-            .append_message(
-                Some(payload.participant_id),
-                MessageKind::Chat,
-                payload.content,
-                payload.referenced_files,
-                resolved_mentions.clone(),
-                Some(payload.turn_run_id),
-            )
+            .append_message(AppendMessageInput {
+                sender_participant_id: Some(payload.participant_id),
+                kind: MessageKind::Chat,
+                content: payload.content,
+                attachments: Vec::new(),
+                referenced_files: payload.referenced_files,
+                mentions: resolved_mentions.clone(),
+                turn_run_id: Some(payload.turn_run_id),
+            })
             .await?;
         self.last_seen_seq_by_agent
             .insert(payload.participant_id, message.seq);
@@ -245,6 +248,7 @@ impl RoomActor {
             .iter()
             .filter(|m| m.seq > last_seen)
             .cloned()
+            .map(strip_attachment_data)
             .collect();
         let participant = self.participants.iter().find(|p| p.id == participant_id);
         let local_session_ref = participant.and_then(|p| p.local_session_ref.clone());

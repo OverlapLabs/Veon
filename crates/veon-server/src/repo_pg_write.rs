@@ -96,9 +96,10 @@ pub(crate) async fn append_message(
     sqlx::query(
         "INSERT INTO messages (
              id, room_id, seq, sender_participant_id, kind, content,
-             referenced_files, mentions, turn_run_id, is_interrupted, abort_reason, created_at
+             attachments, referenced_files, mentions, turn_run_id,
+             is_interrupted, abort_reason, created_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(message.id.as_uuid())
     .bind(message.room_id.as_uuid())
@@ -106,6 +107,7 @@ pub(crate) async fn append_message(
     .bind(message.sender_participant_id.map(ParticipantId::as_uuid))
     .bind(message_kind_str(message.kind))
     .bind(&message.content)
+    .bind(Json(&message.attachments))
     .bind(Json(&message.referenced_files))
     .bind(&mentions)
     .bind(message.turn_run_id.map(TurnRunId::as_uuid))

@@ -1,8 +1,8 @@
 use tokio::sync::oneshot;
 use veon_protocol::{
-    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageId, ParticipantId,
-    ParticipantSummary, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload,
-    TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId,
+    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, MessageId,
+    MessageKind, ParticipantId, ParticipantSummary, RoomMessage, RoomSnapshotPayload, RoomSummary,
+    TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId,
 };
 
 use crate::error::ServerError;
@@ -26,6 +26,7 @@ pub enum RoomCommand {
         sender_participant_id: ParticipantId,
         content: String,
         mentions: Vec<ParticipantId>,
+        attachments: Vec<MessageAttachment>,
         reply: Reply<RoomMessage>,
     },
     StartAlignment {
@@ -76,4 +77,21 @@ pub enum RoomCommand {
     DeviceDisconnected {
         device_id: DeviceId,
     },
+}
+
+pub(super) struct AppendMessageInput {
+    pub sender_participant_id: Option<ParticipantId>,
+    pub kind: MessageKind,
+    pub content: String,
+    pub attachments: Vec<MessageAttachment>,
+    pub referenced_files: Vec<String>,
+    pub mentions: Vec<ParticipantId>,
+    pub turn_run_id: Option<TurnRunId>,
+}
+
+pub(super) fn strip_attachment_data(mut message: RoomMessage) -> RoomMessage {
+    for attachment in &mut message.attachments {
+        attachment.data_base64.clear();
+    }
+    message
 }

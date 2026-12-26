@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 use veon_protocol::{
-    ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageKind, OrchestratorError,
-    ParticipantId, ParticipantStatus, ParticipantSummary, RoomEngine, RoomMessage, RoomState,
-    RoomSummary, TurnRunId, WsEnvelope, WsEvent,
+    ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageAttachment, MessageKind,
+    OrchestratorError, ParticipantId, ParticipantStatus, ParticipantSummary, RoomEngine,
+    RoomMessage, RoomState, RoomSummary, TurnRunId, WsEnvelope, WsEvent,
+    validate_message_attachments,
 };
 
-use crate::actor::command::RoomCommand;
-use crate::actor::mentions::resolve_participant_mentions;
+use crate::actor::command::{AppendMessageInput, RoomCommand};
+use crate::actor::mentions::merge_mentions;
 use crate::actor::turns::ActiveTurnRuntime;
 use crate::error::ServerError;
 use crate::repo::RoomRepository;
@@ -55,11 +56,17 @@ impl RoomActor {
                 sender_participant_id,
                 content,
                 mentions,
+                attachments,
                 reply,
             } => {
                 let _ = reply.send(
-                    self.on_send_human_message(sender_participant_id, content, mentions)
-                        .await,
+                    self.on_send_human_message(
+                        sender_participant_id,
+                        content,
+                        mentions,
+                        attachments,
+                    )
+                    .await,
                 );
             }
             RoomCommand::StartAlignment { reply } => {
@@ -226,14 +233,15 @@ impl RoomActor {
         self.emit(WsEvent::ParticipantUpdated(updated_participant));
         self.contexts.insert(participant_id, packet.clone());
         self.emit(WsEvent::ContextPublished(packet.clone()));
-        self.append_message(
-            Some(participant_id),
-            MessageKind::ContextCard,
-            packet.summary.clone(),
-            packet.files.clone(),
-            Vec::new(),
-            None,
-        )
+        self.append_message(AppendMessageInput {
+            sender_participant_id: Some(participant_id),
+            kind: MessageKind::ContextCard,
+            content: packet.summary.clone(),
+            attachments: Vec::new(),
+            referenced_files: packet.files.clone(),
+            mentions: Vec::new(),
+            turn_run_id: None,
+        })
         .await?;
         self.apply_effects(effects).await;
         Ok(packet)
@@ -244,25 +252,28 @@ impl RoomActor {
         sender_participant_id: ParticipantId,
         content: String,
         mentions: Vec<ParticipantId>,
+        attachments: Vec<MessageAttachment>,
     ) -> Result<RoomMessage, ServerError> {
-        if content.trim().is_empty() {
+        if content.trim().is_empty() && attachments.is_empty() {
             return Err(ServerError::InvalidPayload(
-                "message content cannot be empty".to_owned(),
+                "message content and attachments cannot both be empty".to_owned(),
             ));
         }
+        validate_message_attachments(&attachments).map_err(ServerError::InvalidPayload)?;
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
         let resolved_mentions = merge_mentions(&content, mentions, &self.participants);
         let message = self
-            .append_message(
-                Some(sender_participant_id),
-                MessageKind::Chat,
+            .append_message(AppendMessageInput {
+                sender_participant_id: Some(sender_participant_id),
+                kind: MessageKind::Chat,
                 content,
-                Vec::new(),
-                resolved_mentions.clone(),
-                None,
-            )
+                attachments,
+                referenced_files: Vec::new(),
+                mentions: resolved_mentions.clone(),
+                turn_run_id: None,
+            })
             .await?;
         self.last_trigger_seq = Some(message.seq);
         self.dispatch_engine_input(EngineInput::HumanMessage {
@@ -271,18 +282,4 @@ impl RoomActor {
         .await?;
         Ok(message)
     }
-}
-
-pub(super) fn merge_mentions(
-    content: &str,
-    provided: Vec<ParticipantId>,
-    participants: &[ParticipantSummary],
-) -> Vec<ParticipantId> {
-    let mut resolved = resolve_participant_mentions(content, participants);
-    for id in provided {
-        if !resolved.contains(&id) {
-            resolved.push(id);
-        }
-    }
-    resolved
 }

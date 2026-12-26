@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ChevronDown, MessageSquarePlus, Plus, Search, UserPlus } from 'lucide-react';
-import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
+import type { RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
 
 interface RoomListPaneProps {
@@ -24,6 +24,18 @@ function stateBadge(state: RoomState): { label: string; cls: string } | null {
     default:
       return null;
   }
+}
+
+function formatLastMessagePreview(lastMsg: RoomMessage): string {
+  const cleanText = lastMsg.content.replace(/\s+/g, ' ').trim();
+  const attCount = lastMsg.attachments?.length ?? 0;
+  if (!cleanText && attCount > 0) {
+    return attCount === 1 ? '[图片]' : `[${attCount} 张图片]`;
+  }
+  if (cleanText && attCount > 0) {
+    return `${cleanText.slice(0, 32)} [图片]`;
+  }
+  return cleanText.slice(0, 38);
 }
 
 export function RoomListPane({
@@ -77,7 +89,7 @@ export function RoomListPane({
       : null;
 
     const preview = lastMsg
-      ? `${lastSender ? `${lastSender}: ` : ''}${lastMsg.content.replace(/\s+/g, ' ').slice(0, 38)}`
+      ? `${lastSender ? `${lastSender}: ` : ''}${formatLastMessagePreview(lastMsg)}`
       : snap
         ? `${humanCount} 人${agentCount > 0 ? ` · ${agentCount} 个 Agent` : ''}`
         : '点击进入群聊';

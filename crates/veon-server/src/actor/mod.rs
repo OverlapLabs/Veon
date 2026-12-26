@@ -17,9 +17,10 @@ mod tests {
     use chrono::Utc;
     use veon_protocol::{
         AdapterCapabilityMode, AdapterKind, ContextPacket, ContextPacketId, DEFAULT_TURN_LIMIT,
-        DecisionAckPayload, DecisionAckStatus, DeviceId, ParticipantId, ParticipantKind,
-        ParticipantStatus, ParticipantSummary, RoomId, RoomMessage, RoomMode, RoomState,
-        SessionAttachMode, TurnAbortReason, TurnDonePayload, TurnStatusPayload, UserId, WsEvent,
+        DecisionAckPayload, DecisionAckStatus, DeviceId, MessageAttachment, ParticipantId,
+        ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomMessage, RoomMode,
+        RoomState, SessionAttachMode, TurnAbortReason, TurnDonePayload, TurnStatusPayload, UserId,
+        WsEvent,
     };
 
     use super::*;
@@ -267,6 +268,7 @@ mod tests {
                 human.id,
                 "@Codex, please inspect the feed contract.".to_owned(),
                 Vec::new(),
+                Vec::new(),
             )
             .await?;
         assert_eq!(human_message.mentions, vec![agent_a.id]);
@@ -384,6 +386,7 @@ mod tests {
                 human.id,
                 "Please compare cursor pagination with the current page contract.".to_owned(),
                 Vec::new(),
+                Vec::new(),
             )
             .await?;
 
@@ -488,6 +491,7 @@ mod tests {
                 human.id,
                 "Let me share a screenshot in a second.".to_owned(),
                 vec![],
+                vec![],
             )
             .await?;
         let mid_snap = handle.snapshot(None).await?;
@@ -572,6 +576,109 @@ mod tests {
                 break;
             }
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn human_image_attachment_roundtrips_and_strips_base64_for_agent_turns()
+    -> Result<(), ServerError> {
+        let registry = RoomRegistry::new();
+        let lin = UserId::new();
+        let handle = registry
+            .create_room(
+                "Attachment Flow".to_owned(),
+                RoomMode::Ephemeral,
+                DEFAULT_TURN_LIMIT,
+                lin,
+            )
+            .await?;
+        let room_id = handle.room_id();
+        let human = make_human(room_id, lin, "Lin");
+        let agent = make_agent(room_id, lin, DeviceId::new(), "Codex", AdapterKind::Codex);
+        handle.upsert_participant(human.clone()).await?;
+        handle.upsert_participant(agent.clone()).await?;
+
+        let valid_attachment = MessageAttachment {
+            file_name: "ui-bug.png".to_owned(),
+            mime_type: "image/png".to_owned(),
+            data_base64: "AAAA".to_owned(),
+            size_bytes: 3,
+            width: Some(640),
+            height: Some(480),
+        };
+
+        // Empty content + empty attachments rejected.
+        let empty_err = handle
+            .send_human_message(human.id, "   ".to_owned(), Vec::new(), Vec::new())
+            .await;
+        assert!(matches!(empty_err, Err(ServerError::InvalidPayload(_))));
+
+        // Invalid attachment (SVG) rejected.
+        let mut svg_att = valid_attachment.clone();
+        svg_att.mime_type = "image/svg+xml".to_owned();
+        let svg_err = handle
+            .send_human_message(human.id, String::new(), Vec::new(), vec![svg_att])
+            .await;
+        assert!(matches!(svg_err, Err(ServerError::InvalidPayload(_))));
+
+        // Image-only message succeeds and preserves data in MessageCreated + RoomSnapshot.
+        let mut events = handle.subscribe();
+        let created = handle
+            .send_human_message(
+                human.id,
+                String::new(),
+                vec![agent.id],
+                vec![valid_attachment.clone()],
+            )
+            .await?;
+        assert_eq!(created.attachments, vec![valid_attachment.clone()]);
+
+        let snapshot = handle.snapshot(None).await?;
+        assert!(
+            snapshot
+                .messages
+                .iter()
+                .any(|m| m.id == created.id && m.attachments == vec![valid_attachment.clone()])
+        );
+
+        let mut saw_message_created = false;
+        let mut saw_turn_start = false;
+        while let Ok(env) = events.try_recv() {
+            match env.event {
+                WsEvent::MessageCreated(msg) if msg.id == created.id => {
+                    assert_eq!(msg.attachments, vec![valid_attachment.clone()]);
+                    saw_message_created = true;
+                }
+                WsEvent::TurnStart(start) => {
+                    let unread = start
+                        .unread_messages
+                        .iter()
+                        .find(|m| m.id == created.id)
+                        .ok_or_else(|| {
+                            ServerError::Internal("missing unread attachment msg".into())
+                        })?;
+                    assert_eq!(unread.attachments.len(), 1);
+                    assert_eq!(unread.attachments[0].file_name, "ui-bug.png");
+                    assert_eq!(unread.attachments[0].mime_type, "image/png");
+                    assert_eq!(unread.attachments[0].size_bytes, 3);
+                    assert_eq!(unread.attachments[0].width, Some(640));
+                    assert_eq!(unread.attachments[0].height, Some(480));
+                    assert_eq!(unread.attachments[0].data_base64, "");
+                    saw_turn_start = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_message_created);
+        assert!(saw_turn_start);
+
+        let decision = handle
+            .create_decision(lin, "Fix the layout bug".to_owned(), vec![created.id])
+            .await?;
+        assert_eq!(
+            decision.selected_proposals,
+            vec!["[附带 1 张图片]".to_owned()]
+        );
         Ok(())
     }
 }

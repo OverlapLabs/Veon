@@ -7,6 +7,7 @@ use veon_protocol::{
     RoomStateChangedPayload, TurnAbortReason, TurnRunId, UserId, WsEvent,
 };
 
+use crate::actor::command::AppendMessageInput;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
@@ -66,14 +67,15 @@ impl RoomActor {
             .iter()
             .find(|p| p.kind == ParticipantKind::Human && p.owner_user_id == author_user_id)
             .map(|p| p.id);
-        self.append_message(
-            author_participant,
-            MessageKind::Decision,
-            content.to_owned(),
-            Vec::new(),
-            Vec::new(),
-            None,
-        )
+        self.append_message(AppendMessageInput {
+            sender_participant_id: author_participant,
+            kind: MessageKind::Decision,
+            content: content.to_owned(),
+            attachments: Vec::new(),
+            referenced_files: Vec::new(),
+            mentions: Vec::new(),
+            turn_run_id: None,
+        })
         .await?;
         self.emit(WsEvent::DecisionUpdated(record.clone()));
 
@@ -144,23 +146,19 @@ impl RoomActor {
 
     pub(super) async fn append_message(
         &mut self,
-        sender_participant_id: Option<ParticipantId>,
-        kind: MessageKind,
-        content: String,
-        referenced_files: Vec<String>,
-        mentions: Vec<ParticipantId>,
-        turn_run_id: Option<TurnRunId>,
+        input: AppendMessageInput,
     ) -> Result<RoomMessage, ServerError> {
         let message = RoomMessage {
             id: MessageId::new(),
             room_id: self.summary.id,
             seq: self.next_seq,
-            sender_participant_id,
-            kind,
-            content,
-            referenced_files,
-            mentions,
-            turn_run_id,
+            sender_participant_id: input.sender_participant_id,
+            kind: input.kind,
+            content: input.content,
+            attachments: input.attachments,
+            referenced_files: input.referenced_files,
+            mentions: input.mentions,
+            turn_run_id: input.turn_run_id,
             is_interrupted: false,
             abort_reason: None,
             created_at: Utc::now(),
@@ -182,6 +180,7 @@ impl RoomActor {
             sender_participant_id: Some(sender_participant_id),
             kind: MessageKind::Chat,
             content,
+            attachments: Vec::new(),
             referenced_files: Vec::new(),
             mentions: Vec::new(),
             turn_run_id: Some(turn_run_id),

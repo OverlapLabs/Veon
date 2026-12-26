@@ -4,8 +4,9 @@ use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
-    ContextPacket, ContextPacketId, DecisionAck, DecisionId, DecisionRecord, DeviceId, MessageId,
-    ParticipantId, ParticipantSummary, RoomId, RoomMessage, RoomSummary, TurnRunId, UserId,
+    ContextPacket, ContextPacketId, DecisionAck, DecisionId, DecisionRecord, DeviceId,
+    MessageAttachment, MessageId, ParticipantId, ParticipantSummary, RoomId, RoomMessage,
+    RoomSummary, TurnRunId, UserId,
 };
 
 use crate::error::ServerError;
@@ -158,7 +159,8 @@ pub(crate) async fn load_messages(
 ) -> Result<Vec<RoomMessage>, ServerError> {
     let rows = sqlx::query(
         "SELECT id, room_id, seq, sender_participant_id, kind, content,
-                referenced_files, mentions, turn_run_id, is_interrupted, abort_reason, created_at
+                attachments, referenced_files, mentions, turn_run_id,
+                is_interrupted, abort_reason, created_at
          FROM messages
          WHERE room_id = $1
          ORDER BY seq ASC",
@@ -184,6 +186,9 @@ pub(crate) async fn load_messages(
                     .map(ParticipantId::from_uuid),
                 kind: parse_message_kind(row.try_get::<String, _>("kind")?.as_str())?,
                 content: row.try_get("content")?,
+                attachments: row
+                    .try_get::<Json<Vec<MessageAttachment>>, _>("attachments")?
+                    .0,
                 referenced_files: row.try_get::<Json<Vec<String>>, _>("referenced_files")?.0,
                 mentions: mentions.into_iter().map(ParticipantId::from_uuid).collect(),
                 turn_run_id: row

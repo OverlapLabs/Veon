@@ -1,8 +1,8 @@
 use tauri::State;
 use veon_protocol::{
     AlignContinuePayload, AlignStartPayload, ContextPacket, CreateInviteRequest, CreateRoomRequest,
-    DecisionCreatePayload, HealthResponse, JoinRoomRequest, MessageSendPayload, ParticipantId,
-    ParticipantSummary, PublishContextRequest, RoomId, RoomInvite, RoomListResponse,
+    DecisionCreatePayload, HealthResponse, JoinRoomRequest, MessageAttachment, MessageSendPayload,
+    ParticipantId, ParticipantSummary, PublishContextRequest, RoomId, RoomInvite, RoomListResponse,
     RoomSnapshotPayload, RoomSummary, TurnStopPayload, UpsertParticipantRequest, WsEvent,
 };
 
@@ -147,6 +147,7 @@ pub async fn send_message(
     room_id: RoomId,
     content: String,
     mentions: Vec<ParticipantId>,
+    attachments: Option<Vec<MessageAttachment>>,
 ) -> Result<(), String> {
     let client = state.active_client().await?;
     client
@@ -154,6 +155,7 @@ pub async fn send_message(
             room_id,
             content,
             mentions,
+            attachments: attachments.unwrap_or_default(),
         }))
         .await
         .map_err(|e| e.to_string())

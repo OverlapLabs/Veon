@@ -11,6 +11,7 @@ import type {
   DiscoveredSession,
   HealthResponse,
   JoinRoomRequest,
+  MessageAttachment,
   MountSessionArgs,
   MountSessionResult,
   ParticipantSummary,
@@ -208,9 +209,10 @@ export const veonClient = {
     if (isTauriRuntime()) {
       return listen<WsEnvelope>('veon://ws', (event) => handler(event.payload));
     }
-    browserState.wsListeners.add(handler);
+    const listener = (env: WsEnvelope) => handler(env);
+    browserState.wsListeners.add(listener);
     return () => {
-      browserState.wsListeners.delete(handler);
+      browserState.wsListeners.delete(listener);
     };
   },
 
@@ -218,9 +220,10 @@ export const veonClient = {
     if (isTauriRuntime()) {
       return listen<BridgeConnectionStatus>('veon://status', (event) => handler(event.payload));
     }
-    browserState.statusListeners.add(handler);
+    const listener = (status: BridgeConnectionStatus) => handler(status);
+    browserState.statusListeners.add(listener);
     return () => {
-      browserState.statusListeners.delete(handler);
+      browserState.statusListeners.delete(listener);
     };
   },
 
@@ -312,13 +315,18 @@ export const veonClient = {
     sendBrowserEvent({ type: 'room_unsubscribe', payload: { room_id: roomId } });
   },
 
-  async sendMessage(roomId: string, content: string, mentions: string[] = []): Promise<void> {
+  async sendMessage(
+    roomId: string,
+    content: string,
+    mentions: string[] = [],
+    attachments: MessageAttachment[] = [],
+  ): Promise<void> {
     if (isTauriRuntime()) {
-      return invoke('send_message', { roomId, content, mentions });
+      return invoke('send_message', { roomId, content, mentions, attachments });
     }
     sendBrowserEvent({
       type: 'message_send',
-      payload: { room_id: roomId, content, mentions },
+      payload: { room_id: roomId, content, mentions, attachments },
     });
   },
 

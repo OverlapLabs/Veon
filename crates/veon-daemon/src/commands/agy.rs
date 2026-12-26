@@ -68,6 +68,7 @@ pub async fn run_test_agy(
             sender_participant_id: None,
             kind: MessageKind::Chat,
             content: prompt,
+            attachments: Vec::new(),
             referenced_files: Vec::new(),
             mentions: Vec::new(),
             turn_run_id: None,

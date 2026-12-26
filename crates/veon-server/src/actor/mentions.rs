@@ -62,6 +62,20 @@ pub(crate) fn resolve_participant_mentions(
     resolved
 }
 
+pub(crate) fn merge_mentions(
+    content: &str,
+    provided: Vec<ParticipantId>,
+    participants: &[ParticipantSummary],
+) -> Vec<ParticipantId> {
+    let mut resolved = resolve_participant_mentions(content, participants);
+    for id in provided {
+        if !resolved.contains(&id) {
+            resolved.push(id);
+        }
+    }
+    resolved
+}
+
 fn is_valid_mention_prefix(prev: Option<char>) -> bool {
     match prev {
         None => true,

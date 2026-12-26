@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use veon_protocol::{MessageId, MessageKind, ParticipantKind};
+use veon_protocol::{MessageId, MessageKind, ParticipantKind, RoomMessage};
 
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
@@ -34,7 +34,7 @@ impl RoomActor {
         let selected_proposals = unique_source_ids
             .iter()
             .filter_map(|id| messages_by_id.get(id))
-            .map(|message| format_message(message.content.as_str()))
+            .map(|message| format_room_message(message))
             .collect();
 
         let recent_messages: Vec<_> = self
@@ -58,7 +58,7 @@ impl RoomActor {
                     .sender_participant_id
                     .and_then(|id| participant_names.get(&id).copied())
                     .unwrap_or("系统");
-                format!("- {sender}: {}", format_message(message.content.as_str()))
+                format!("- {sender}: {}", format_room_message(message))
             })
             .collect();
         let discussion_summary = if discussion_lines.is_empty() {
@@ -82,7 +82,7 @@ impl RoomActor {
                     .sender_participant_id
                     .and_then(|id| participant_names.get(&id).copied())
                     .unwrap_or("Agent");
-                format!("{sender}: {}", format_message(message.content.as_str()))
+                format!("{sender}: {}", format_room_message(message))
             })
             .collect();
         agent_conclusions.reverse();
@@ -136,15 +136,24 @@ fn append_file(file: &str, files: &mut Vec<String>, seen: &mut HashSet<String>) 
     }
 }
 
-fn format_message(raw: &str) -> String {
-    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+fn format_room_message(message: &RoomMessage) -> String {
+    let collapsed = message
+        .content
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut chars = collapsed.chars();
     let head: String = chars.by_ref().take(1200).collect();
-    if chars.next().is_some() {
+    let text = if chars.next().is_some() {
         format!("{head}…")
-    } else if head.is_empty() {
-        "（空消息）".to_owned()
     } else {
         head
+    };
+    let attachment_count = message.attachments.len();
+    match (text.is_empty(), attachment_count) {
+        (true, 0) => "（空消息）".to_owned(),
+        (true, n) => format!("[附带 {n} 张图片]"),
+        (false, 0) => text,
+        (false, n) => format!("{text} [附带 {n} 张图片]"),
     }
 }

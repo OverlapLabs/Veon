@@ -198,6 +198,7 @@ async fn verify_archive_aborts_active_turn(
             room_id,
             content: "@Codex inspect logs".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -365,6 +366,7 @@ async fn single_websocket_receives_live_events_from_multiple_subscribed_rooms() 
             room_id: r1.room.id,
             content: "@Alpha check room one".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -374,6 +376,7 @@ async fn single_websocket_receives_live_events_from_multiple_subscribed_rooms() 
             room_id: r2.room.id,
             content: "@Beta check room two".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -440,6 +443,7 @@ async fn turn_lease_watchdog_extends_on_delta_and_reclaims_floor_on_expiry() -> 
             room_id,
             content: "@Codex start work".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -487,6 +491,7 @@ async fn turn_lease_watchdog_extends_on_delta_and_reclaims_floor_on_expiry() -> 
             room_id,
             content: "@Codex retry after timeout".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -579,6 +584,7 @@ async fn room_unsubscribe_and_client_only_disconnect_guard() -> Result<()> {
             room_id,
             content: "Should not reach unsubscribed socket".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -790,6 +796,7 @@ async fn targeted_stop_saves_interrupted_draft_and_defers_queue() -> Result<()> 
             room_id,
             content: "@Codex @Antigravity check turn lifecycle".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -814,6 +821,7 @@ async fn targeted_stop_saves_interrupted_draft_and_defers_queue() -> Result<()> 
             room_id,
             content: "Adding extra context while Codex streams".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
