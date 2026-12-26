@@ -91,6 +91,7 @@ export function AdapterCliConfigBox({
         <button
           type="button"
           className="btn btn-ghost btn-sm cli-toggle-btn"
+          aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
         >
           {expanded ? '收起' : status.available ? '配置路径' : '配置'}

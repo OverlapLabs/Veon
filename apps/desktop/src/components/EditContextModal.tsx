@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { FileCode2, X } from 'lucide-react';
 import type { ContextPacket, ParticipantSummary } from '../types/protocol';
 
@@ -30,6 +30,16 @@ export function EditContextModal({
   const [customFile, setCustomFile] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing) {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const addFile = () => {
     const trimmed = customFile.trim();
@@ -68,10 +78,23 @@ export function EditContextModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
+      <form
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`更新 ${agent.display_name} 的共享摘要`}
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={handleSubmit}
+      >
         <div className="modal-head">
           <h3>更新 {agent.display_name} 的共享摘要（L0）</h3>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            aria-label="关闭"
+            title="关闭 (Esc)"
+          >
             <X size={18} />
           </button>
         </div>
@@ -117,15 +140,29 @@ export function EditContextModal({
                 onChange={(e) => setBranchName(e.target.value)}
                 placeholder="main"
               />
-              <label style={{ marginTop: 8 }}>补充引用文件</label>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <label htmlFor="editCustomFile" style={{ marginTop: 8 }}>
+                补充引用文件
+              </label>
+              <div style={{ display: 'flex', gap: 8 }}>
                 <input
+                  id="editCustomFile"
                   className="input"
                   value={customFile}
                   onChange={(e) => setCustomFile(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && customFile.trim()) {
+                      e.preventDefault();
+                      addFile();
+                    }
+                  }}
                   placeholder="src/api/feed.rs"
                 />
-                <button type="button" className="btn btn-secondary btn-sm" onClick={addFile}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={addFile}
+                  disabled={!customFile.trim()}
+                >
                   添加
                 </button>
               </div>

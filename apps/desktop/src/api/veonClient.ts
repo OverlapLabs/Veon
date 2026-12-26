@@ -258,6 +258,13 @@ export const veonClient = {
     return browserFetch<RoomSummary>(`/api/v1/rooms/${roomId}/archive`, { method: 'POST' });
   },
 
+  async unarchiveRoom(roomId: string): Promise<RoomSummary> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSummary>('unarchive_room', { roomId });
+    }
+    return browserFetch<RoomSummary>(`/api/v1/rooms/${roomId}/unarchive`, { method: 'POST' });
+  },
+
   async createInvite(roomId: string, ttlSeconds?: number): Promise<RoomInvite> {
     if (isTauriRuntime()) {
       return invoke<RoomInvite>('create_invite', { roomId, ttlSeconds: ttlSeconds ?? null });

@@ -78,7 +78,7 @@ export function LeftRail({
           type="button"
           className="rail-btn rail-theme-btn"
           onClick={onToggleTheme}
-          title={theme === 'light' ? '切换深色主题' : '切换飞书浅色主题'}
+          title={theme === 'light' ? '切换深色主题' : '切换浅色主题'}
           aria-label="切换主题"
         >
           {theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}

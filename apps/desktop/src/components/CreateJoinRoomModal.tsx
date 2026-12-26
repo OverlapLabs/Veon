@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import type { RoomMode } from '../types/protocol';
 
@@ -7,6 +7,16 @@ interface CreateJoinRoomModalProps {
   onCreate: (title: string, mode: RoomMode, defaultTurnLimit: number) => Promise<void>;
   onJoin: (inviteToken: string, displayName?: string) => Promise<void>;
   onClose: () => void;
+}
+
+const DEFAULT_TURN_LIMIT = 2;
+const MIN_TURN_LIMIT = 1;
+const MAX_TURN_LIMIT = 10;
+
+function clampTurnLimit(raw: string): number {
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (Number.isNaN(parsed)) return DEFAULT_TURN_LIMIT;
+  return Math.max(MIN_TURN_LIMIT, Math.min(MAX_TURN_LIMIT, parsed));
 }
 
 export function CreateJoinRoomModal({
@@ -18,10 +28,42 @@ export function CreateJoinRoomModal({
   const [tab, setTab] = useState<'create' | 'join'>(initialTab);
   const [title, setTitle] = useState('');
   const [mode, setMode] = useState<RoomMode>('persistent');
-  const [turnLimit, setTurnLimit] = useState(2);
+  const [turnLimitInput, setTurnLimitInput] = useState(String(DEFAULT_TURN_LIMIT));
   const [inviteToken, setInviteToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleTurnLimitChange = (raw: string) => {
+    if (raw === '') {
+      setTurnLimitInput('');
+      return;
+    }
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isNaN(parsed)) return;
+    if (parsed > MAX_TURN_LIMIT) {
+      setTurnLimitInput(String(MAX_TURN_LIMIT));
+      return;
+    }
+    if (parsed < 0) {
+      setTurnLimitInput(String(MIN_TURN_LIMIT));
+      return;
+    }
+    setTurnLimitInput(String(parsed));
+  };
+
+  const handleTurnLimitBlur = () => {
+    setTurnLimitInput(String(clampTurnLimit(turnLimitInput)));
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing) {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -33,7 +75,9 @@ export function CreateJoinRoomModal({
           setError('请输入群聊名称');
           return;
         }
-        await onCreate(title.trim(), mode, turnLimit);
+        const resolvedTurnLimit = clampTurnLimit(turnLimitInput);
+        setTurnLimitInput(String(resolvedTurnLimit));
+        await onCreate(title.trim(), mode, resolvedTurnLimit);
       } else {
         if (!inviteToken.trim()) {
           setError('请粘贴队友分享的邀请码');
@@ -51,7 +95,15 @@ export function CreateJoinRoomModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
+      <form
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label={tab === 'create' ? '新建群聊' : '邀请码加入'}
+        noValidate
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={handleSubmit}
+      >
         <div className="modal-head">
           <div style={{ display: 'flex', gap: 6 }}>
             <button
@@ -75,7 +127,13 @@ export function CreateJoinRoomModal({
               邀请码加入
             </button>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            aria-label="关闭"
+            title="关闭 (Esc)"
+          >
             <X size={18} />
           </button>
         </div>
@@ -107,18 +165,25 @@ export function CreateJoinRoomModal({
                     <option value="persistent">持久群聊</option>
                     <option value="ephemeral">临时群聊</option>
                   </select>
+                  <span className="field-hint">
+                    持久群聊长期保留记录；临时群聊适合一次性排查后归档
+                  </span>
                 </div>
                 <div className="field">
                   <label htmlFor="turnLimit">连续发言上限</label>
                   <input
                     id="turnLimit"
                     type="number"
-                    min={1}
-                    max={10}
+                    min={MIN_TURN_LIMIT}
+                    max={MAX_TURN_LIMIT}
                     className="input"
-                    value={turnLimit}
-                    onChange={(e) => setTurnLimit(Math.max(1, Math.min(10, Number(e.target.value) || 2)))}
+                    value={turnLimitInput}
+                    onChange={(e) => handleTurnLimitChange(e.target.value)}
+                    onBlur={handleTurnLimitBlur}
                   />
+                  <span className="field-hint">
+                    1–10 轮，控制 Agent 连续自动对话轮数，避免无限循环
+                  </span>
                 </div>
               </div>
             </>
