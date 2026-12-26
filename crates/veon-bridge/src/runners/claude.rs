@@ -13,11 +13,14 @@ use crate::adapter::{AdapterCliStatus, AgentAdapter, LocalTurnEvent, WriteBackOu
 use crate::discovery::{DiscoveryConfig, claude::discover_claude_sessions};
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
-use crate::runners::process::{ParsedStreamState, resolve_binary_with_home, run_streaming_cli};
+use crate::runners::process::{
+    DECISION_FOLLOWUP_TIMEOUT, ParsedStreamState, resolve_binary_with_home, run_one_shot_cli,
+    run_streaming_cli,
+};
 use crate::runners::prompt::prepare_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::session::{DiscoveredSession, RefreshMechanism};
-use crate::writeback::write_decision_file;
+use crate::writeback::{decision_followup_prompt, write_decision_file};
 
 const CLAUDE_INSTALL_HINT: &str = "npm install -g @anthropic-ai/claude-code";
 
@@ -93,6 +96,20 @@ impl ClaudeCodeAdapter {
             "--verbose".to_owned(),
         ]);
         args
+    }
+
+    pub fn build_decision_followup_args(session_ref: &str, prompt: &str) -> Vec<String> {
+        vec![
+            "--resume".to_owned(),
+            session_ref.to_owned(),
+            "-p".to_owned(),
+            prompt.to_owned(),
+            "--permission-mode".to_owned(),
+            "plan".to_owned(),
+            "--output-format".to_owned(),
+            "stream-json".to_owned(),
+            "--verbose".to_owned(),
+        ]
     }
 }
 
@@ -244,10 +261,44 @@ impl AgentAdapter for ClaudeCodeAdapter {
         payload: &DecisionSyncPayload,
     ) -> Result<WriteBackOutcome, BridgeError> {
         let decision_file = write_decision_file(workspace_root, payload)?;
+        let target_session = payload
+            .local_session_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                payload
+                    .runtime_session_ref
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            });
+        if let Some(session_ref) = target_session {
+            let binary =
+                self.resolve_claude_binary()
+                    .ok_or_else(|| BridgeError::AdapterUnavailable {
+                        adapter: "claude_code".to_owned(),
+                        detail: "could not locate 'claude' CLI binary for decision follow-up"
+                            .to_owned(),
+                    })?;
+            let args = Self::build_decision_followup_args(
+                session_ref,
+                &decision_followup_prompt(payload, &decision_file),
+            );
+            run_one_shot_cli(&binary, &args, workspace_root, DECISION_FOLLOWUP_TIMEOUT).await?;
+            return Ok(WriteBackOutcome {
+                decision_file,
+                refresh_applied: RefreshMechanism::CliResumeSharedStore,
+                note: format!(
+                    "Decision was sent to the original Claude Code session ({session_ref}) with --resume."
+                ),
+            });
+        }
         Ok(WriteBackOutcome {
             decision_file,
-            refresh_applied: RefreshMechanism::CliResumeSharedStore,
-            note: "Saved decision markdown; resume via 'claude --resume <session_id>' or reload IDE panel.".to_owned(),
+            refresh_applied: RefreshMechanism::WorkspaceFileAndMcp,
+            note: "Saved decision markdown because no original Claude Code session was attached."
+                .to_owned(),
         })
     }
 }
@@ -283,6 +334,10 @@ mod tests {
         let forked = ClaudeCodeAdapter::build_read_only_args(&req, "check cache");
         assert!(forked.contains(&"--resume".to_owned()));
         assert!(forked.contains(&"--fork-session".to_owned()));
+
+        let followup = ClaudeCodeAdapter::build_decision_followup_args("claude-42", "confirmed");
+        assert_eq!(followup[0..4], ["--resume", "claude-42", "-p", "confirmed"]);
+        assert!(followup.contains(&"plan".to_owned()));
     }
 
     #[test]

@@ -83,6 +83,21 @@ pub fn write_decision_file(
     Ok(target)
 }
 
+/// Builds the short prompt used when a decision is sent directly to a local agent session.
+pub fn decision_followup_prompt(payload: &DecisionSyncPayload, decision_file: &Path) -> String {
+    format!(
+        "Veon group decision synced for room {} (decision {}).\n\
+         The human confirmed this plan:\n\n{}\n\n\
+         Full handoff: {}\n\n\
+         Review the decision against the current conversation and workspace. Do not edit files.\n\
+         Acknowledge the plan and state the next implementation steps, then wait for confirmation.",
+        payload.room_id,
+        payload.decision_id,
+        payload.content.trim(),
+        decision_file.display()
+    )
+}
+
 fn adapter_label(adapter: Option<AdapterKind>) -> &'static str {
     match adapter {
         Some(AdapterKind::Antigravity) => "Antigravity",

@@ -1,9 +1,11 @@
 pub mod antigravity;
 pub mod antigravity_api;
+mod antigravity_followup;
 pub mod antigravity_stream;
 pub mod claude;
 pub mod codex;
 pub(crate) mod codex_app_server;
+pub(crate) mod codex_followup;
 pub(crate) mod codex_rpc;
 pub(crate) mod codex_stream;
 pub mod process;

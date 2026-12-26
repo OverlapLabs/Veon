@@ -18,8 +18,7 @@ pub use crate::runners::antigravity_stream::parse_agy_stream_line;
 use crate::runners::process::{resolve_binary_with_home, run_streaming_cli_with_policy};
 use crate::runners::prompt::prepare_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
-use crate::session::{DiscoveredSession, RefreshMechanism, SessionSurface};
-use crate::writeback::write_decision_file;
+use crate::session::{DiscoveredSession, SessionSurface};
 
 const AGY_INSTALL_HINT: &str = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
@@ -41,21 +40,25 @@ const READ_ONLY_AGY_SETTINGS: &str = r#"{"agentMode":"","enableTerminalSandbox":
 
 #[derive(Debug, Clone)]
 pub struct AntigravityAdapter {
-    home_dir: PathBuf,
+    pub(super) home_dir: PathBuf,
+    pub(super) allow_env_ls_discovery: bool,
     binary_override: Arc<RwLock<Option<PathBuf>>>,
-    effort: Option<String>,
+    pub(super) effort: Option<String>,
     review_policy: OutboundReviewPolicy,
 }
 
 impl AntigravityAdapter {
     pub fn from_system() -> Result<Self, BridgeError> {
         let cfg = DiscoveryConfig::from_system()?;
-        Ok(Self::with_home(cfg.home_dir))
+        let mut adapter = Self::with_home(cfg.home_dir);
+        adapter.allow_env_ls_discovery = true;
+        Ok(adapter)
     }
 
     pub fn with_home(home_dir: PathBuf) -> Self {
         Self {
             home_dir,
+            allow_env_ls_discovery: false,
             binary_override: Arc::new(RwLock::new(None)),
             effort: None,
             review_policy: OutboundReviewPolicy::AutoBlock,
@@ -145,11 +148,13 @@ impl AntigravityAdapter {
         let prompt_text = format!(
             "Veon group decision synced (room {}, decision {}).\n\
              Saved locally at: {}\n\n\
+             Original Antigravity conversation: {}\n\n\
              Agreed decision:\n{}\n\n\
              Please review this decision against the local workspace and await my confirmation before editing code.",
             payload.room_id,
             payload.decision_id,
             decision_file.display(),
+            payload.local_session_ref.as_deref().unwrap_or("unassigned"),
             payload.content.trim()
         );
 
@@ -276,42 +281,8 @@ impl AgentAdapter for AntigravityAdapter {
         workspace_root: &Path,
         payload: &DecisionSyncPayload,
     ) -> Result<WriteBackOutcome, BridgeError> {
-        // A GUI conversation ID is not a valid `agy --resume` trajectory. Resolve a CLI
-        // shadow ID when the transport did not already persist one, and leave the field empty
-        // for GUI-only sessions so the generated handoff never advertises a broken command.
-        let mut handoff_payload = payload.clone();
-        if handoff_payload.runtime_session_ref.is_none() {
-            handoff_payload.runtime_session_ref = self
-                .resolve_resumable_cli_id(payload.local_session_ref.as_deref())
-                .await;
-        }
-        let decision_file = write_decision_file(workspace_root, &handoff_payload)?;
-        let (refresh_applied, note) = match handoff_payload.attach_mode {
-            SessionAttachMode::ForkNewSession => {
-                let resume = handoff_payload
-                    .runtime_session_ref
-                    .as_deref()
-                    .map(|id| format!("agy --resume {id}"));
-                (
-                    RefreshMechanism::WorkspaceFileAndMcp,
-                    match resume {
-                        Some(command) => format!(
-                            "Saved self-contained handoff; original Antigravity GUI was left untouched. Continue the CLI shadow with '{command}' or paste the handoff instruction into the original GUI."
-                        ),
-                        None => "Saved self-contained handoff; original Antigravity GUI was left untouched. Paste the handoff instruction into the original GUI.".to_owned(),
-                    },
-                )
-            }
-            SessionAttachMode::ContinueInPlace => (
-                RefreshMechanism::WorkspaceFileAndMcp,
-                "Saved self-contained handoff at .veon/rooms/<id>/decision.md. The original Antigravity GUI thread was left untouched.".to_owned(),
-            ),
-        };
-        Ok(WriteBackOutcome {
-            decision_file,
-            refresh_applied,
-            note,
-        })
+        self.write_back_decision_with_followup(workspace_root, payload)
+            .await
     }
 }
 
@@ -390,6 +361,11 @@ mod tests {
             body["prompt"][0]["text"]
                 .as_str()
                 .is_some_and(|s| s.contains("Retry-After"))
+        );
+        assert!(
+            body["prompt"][0]["text"]
+                .as_str()
+                .is_some_and(|s| s.contains("Original Antigravity conversation: gui-123"))
         );
         Ok(())
     }

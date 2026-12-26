@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
@@ -18,8 +19,8 @@ pub struct GuiConversationSummary {
 
 /// Official Connect HTTP+JSON client for Antigravity's local `ConversationService`.
 ///
-/// Strictly reads the documented environment variables injected by Antigravity
-/// (`ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN`, and optional `ANTIGRAVITY_PROJECT_ID`).
+/// Reads the documented Antigravity environment variables, or the local daemon discovery file
+/// when a desktop-launched process did not inherit that environment.
 #[derive(Debug, Clone)]
 pub struct ConversationServiceClient {
     base_url: String,
@@ -52,6 +53,87 @@ impl ConversationServiceClient {
             .filter(|s| !s.is_empty());
 
         Self::new(&address, csrf_token, default_project_id)
+    }
+
+    /// Builds a client from the shell environment or Antigravity's local daemon discovery file.
+    /// Desktop-launched Bridge processes generally do not inherit the environment of an
+    /// Antigravity terminal, while the running language server records the same endpoint and
+    /// CSRF token in `~/.gemini/antigravity/daemon/hub_<port>.json`.
+    pub fn from_env_or_home(home_dir: &Path) -> Result<Self, BridgeError> {
+        let env_address = std::env::var("ANTIGRAVITY_LS_ADDRESS")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let env_token = std::env::var("ANTIGRAVITY_CSRF_TOKEN")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if let (Some(address), Some(token)) = (env_address, env_token) {
+            return Self::new(
+                &address,
+                token,
+                std::env::var("ANTIGRAVITY_PROJECT_ID")
+                    .ok()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty()),
+            );
+        }
+
+        Self::from_daemon_home(home_dir)
+    }
+
+    pub(crate) fn from_daemon_home(home_dir: &Path) -> Result<Self, BridgeError> {
+        let daemon_dir = home_dir.join(".gemini").join("antigravity").join("daemon");
+        let Ok(entries) = fs::read_dir(&daemon_dir) else {
+            return Err(BridgeError::AdapterUnavailable {
+                adapter: "antigravity_gui".to_owned(),
+                detail: "Antigravity ConversationService daemon discovery directory is unavailable"
+                    .to_owned(),
+            });
+        };
+        let mut candidates = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        name.starts_with("hub_")
+                            && Path::new(name)
+                                .extension()
+                                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+                    })
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|path| {
+            fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        });
+        for path in candidates.into_iter().rev() {
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(metadata) = serde_json::from_str::<HubDiscovery>(&raw) else {
+                continue;
+            };
+            if metadata.http_port == 0 || metadata.csrf_token.trim().is_empty() {
+                continue;
+            }
+            return Self::new(
+                &format!("127.0.0.1:{}", metadata.http_port),
+                metadata.csrf_token,
+                std::env::var("ANTIGRAVITY_PROJECT_ID")
+                    .ok()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty()),
+            );
+        }
+
+        Err(BridgeError::AdapterUnavailable {
+            adapter: "antigravity_gui".to_owned(),
+            detail: "Antigravity ConversationService endpoint was not found in environment or daemon discovery files".to_owned(),
+        })
     }
 
     pub fn new(
@@ -161,6 +243,14 @@ impl ConversationServiceClient {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct HubDiscovery {
+    #[serde(rename = "httpPort")]
+    http_port: u16,
+    #[serde(rename = "csrfToken")]
+    csrf_token: String,
+}
+
 fn parse_conversation_summary(val: &Value) -> Option<GuiConversationSummary> {
     let id = val.get("id")?.as_str()?.to_owned();
     let title = val
@@ -256,6 +346,27 @@ mod tests {
         assert!(lower.contains("connect-protocol-version: 1"));
         assert!(lower.contains("x-antigravity-csrf-token: csrf-test-token"));
         assert!(raw_req.contains("Retry-After"));
+        Ok(())
+    }
+
+    #[test]
+    fn reads_desktop_language_server_endpoint_from_hub_discovery_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let daemon_dir = dir
+            .path()
+            .join(".gemini")
+            .join("antigravity")
+            .join("daemon");
+        std::fs::create_dir_all(&daemon_dir)?;
+        std::fs::write(
+            daemon_dir.join("hub_4567.json"),
+            r#"{"pid":123,"httpsPort":0,"httpPort":4567,"csrfToken":"csrf-from-hub","lsVersion":"test","subclientType":"hub"}"#,
+        )?;
+
+        let client = ConversationServiceClient::from_daemon_home(dir.path())?;
+        assert_eq!(client.base_url, "http://127.0.0.1:4567");
+        assert_eq!(client.csrf_token, "csrf-from-hub");
         Ok(())
     }
 }

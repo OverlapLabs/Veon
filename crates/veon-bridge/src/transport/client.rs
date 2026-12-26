@@ -304,7 +304,11 @@ impl BridgeClient {
                 self.cancel_turn(abort.turn_run_id);
             }
             WsEvent::DecisionSync(payload) => {
-                handle_decision_sync(self, payload, out_tx.clone()).await;
+                let client = self.clone();
+                let relay = out_tx.clone();
+                tokio::spawn(async move {
+                    handle_decision_sync(&client, payload, relay).await;
+                });
             }
             WsEvent::Error(err) => {
                 warn!(code = ?err.code, message = %err.message, "received protocol error");

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -95,6 +96,50 @@ pub fn resolve_binary_with_home(
     }
 
     None
+}
+
+pub(crate) const DECISION_FOLLOWUP_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Runs a one-shot local CLI command with a hard timeout and `kill_on_drop` cleanup.
+/// Used for decision follow-ups whose generated answer is not part of the room stream.
+pub(crate) async fn run_one_shot_cli(
+    binary: &Path,
+    args: &[String],
+    workspace_root: &Path,
+    timeout_limit: Duration,
+) -> Result<(), BridgeError> {
+    let mut cmd = Command::new(binary);
+    cmd.args(args)
+        .current_dir(workspace_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+
+    let child = cmd.spawn()?;
+    let output = tokio::time::timeout(timeout_limit, child.wait_with_output())
+        .await
+        .map_err(|_| {
+            BridgeError::Internal(format!(
+                "decision follow-up CLI timed out after {}s",
+                timeout_limit.as_secs()
+            ))
+        })??;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let detail = if stderr.is_empty() {
+        format!("agent process exited with status {}", output.status)
+    } else {
+        format!(
+            "agent process exited with status {}: {stderr}",
+            output.status
+        )
+    };
+    Err(BridgeError::Internal(detail))
 }
 
 /// Spawns a read-only agent CLI in an isolated process group using fail-closed `AutoBlock` policy.
