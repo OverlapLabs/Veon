@@ -12,8 +12,8 @@ This file adds UI and interaction rules for `apps/desktop`. The product-level so
 ├── 已归档
 └── 当前房间
     ├── 消息流
-    ├── 成员与对话
-    ├── 共享 L0
+    ├── 成员与会话
+    ├── 共享上下文
     └── 决策
 
 设置

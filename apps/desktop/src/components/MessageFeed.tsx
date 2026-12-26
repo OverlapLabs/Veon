@@ -117,7 +117,7 @@ export function MessageFeed({
               邀请队友
             </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={onOpenInviteAgent}>
-              邀请对话
+              接入 Agent
             </button>
           </div>
         </div>

@@ -292,10 +292,10 @@ export function Composer({
     <div className="composer-wrap">
       <div className={`composer-box${decisionMode ? ' decision-mode' : ''}`}>
         {popoverOpen && !decisionMode && (
-          <div className="mention-popover" role="listbox" aria-label="提及或邀请 Agent 对话">
+          <div className="mention-popover" role="listbox" aria-label="提及或接入 Agent 会话">
             {matchingRoomAgents.length > 0 && (
               <>
-                <div className="mention-group-label">群内对话</div>
+                <div className="mention-group-label">群内 Agent</div>
                 {matchingRoomAgents.map((agent) => {
                   const idx = runningIndex;
                   runningIndex += 1;
@@ -334,7 +334,7 @@ export function Composer({
 
             {matchingLocalToInvite.length > 0 && (
               <>
-                <div className="mention-group-label">本地对话</div>
+                <div className="mention-group-label">本地 Agent 会话</div>
                 {matchingLocalToInvite.map((session) => {
                   const idx = runningIndex;
                   runningIndex += 1;
@@ -379,7 +379,7 @@ export function Composer({
                   onClick={() => handleSelectOption({ kind: 'browse_all' })}
                 >
                   <FolderPlus size={15} style={{ color: 'var(--accent-primary)', flex: 'none' }} />
-                  <span>更多对话...</span>
+                  <span>更多 Agent 会话...</span>
                 </button>
               );
             })()}
@@ -396,7 +396,7 @@ export function Composer({
                 setPopoverOpen((v) => !v);
                 textareaRef.current?.focus();
               }}
-              title="@ 对话"
+              title="@ Agent"
             >
               <AtSign size={14} />
               <span>@</span>
@@ -405,10 +405,10 @@ export function Composer({
               type="button"
               className="tool-btn"
               onClick={() => onOpenInviteModal({ fromMention: false })}
-              title="邀请对话"
+              title="接入 Agent"
             >
               <Plus size={14} />
-              <span>对话</span>
+              <span>Agent</span>
             </button>
             <button
               type="button"
@@ -481,7 +481,7 @@ export function Composer({
                 ? '输入群决策...'
                 : isSpeaking
                   ? '输入消息以打断当前发言...'
-                  : '发送消息，输入 @ 提及或邀请对话'
+                  : '发送消息，输入 @ 提及或接入 Agent'
             }
           />
           <button

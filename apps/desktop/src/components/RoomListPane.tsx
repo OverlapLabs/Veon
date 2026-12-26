@@ -79,7 +79,7 @@ export function RoomListPane({
     const preview = lastMsg
       ? `${lastSender ? `${lastSender}: ` : ''}${lastMsg.content.replace(/\s+/g, ' ').slice(0, 38)}`
       : snap
-        ? `${humanCount} 人${agentCount > 0 ? ` · ${agentCount} 个对话` : ''}`
+        ? `${humanCount} 人${agentCount > 0 ? ` · ${agentCount} 个 Agent` : ''}`
         : '点击进入群聊';
 
     return (

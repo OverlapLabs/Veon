@@ -460,7 +460,7 @@ export function useVeonStore() {
       if (mounted.length === 1) {
         showToast('success', `已邀请 ${mounted[0].display_name} 加入群聊`);
       } else if (mounted.length > 1) {
-        showToast('success', `已邀请 ${mounted.length} 个 Agent 对话加入群聊`);
+        showToast('success', `已接入 ${mounted.length} 个 Agent 会话加入群聊`);
       }
       return mounted;
     },

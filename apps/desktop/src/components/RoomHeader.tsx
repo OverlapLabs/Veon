@@ -61,7 +61,7 @@ export function RoomHeader({
             <span data-tauri-drag-region>已归档</span>
           ) : (
             <span data-tauri-drag-region>
-              {humans.length} 人{activeAgents.length > 0 ? ` · ${liveAgents.length} 对话` : ''}
+              {humans.length} 人{activeAgents.length > 0 ? ` · ${liveAgents.length} 个 Agent` : ''}
             </span>
           )}
         </div>
@@ -71,7 +71,7 @@ export function RoomHeader({
         type="button"
         className="header-roster"
         onClick={onOpenMembersDrawer}
-        title="查看群成员与已邀请的 Agent 对话"
+        title="查看群成员与已接入的 Agent 会话"
       >
         {visibleRoster.map((p) => (
           <Avatar
@@ -101,10 +101,10 @@ export function RoomHeader({
               type="button"
               className="btn btn-primary btn-sm"
               onClick={onOpenInviteAgent}
-              title="按 Agent → Project → 对话列表邀请进群"
+              title="按 Agent → 项目 → 会话列表接入"
             >
               <Bot size={14} />
-              <span>邀对话</span>
+              <span>接入 Agent</span>
             </button>
             {isCreator && (
               <button

@@ -216,7 +216,7 @@ export function InviteAgentModal({
 
     if (manualMode) {
       if (!manualName.trim() || !manualGoal.trim() || !manualSummary.trim()) {
-        setError('请填写对话显示名、目标与分享摘要');
+        setError('请填写 Agent 显示名、目标与分享摘要');
         return;
       }
       setSubmitting(true);
@@ -255,7 +255,7 @@ export function InviteAgentModal({
     }
 
     if (selected.length === 0) {
-      setError('请先从左侧选择至少一个 Agent 对话');
+      setError('请先从左侧选择至少一个 Agent 会话');
       return;
     }
 
@@ -299,7 +299,7 @@ export function InviteAgentModal({
         onSubmit={handleSubmit}
       >
         <div className="modal-head">
-          <h3>邀请对话 · {roomTitle}</h3>
+          <h3>接入 Agent · {roomTitle}</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
             <X size={18} />
           </button>
@@ -409,7 +409,7 @@ export function InviteAgentModal({
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="搜索项目或对话"
+                    placeholder="搜索项目或会话"
                     autoFocus
                   />
                 </div>
@@ -457,7 +457,7 @@ export function InviteAgentModal({
                 {visibleGroups.length === 0 ? (
                   <div className="picker-empty">
                     <p style={{ margin: '0 0 12px', fontSize: 13 }}>
-                      {isTauriRuntime() ? '暂无匹配对话' : '暂无本地对话'}
+                      {isTauriRuntime() ? '暂无匹配会话' : '暂无本地会话'}
                     </p>
                     <button
                       type="button"
@@ -587,7 +587,7 @@ export function InviteAgentModal({
               <div className="picker-selected-scroll">
                 {selected.length === 0 ? (
                   <div className="picker-empty" style={{ paddingTop: 72 }}>
-                    <p style={{ margin: 0, fontSize: 13 }}>未选择对话</p>
+                    <p style={{ margin: 0, fontSize: 13 }}>未选择会话</p>
                   </div>
                 ) : (
                   selected.map((item) => (

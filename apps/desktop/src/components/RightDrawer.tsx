@@ -60,14 +60,14 @@ export function RightDrawer({
           className={`drawer-tab${tab === 'members' ? ' active' : ''}`}
           onClick={() => onSelectTab('members')}
         >
-          成员与对话
+          成员与会话
         </button>
         <button
           type="button"
           className={`drawer-tab${tab === 'context' ? ' active' : ''}`}
           onClick={() => onSelectTab('context')}
         >
-          共享 L0 ({contexts.length})
+          共享上下文 ({contexts.length})
         </button>
         <button
           type="button"
@@ -99,7 +99,7 @@ export function RightDrawer({
                   onClick={onOpenInviteAgent}
                 >
                   <Bot size={14} />
-                  <span>邀对话</span>
+                  <span>接入 Agent</span>
                 </button>
               </div>
             )}
@@ -127,10 +127,10 @@ export function RightDrawer({
             </div>
 
             <div>
-              <div className="drawer-section-title">对话 ({agents.length})</div>
+              <div className="drawer-section-title">Agent 会话 ({agents.length})</div>
               {agents.length === 0 ? (
                 <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                  <p style={{ margin: 0 }}>暂无对话</p>
+                  <p style={{ margin: 0 }}>暂无 Agent 会话</p>
                 </div>
               ) : (
                 agents.map((a) => {
