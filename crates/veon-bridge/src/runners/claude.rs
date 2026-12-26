@@ -14,7 +14,7 @@ use crate::discovery::{DiscoveryConfig, claude::discover_claude_sessions};
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
 use crate::runners::process::{ParsedStreamState, resolve_binary_with_home, run_streaming_cli};
-use crate::runners::prompt::build_turn_prompt;
+use crate::runners::prompt::prepare_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::session::{DiscoveredSession, RefreshMechanism};
 use crate::writeback::write_decision_file;
@@ -225,8 +225,8 @@ impl AgentAdapter for ClaudeCodeAdapter {
                     adapter: "claude_code".to_owned(),
                     detail: "could not locate 'claude' CLI binary".to_owned(),
                 })?;
-        let prompt = build_turn_prompt(request);
-        let args = Self::build_read_only_args(request, &prompt);
+        let prepared = prepare_turn_prompt(request, policy.workspace_root())?;
+        let args = Self::build_read_only_args(request, &prepared.prompt);
         run_streaming_cli(
             &binary,
             &args,

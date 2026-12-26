@@ -88,10 +88,3 @@ pub(super) struct AppendMessageInput {
     pub mentions: Vec<ParticipantId>,
     pub turn_run_id: Option<TurnRunId>,
 }
-
-pub(super) fn strip_attachment_data(mut message: RoomMessage) -> RoomMessage {
-    for attachment in &mut message.attachments {
-        attachment.data_base64.clear();
-    }
-    message
-}

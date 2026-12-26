@@ -8,7 +8,7 @@ use veon_protocol::{
     TurnStartPayload, TurnStatusPayload, WsEvent,
 };
 
-use crate::actor::command::{AppendMessageInput, strip_attachment_data};
+use crate::actor::command::AppendMessageInput;
 use crate::actor::mentions::merge_mentions;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
@@ -248,7 +248,6 @@ impl RoomActor {
             .iter()
             .filter(|m| m.seq > last_seen)
             .cloned()
-            .map(strip_attachment_data)
             .collect();
         let participant = self.participants.iter().find(|p| p.id == participant_id);
         let local_session_ref = participant.and_then(|p| p.local_session_ref.clone());

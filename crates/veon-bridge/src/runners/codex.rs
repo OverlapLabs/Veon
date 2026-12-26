@@ -15,10 +15,10 @@ use crate::discovery::{
 };
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
-use crate::runners::codex_app_server::run_codex_app_server_turn;
+use crate::runners::codex_app_server::run_codex_app_server_turn_with_images;
 pub use crate::runners::codex_rpc::parse_codex_json_line;
 use crate::runners::process::resolve_binary_with_home;
-use crate::runners::prompt::build_turn_prompt;
+use crate::runners::prompt::prepare_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::session::{DiscoveredSession, RefreshMechanism};
 use crate::writeback::write_decision_file;
@@ -152,12 +152,13 @@ impl AgentAdapter for CodexAdapter {
                     adapter: "codex".to_owned(),
                     detail: "could not locate 'codex' binary".to_owned(),
                 })?;
-        let prompt = build_turn_prompt(&effective_req);
-        run_codex_app_server_turn(
+        let prepared = prepare_turn_prompt(&effective_req, policy.workspace_root())?;
+        run_codex_app_server_turn_with_images(
             &binary,
             &effective_req,
             policy.workspace_root(),
-            &prompt,
+            &prepared.prompt,
+            &prepared.image_paths,
             &events_tx,
             &cancel,
         )
@@ -269,6 +270,20 @@ mod tests {
         let ephemeral_rpc = CodexAdapter::build_app_server_ephemeral_fork_rpc(2, "thr_123");
         assert_eq!(ephemeral_rpc["params"]["ephemeral"], true);
         assert!(ephemeral_rpc["params"].get("threadSource").is_none());
+
+        let image_rpc = CodexAdapter::build_app_server_turn_start_rpc_with_images(
+            3,
+            "thr_123",
+            "inspect the screenshot",
+            None,
+            None,
+            &[PathBuf::from("/workspace/.veon/rooms/r/attachments/1.png")],
+        );
+        assert_eq!(image_rpc["params"]["input"][1]["type"], "localImage");
+        assert_eq!(
+            image_rpc["params"]["input"][1]["path"],
+            "/workspace/.veon/rooms/r/attachments/1.png"
+        );
         Ok(())
     }
 

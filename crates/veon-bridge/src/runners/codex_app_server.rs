@@ -19,10 +19,16 @@ use crate::runners::codex_stream::{
 use crate::runners::process::{ParsedStreamState, finish_stream_state, spawn_stderr_collector};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ThreadAttachStrategy {
+pub(super) enum ThreadAttachStrategy {
     ResumeAndBind,
     PersistentForkAndBind,
     EphemeralReadOnlyFork,
+}
+
+pub(super) struct CodexTurnInput<'a> {
+    pub workspace_root: &'a Path,
+    pub prompt: &'a str,
+    pub image_paths: &'a [std::path::PathBuf],
 }
 
 impl ThreadAttachStrategy {
@@ -98,8 +104,7 @@ async fn initialize_and_attach_thread(
 async fn execute_attached_turn(
     io: &mut AppServerIo,
     request: &TurnStartPayload,
-    workspace_root: &Path,
-    prompt: &str,
+    input: CodexTurnInput<'_>,
     strategy: ThreadAttachStrategy,
     events_tx: &mpsc::Sender<LocalTurnEvent>,
     cancel: &CancellationToken,
@@ -113,18 +118,22 @@ async fn execute_attached_turn(
             .await;
     }
 
-    let mut turn_request = CodexAdapter::build_app_server_turn_start_rpc(
+    let mut turn_request = CodexAdapter::build_app_server_turn_start_rpc_with_images(
         3,
         &thread_id,
-        prompt,
+        input.prompt,
         request.model.as_deref(),
         request.reasoning_effort.as_deref(),
+        input.image_paths,
     );
     if let Some(params) = turn_request
         .get_mut("params")
         .and_then(Value::as_object_mut)
     {
-        params.insert("cwd".to_owned(), json!(workspace_root.to_string_lossy()));
+        params.insert(
+            "cwd".to_owned(),
+            json!(input.workspace_root.to_string_lossy()),
+        );
         params.insert("turnTrigger".to_owned(), json!("veon"));
     }
     send_app_server_message(&mut io.stdin, turn_request).await?;
@@ -159,18 +168,17 @@ async fn execute_attached_turn(
     .await
 }
 
-async fn run_codex_app_server_once(
+pub(super) async fn run_codex_app_server_once(
     binary: &Path,
     request: &TurnStartPayload,
-    workspace_root: &Path,
-    prompt: &str,
+    input: CodexTurnInput<'_>,
     strategy: ThreadAttachStrategy,
     events_tx: &mpsc::Sender<LocalTurnEvent>,
     cancel: &CancellationToken,
 ) -> Result<(), BridgeError> {
     let mut cmd = Command::new(binary);
     cmd.args(["app-server", "--listen", "stdio://"])
-        .current_dir(workspace_root)
+        .current_dir(input.workspace_root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -195,16 +203,8 @@ async fn run_codex_app_server_once(
         stdin,
         lines: BufReader::new(stdout).lines(),
     };
-    let protocol_result = execute_attached_turn(
-        &mut io,
-        request,
-        workspace_root,
-        prompt,
-        strategy,
-        events_tx,
-        cancel,
-    )
-    .await;
+    let protocol_result =
+        execute_attached_turn(&mut io, request, input, strategy, events_tx, cancel).await;
 
     let _ = child.start_kill();
     let _ = child.wait().await;
@@ -221,11 +221,12 @@ async fn run_codex_app_server_once(
     }
 }
 
-pub(crate) async fn run_codex_app_server_turn(
+pub(crate) async fn run_codex_app_server_turn_with_images(
     binary: &Path,
     request: &TurnStartPayload,
     workspace_root: &Path,
     prompt: &str,
+    image_paths: &[std::path::PathBuf],
     events_tx: &mpsc::Sender<LocalTurnEvent>,
     cancel: &CancellationToken,
 ) -> Result<(), BridgeError> {
@@ -237,8 +238,11 @@ pub(crate) async fn run_codex_app_server_turn(
     let mut result = run_codex_app_server_once(
         binary,
         request,
-        workspace_root,
-        prompt,
+        CodexTurnInput {
+            workspace_root,
+            prompt,
+            image_paths,
+        },
         initial_strategy,
         events_tx,
         cancel,
@@ -258,8 +262,11 @@ pub(crate) async fn run_codex_app_server_turn(
         result = run_codex_app_server_once(
             binary,
             request,
-            workspace_root,
-            prompt,
+            CodexTurnInput {
+                workspace_root,
+                prompt,
+                image_paths,
+            },
             ThreadAttachStrategy::ResumeAndBind,
             events_tx,
             cancel,
@@ -279,8 +286,11 @@ pub(crate) async fn run_codex_app_server_turn(
         return run_codex_app_server_once(
             binary,
             request,
-            workspace_root,
-            prompt,
+            CodexTurnInput {
+                workspace_root,
+                prompt,
+                image_paths,
+            },
             fallback,
             events_tx,
             cancel,

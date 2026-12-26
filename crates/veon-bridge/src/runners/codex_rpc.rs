@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio_util::sync::CancellationToken;
@@ -119,9 +120,34 @@ impl CodexAdapter {
         model: Option<&str>,
         reasoning_effort: Option<&str>,
     ) -> Value {
+        Self::build_app_server_turn_start_rpc_with_images(
+            request_id,
+            thread_id,
+            prompt,
+            model,
+            reasoning_effort,
+            &[],
+        )
+    }
+
+    pub fn build_app_server_turn_start_rpc_with_images(
+        request_id: u64,
+        thread_id: &str,
+        prompt: &str,
+        model: Option<&str>,
+        reasoning_effort: Option<&str>,
+        image_paths: &[PathBuf],
+    ) -> Value {
+        let mut input = vec![json!({ "type": "text", "text": prompt })];
+        input.extend(image_paths.iter().map(|path| {
+            json!({
+                "type": "localImage",
+                "path": path.to_string_lossy()
+            })
+        }));
         let mut params = json!({
             "threadId": thread_id,
-            "input": [{ "type": "text", "text": prompt }],
+            "input": input,
             "sandboxPolicy": { "type": "readOnly" },
             "approvalPolicy": "never"
         });

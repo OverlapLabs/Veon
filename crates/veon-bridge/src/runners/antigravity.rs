@@ -16,7 +16,7 @@ use crate::discovery::{DiscoveryConfig, antigravity::discover_antigravity_sessio
 use crate::error::BridgeError;
 pub use crate::runners::antigravity_stream::parse_agy_stream_line;
 use crate::runners::process::{resolve_binary_with_home, run_streaming_cli_with_policy};
-use crate::runners::prompt::build_turn_prompt;
+use crate::runners::prompt::prepare_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::session::{DiscoveredSession, RefreshMechanism, SessionSurface};
 use crate::writeback::write_decision_file;
@@ -241,7 +241,7 @@ impl AgentAdapter for AntigravityAdapter {
                 adapter: "antigravity".to_owned(),
                 detail: "could not locate 'agy' CLI binary".to_owned(),
             })?;
-        let prompt = build_turn_prompt(request);
+        let prepared = prepare_turn_prompt(request, policy.workspace_root())?;
         let resumable_id = match request.attach_mode {
             SessionAttachMode::ForkNewSession => None,
             SessionAttachMode::ContinueInPlace => {
@@ -257,7 +257,7 @@ impl AgentAdapter for AntigravityAdapter {
             resumable_id.as_deref(),
             request.model.as_deref(),
             effort,
-            &prompt,
+            &prepared.prompt,
         );
         run_streaming_cli_with_policy(
             &binary,
