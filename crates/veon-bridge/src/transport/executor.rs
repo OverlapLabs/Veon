@@ -51,6 +51,7 @@ pub(super) async fn spawn_turn_execution(
         .state
         .get_runtime_session_id(payload.room_id, payload.participant_id)
     {
+        payload.runtime_session_ref = Some(saved_runtime_id.clone());
         payload.local_session_ref = Some(saved_runtime_id);
         payload.attach_mode = SessionAttachMode::ContinueInPlace;
     }
@@ -171,6 +172,12 @@ async fn forward_turn_events(
 ) {
     while let Some(ev) = ev_rx.recv().await {
         match ev {
+            LocalTurnEvent::SessionBound { session_id } => {
+                let trimmed = session_id.trim();
+                if !trimmed.is_empty() {
+                    let _ = relay_state.set_runtime_session_id(room_id, participant_id, trimmed);
+                }
+            }
             LocalTurnEvent::Status {
                 status_text,
                 active_file,
@@ -214,7 +221,18 @@ async fn forward_turn_events(
                     })))
                     .await;
             }
-            LocalTurnEvent::NeedsReview { findings, .. } => {
+            LocalTurnEvent::NeedsReview {
+                findings,
+                session_id,
+                ..
+            } => {
+                if let Some(sid) = session_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = relay_state.set_runtime_session_id(room_id, participant_id, sid);
+                }
                 let _ = relay_out
                     .send(WsEnvelope::new(WsEvent::TurnFailed(TurnFailedPayload {
                         turn_run_id,

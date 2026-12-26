@@ -84,6 +84,9 @@ pub async fn run_test_agy(
     let printer = tokio::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
+                LocalTurnEvent::SessionBound { session_id } => {
+                    println!("\n[SESSION] {session_id}");
+                }
                 LocalTurnEvent::Status {
                     status_text,
                     active_file,

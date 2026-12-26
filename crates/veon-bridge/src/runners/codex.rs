@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use veon_protocol::{
@@ -17,7 +16,8 @@ use crate::discovery::{
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
 use crate::runners::codex_app_server::run_codex_app_server_turn;
-use crate::runners::process::{ParsedStreamState, resolve_binary_with_home};
+pub use crate::runners::codex_rpc::parse_codex_json_line;
+use crate::runners::process::resolve_binary_with_home;
 use crate::runners::prompt::build_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::session::{DiscoveredSession, RefreshMechanism};
@@ -69,195 +69,6 @@ impl CodexAdapter {
             MACOS_CODEX_CANDIDATES,
         )
     }
-
-    /// Builds `codex exec` arguments with OS-level `read-only` sandbox before `resume`/`fork`.
-    pub fn build_exec_resume_args(
-        req: &TurnStartPayload,
-        prompt: &str,
-    ) -> Result<Vec<String>, BridgeError> {
-        let mut args = vec![
-            "exec".to_owned(),
-            "--sandbox".to_owned(),
-            "read-only".to_owned(),
-            "--skip-git-repo-check".to_owned(),
-            "-c".to_owned(),
-            r#"approval_policy="never""#.to_owned(),
-            "--thread-source".to_owned(),
-            "vscode".to_owned(),
-            "--json".to_owned(),
-        ];
-
-        if let Some(session_ref) = req
-            .local_session_ref
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let subcmd = match req.attach_mode {
-                SessionAttachMode::ForkNewSession => "fork",
-                SessionAttachMode::ContinueInPlace => "resume",
-            };
-            args.push(subcmd.to_owned());
-            args.push(session_ref.to_owned());
-        } else {
-            return Err(BridgeError::SessionNotFound(
-                "codex requires an existing thread_id so GUI/CLI lineage stays intact".to_owned(),
-            ));
-        }
-
-        if let Some(model) = req.model.as_deref().filter(|s| !s.trim().is_empty()) {
-            args.push("--model".to_owned());
-            args.push(model.to_owned());
-        }
-        if let Some(effort) = req
-            .reasoning_effort
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-        {
-            args.push("--effort".to_owned());
-            args.push(effort.to_owned());
-        }
-
-        args.push(prompt.to_owned());
-        Ok(args)
-    }
-
-    /// Builds official `codex app-server` JSON-RPC 2.0 request frames for live bidirectional
-    /// integration (`thread/resume`, `turn/start` with `readOnly` sandbox, and `turn/interrupt`).
-    pub fn build_app_server_resume_rpc(request_id: u64, thread_id: &str) -> Value {
-        json!({
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "method": "thread/resume",
-            "params": {
-                "threadId": thread_id,
-                "sandbox": "read-only",
-                "approvalPolicy": "never",
-                "excludeTurns": true
-            }
-        })
-    }
-
-    /// Branches a new Codex thread from `thread_id` without mutating or locking the original thread.
-    pub fn build_app_server_fork_rpc(request_id: u64, thread_id: &str) -> Value {
-        json!({
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "method": "thread/fork",
-            "params": {
-                "threadId": thread_id,
-                "threadSource": "vscode",
-                "sandbox": "read-only",
-                "approvalPolicy": "never",
-                "ephemeral": false,
-                "excludeTurns": true
-            }
-        })
-    }
-
-    pub fn build_app_server_turn_start_rpc(
-        request_id: u64,
-        thread_id: &str,
-        prompt: &str,
-        model: Option<&str>,
-        reasoning_effort: Option<&str>,
-    ) -> Value {
-        let mut params = json!({
-            "threadId": thread_id,
-            "input": [{ "type": "text", "text": prompt }],
-            "sandboxPolicy": { "type": "readOnly" },
-            "approvalPolicy": "never"
-        });
-        if let Some(model) = model.filter(|s| !s.trim().is_empty())
-            && let Some(params) = params.as_object_mut()
-        {
-            params.insert("model".to_owned(), json!(model));
-        }
-        if let Some(effort) = reasoning_effort.filter(|s| !s.trim().is_empty())
-            && let Some(params) = params.as_object_mut()
-        {
-            params.insert("effort".to_owned(), json!(effort));
-        }
-        json!({
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "method": "turn/start",
-            "params": params
-        })
-    }
-
-    pub fn build_app_server_interrupt_rpc(request_id: u64, thread_id: &str) -> Value {
-        json!({
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "method": "turn/interrupt",
-            "params": {
-                "threadId": thread_id
-            }
-        })
-    }
-}
-
-pub fn parse_codex_json_line(line: &str, state: &mut ParsedStreamState) -> Vec<LocalTurnEvent> {
-    let Ok(val) = serde_json::from_str::<Value>(line) else {
-        return Vec::new();
-    };
-    let mut events = Vec::new();
-    let kind = val.get("type").and_then(Value::as_str).unwrap_or_default();
-
-    if kind == "thread.started"
-        && let Some(tid) = val.get("thread_id").and_then(Value::as_str)
-        && !tid.is_empty()
-    {
-        state.session_id = Some(tid.to_owned());
-        return events;
-    }
-
-    if (kind == "error" || kind == "turn.failed")
-        && let Some(msg) = val
-            .get("message")
-            .or_else(|| val.pointer("/error/message"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-    {
-        state.error_message = Some(msg.to_owned());
-        return events;
-    }
-
-    if (kind == "item.started" || kind == "item.updated")
-        && let Some(item) = val.get("item")
-        && let Some(cmd) = item.get("command").and_then(Value::as_str)
-    {
-        events.push(LocalTurnEvent::Status {
-            status_text: format!("Inspecting via: {cmd}"),
-            active_file: None,
-        });
-    }
-
-    if kind.contains("delta")
-        && let Some(delta) = val.get("delta").and_then(Value::as_str)
-        && !delta.is_empty()
-    {
-        state.full_text.push_str(delta);
-        events.push(LocalTurnEvent::Delta {
-            text: delta.to_owned(),
-        });
-    } else if kind == "item.completed"
-        && val.pointer("/item/type").and_then(Value::as_str) == Some("agent_message")
-        && let Some(text) = val.pointer("/item/text").and_then(Value::as_str)
-        && !text.is_empty()
-    {
-        if !state.full_text.is_empty() {
-            state.full_text.push('\n');
-        }
-        state.full_text.push_str(text);
-        events.push(LocalTurnEvent::Delta {
-            text: text.to_owned(),
-        });
-    }
-
-    events
 }
 
 #[async_trait]
@@ -317,16 +128,21 @@ impl AgentAdapter for CodexAdapter {
         let policy = ReadOnlySandboxPolicy::new(workspace_root.to_path_buf())?;
         let mut effective_req = request.clone();
 
+        let has_persisted_runtime = effective_req.runtime_session_ref.is_some();
         if effective_req.attach_mode == SessionAttachMode::ContinueInPlace
             && let Some(session_ref) = effective_req.local_session_ref.as_deref()
         {
-            let discovered = self.discover_sessions().await?;
-            if discovered
-                .iter()
-                .any(|s| s.session_id == session_ref && s.active_writer_detected)
-                || requires_gui_visible_fork(&self.home_dir, session_ref)
-            {
+            if requires_gui_visible_fork(&self.home_dir, session_ref) {
                 effective_req.attach_mode = SessionAttachMode::ForkNewSession;
+                effective_req.runtime_session_ref = None;
+            } else if !has_persisted_runtime {
+                let discovered = self.discover_sessions().await?;
+                if discovered
+                    .iter()
+                    .any(|s| s.session_id == session_ref && s.active_writer_detected)
+                {
+                    effective_req.attach_mode = SessionAttachMode::ForkNewSession;
+                }
             }
         }
 
@@ -366,14 +182,16 @@ impl AgentAdapter for CodexAdapter {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use veon_protocol::{ParticipantId, RoomId, TurnRunId};
 
     use super::*;
     use crate::runners::codex_app_server::is_codex_writer_lock_error;
+    use crate::runners::process::ParsedStreamState;
 
-    #[test]
-    fn builds_read_only_resume_args_and_app_server_rpc_frames() -> Result<(), BridgeError> {
-        let req = TurnStartPayload {
+    fn sample_turn_request() -> TurnStartPayload {
+        TurnStartPayload {
             turn_run_id: TurnRunId::new(),
             room_id: RoomId::new(),
             participant_id: ParticipantId::new(),
@@ -388,7 +206,12 @@ mod tests {
             peer_contexts: vec![],
             unread_messages: vec![],
             read_only: true,
-        };
+        }
+    }
+
+    #[test]
+    fn builds_read_only_resume_args_and_app_server_rpc_frames() -> Result<(), BridgeError> {
+        let req = sample_turn_request();
         let args = CodexAdapter::build_exec_resume_args(&req, "check retry")?;
         assert_eq!(
             args,
@@ -414,9 +237,15 @@ mod tests {
         assert_eq!(fork_args[9], "fork");
 
         let mut state = ParsedStreamState::default();
-        parse_codex_json_line(
+        let bound = parse_codex_json_line(
             r#"{"type":"thread.started","thread_id":"thr_fork_9"}"#,
             &mut state,
+        );
+        assert_eq!(
+            bound,
+            vec![LocalTurnEvent::SessionBound {
+                session_id: "thr_fork_9".to_owned()
+            }]
         );
         parse_codex_json_line(
             r#"{"type":"item.completed","item":{"type":"reasoning","text":"internal thought"}}"#,
@@ -432,29 +261,75 @@ mod tests {
         assert!(is_codex_writer_lock_error(
             "thread-store conflict: thread 01a2 already has an active writer (code -32600)"
         ));
-        assert!(!is_codex_writer_lock_error("network timeout"));
-
-        let resume_rpc = CodexAdapter::build_app_server_resume_rpc(1, "thr_123");
-        assert_eq!(resume_rpc["method"], "thread/resume");
-        assert_eq!(resume_rpc["params"]["threadId"], "thr_123");
 
         let fork_rpc = CodexAdapter::build_app_server_fork_rpc(2, "thr_123");
-        assert_eq!(fork_rpc["method"], "thread/fork");
-        assert_eq!(fork_rpc["params"]["threadId"], "thr_123");
+        assert_eq!(fork_rpc["params"]["ephemeral"], false);
+        assert_eq!(fork_rpc["params"]["threadSource"], "vscode");
 
-        let start_rpc = CodexAdapter::build_app_server_turn_start_rpc(
-            3,
-            "thr_123",
-            "hi",
-            Some("gpt-5-codex"),
-            Some("high"),
+        let ephemeral_rpc = CodexAdapter::build_app_server_ephemeral_fork_rpc(2, "thr_123");
+        assert_eq!(ephemeral_rpc["params"]["ephemeral"], true);
+        assert!(ephemeral_rpc["params"].get("threadSource").is_none());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn writer_lock_on_bound_runtime_thread_uses_ephemeral_fork_without_rebinding()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let script = dir.path().join("mock-codex.py");
+        std::fs::write(
+            &script,
+            r#"#!/usr/bin/env python3
+import json, sys
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    mid = msg.get("id")
+    method = msg.get("method")
+    if method == "initialize":
+        print(json.dumps({"id": mid, "result": {}}), flush=True)
+    elif method == "thread/resume":
+        print(json.dumps({"id": mid, "error": {"code": -32600, "message": "thread-store conflict: already has an active writer"}}), flush=True)
+    elif method == "thread/fork":
+        eph = msg.get("params", {}).get("ephemeral", False)
+        tid = "thr_ephemeral_99" if eph else "thr_persistent_fork"
+        print(json.dumps({"id": mid, "result": {"thread": {"id": tid, "ephemeral": eph}}}), flush=True)
+    elif method == "turn/start":
+        print(json.dumps({"id": mid, "result": {"turn": {"id": "turn_1"}}}), flush=True)
+        print(json.dumps({"method": "item/agentMessage/delta", "params": {"itemId": "m1", "delta": "Checked lock safely."}}), flush=True)
+        print(json.dumps({"method": "turn/completed", "params": {"turn": {"id": "turn_1", "status": "completed"}}}), flush=True)
+"#,
+        )?;
+        let mut perms = std::fs::metadata(&script)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms)?;
+
+        let adapter = CodexAdapter::with_home(dir.path().to_path_buf());
+        adapter.set_binary_override(Some(script));
+
+        let mut req = sample_turn_request();
+        req.local_session_ref = Some("thr_canonical_1".to_owned());
+        req.runtime_session_ref = Some("thr_canonical_1".to_owned());
+
+        let (tx, mut rx) = mpsc::channel(16);
+        adapter
+            .run_read_only_turn(&req, dir.path(), tx, CancellationToken::new())
+            .await?;
+
+        let mut saw_session_bound = false;
+        let mut done_session_id = None;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                LocalTurnEvent::SessionBound { .. } => saw_session_bound = true,
+                LocalTurnEvent::Done { session_id, .. } => done_session_id = session_id,
+                _ => {}
+            }
+        }
+        assert!(
+            !saw_session_bound,
+            "ephemeral fallback must not overwrite saved runtime thread ID"
         );
-        assert_eq!(start_rpc["params"]["sandboxPolicy"]["type"], "readOnly");
-        assert_eq!(start_rpc["params"]["model"], "gpt-5-codex");
-        assert_eq!(start_rpc["params"]["effort"], "high");
-
-        let interrupt_rpc = CodexAdapter::build_app_server_interrupt_rpc(4, "thr_123");
-        assert_eq!(interrupt_rpc["method"], "turn/interrupt");
+        assert_eq!(done_session_id, None);
         Ok(())
     }
 }

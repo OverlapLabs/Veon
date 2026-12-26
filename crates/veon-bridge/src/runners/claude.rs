@@ -101,6 +101,18 @@ pub fn parse_claude_stream_line(line: &str, state: &mut ParsedStreamState) -> Ve
         return Vec::new();
     };
     let mut events = Vec::new();
+    if state.session_id.is_none()
+        && let Some(sid) = val
+            .get("session_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        state.session_id = Some(sid.to_owned());
+        events.push(LocalTurnEvent::SessionBound {
+            session_id: sid.to_owned(),
+        });
+    }
     let kind = val.get("type").and_then(Value::as_str).unwrap_or_default();
 
     if kind == "assistant"

@@ -547,4 +547,236 @@ mod tests {
         );
         Ok(())
     }
+
+    type ObservedTurn = (SessionAttachMode, Option<String>, Option<String>);
+
+    struct SessionBoundBeforeAbortAdapter {
+        observed_turns: Arc<Mutex<Vec<ObservedTurn>>>,
+    }
+
+    #[async_trait]
+    impl AgentAdapter for SessionBoundBeforeAbortAdapter {
+        fn kind(&self) -> AdapterKind {
+            AdapterKind::Codex
+        }
+
+        fn capability_mode(&self) -> AdapterCapabilityMode {
+            AdapterCapabilityMode::Active
+        }
+
+        async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError> {
+            Ok(Vec::new())
+        }
+
+        async fn run_read_only_turn(
+            &self,
+            request: &TurnStartPayload,
+            _workspace_root: &Path,
+            events_tx: mpsc::Sender<LocalTurnEvent>,
+            cancel: CancellationToken,
+        ) -> Result<(), BridgeError> {
+            let turn_index = if let Ok(mut guard) = self.observed_turns.lock() {
+                guard.push((
+                    request.attach_mode,
+                    request.local_session_ref.clone(),
+                    request.runtime_session_ref.clone(),
+                ));
+                guard.len()
+            } else {
+                0
+            };
+
+            if turn_index == 1 {
+                let _ = events_tx
+                    .send(LocalTurnEvent::SessionBound {
+                        session_id: "codex-fork-77".to_owned(),
+                    })
+                    .await;
+                cancel.cancelled().await;
+                return Err(BridgeError::Cancelled("aborted mid-turn".to_owned()));
+            }
+
+            let _ = events_tx
+                .send(LocalTurnEvent::Done {
+                    content: "Resumed same runtime fork.".to_owned(),
+                    referenced_files: Vec::new(),
+                    session_id: Some("codex-fork-77".to_owned()),
+                })
+                .await;
+            Ok(())
+        }
+
+        async fn write_back_decision(
+            &self,
+            workspace_root: &Path,
+            payload: &DecisionSyncPayload,
+        ) -> Result<WriteBackOutcome, BridgeError> {
+            let file = write_decision_file(workspace_root, payload)?;
+            Ok(WriteBackOutcome {
+                decision_file: file,
+                refresh_applied: RefreshMechanism::WorkspaceFileAndMcp,
+                note: "ok".to_owned(),
+            })
+        }
+    }
+
+    async fn drive_abort_then_resume_mock_server(
+        listener: TcpListener,
+        room_id: RoomId,
+        participant_id: ParticipantId,
+    ) {
+        let Ok((stream, _)) = listener.accept().await else {
+            return;
+        };
+        let Ok(ws) = accept_async(stream).await else {
+            return;
+        };
+        let (mut tx, mut rx) = ws.split();
+        if let Some(Ok(Message::Text(txt))) = rx.next().await
+            && let Ok(WsEnvelope {
+                event: WsEvent::Hello(h),
+                ..
+            }) = serde_json::from_str::<WsEnvelope>(&txt)
+        {
+            let _ = send_raw_envelope(
+                &mut tx,
+                &WsEnvelope::new(WsEvent::HelloAck(HelloAckPayload {
+                    user_id: UserId::new(),
+                    display_name: "Lin".to_owned(),
+                    device_id: h.device_id,
+                    server_time: Utc::now(),
+                })),
+            )
+            .await;
+        }
+        let _ = rx.next().await;
+
+        let turn_1 = TurnRunId::new();
+        let _ = send_raw_envelope(
+            &mut tx,
+            &WsEnvelope::new(WsEvent::TurnStart(TurnStartPayload {
+                turn_run_id: turn_1,
+                room_id,
+                participant_id,
+                local_session_ref: Some("codex-gui-orig".to_owned()),
+                runtime_session_ref: None,
+                attach_mode: SessionAttachMode::ForkNewSession,
+                model: None,
+                reasoning_effort: None,
+                round_index: 1,
+                round_limit: 2,
+                trigger_seq: None,
+                peer_contexts: Vec::new(),
+                unread_messages: Vec::new(),
+                read_only: true,
+            })),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let _ = send_raw_envelope(
+            &mut tx,
+            &WsEnvelope::new(WsEvent::TurnAbort(TurnAbortPayload {
+                turn_run_id: turn_1,
+                room_id,
+                participant_id,
+                reason: TurnAbortReason::ManualStop,
+                detail: None,
+            })),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        let _ = send_raw_envelope(
+            &mut tx,
+            &WsEnvelope::new(WsEvent::TurnStart(TurnStartPayload {
+                turn_run_id: TurnRunId::new(),
+                room_id,
+                participant_id,
+                local_session_ref: Some("codex-gui-orig".to_owned()),
+                runtime_session_ref: None,
+                attach_mode: SessionAttachMode::ForkNewSession,
+                model: None,
+                reasoning_effort: None,
+                round_index: 1,
+                round_limit: 2,
+                trigger_seq: None,
+                peer_contexts: Vec::new(),
+                unread_messages: Vec::new(),
+                read_only: true,
+            })),
+        )
+        .await;
+        while let Some(Ok(Message::Text(txt))) = rx.next().await {
+            if let Ok(WsEnvelope {
+                event: WsEvent::TurnDone(_),
+                ..
+            }) = serde_json::from_str::<WsEnvelope>(&txt)
+            {
+                break;
+            }
+        }
+        let _ = tx.send(Message::Close(None)).await;
+    }
+
+    #[tokio::test]
+    async fn aborted_turn_preserves_session_bound_runtime_id_for_next_turn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let room_id = RoomId::new();
+        let participant_id = ParticipantId::new();
+        let server_task = tokio::spawn(drive_abort_then_resume_mock_server(
+            listener,
+            room_id,
+            participant_id,
+        ));
+
+        let temp_dir = tempfile::tempdir()?;
+        let state = LocalStateStore::open(temp_dir.path().join("bridge.db"))?;
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let adapter = Arc::new(SessionBoundBeforeAbortAdapter {
+            observed_turns: Arc::clone(&observed),
+        });
+        let client = BridgeClient::new(
+            BridgeConnectionConfig::new(format!("ws://{addr}"), "dev:lin"),
+            state.clone(),
+        );
+        client
+            .register_binding(LocalParticipantBinding {
+                room_id,
+                participant_id,
+                workspace_root: temp_dir.path().to_path_buf(),
+                adapter,
+            })
+            .await;
+
+        client
+            .run_once(&[room_id], CancellationToken::new())
+            .await?;
+        server_task.await?;
+
+        let recorded = observed.lock().map_err(|_| "mutex poisoned")?.clone();
+        assert_eq!(
+            recorded,
+            vec![
+                (
+                    SessionAttachMode::ForkNewSession,
+                    Some("codex-gui-orig".to_owned()),
+                    None,
+                ),
+                (
+                    SessionAttachMode::ContinueInPlace,
+                    Some("codex-fork-77".to_owned()),
+                    Some("codex-fork-77".to_owned()),
+                ),
+            ]
+        );
+        assert_eq!(
+            state
+                .get_runtime_session_id(room_id, participant_id)?
+                .as_deref(),
+            Some("codex-fork-77")
+        );
+        Ok(())
+    }
 }
