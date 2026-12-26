@@ -5,23 +5,23 @@ import type { MessageId } from "./MessageId";
 import type { RoomId } from "./RoomId";
 import type { UserId } from "./UserId";
 
-export type DecisionRecord = { id: DecisionId, room_id: RoomId, author_user_id: UserId, content: string,
+export type DecisionRecord = { id: DecisionId, room_id: RoomId, author_user_id: UserId, content: string, 
 /**
  * Messages selected as the proposal or evidence for this human-approved decision.
  */
-source_message_ids: Array<MessageId>,
+source_message_ids: Array<MessageId>, 
 /**
  * The exact proposal text captured when the decision was created.
  */
-selected_proposals: Array<string>,
+selected_proposals: Array<string>, 
 /**
  * Bounded room discussion context captured at decision time.
  */
-discussion_summary: string,
+discussion_summary: string, 
 /**
  * Final agent conclusions captured at decision time.
  */
-agent_conclusions: Array<string>,
+agent_conclusions: Array<string>, 
 /**
  * Deduplicated files cited by the selected messages and approved L0 packets.
  */

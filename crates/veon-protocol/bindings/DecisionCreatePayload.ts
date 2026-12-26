@@ -2,7 +2,7 @@
 import type { MessageId } from "./MessageId";
 import type { RoomId } from "./RoomId";
 
-export type DecisionCreatePayload = { room_id: RoomId, content: string,
+export type DecisionCreatePayload = { room_id: RoomId, content: string, 
 /**
  * Optional message IDs selected as the proposal or supporting evidence.
  */

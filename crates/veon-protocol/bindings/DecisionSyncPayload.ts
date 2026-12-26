@@ -6,7 +6,7 @@ import type { ParticipantId } from "./ParticipantId";
 import type { RoomId } from "./RoomId";
 import type { SessionAttachMode } from "./SessionAttachMode";
 
-export type DecisionSyncPayload = { decision_id: DecisionId, room_id: RoomId, participant_id: ParticipantId, local_session_ref: string | null, attach_mode: SessionAttachMode, content: string, source_message_ids: Array<MessageId>, selected_proposals: Array<string>, discussion_summary: string, agent_conclusions: Array<string>, referenced_files: Array<string>,
+export type DecisionSyncPayload = { decision_id: DecisionId, room_id: RoomId, participant_id: ParticipantId, local_session_ref: string | null, attach_mode: SessionAttachMode, content: string, source_message_ids: Array<MessageId>, selected_proposals: Array<string>, discussion_summary: string, agent_conclusions: Array<string>, referenced_files: Array<string>, 
 /**
  * Runtime child/shadow ID learned locally after a turn starts.
  */
