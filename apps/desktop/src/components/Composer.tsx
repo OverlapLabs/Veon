@@ -31,6 +31,7 @@ interface PendingMention {
 interface ComposerProps {
   snapshot: RoomSnapshotPayload;
   streaming: StreamingTurnState | null;
+  currentUserId: string;
   localSessions: DiscoveredSession[];
   pendingMention: PendingMention | null;
   onSendMessage: (content: string, mentions: string[]) => Promise<void>;
@@ -45,6 +46,7 @@ interface ComposerProps {
 }
 
 type MentionOption =
+  | { kind: 'human'; person: ParticipantSummary }
   | { kind: 'in_room'; agent: ParticipantSummary }
   | { kind: 'invite_local'; session: DiscoveredSession }
   | { kind: 'browse_all' };
@@ -63,6 +65,7 @@ function parseActiveMentionTrigger(value: string): { start: number; query: strin
 export function Composer({
   snapshot,
   streaming,
+  currentUserId,
   localSessions,
   pendingMention,
   onSendMessage,
@@ -87,6 +90,10 @@ export function Composer({
 
   const roomAgents = useMemo(
     () => participants.filter((p) => p.kind === 'agent' && p.status !== 'detached'),
+    [participants],
+  );
+  const roomHumans = useMemo(
+    () => participants.filter((p) => p.kind === 'human' && p.status !== 'detached'),
     [participants],
   );
   const hasActiveLiveAgent = roomAgents.some(
@@ -119,6 +126,13 @@ export function Composer({
     );
   }, [roomAgents, filterQuery]);
 
+  const matchingRoomHumans = useMemo(() => {
+    if (!filterQuery) return roomHumans;
+    return roomHumans.filter((person) =>
+      person.display_name.toLowerCase().includes(filterQuery),
+    );
+  }, [roomHumans, filterQuery]);
+
   const matchingLocalToInvite = useMemo(() => {
     const clean = localSessions.filter(
       (s) => !isInternalVeonSession(s) && !mountedSessionRefs.has(s.session_id),
@@ -138,12 +152,13 @@ export function Composer({
 
   const options = useMemo<MentionOption[]>(() => {
     const list: MentionOption[] = [
+      ...matchingRoomHumans.map((person): MentionOption => ({ kind: 'human', person })),
       ...matchingRoomAgents.map((agent): MentionOption => ({ kind: 'in_room', agent })),
       ...matchingLocalToInvite.map((session): MentionOption => ({ kind: 'invite_local', session })),
       { kind: 'browse_all' },
     ];
     return list;
-  }, [matchingRoomAgents, matchingLocalToInvite]);
+  }, [matchingRoomAgents, matchingRoomHumans, matchingLocalToInvite]);
 
   useEffect(() => {
     setHighlightIdx(0);
@@ -194,8 +209,29 @@ export function Composer({
     textareaRef.current?.focus();
   };
 
+  const selectRoomHuman = (person: ParticipantSummary) => {
+    const tag = `@${person.display_name} `;
+    setText((prev) => {
+      const trigger = parseActiveMentionTrigger(prev);
+      if (trigger) {
+        return `${prev.slice(0, trigger.start)}${tag}`;
+      }
+      const needsSpace = prev.length > 0 && !prev.endsWith(' ') && !prev.endsWith('\n');
+      return `${prev}${needsSpace ? ' ' : ''}${tag}`;
+    });
+    setExplicitMentions((prev) => {
+      const next = new Map(prev);
+      next.set(person.display_name, person.id);
+      return next;
+    });
+    setPopoverOpen(false);
+    textareaRef.current?.focus();
+  };
+
   const handleSelectOption = (option: MentionOption) => {
-    if (option.kind === 'in_room') {
+    if (option.kind === 'human') {
+      selectRoomHuman(option.person);
+    } else if (option.kind === 'in_room') {
       selectInRoomAgent(option.agent);
     } else if (option.kind === 'invite_local') {
       setPopoverOpen(false);
@@ -292,7 +328,36 @@ export function Composer({
     <div className="composer-wrap">
       <div className={`composer-box${decisionMode ? ' decision-mode' : ''}`}>
         {popoverOpen && !decisionMode && (
-          <div className="mention-popover" role="listbox" aria-label="提及或接入 Agent 会话">
+          <div className="mention-popover" role="listbox" aria-label="提及成员或接入 Agent 会话">
+            {matchingRoomHumans.length > 0 && (
+              <>
+                <div className="mention-group-label">群成员</div>
+                {matchingRoomHumans.map((person) => {
+                  const idx = runningIndex;
+                  runningIndex += 1;
+                  const isCurrentUser = person.owner_user_id === currentUserId;
+                  return (
+                    <button
+                      key={person.id}
+                      type="button"
+                      className={`mention-option${highlightIdx === idx ? ' highlighted' : ''}`}
+                      onMouseEnter={() => setHighlightIdx(idx)}
+                      onClick={() => selectRoomHuman(person)}
+                    >
+                      <Avatar name={person.display_name} kind="human" size={22} round />
+                      <span className="mention-opt-main">
+                        <span className="mention-opt-name">{person.display_name}</span>
+                        <span className="mention-opt-sub">
+                          {isCurrentUser ? '你' : '人类成员'}
+                        </span>
+                      </span>
+                      <span className="mention-person-pill">人类</span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+
             {matchingRoomAgents.length > 0 && (
               <>
                 <div className="mention-group-label">群内 Agent</div>

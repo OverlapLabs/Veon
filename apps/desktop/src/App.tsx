@@ -152,11 +152,13 @@ export function App() {
                   }}
                   onOpenInviteTeammate={() => void handleInviteTeammate()}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
+                  onReplyToAgent={(agent) => triggerMentionInsert([agent])}
                 />
 
                 <Composer
                   snapshot={activeSnapshot}
                   streaming={store.activeStreaming}
+                  currentUserId={currentUser.user_id}
                   localSessions={store.localSessions}
                   pendingMention={pendingMention}
                   onSendMessage={(content, mentions) =>
@@ -221,10 +223,12 @@ export function App() {
         <SettingsView
           connection={store.connection}
           localSessions={store.localSessions}
+          cliStatuses={store.cliStatuses}
           discovering={store.discovering}
           theme={store.theme}
           defaultAttachMode={store.defaultAttachMode}
           onRefreshSessions={() => void store.refreshLocalSessions()}
+          onConfigureCliPath={store.configureAdapterCliPath}
           onChangeTheme={store.setTheme}
           onChangeAttachMode={store.setDefaultAttachMode}
           onDisconnect={() => void store.disconnect()}
@@ -252,10 +256,12 @@ export function App() {
           roomTitle={activeSnapshot.room.title}
           participants={activeSnapshot.participants}
           localSessions={store.localSessions}
+          cliStatuses={store.cliStatuses}
           discovering={store.discovering}
           defaultAttachMode={store.defaultAttachMode}
           initialSession={inviteModal.preselected}
           onRefreshSessions={() => void store.refreshLocalSessions()}
+          onConfigureCliPath={store.configureAdapterCliPath}
           onMountBatch={store.mountSessionsBatch}
           onMounted={(mounted) => {
             if (inviteModal.fromMention) {

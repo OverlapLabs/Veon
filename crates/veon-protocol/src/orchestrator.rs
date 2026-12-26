@@ -349,6 +349,18 @@ impl RoomEngine {
             return Ok(());
         }
 
+        // An agent asking a human for information ends the automatic handoff.
+        // The human can answer freely and explicitly resume the agent discussion.
+        if mentions.iter().any(|id| {
+            self.participants.iter().any(|participant| {
+                participant.id == *id && participant.kind == ParticipantKind::Human
+            })
+        }) {
+            self.pending_queue.clear();
+            self.set_state(RoomState::AwaitingHuman, effects);
+            return Ok(());
+        }
+
         // Deterministic next-speaker selection:
         // 1. Explicit `@OtherAgent` baton handoff in the reply (excluding self).
         let handoff = self
@@ -575,6 +587,17 @@ mod tests {
         }
     }
 
+    fn human(id: ParticipantId) -> EngineParticipant {
+        EngineParticipant {
+            id,
+            kind: ParticipantKind::Human,
+            device_id: None,
+            capability_mode: None,
+            status: ParticipantStatus::Live,
+            has_approved_context: false,
+        }
+    }
+
     #[test]
     fn two_agent_alignment_runs_two_turns_then_pauses() -> Result<(), OrchestratorError> {
         let room_id = RoomId::new();
@@ -727,6 +750,41 @@ mod tests {
         })?;
         assert_eq!(engine.state(), RoomState::AwaitingHuman);
         assert!(engine.active_turn().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn agent_mentioning_human_pauses_until_human_replies() -> Result<(), OrchestratorError> {
+        let mut engine = RoomEngine::with_default_limit(RoomId::new());
+        let agent_a = ParticipantId::new();
+        let agent_b = ParticipantId::new();
+        let human_id = ParticipantId::new();
+        let dev_a = DeviceId::new();
+        let dev_b = DeviceId::new();
+
+        engine.handle(EngineInput::UpsertParticipant(agent(agent_a, dev_a, true)))?;
+        engine.handle(EngineInput::UpsertParticipant(agent(agent_b, dev_b, true)))?;
+        engine.handle(EngineInput::UpsertParticipant(human(human_id)))?;
+
+        let effects = engine.handle(EngineInput::StartAlignment)?;
+        let turn_id = match effects.last() {
+            Some(EngineEffect::GrantFloor { turn_run_id, .. }) => *turn_run_id,
+            other => panic!("expected Agent A to speak, got {other:?}"),
+        };
+
+        let effects = engine.handle(EngineInput::TurnCompleted {
+            turn_run_id: turn_id,
+            mentions: vec![human_id],
+        })?;
+
+        assert_eq!(engine.state(), RoomState::AwaitingHuman);
+        assert!(engine.active_turn().is_none());
+        assert_eq!(
+            effects,
+            vec![EngineEffect::StateChanged {
+                state: RoomState::AwaitingHuman
+            }]
+        );
         Ok(())
     }
 

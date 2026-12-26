@@ -14,7 +14,7 @@ use veon_protocol::{
 };
 
 use crate::actor::command::RoomCommand;
-use crate::actor::mentions::resolve_agent_mentions;
+use crate::actor::mentions::resolve_participant_mentions;
 use crate::error::ServerError;
 use crate::repo::RoomRepository;
 
@@ -222,11 +222,7 @@ impl RoomActor {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
-        let resolved_mentions = if mentions.is_empty() {
-            resolve_agent_mentions(&content, &self.participants)
-        } else {
-            mentions
-        };
+        let resolved_mentions = merge_mentions(&content, mentions, &self.participants);
         let message = self
             .append_message(
                 Some(sender_participant_id),
@@ -280,11 +276,8 @@ impl RoomActor {
             turn.ended_at = Some(Utc::now());
             self.repo.save_turn_run(&turn).await?;
         }
-        let resolved_mentions = if payload.mentions.is_empty() {
-            resolve_agent_mentions(&payload.content, &self.participants)
-        } else {
-            payload.mentions
-        };
+        let resolved_mentions =
+            merge_mentions(&payload.content, payload.mentions, &self.participants);
         let message = self
             .append_message(
                 Some(payload.participant_id),
@@ -336,4 +329,18 @@ impl RoomActor {
             .as_ref()
             .is_some_and(|turn| turn.id == turn_run_id)
     }
+}
+
+fn merge_mentions(
+    content: &str,
+    provided: Vec<ParticipantId>,
+    participants: &[ParticipantSummary],
+) -> Vec<ParticipantId> {
+    let mut resolved = resolve_participant_mentions(content, participants);
+    for id in provided {
+        if !resolved.contains(&id) {
+            resolved.push(id);
+        }
+    }
+    resolved
 }

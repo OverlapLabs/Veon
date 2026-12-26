@@ -33,10 +33,11 @@ interface MessageFeedProps {
   onInspectDecisions: () => void;
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
+  onReplyToAgent: (agent: ParticipantSummary) => void;
 }
 
-function renderFormattedText(text: string, agentNames: string[]) {
-  const escaped = agentNames
+function renderFormattedText(text: string, participantNames: string[]) {
+  const escaped = participantNames
     .filter((n) => n.trim().length > 0)
     .sort((a, b) => b.length - a.length)
     .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -83,6 +84,7 @@ export function MessageFeed({
   onInspectDecisions,
   onOpenInviteTeammate,
   onOpenInviteAgent,
+  onReplyToAgent,
 }: MessageFeedProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
@@ -91,9 +93,12 @@ export function MessageFeed({
   const participantById = new Map<string, ParticipantSummary>(
     participants.map((p) => [p.id, p]),
   );
-  const agentNames = participants
-    .filter((p) => p.kind === 'agent')
+  const participantNames = participants
+    .filter((p) => p.status !== 'detached')
     .map((p) => p.display_name);
+  const currentHumanParticipant = participants.find(
+    (p) => p.kind === 'human' && p.owner_user_id === currentUserId,
+  );
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -137,6 +142,9 @@ export function MessageFeed({
           : undefined;
         const senderName = sender?.display_name ?? '系统';
         const isAgent = sender?.kind === 'agent';
+        const mentionsCurrentUser = currentHumanParticipant
+          ? msg.mentions.includes(currentHumanParticipant.id)
+          : false;
         const tone = sender ? stableOwnerTone(sender.owner_user_id, currentUserId) : 'cool';
         const ownerName = sender && isAgent ? ownerNameForParticipant(sender, participants) : null;
 
@@ -225,7 +233,10 @@ export function MessageFeed({
         }
 
         return (
-          <article key={msg.id} className={`msg-row${isCompactFollowUp ? ' compact' : ''}`}>
+          <article
+            key={msg.id}
+            className={`msg-row${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
+          >
             {isCompactFollowUp ? (
               <span className="msg-avatar-spacer" />
             ) : (
@@ -247,6 +258,7 @@ export function MessageFeed({
                     <span className="role-tag">{adapterLabel(sender.adapter_kind)}</span>
                   )}
                   {sender?.role_tag && <span className="role-tag">{sender.role_tag}</span>}
+                  {mentionsCurrentUser && <span className="mention-you-badge">提到你</span>}
                   <time className="msg-time">{formatShortTime(msg.created_at)}</time>
                 </div>
               )}
@@ -304,7 +316,7 @@ export function MessageFeed({
                 </div>
               ) : (
                 <>
-                  <div className="msg-text">{renderFormattedText(msg.content, agentNames)}</div>
+                  <div className="msg-text">{renderFormattedText(msg.content, participantNames)}</div>
                   {msg.referenced_files.length > 0 && (
                     <div className="msg-files">
                       {msg.referenced_files.map((file) => (
@@ -313,6 +325,17 @@ export function MessageFeed({
                           {file}
                         </span>
                       ))}
+                    </div>
+                  )}
+                  {mentionsCurrentUser && isAgent && sender && (
+                    <div className="mention-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => onReplyToAgent(sender)}
+                      >
+                        回复 Agent
+                      </button>
                     </div>
                   )}
                 </>
@@ -357,7 +380,7 @@ export function MessageFeed({
               </div>
               {streaming.delta_text && (
                 <div className="msg-text">
-                  {renderFormattedText(streaming.delta_text, agentNames)}
+                  {renderFormattedText(streaming.delta_text, participantNames)}
                 </div>
               )}
             </div>

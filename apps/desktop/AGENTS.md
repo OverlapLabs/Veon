@@ -32,6 +32,8 @@ This file adds UI and interaction rules for `apps/desktop`. The product-level so
 - Use progressive disclosure for long forms, L0 details, files, and advanced controls.
 - Use section headers and disclosure controls for growing lists.
 - Keep Agent, project, and session selection in the `Agent → Project → Session` tree.
+- Make the mention menu support both human members and mounted Agents.
+- When an Agent mentions a human, pause automatic handoff and surface a clear "提到你" state.
 - Keep selected sessions in a separate summary area from available sessions.
 - Show ownership, source, privacy, and sync state close to the related object.
 - Use labels, counts, badges, and status dots before adding explanatory paragraphs.

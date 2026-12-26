@@ -1,22 +1,22 @@
-use veon_protocol::{ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary};
+use veon_protocol::{ParticipantId, ParticipantStatus, ParticipantSummary};
 
-/// Resolves `@DisplayName` mentions in message text to non-detached Agent participant IDs.
+/// Resolves `@DisplayName` mentions in message text to non-detached participant IDs.
 ///
 /// Matching rules:
-/// - Matches room agents case-insensitively by longest `display_name` first (supporting spaces
-///   such as `@Claude Code`).
-/// - Prefers `Live` agents over `Offline` agents if duplicate display names exist, and ignores
-///   `Detached` agents.
+/// - Matches room participants case-insensitively by longest `display_name` first (supporting
+///   spaces such as `@Claude Code`).
+/// - Prefers `Live` participants over `Offline` participants if duplicate display names exist,
+///   and ignores `Detached` participants.
 /// - Requires non-identifier boundaries around `@` and after the matched name so email addresses
 ///   like `dev@codex.io` or prefixes like `@Codex2` do not false-match `@Codex`.
 /// - Preserves textual order of first appearance and deduplicates results.
-pub(crate) fn resolve_agent_mentions(
+pub(crate) fn resolve_participant_mentions(
     content: &str,
     participants: &[ParticipantSummary],
 ) -> Vec<ParticipantId> {
     let mut candidates: Vec<(&str, ParticipantId, bool)> = participants
         .iter()
-        .filter(|p| p.kind == ParticipantKind::Agent && p.status != ParticipantStatus::Detached)
+        .filter(|p| p.status != ParticipantStatus::Detached)
         .filter_map(|p| {
             let trimmed = p.display_name.trim();
             if trimmed.is_empty() {
@@ -94,7 +94,8 @@ fn strip_prefix_case_insensitive<'a>(haystack: &'a str, needle: &str) -> Option<
 #[cfg(test)]
 mod tests {
     use veon_protocol::{
-        AdapterCapabilityMode, AdapterKind, DeviceId, RoomId, SessionAttachMode, UserId,
+        AdapterCapabilityMode, AdapterKind, DeviceId, ParticipantKind, RoomId, SessionAttachMode,
+        UserId,
     };
 
     use super::*;
@@ -124,7 +125,7 @@ mod tests {
         let codex = agent("Codex", ParticipantStatus::Live);
         let participants = vec![claude.clone(), claude_code.clone(), codex.clone()];
 
-        let mentions = resolve_agent_mentions(
+        let mentions = resolve_participant_mentions(
             "Hey @claude code, check with @CODEX and confirm with @Claude Code.",
             &participants,
         );
@@ -138,10 +139,42 @@ mod tests {
         let agy = agent("Antigravity", ParticipantStatus::Live);
         let participants = vec![detached_codex, live_codex.clone(), agy.clone()];
 
-        let mentions = resolve_agent_mentions(
+        let mentions = resolve_participant_mentions(
             "Ignore dev@Codex.io and @Codex2, but ask @Codex请看 and (@Antigravity).",
             &participants,
         );
         assert_eq!(mentions, vec![live_codex.id, agy.id]);
+    }
+
+    #[test]
+    fn resolves_human_and_agent_mentions_in_textual_order() {
+        let lin = human("Lin", ParticipantStatus::Live);
+        let codex = agent("Codex", ParticipantStatus::Live);
+        let zhou = human("Zhou", ParticipantStatus::Offline);
+        let participants = vec![lin, codex.clone(), zhou.clone()];
+
+        let mentions = resolve_participant_mentions(
+            "@Zhou can you confirm this? @Codex please compare the two options.",
+            &participants,
+        );
+        assert_eq!(mentions, vec![zhou.id, codex.id]);
+    }
+
+    fn human(name: &str, status: ParticipantStatus) -> ParticipantSummary {
+        ParticipantSummary {
+            id: ParticipantId::new(),
+            room_id: RoomId::new(),
+            kind: ParticipantKind::Human,
+            display_name: name.to_owned(),
+            owner_user_id: UserId::new(),
+            device_id: None,
+            adapter_kind: None,
+            capability_mode: None,
+            attach_mode: None,
+            local_session_ref: None,
+            role_tag: None,
+            status,
+            has_approved_context: false,
+        }
     }
 }
