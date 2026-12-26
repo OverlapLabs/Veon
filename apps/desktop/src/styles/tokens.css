@@ -1,0 +1,137 @@
+/* Veon Desktop Design Tokens
+ * Default: Feishu-inspired crisp light workspace + Veon H2H/A2A brand accents.
+ * Dark mode (`[data-theme="dark"]`): Aligned with Veon Website dark studio palette.
+ */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Surfaces (quiet workspace layering with Veon brand accents) */
+  --bg-rail: #f3f1f6;
+  --bg-sidebar: #faf9fb;
+  --bg-canvas: #ffffff;
+  --bg-drawer: #fafbfc;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f2f3f5;
+  --bg-hover: #eaedf1;
+  --bg-active: #e6f0ff;
+  --bg-input: #ffffff;
+  --bg-code: #f2f3f5;
+
+  /* Borders */
+  --border-subtle: #e9e6ee;
+  --border-strong: #d6d1dc;
+  --border-focus: #6b5ce7;
+
+  /* Typography */
+  --text-primary: #1f2329;
+  --text-secondary: #4e5969;
+  --text-muted: #86909c;
+  --text-inverse: #ffffff;
+
+  /* Veon brand accent with clear state semantics */
+  --accent-primary: #6b5ce7;
+  --accent-primary-hover: #5748d0;
+  --accent-primary-soft: #f0eeff;
+
+  /* Veon H2H / A2A Ownership Tints */
+  --owner-cool-text: #5146d8;
+  --owner-cool-bg: #f1efff;
+  --owner-warm-text: #c2511a;
+  --owner-warm-bg: #fff2ea;
+
+  --mention-text: #3370ff;
+  --mention-bg: #eef4ff;
+
+  /* Status */
+  --status-green: #00b42a;
+  --status-green-text: #0a7f46;
+  --status-green-bg: #ecfdf3;
+  --status-green-border: #b7ebcf;
+
+  --status-amber: #ff7d00;
+  --status-amber-text: #b25600;
+  --status-amber-bg: #fff7e8;
+  --status-amber-border: #ffd6a5;
+
+  --status-red: #f53f3f;
+  --status-red-hover: #d92626;
+  --status-red-bg: #ffece8;
+  --status-red-border: #fdcdc5;
+
+  --status-offline: #c9cdd4;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(31, 35, 41, 0.05);
+  --shadow-md: 0 6px 20px rgba(31, 35, 41, 0.09);
+  --shadow-lg: 0 16px 44px rgba(31, 35, 41, 0.16);
+
+  /* Fonts & Sizing */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI',
+    'Noto Sans SC', sans-serif;
+  --font-mono: 'SFMono-Regular', ui-monospace, Consolas, 'Liberation Mono', monospace;
+  --rail-w: 60px;
+  --list-w: 268px;
+  --drawer-w: 326px;
+  --header-h: 58px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-rail: #0d0d10;
+  --bg-sidebar: #111114;
+  --bg-canvas: #151518;
+  --bg-drawer: #121215;
+  --bg-elevated: #1b1b20;
+  --bg-subtle: #1e1e24;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(177, 167, 255, 0.14);
+  --bg-input: #1a1a1f;
+  --bg-code: rgba(255, 255, 255, 0.08);
+
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-focus: #b1a7ff;
+
+  --text-primary: #f5f5f7;
+  --text-secondary: #c3c3ca;
+  --text-muted: #8e8e98;
+  --text-inverse: #131317;
+
+  --accent-primary: #7c8dff;
+  --accent-primary-hover: #96a4ff;
+  --accent-primary-soft: rgba(124, 141, 255, 0.15);
+
+  --owner-cool-text: #b9b0ff;
+  --owner-cool-bg: rgba(166, 152, 255, 0.16);
+  --owner-warm-text: #ffb791;
+  --owner-warm-bg: rgba(255, 153, 82, 0.15);
+
+  --mention-text: #b8beff;
+  --mention-bg: rgba(124, 141, 255, 0.16);
+
+  --status-green: #69dcab;
+  --status-green-text: #69dcab;
+  --status-green-bg: rgba(105, 220, 171, 0.1);
+  --status-green-border: rgba(105, 220, 171, 0.28);
+
+  --status-amber: #ffa579;
+  --status-amber-text: #ffb791;
+  --status-amber-bg: rgba(255, 165, 121, 0.12);
+  --status-amber-border: rgba(255, 165, 121, 0.28);
+
+  --status-red: #ff6b6b;
+  --status-red-hover: #ff5252;
+  --status-red-bg: rgba(255, 107, 107, 0.13);
+  --status-red-border: rgba(255, 107, 107, 0.3);
+
+  --status-offline: #5a5a64;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.65);
+}

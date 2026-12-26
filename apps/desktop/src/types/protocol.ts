@@ -1,0 +1,136 @@
+export type { AdapterCapabilityMode } from '../../../../crates/veon-protocol/bindings/AdapterCapabilityMode';
+export type { AdapterKind } from '../../../../crates/veon-protocol/bindings/AdapterKind';
+export type { ClientCapability } from '../../../../crates/veon-protocol/bindings/ClientCapability';
+export type { ContextPacket } from '../../../../crates/veon-protocol/bindings/ContextPacket';
+export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindings/CreateInviteRequest';
+export type { CreateRoomRequest } from '../../../../crates/veon-protocol/bindings/CreateRoomRequest';
+export type { DecisionAck } from '../../../../crates/veon-protocol/bindings/DecisionAck';
+export type { DecisionAckStatus } from '../../../../crates/veon-protocol/bindings/DecisionAckStatus';
+export type { DecisionRecord } from '../../../../crates/veon-protocol/bindings/DecisionRecord';
+export type { ErrorPayload } from '../../../../crates/veon-protocol/bindings/ErrorPayload';
+export type { HealthResponse } from '../../../../crates/veon-protocol/bindings/HealthResponse';
+export type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/HelloAckPayload';
+export type { JoinRoomRequest } from '../../../../crates/veon-protocol/bindings/JoinRoomRequest';
+export type { MessageKind } from '../../../../crates/veon-protocol/bindings/MessageKind';
+export type { ParticipantKind } from '../../../../crates/veon-protocol/bindings/ParticipantKind';
+export type { ParticipantStatus } from '../../../../crates/veon-protocol/bindings/ParticipantStatus';
+export type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
+export type { PublishContextRequest } from '../../../../crates/veon-protocol/bindings/PublishContextRequest';
+export type { RoomInvite } from '../../../../crates/veon-protocol/bindings/RoomInvite';
+export type { RoomListResponse } from '../../../../crates/veon-protocol/bindings/RoomListResponse';
+export type { RoomMessage } from '../../../../crates/veon-protocol/bindings/RoomMessage';
+export type { RoomMode } from '../../../../crates/veon-protocol/bindings/RoomMode';
+export type { RoomSnapshotPayload } from '../../../../crates/veon-protocol/bindings/RoomSnapshotPayload';
+export type { RoomState } from '../../../../crates/veon-protocol/bindings/RoomState';
+export type { RoomSummary } from '../../../../crates/veon-protocol/bindings/RoomSummary';
+export type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
+export type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
+export type { TurnRun } from '../../../../crates/veon-protocol/bindings/TurnRun';
+export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/TurnRunStatus';
+export type { UpsertParticipantRequest } from '../../../../crates/veon-protocol/bindings/UpsertParticipantRequest';
+export type { WsEnvelope } from '../../../../crates/veon-protocol/bindings/WsEnvelope';
+export type { WsEvent } from '../../../../crates/veon-protocol/bindings/WsEvent';
+
+import type { AdapterCapabilityMode } from '../../../../crates/veon-protocol/bindings/AdapterCapabilityMode';
+import type { AdapterKind } from '../../../../crates/veon-protocol/bindings/AdapterKind';
+import type { ContextPacket } from '../../../../crates/veon-protocol/bindings/ContextPacket';
+import type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/HelloAckPayload';
+import type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
+import type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
+
+export type SessionSurface = 'gui' | 'cli' | 'unknown';
+
+export interface DiscoveredSession {
+  adapter_kind: AdapterKind;
+  capability_mode: AdapterCapabilityMode;
+  surface: SessionSurface;
+  session_id: string;
+  title: string;
+  preview: string;
+  workspace_path: string | null;
+  git_branch: string | null;
+  model: string | null;
+  updated_at: string;
+  active_writer_detected: boolean;
+  supported_attach_modes: SessionAttachMode[];
+  recommended_attach_mode: SessionAttachMode;
+}
+
+export interface AdapterCliStatus {
+  adapter_kind: AdapterKind;
+  cli_name: string;
+  available: boolean;
+  resolved_path: string | null;
+  configured_path: string | null;
+  install_hint: string | null;
+}
+
+export interface SecretFinding {
+  rule_id: string;
+  description: string;
+  sample_preview: string;
+}
+
+export interface ContextPacketDraft {
+  session_id: string;
+  summary: string;
+  goal: string;
+  findings: string[];
+  contracts: string[];
+  assumptions: string[];
+  files: string[];
+  tool_name: string;
+  branch_name: string | null;
+  redactions: SecretFinding[];
+}
+
+export type BridgeConnectionStatus =
+  | { state: 'disconnected' }
+  | { state: 'connecting' }
+  | { state: 'connected'; ack: HelloAckPayload }
+  | { state: 'reconnecting'; error: string };
+
+export interface ConnectionInfo {
+  connected: boolean;
+  server_url: string | null;
+  device_id: string;
+  status: BridgeConnectionStatus;
+}
+
+export interface MountSessionArgs {
+  room_id: string;
+  display_name: string;
+  adapter_kind: AdapterKind;
+  capability_mode?: AdapterCapabilityMode;
+  attach_mode?: SessionAttachMode;
+  local_session_ref?: string | null;
+  workspace_root: string;
+  role_tag?: string | null;
+  summary: string;
+  goal: string;
+  findings: string[];
+  contracts: string[];
+  assumptions: string[];
+  files: string[];
+  branch_name?: string | null;
+}
+
+export interface MountSessionResult {
+  participant: ParticipantSummary;
+  context: ContextPacket;
+}
+
+export interface StreamingTurnState {
+  turn_run_id: string;
+  room_id: string;
+  participant_id: string;
+  round_index: number;
+  round_limit: number;
+  status_text: string;
+  active_file: string | null;
+  delta_text: string;
+}
+
+export type ThemeMode = 'light' | 'dark';
+export type NavSection = 'chats' | 'settings';
+export type DrawerTab = 'members' | 'context' | 'decisions';

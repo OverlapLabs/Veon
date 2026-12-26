@@ -1,0 +1,93 @@
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use veon_protocol::{ErrorPayload, HealthResponse};
+
+use crate::state::{DesktopState, normalize_http_url};
+
+pub async fn check_server_health(
+    http: &reqwest::Client,
+    raw_url: &str,
+) -> Result<HealthResponse, String> {
+    let base = normalize_http_url(raw_url)?;
+    let resp = http
+        .get(format!("{base}/healthz"))
+        .send()
+        .await
+        .map_err(|e| format!("failed to reach veon-server: {e}"))?;
+    decode_response(resp).await
+}
+
+pub async fn get_json<T: DeserializeOwned>(state: &DesktopState, path: &str) -> Result<T, String> {
+    let (base, token) = state.active_credentials().await?;
+    let resp = state
+        .http
+        .get(format!("{base}{path}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
+    decode_response(resp).await
+}
+
+pub async fn post_json<Req: Serialize + Sync, Res: DeserializeOwned>(
+    state: &DesktopState,
+    path: &str,
+    body: &Req,
+) -> Result<Res, String> {
+    let (base, token) = state.active_credentials().await?;
+    let resp = state
+        .http
+        .post(format!("{base}{path}"))
+        .bearer_auth(&token)
+        .json(body)
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
+    decode_response(resp).await
+}
+
+pub async fn post_empty<Res: DeserializeOwned>(
+    state: &DesktopState,
+    path: &str,
+) -> Result<Res, String> {
+    let (base, token) = state.active_credentials().await?;
+    let resp = state
+        .http
+        .post(format!("{base}{path}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
+    decode_response(resp).await
+}
+
+pub async fn delete_json<Res: DeserializeOwned>(
+    state: &DesktopState,
+    path: &str,
+) -> Result<Res, String> {
+    let (base, token) = state.active_credentials().await?;
+    let resp = state
+        .http
+        .delete(format!("{base}{path}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
+    decode_response(resp).await
+}
+
+async fn decode_response<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, String> {
+    let status = resp.status();
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("failed to read server response: {e}"))?;
+    if !status.is_success() {
+        if let Ok(err) = serde_json::from_slice::<ErrorPayload>(&bytes) {
+            return Err(err.message);
+        }
+        let body_text = String::from_utf8_lossy(&bytes);
+        return Err(format!("server returned HTTP {status}: {body_text}"));
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("failed to parse server json: {e}"))
+}

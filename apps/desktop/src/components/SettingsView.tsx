@@ -1,0 +1,295 @@
+import { Bot, Cable, ChevronRight, LogOut, Moon, Palette, RefreshCw, ShieldCheck, Sun } from 'lucide-react';
+import { useState } from 'react';
+import type {
+  AdapterCliStatus,
+  AdapterKind,
+  ConnectionInfo,
+  DiscoveredSession,
+  SessionAttachMode,
+  ThemeMode,
+} from '../types/protocol';
+import { groupSessionsByAgentAndProject } from '../utils/sessionTree';
+import { AdapterCliConfigBox } from './AdapterCliConfigBox';
+import { Avatar, adapterLabel } from './Avatar';
+
+interface SettingsViewProps {
+  connection: ConnectionInfo;
+  localSessions: DiscoveredSession[];
+  cliStatuses: AdapterCliStatus[];
+  discovering: boolean;
+  theme: ThemeMode;
+  defaultAttachMode: SessionAttachMode;
+  onRefreshSessions: () => void;
+  onConfigureCliPath: (
+    adapterKind: AdapterKind,
+    binaryPath: string | null,
+  ) => Promise<AdapterCliStatus>;
+  onChangeTheme: (mode: ThemeMode) => void;
+  onChangeAttachMode: (mode: SessionAttachMode) => void;
+  onDisconnect: () => void;
+}
+
+type SettingsPanel = 'connection' | 'agents' | 'appearance';
+
+export function SettingsView({
+  connection,
+  localSessions,
+  cliStatuses,
+  discovering,
+  theme,
+  defaultAttachMode,
+  onRefreshSessions,
+  onConfigureCliPath,
+  onChangeTheme,
+  onChangeAttachMode,
+  onDisconnect,
+}: SettingsViewProps) {
+  const [activePanel, setActivePanel] = useState<SettingsPanel>('connection');
+  const ack = connection.status.state === 'connected' ? connection.status.ack : null;
+  const agentGroups = groupSessionsByAgentAndProject(localSessions);
+  const groupByAdapter = new Map(agentGroups.map((g) => [g.adapterKind, g]));
+  const orderedAdapters: AdapterKind[] =
+    cliStatuses.length > 0
+      ? cliStatuses.map((s) => s.adapter_kind)
+      : agentGroups.map((g) => g.adapterKind);
+
+  return (
+    <section className="full-pane settings-pane">
+      <header className="full-pane-header settings-header" data-tauri-drag-region>
+        <div data-tauri-drag-region>
+          <span className="pane-eyebrow" data-tauri-drag-region>
+            工作区
+          </span>
+          <h2 data-tauri-drag-region>设置</h2>
+        </div>
+        <span className="settings-header-note" data-tauri-drag-region>
+          只显示当前范围的设置
+        </span>
+      </header>
+
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="设置导航">
+          <div className="settings-nav-heading">管理</div>
+          <button
+            type="button"
+            className={`settings-nav-item${activePanel === 'connection' ? ' active' : ''}`}
+            onClick={() => setActivePanel('connection')}
+            aria-current={activePanel === 'connection' ? 'page' : undefined}
+          >
+            <Cable size={16} />
+            <span>
+              <strong>连接与账号</strong>
+              <small>服务端、设备与登录</small>
+            </span>
+            <ChevronRight size={14} className="settings-nav-arrow" />
+          </button>
+          <button
+            type="button"
+            className={`settings-nav-item${activePanel === 'agents' ? ' active' : ''}`}
+            onClick={() => setActivePanel('agents')}
+            aria-current={activePanel === 'agents' ? 'page' : undefined}
+          >
+            <Bot size={16} />
+            <span>
+              <strong>本地 Agent</strong>
+              <small>{agentGroups.length > 0 ? `${localSessions.length} 个本地会话` : '发现本地会话'}</small>
+            </span>
+            <ChevronRight size={14} className="settings-nav-arrow" />
+          </button>
+          <button
+            type="button"
+            className={`settings-nav-item${activePanel === 'appearance' ? ' active' : ''}`}
+            onClick={() => setActivePanel('appearance')}
+            aria-current={activePanel === 'appearance' ? 'page' : undefined}
+          >
+            <Palette size={16} />
+            <span>
+              <strong>外观与行为</strong>
+              <small>主题与会话默认值</small>
+            </span>
+            <ChevronRight size={14} className="settings-nav-arrow" />
+          </button>
+
+          <div className="settings-nav-footnote">
+            <ShieldCheck size={14} />
+            <span>本地会话和源代码仍保留在你的设备上。</span>
+          </div>
+        </nav>
+
+        <div className="full-pane-body settings-content">
+          {activePanel === 'connection' && (
+            <div className="settings-panel">
+              <div className="settings-panel-heading">
+                <div>
+                  <span className="panel-kicker">连接</span>
+                  <h3>连接与账号</h3>
+                  <p>管理当前工作区使用的 Veon 服务端和设备。</p>
+                </div>
+                <span className="settings-status-dot">
+                  <i className={`status-dot${connection.connected ? '' : ' offline'}`} />
+                  {connection.connected ? '已连接' : '未连接'}
+                </span>
+              </div>
+
+              <div className="settings-card">
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-value">{ack?.display_name ?? '未认证'}</div>
+                    <div className="settings-meta">当前账号</div>
+                  </div>
+                  <button type="button" className="btn btn-danger-soft btn-sm" onClick={onDisconnect}>
+                    <LogOut size={14} />
+                    <span>切换账号</span>
+                  </button>
+                </div>
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-label">服务端</div>
+                    <div className="settings-meta mono">{connection.server_url ?? '未连接'}</div>
+                  </div>
+                </div>
+                <div className="settings-row">
+                  <div className="settings-label">设备 ID</div>
+                  <div className="settings-meta mono settings-device-id">{connection.device_id}</div>
+                </div>
+              </div>
+
+              <div className="settings-info-card">
+                <ShieldCheck size={17} />
+                <div>
+                  <strong>本地优先</strong>
+                  <p>Veon 只同步你确认过的上下文、群聊消息和决策，不上传完整的本地会话。</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activePanel === 'agents' && (
+            <div className="settings-panel">
+              <div className="settings-panel-heading">
+                <div>
+                  <span className="panel-kicker">接入</span>
+                  <h3>本地 Agent</h3>
+                  <p>先按 Agent 查看，再进入项目和具体会话，保持选择范围清晰。</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onRefreshSessions}
+                  disabled={discovering}
+                >
+                  <RefreshCw size={12} className={discovering ? 'spin' : undefined} />
+                  <span>刷新会话</span>
+                </button>
+              </div>
+
+              <div className="settings-card agent-overview-card">
+                <div className="settings-card-title-row">
+                  <div>
+                    <div className="settings-label">已发现的本地会话</div>
+                    <div className="settings-meta">接入群聊时会在选择器中按 Agent、项目、会话展开。</div>
+                  </div>
+                  <span className="settings-count-badge">{localSessions.length}</span>
+                </div>
+              </div>
+
+              <div className="settings-card">
+                {orderedAdapters.length === 0 ? (
+                  <div className="settings-empty-copy">暂无本地会话，点击右上角刷新后重试。</div>
+                ) : (
+                  orderedAdapters.map((kind) => {
+                    const group = groupByAdapter.get(kind);
+                    const cli = cliStatuses.find((s) => s.adapter_kind === kind);
+                    const label = group?.label ?? adapterLabel(kind);
+                    return (
+                      <div key={kind} className="settings-agent-item">
+                        <div className="settings-agent-row">
+                          <div className="settings-agent-identity">
+                            <Avatar name={label} kind="agent" adapterKind={kind} size={30} round />
+                            <div>
+                              <strong>{label}</strong>
+                              <span>
+                                {group
+                                  ? `${group.projects.length} 个项目 · ${group.totalCount} 个会话`
+                                  : '暂未扫描到会话'}
+                              </span>
+                            </div>
+                          </div>
+                          <span
+                            className={`settings-agent-state${cli && !cli.available ? ' missing' : ''}`}
+                          >
+                            {cli ? (cli.available ? '可接入' : `缺少 ${cli.cli_name}`) : '可接入'}
+                          </span>
+                        </div>
+                        {cli && (kind === 'antigravity' || !cli.available) && (
+                          <AdapterCliConfigBox
+                            status={cli}
+                            onSavePath={onConfigureCliPath}
+                            onRecheck={onRefreshSessions}
+                          />
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {activePanel === 'appearance' && (
+            <div className="settings-panel">
+              <div className="settings-panel-heading">
+                <div>
+                  <span className="panel-kicker">偏好</span>
+                  <h3>外观与行为</h3>
+                  <p>让工作台保持安静，常用选项集中在这里。</p>
+                </div>
+              </div>
+
+              <div className="settings-card">
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-label">主题</div>
+                    <div className="settings-meta">浅色适合长时间阅读，深色与官网品牌视觉保持一致。</div>
+                  </div>
+                  <div className="settings-choice-group">
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${theme === 'light' ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => onChangeTheme('light')}
+                    >
+                      <Sun size={13} />
+                      <span>浅色</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${theme === 'dark' ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => onChangeTheme('dark')}
+                    >
+                      <Moon size={13} />
+                      <span>深色</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-label">默认会话模式</div>
+                    <div className="settings-meta">邀请本地会话时使用的默认接入方式。</div>
+                  </div>
+                  <select
+                    className="select settings-select"
+                    value={defaultAttachMode}
+                    onChange={(e) => onChangeAttachMode(e.target.value as SessionAttachMode)}
+                  >
+                    <option value="fork_new_session">Fork 新会话</option>
+                    <option value="continue_in_place">原地继续</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

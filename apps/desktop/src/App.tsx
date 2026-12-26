@@ -1,0 +1,359 @@
+import { useMemo, useState } from 'react';
+import { MessageSquarePlus } from 'lucide-react';
+import { veonClient } from './api/veonClient';
+import { Composer } from './components/Composer';
+import { ConnectScreen } from './components/ConnectScreen';
+import { CreateJoinRoomModal } from './components/CreateJoinRoomModal';
+import { EditContextModal } from './components/EditContextModal';
+import { InviteAgentModal } from './components/InviteAgentModal';
+import { LeftRail } from './components/LeftRail';
+import { MessageFeed } from './components/MessageFeed';
+import { RightDrawer } from './components/RightDrawer';
+import { RoomHeader } from './components/RoomHeader';
+import { RoomListPane } from './components/RoomListPane';
+import { SettingsView } from './components/SettingsView';
+import { useVeonStore } from './store/useVeonStore';
+import type {
+  ContextPacket,
+  DiscoveredSession,
+  DrawerTab,
+  NavSection,
+  ParticipantSummary,
+  RoomMessage,
+} from './types/protocol';
+
+export function App() {
+  const store = useVeonStore();
+  const [section, setSection] = useState<NavSection>('chats');
+  // The room feed is the primary work surface. Context stays closed until the user asks for it.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
+  const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
+  const [inviteModal, setInviteModal] = useState<{
+    open: boolean;
+    fromMention: boolean;
+    preselected: DiscoveredSession | null;
+  }>({ open: false, fromMention: false, preselected: null });
+  const [editingAgent, setEditingAgent] = useState<{
+    participant: ParticipantSummary;
+    context?: ContextPacket;
+  } | null>(null);
+  const [pendingMention, setPendingMention] = useState<{
+    seq: number;
+    participants: ParticipantSummary[];
+  } | null>(null);
+  const [decisionSource, setDecisionSource] = useState<{
+    messageId: string;
+    authorName: string;
+    content: string;
+  } | null>(null);
+
+  const totalUnread = useMemo(
+    () => Object.values(store.unreadByRoom).reduce((sum, n) => sum + n, 0),
+    [store.unreadByRoom],
+  );
+
+  if (!store.connection || !store.connection.connected || !store.currentUser) {
+    return <ConnectScreen onConnect={store.connect} />;
+  }
+
+  const currentUser = store.currentUser;
+  const activeSnapshot = store.activeSnapshot;
+
+  const handleInviteTeammate = async () => {
+    if (!activeSnapshot) return;
+    try {
+      const invite = await veonClient.createInvite(activeSnapshot.room.id);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(invite.invite_token);
+        store.showToast('success', `群邀请码已复制，发给队友即可加入：${invite.invite_token}`);
+      } else {
+        store.showToast('info', `群邀请码：${invite.invite_token}`);
+      }
+    } catch (err) {
+      store.showToast('error', `生成邀请码失败：${String(err)}`);
+    }
+  };
+
+  const openInviteAgentModal = (options?: {
+    fromMention?: boolean;
+    preselected?: DiscoveredSession;
+  }) => {
+    setInviteModal({
+      open: true,
+      fromMention: Boolean(options?.fromMention),
+      preselected: options?.preselected ?? null,
+    });
+    void store.refreshLocalSessions();
+  };
+
+  const triggerMentionInsert = (participants: ParticipantSummary[]) => {
+    if (participants.length === 0) return;
+    setPendingMention((prev) => ({ seq: (prev?.seq ?? 0) + 1, participants }));
+  };
+
+  const openUpdateContext = (agent: ParticipantSummary) => {
+    const existingCtx = activeSnapshot?.contexts.find((c) => c.participant_id === agent.id);
+    setEditingAgent({ participant: agent, context: existingCtx });
+  };
+
+  const updateAgentSettings = async (
+    agent: ParticipantSummary,
+    model: string,
+    reasoningEffort: string,
+  ) => {
+    if (!activeSnapshot) return;
+    await veonClient.upsertParticipant(activeSnapshot.room.id, {
+      participant_id: agent.id,
+      model,
+      reasoning_effort: reasoningEffort,
+    });
+    store.showToast('success', `${agent.display_name} 的模型和思考强度已更新，下一回合生效`);
+  };
+
+  const selectDecisionSource = (message: RoomMessage) => {
+    if (!activeSnapshot) return;
+    const sender = message.sender_participant_id
+      ? activeSnapshot.participants.find((p) => p.id === message.sender_participant_id)
+      : undefined;
+    setDecisionSource({
+      messageId: message.id,
+      authorName: sender?.display_name ?? '系统',
+      content: message.content,
+    });
+    store.showToast('info', '已选择方案来源，请在决策框中确认或补充执行说明');
+  };
+
+  return (
+    <div className="workspace-shell">
+      <div className="window-drag-strip" data-tauri-drag-region />
+
+      <LeftRail
+        displayName={currentUser.display_name}
+        connectionStatus={store.connection.status}
+        section={section}
+        totalUnread={totalUnread}
+        theme={store.theme}
+        onSelectSection={(next) => {
+          setSection(next);
+          if (next === 'settings') void store.refreshLocalSessions();
+        }}
+        onToggleTheme={() => store.setTheme(store.theme === 'light' ? 'dark' : 'light')}
+      />
+
+      {section === 'chats' && (
+        <>
+          <RoomListPane
+            rooms={store.rooms}
+            snapshots={store.snapshots}
+            activeRoomId={store.activeRoomId}
+            unreadByRoom={store.unreadByRoom}
+            onSelectRoom={(id) => {
+              setDecisionSource(null);
+              void store.openRoom(id);
+            }}
+            onOpenCreateModal={() => setRoomModal('create')}
+            onOpenJoinModal={() => setRoomModal('join')}
+          />
+
+          <main className="chat-main">
+            {activeSnapshot ? (
+              <>
+                <RoomHeader
+                  snapshot={activeSnapshot}
+                  streaming={store.activeStreaming}
+                  currentUserId={currentUser.user_id}
+                  drawerOpen={drawerOpen}
+                  onToggleDrawer={() => setDrawerOpen((v) => !v)}
+                  onOpenMembersDrawer={() => {
+                    setDrawerTab('members');
+                    setDrawerOpen(true);
+                  }}
+                  onInviteTeammate={() => void handleInviteTeammate()}
+                  onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
+                  onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
+                />
+
+                <MessageFeed
+                  snapshot={activeSnapshot}
+                  streaming={store.activeStreaming}
+                  currentUserId={currentUser.user_id}
+                  onInspectContext={() => {
+                    setDrawerTab('context');
+                    setDrawerOpen(true);
+                  }}
+                  onInspectDecisions={() => {
+                    setDrawerTab('decisions');
+                    setDrawerOpen(true);
+                  }}
+                  onOpenInviteTeammate={() => void handleInviteTeammate()}
+                  onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
+                  onReplyToAgent={(agent) => triggerMentionInsert([agent])}
+                  onSelectDecisionSource={selectDecisionSource}
+                />
+
+                <Composer
+                  snapshot={activeSnapshot}
+                  streaming={store.activeStreaming}
+                  currentUserId={currentUser.user_id}
+                  localSessions={store.localSessions}
+                  pendingMention={pendingMention}
+                  decisionSource={decisionSource}
+                  onSendMessage={(content, mentions) =>
+                    veonClient.sendMessage(activeSnapshot.room.id, content, mentions)
+                  }
+                  onCreateDecision={async (content, sourceMessageIds) => {
+                    await veonClient.createDecision(
+                      activeSnapshot.room.id,
+                      content,
+                      sourceMessageIds,
+                    );
+                    setDecisionSource(null);
+                    store.showToast('success', '已确认决策并同步给相关 Agent');
+                  }}
+                  onClearDecisionSource={() => setDecisionSource(null)}
+                  onStartAlignment={() => veonClient.startAlignment(activeSnapshot.room.id)}
+                  onContinueAlignment={(extra) =>
+                    veonClient.continueAlignment(activeSnapshot.room.id, extra)
+                  }
+                  onStopTurn={() => veonClient.stopTurn(activeSnapshot.room.id)}
+                  onOpenInviteModal={openInviteAgentModal}
+                />
+              </>
+            ) : (
+              <div className="empty-state">
+                <div className="empty-icon-circle">
+                  <MessageSquarePlus size={26} />
+                </div>
+                <h3>开始群聊</h3>
+                <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setRoomModal('create')}
+                  >
+                    新建群聊
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setRoomModal('join')}
+                  >
+                    加入群聊
+                  </button>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {drawerOpen && activeSnapshot && (
+            <RightDrawer
+              snapshot={activeSnapshot}
+              currentUserId={currentUser.user_id}
+              tab={drawerTab}
+              onSelectTab={setDrawerTab}
+              onInviteTeammate={() => void handleInviteTeammate()}
+              onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
+              onMentionAgent={(agent) => triggerMentionInsert([agent])}
+              onUpdateAgentContext={openUpdateContext}
+              onUpdateAgentSettings={updateAgentSettings}
+              onDetachAgent={(agent) =>
+                void store.unmountSession(activeSnapshot.room.id, agent.id)
+              }
+              onCopyHandoff={() => {
+                const instruction =
+                  '请读取 @.veon/rooms/' +
+                  activeSnapshot.room.id +
+                  '/decision.md。它包含已确认的团队方案、讨论上下文、Agent 结论和关联文件。请先复述执行步骤，再开始修改代码。';
+                if (navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(instruction).then(
+                    () => store.showToast('success', '交接指令已复制'),
+                    () => store.showToast('info', instruction),
+                  );
+                } else {
+                  store.showToast('info', instruction);
+                }
+              }}
+            />
+          )}
+        </>
+      )}
+
+      {section === 'settings' && (
+        <SettingsView
+          connection={store.connection}
+          localSessions={store.localSessions}
+          cliStatuses={store.cliStatuses}
+          discovering={store.discovering}
+          theme={store.theme}
+          defaultAttachMode={store.defaultAttachMode}
+          onRefreshSessions={() => void store.refreshLocalSessions()}
+          onConfigureCliPath={store.configureAdapterCliPath}
+          onChangeTheme={store.setTheme}
+          onChangeAttachMode={store.setDefaultAttachMode}
+          onDisconnect={() => void store.disconnect()}
+        />
+      )}
+
+      {roomModal && (
+        <CreateJoinRoomModal
+          initialTab={roomModal}
+          onCreate={async (title, mode, limit) => {
+            await store.createRoom(title, mode, limit);
+            setSection('chats');
+          }}
+          onJoin={async (token, name) => {
+            await store.joinRoomByInvite(token, name);
+            setSection('chats');
+          }}
+          onClose={() => setRoomModal(null)}
+        />
+      )}
+
+      {inviteModal.open && activeSnapshot && (
+        <InviteAgentModal
+          roomId={activeSnapshot.room.id}
+          roomTitle={activeSnapshot.room.title}
+          participants={activeSnapshot.participants}
+          localSessions={store.localSessions}
+          cliStatuses={store.cliStatuses}
+          discovering={store.discovering}
+          defaultAttachMode={store.defaultAttachMode}
+          initialSession={inviteModal.preselected}
+          onRefreshSessions={() => void store.refreshLocalSessions()}
+          onConfigureCliPath={store.configureAdapterCliPath}
+          onMountBatch={store.mountSessionsBatch}
+          onMounted={(mounted) => {
+            if (inviteModal.fromMention) {
+              triggerMentionInsert(mounted);
+            }
+          }}
+          onClose={() => setInviteModal({ open: false, fromMention: false, preselected: null })}
+        />
+      )}
+
+      {editingAgent && activeSnapshot && (
+        <EditContextModal
+          agent={editingAgent.participant}
+          existingContext={editingAgent.context}
+          onSave={async (payload) => {
+            await veonClient.publishContext(activeSnapshot.room.id, {
+              participant_id: editingAgent.participant.id,
+              summary: payload.summary,
+              goal: payload.goal,
+              findings: payload.findings,
+              contracts: [],
+              assumptions: [],
+              files: payload.files,
+              branch_name: payload.branch_name ?? undefined,
+            });
+            store.showToast('success', '已发布新版本 L0 上下文摘要');
+          }}
+          onClose={() => setEditingAgent(null)}
+        />
+      )}
+
+      {store.toast && <div className={`toast ${store.toast.kind}`}>{store.toast.message}</div>}
+    </div>
+  );
+}

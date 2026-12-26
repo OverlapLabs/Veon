@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: veon-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-veon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-veon_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-veon}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - veon_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-veon} -d ${POSTGRES_DB:-veon}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  veon_pgdata:

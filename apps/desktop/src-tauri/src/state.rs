@@ -1,0 +1,116 @@
+use std::sync::Arc;
+
+use serde::Serialize;
+use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
+use veon_bridge::{AdapterRegistry, BridgeClient, BridgeConnectionStatus, LocalStateStore};
+use veon_protocol::DeviceId;
+
+pub struct ActiveWorkspace {
+    pub server_http_url: String,
+    pub token: String,
+    pub client: BridgeClient,
+    pub shutdown: CancellationToken,
+    pub tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
+}
+
+impl ActiveWorkspace {
+    pub fn shutdown(self) {
+        self.shutdown.cancel();
+        for task in self.tasks {
+            task.abort();
+        }
+    }
+}
+
+pub struct DesktopState {
+    pub http: reqwest::Client,
+    pub local_state: LocalStateStore,
+    pub registry: AdapterRegistry,
+    pub session: Arc<RwLock<Option<ActiveWorkspace>>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ConnectionInfo {
+    pub connected: bool,
+    pub server_url: Option<String>,
+    pub device_id: DeviceId,
+    pub status: BridgeConnectionStatus,
+}
+
+impl DesktopState {
+    pub fn new() -> Result<Self, String> {
+        let local_state = LocalStateStore::open_default().map_err(|e| e.to_string())?;
+        let registry = AdapterRegistry::from_system().map_err(|e| e.to_string())?;
+        registry.apply_persisted_cli_paths(&local_state);
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .map_err(|e| format!("failed to build http client: {e}"))?;
+        Ok(Self {
+            http,
+            local_state,
+            registry,
+            session: Arc::new(RwLock::new(None)),
+        })
+    }
+
+    pub async fn active_credentials(&self) -> Result<(String, String), String> {
+        let guard = self.session.read().await;
+        let active = guard
+            .as_ref()
+            .ok_or_else(|| "not connected to a veon-server workspace".to_owned())?;
+        Ok((active.server_http_url.clone(), active.token.clone()))
+    }
+
+    pub async fn active_client(&self) -> Result<BridgeClient, String> {
+        let guard = self.session.read().await;
+        let active = guard
+            .as_ref()
+            .ok_or_else(|| "not connected to a veon-server workspace".to_owned())?;
+        Ok(active.client.clone())
+    }
+
+    pub async fn connection_info(&self) -> Result<ConnectionInfo, String> {
+        let device_id = self
+            .local_state
+            .get_or_create_device_id()
+            .map_err(|e| e.to_string())?;
+        let guard = self.session.read().await;
+        if let Some(active) = guard.as_ref() {
+            let status = active.client.connection_status();
+            let connected = matches!(status, BridgeConnectionStatus::Connected { .. });
+            Ok(ConnectionInfo {
+                connected,
+                server_url: Some(active.server_http_url.clone()),
+                device_id,
+                status,
+            })
+        } else {
+            Ok(ConnectionInfo {
+                connected: false,
+                server_url: None,
+                device_id,
+                status: BridgeConnectionStatus::Disconnected,
+            })
+        }
+    }
+}
+
+pub fn normalize_http_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("server_url must start with http:// or https://".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub fn derive_ws_url(http_url: &str) -> Result<String, String> {
+    if let Some(rest) = http_url.strip_prefix("https://") {
+        Ok(format!("wss://{rest}/ws"))
+    } else if let Some(rest) = http_url.strip_prefix("http://") {
+        Ok(format!("ws://{rest}/ws"))
+    } else {
+        Err("server_url must start with http:// or https://".to_owned())
+    }
+}

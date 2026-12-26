@@ -1,0 +1,114 @@
+use std::path::{Path, PathBuf};
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use veon_protocol::{AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, TurnStartPayload};
+
+use crate::error::BridgeError;
+use crate::extractor::ContextPacketDraft;
+use crate::scrubber::SecretFinding;
+use crate::session::{DiscoveredSession, RefreshMechanism};
+
+/// Availability snapshot for a local agent's CLI executable (e.g. `agy`, `codex`, `claude`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdapterCliStatus {
+    pub adapter_kind: AdapterKind,
+    pub cli_name: String,
+    pub available: bool,
+    pub resolved_path: Option<String>,
+    pub configured_path: Option<String>,
+    pub install_hint: Option<String>,
+}
+
+/// Controls what `veon-bridge` does when an agent's final reply triggers the local secret scrubber.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutboundReviewPolicy {
+    /// Fail closed (default for unattended daemons): return `BridgeError::SecretDetected`.
+    #[default]
+    AutoBlock,
+    /// Interactive desktop mode: emit `LocalTurnEvent::NeedsReview` with redacted draft & findings.
+    RequestHumanApproval,
+}
+
+/// Streamed local turn events translated by `veon-bridge` into `veon-protocol` WS frames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalTurnEvent {
+    Status {
+        status_text: String,
+        active_file: Option<String>,
+    },
+    Delta {
+        text: String,
+    },
+    /// Emitted instead of `Done` when `OutboundReviewPolicy::RequestHumanApproval` catches secrets.
+    NeedsReview {
+        redacted_content: String,
+        findings: Vec<SecretFinding>,
+        referenced_files: Vec<String>,
+        session_id: Option<String>,
+    },
+    Done {
+        content: String,
+        referenced_files: Vec<String>,
+        /// Session/conversation ID returned by the runner (e.g. for subsequent `--resume`).
+        session_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteBackOutcome {
+    pub decision_file: PathBuf,
+    pub refresh_applied: RefreshMechanism,
+    pub note: String,
+}
+
+/// Unified interface implemented by every local AI agent integration (Claude Code, Codex, Antigravity, Cursor).
+#[async_trait]
+pub trait AgentAdapter: Send + Sync {
+    fn kind(&self) -> AdapterKind;
+    fn capability_mode(&self) -> AdapterCapabilityMode;
+
+    /// Reports whether this adapter's local CLI binary is currently available.
+    fn cli_status(&self) -> AdapterCliStatus {
+        AdapterCliStatus {
+            adapter_kind: self.kind(),
+            cli_name: format!("{:?}", self.kind()).to_ascii_lowercase(),
+            available: self.capability_mode() == AdapterCapabilityMode::Passive,
+            resolved_path: None,
+            configured_path: None,
+            install_hint: None,
+        }
+    }
+
+    /// Applies or clears a user-configured CLI executable path override at runtime.
+    fn set_binary_override(&self, _path: Option<PathBuf>) {}
+
+    /// Discovers existing local sessions (both GUI and CLI when supported) without reading secrets.
+    async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError>;
+
+    /// Extracts a scrubbed L0 context draft from a local session for 3-second human review.
+    async fn extract_l0(&self, session_id: &str) -> Result<ContextPacketDraft, BridgeError> {
+        Err(BridgeError::AdapterUnavailable {
+            adapter: format!("{:?}", self.kind()),
+            detail: format!("L0 extraction for session '{session_id}' is not implemented yet"),
+        })
+    }
+
+    /// Executes a single strictly Read-Only A2A turn for an Active adapter.
+    async fn run_read_only_turn(
+        &self,
+        request: &TurnStartPayload,
+        workspace_root: &Path,
+        events_tx: mpsc::Sender<LocalTurnEvent>,
+        cancel: CancellationToken,
+    ) -> Result<(), BridgeError>;
+
+    /// Syncs an approved team decision back to the local workspace/session without mutating source code.
+    async fn write_back_decision(
+        &self,
+        workspace_root: &Path,
+        payload: &DecisionSyncPayload,
+    ) -> Result<WriteBackOutcome, BridgeError>;
+}
