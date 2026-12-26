@@ -8,6 +8,7 @@ import { EditContextModal } from './components/EditContextModal';
 import { InviteAgentModal } from './components/InviteAgentModal';
 import { LeftRail } from './components/LeftRail';
 import { MessageFeed } from './components/MessageFeed';
+import { ProjectsView } from './components/ProjectsView';
 import { RightDrawer } from './components/RightDrawer';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
@@ -372,6 +373,8 @@ export function App() {
         />
       )}
 
+      {section === 'projects' && <ProjectsView onToast={store.showToast} />}
+
       {roomModal && (
         <CreateJoinRoomModal
           initialTab={roomModal}
@@ -424,6 +427,7 @@ export function App() {
               contracts: [],
               assumptions: [],
               files: payload.files,
+              dirty_files: [],
               branch_name: payload.branch_name ?? undefined,
             });
             store.showToast('success', '已发布新版本 L0 上下文摘要');

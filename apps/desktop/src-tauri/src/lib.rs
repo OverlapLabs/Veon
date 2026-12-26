@@ -1,4 +1,5 @@
 mod commands_bridge;
+mod commands_projects;
 mod commands_rooms;
 mod http_proxy;
 mod state;
@@ -53,6 +54,12 @@ pub fn run() {
             commands_rooms::continue_alignment,
             commands_rooms::stop_turn,
             commands_rooms::create_decision,
+            commands_projects::list_projects,
+            commands_projects::create_project,
+            commands_projects::get_project,
+            commands_projects::create_milestone,
+            commands_projects::create_work_item,
+            commands_projects::apply_roadmap_patch,
         ])
         .run(tauri::generate_context!());
 

@@ -1,9 +1,13 @@
 export type { ActiveTurnSnapshot } from '../../../../crates/veon-protocol/bindings/ActiveTurnSnapshot';
+export type { ApplyRoadmapPatchRequest } from '../../../../crates/veon-protocol/bindings/ApplyRoadmapPatchRequest';
 export type { AdapterCapabilityMode } from '../../../../crates/veon-protocol/bindings/AdapterCapabilityMode';
 export type { AdapterKind } from '../../../../crates/veon-protocol/bindings/AdapterKind';
 export type { AgentQueueState } from '../../../../crates/veon-protocol/bindings/AgentQueueState';
 export type { ClientCapability } from '../../../../crates/veon-protocol/bindings/ClientCapability';
 export type { ContextPacket } from '../../../../crates/veon-protocol/bindings/ContextPacket';
+export type { CreateMilestoneRequest } from '../../../../crates/veon-protocol/bindings/CreateMilestoneRequest';
+export type { CreateProjectRequest } from '../../../../crates/veon-protocol/bindings/CreateProjectRequest';
+export type { CreateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/CreateWorkItemRequest';
 export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindings/CreateInviteRequest';
 export type { CreateRoomRequest } from '../../../../crates/veon-protocol/bindings/CreateRoomRequest';
 export type { DecisionAck } from '../../../../crates/veon-protocol/bindings/DecisionAck';
@@ -18,6 +22,10 @@ export type { MessageKind } from '../../../../crates/veon-protocol/bindings/Mess
 export type { ParticipantKind } from '../../../../crates/veon-protocol/bindings/ParticipantKind';
 export type { ParticipantStatus } from '../../../../crates/veon-protocol/bindings/ParticipantStatus';
 export type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
+export type { Project } from '../../../../crates/veon-protocol/bindings/Project';
+export type { ProjectListResponse } from '../../../../crates/veon-protocol/bindings/ProjectListResponse';
+export type { ProjectResponse } from '../../../../crates/veon-protocol/bindings/ProjectResponse';
+export type { ProjectSnapshot } from '../../../../crates/veon-protocol/bindings/ProjectSnapshot';
 export type { PublishContextRequest } from '../../../../crates/veon-protocol/bindings/PublishContextRequest';
 export type { QueuedAgentTurn } from '../../../../crates/veon-protocol/bindings/QueuedAgentTurn';
 export type { RoomInvite } from '../../../../crates/veon-protocol/bindings/RoomInvite';
@@ -157,5 +165,5 @@ export interface PreservedTurn {
 }
 
 export type ThemeMode = 'light' | 'dark';
-export type NavSection = 'chats' | 'settings';
+export type NavSection = 'projects' | 'chats' | 'settings';
 export type DrawerTab = 'members' | 'context' | 'decisions';

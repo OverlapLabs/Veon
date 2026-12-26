@@ -15,6 +15,12 @@ import type {
   MountSessionArgs,
   MountSessionResult,
   ParticipantSummary,
+  ApplyRoadmapPatchRequest,
+  CreateMilestoneRequest,
+  CreateProjectRequest,
+  CreateWorkItemRequest,
+  ProjectListResponse,
+  ProjectResponse,
   PublishContextRequest,
   RoomInvite,
   RoomListResponse,
@@ -303,6 +309,60 @@ export const veonClient = {
       return invoke<ContextPacket>('publish_context', { roomId, request });
     }
     return browserFetch<ContextPacket>(`/api/v1/rooms/${roomId}/context`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async listProjects(): Promise<ProjectListResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectListResponse>('list_projects');
+    }
+    return browserFetch<ProjectListResponse>('/api/v1/projects');
+  },
+
+  async createProject(request: CreateProjectRequest): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('create_project', { request });
+    }
+    return browserFetch<ProjectResponse>('/api/v1/projects', {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async getProject(projectId: string): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('get_project', { projectId });
+    }
+    return browserFetch<ProjectResponse>(`/api/v1/projects/${projectId}`);
+  },
+
+  async createMilestone(projectId: string, request: CreateMilestoneRequest): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('create_milestone', { projectId, request });
+    }
+    return browserFetch<ProjectResponse>(`/api/v1/projects/${projectId}/milestones`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async createWorkItem(projectId: string, request: CreateWorkItemRequest): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('create_work_item', { projectId, request });
+    }
+    return browserFetch<ProjectResponse>(`/api/v1/projects/${projectId}/work-items`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async applyRoadmapPatch(projectId: string, request: ApplyRoadmapPatchRequest): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('apply_roadmap_patch', { projectId, request });
+    }
+    return browserFetch<ProjectResponse>(`/api/v1/projects/${projectId}/patches`, {
       method: 'POST',
       body: JSON.stringify(request),
     });
