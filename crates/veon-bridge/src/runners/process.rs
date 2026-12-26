@@ -192,8 +192,8 @@ where
         Some(handle) => handle.await.unwrap_or_default(),
         None => String::new(),
     };
-    if let Some(err_msg) = state.error_message {
-        return Err(BridgeError::Internal(err_msg));
+    if let Some(err_msg) = state.error_message.as_deref() {
+        return Err(BridgeError::Internal(err_msg.to_owned()));
     }
     if !status.success() {
         let detail = if stderr_tail.is_empty() {
@@ -202,6 +202,21 @@ where
             format!("agent process exited with status {status}: {stderr_tail}")
         };
         return Err(BridgeError::Internal(detail));
+    }
+
+    finish_stream_state(state, events_tx, review_policy).await
+}
+
+/// Completes a streamed agent turn after the transport has already established a successful
+/// protocol-level completion. App-server transports intentionally terminate their child process
+/// after `turn/completed`, so they cannot use the process exit-status checks above.
+pub(crate) async fn finish_stream_state(
+    state: ParsedStreamState,
+    events_tx: &mpsc::Sender<LocalTurnEvent>,
+    review_policy: OutboundReviewPolicy,
+) -> Result<(), BridgeError> {
+    if let Some(err_msg) = state.error_message {
+        return Err(BridgeError::Internal(err_msg));
     }
     if state.full_text.trim().is_empty() {
         let detail = state.last_tool_error.map_or_else(
@@ -242,7 +257,9 @@ where
     Ok(())
 }
 
-fn spawn_stderr_collector(stderr: tokio::process::ChildStderr) -> tokio::task::JoinHandle<String> {
+pub(crate) fn spawn_stderr_collector(
+    stderr: tokio::process::ChildStderr,
+) -> tokio::task::JoinHandle<String> {
     tokio::spawn(async move {
         let mut err_lines = BufReader::new(stderr).lines();
         let mut tail = Vec::new();

@@ -111,6 +111,32 @@ pub fn discover_codex_sessions(
     Ok(out)
 }
 
+/// Returns true when a previously created `codex exec` thread carries GUI metadata but is still
+/// hidden from the Desktop interactive thread index. Forking it through app-server promotes the
+/// next runtime session to the real `vscode` source without rewriting Codex's database directly.
+pub fn requires_gui_visible_fork(home_dir: &Path, session_id: &str) -> bool {
+    let state_db = home_dir.join(".codex").join("state_5.sqlite");
+    if !state_db.exists() {
+        return false;
+    }
+    let Ok(conn) = Connection::open_with_flags(
+        state_db,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT source, COALESCE(thread_source, '') FROM threads WHERE id = ?1",
+        [session_id],
+        |row| {
+            let source: String = row.get(0)?;
+            let thread_source: String = row.get(1)?;
+            Ok(source == "exec" && thread_source.eq_ignore_ascii_case("vscode"))
+        },
+    )
+    .unwrap_or(false)
+}
+
 fn classify_codex_surface(source: &str) -> SessionSurface {
     let lower = source.to_ascii_lowercase();
     if lower == "cli" || lower == "exec" {
@@ -211,6 +237,13 @@ mod tests {
         assert_eq!(found[1].session_id, "thr_cli_2");
         assert_eq!(found[1].surface, SessionSurface::Cli);
         assert!(!found[1].active_writer_detected);
+        let update_conn = Connection::open(codex_dir.join("state_5.sqlite"))?;
+        update_conn.execute("ALTER TABLE threads ADD COLUMN thread_source TEXT", [])?;
+        update_conn.execute(
+            "UPDATE threads SET source = 'exec', thread_source = 'vscode' WHERE id = 'thr_cli_2'",
+            [],
+        )?;
+        assert!(requires_gui_visible_fork(dir.path(), "thr_cli_2"));
         Ok(())
     }
 }
