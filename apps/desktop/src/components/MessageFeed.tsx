@@ -341,7 +341,7 @@ export function MessageFeed({
                 </span>
               )}
               <span className="state-tag speaking">
-                Agent 发言 {streaming.round_index}/{streaming.round_limit}
+                第 {streaming.round_index}/{streaming.round_limit} 轮
               </span>
             </div>
             <div className="streaming-card">
