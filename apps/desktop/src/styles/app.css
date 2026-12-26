@@ -1131,7 +1131,7 @@ code {
 }
 
 .message-feed.has-working-float {
-  padding-bottom: 24px;
+  padding-bottom: 84px;
 }
 
 .feed-bottom-anchor {
@@ -1140,7 +1140,8 @@ code {
 }
 
 .message-feed.has-working-float .feed-bottom-anchor {
-  height: 76px;
+  height: 24px;
+  scroll-margin-bottom: 84px;
 }
 
 .room-welcome-card {

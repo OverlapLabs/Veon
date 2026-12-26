@@ -141,6 +141,7 @@ export function MessageFeed({
   onStopTurn,
   onDismissPreservedTurn,
 }: MessageFeedProps) {
+  const feedRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -309,10 +310,22 @@ export function MessageFeed({
     };
   }, [visibleMessages, visiblePreservedTurns]);
 
+  const scrollFeedToBottom = (behavior: ScrollBehavior) => {
+    const feed = feedRef.current;
+    if (feed) {
+      feed.scrollTo({ top: feed.scrollHeight, behavior });
+      return;
+    }
+    bottomRef.current?.scrollIntoView({ behavior, block: 'end' });
+  };
+
+  const hasWorkingFloat = Boolean(streaming);
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    scrollFeedToBottom(visibleStreaming ? 'auto' : 'smooth');
   }, [
     visibleMessages.length,
+    hasWorkingFloat,
     visibleStreaming?.delta_text,
     visibleStreaming?.status_text,
     visiblePreservedTurns.length,
@@ -547,7 +560,8 @@ export function MessageFeed({
       )}
 
       <div
-        className={`message-feed${streaming ? ' has-working-float' : ''}`}
+        ref={feedRef}
+        className={`message-feed${hasWorkingFloat ? ' has-working-float' : ''}`}
         role="log"
         aria-label={selectedAgent ? `${selectedAgent.display_name} 独立消息流` : '群聊消息流'}
       >
@@ -1025,9 +1039,7 @@ export function MessageFeed({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() =>
-                    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-                  }
+                  onClick={() => scrollFeedToBottom('smooth')}
                 >
                   回到底部
                 </button>
