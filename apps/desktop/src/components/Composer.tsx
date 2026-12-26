@@ -448,9 +448,10 @@ export function Composer({
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => void onContinueAlignment(room.default_turn_limit)}
+                    title={`让 Agent 继续交替发言 ${room.default_turn_limit} 次`}
                   >
                     <FastForward size={13} />
-                    <span>+{room.default_turn_limit} 轮</span>
+                    <span>继续讨论 {room.default_turn_limit} 次</span>
                   </button>
                 )}
                 {hasActiveLiveAgent && (
