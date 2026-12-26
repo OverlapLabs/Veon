@@ -2,7 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use veon_protocol::{AdapterKind, DecisionSyncPayload, MessageId, SessionAttachMode};
+use veon_protocol::{
+    AdapterKind, DecisionStatus, DecisionSyncPayload, MessageId, SessionAttachMode,
+};
 
 use crate::error::BridgeError;
 
@@ -17,15 +19,22 @@ pub fn write_decision_file(
         .join(".veon")
         .join("rooms")
         .join(payload.room_id.to_string());
-    fs::create_dir_all(&room_dir)?;
+    let decisions_dir = room_dir.join("decisions");
+    fs::create_dir_all(&decisions_dir)?;
 
-    let target = room_dir.join("decision.md");
-    let tmp = room_dir.join(format!(".decision.{}.tmp", payload.decision_id));
+    let version = payload.version.max(1);
+    let slug = decision_slug(&payload.content);
+    let target = decisions_dir.join(format!("{version:03}-{slug}.md"));
+    let legacy_target = room_dir.join("decision.md");
+    let current_target = room_dir.join("current.md");
     let resume = resume_command(payload);
     let markdown = format!(
         "# Veon Decision Handoff\n\n\
          - **Room ID**: `{}`\n\
          - **Decision ID**: `{}`\n\
+         - **Version**: `{}`\n\
+         - **Status**: `{}`\n\
+         - **Source Checkpoint ID**: `{}`\n\
          - **Participant ID**: `{}`\n\
          - **Adapter**: `{}`\n\
          - **Source Session Ref**: `{}`\n\
@@ -42,6 +51,10 @@ pub fn write_decision_file(
          {}\n\n\
          ## Agent Conclusions\n\n\
          {}\n\n\
+         ## Rejected Options\n\n\
+         {}\n\n\
+         ## Assigned Actions\n\n\
+         {}\n\n\
          ## Referenced Files\n\n\
          {}\n\n\
          ## Continue\n\n\
@@ -53,6 +66,11 @@ pub fn write_decision_file(
          > before making changes.\n",
         payload.room_id,
         payload.decision_id,
+        version,
+        decision_status_label(payload.status),
+        payload
+            .source_checkpoint_id
+            .map_or_else(|| "unassigned".to_owned(), |id| id.to_string()),
         payload.participant_id,
         adapter_label(payload.adapter_kind),
         payload.local_session_ref.as_deref().unwrap_or("unassigned"),
@@ -74,12 +92,16 @@ pub fn write_decision_file(
             payload.discussion_summary.trim()
         },
         render_items(&payload.agent_conclusions, "暂无 Agent 结论。"),
+        render_rejected_options(payload),
+        render_agent_actions(payload),
         render_items(&payload.referenced_files, "暂无关联文件。"),
         payload.room_id,
     );
 
-    fs::write(&tmp, markdown)?;
-    fs::rename(&tmp, &target)?;
+    write_atomic(&target, &markdown)?;
+    write_atomic(&current_target, &markdown)?;
+    // Keep the v1 path as a compatibility pointer containing the same immutable snapshot.
+    write_atomic(&legacy_target, &markdown)?;
     Ok(target)
 }
 
@@ -159,6 +181,75 @@ fn render_message_ids(ids: &[MessageId]) -> String {
         .join(", ")
 }
 
+fn write_atomic(path: &Path, contents: &str) -> Result<(), BridgeError> {
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&tmp, contents)?;
+    fs::rename(tmp, path)?;
+    Ok(())
+}
+
+fn decision_slug(content: &str) -> String {
+    let slug: String = content
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "decision".to_owned()
+    } else {
+        trimmed.chars().take(56).collect()
+    }
+}
+
+const fn decision_status_label(status: DecisionStatus) -> &'static str {
+    match status {
+        DecisionStatus::Draft => "draft",
+        DecisionStatus::Confirmed => "confirmed",
+        DecisionStatus::HandedOff => "handed_off",
+        DecisionStatus::Verified => "verified",
+        DecisionStatus::Superseded => "superseded",
+    }
+}
+
+fn render_rejected_options(payload: &DecisionSyncPayload) -> String {
+    if payload.rejected_options.is_empty() {
+        return "没有明确否决的方案。".to_owned();
+    }
+    payload
+        .rejected_options
+        .iter()
+        .map(|item| format!("- **{}**：{}", item.option, item.reason))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_agent_actions(payload: &DecisionSyncPayload) -> String {
+    if payload.agent_actions.is_empty() {
+        return "暂无定向行动清单。".to_owned();
+    }
+    payload
+        .agent_actions
+        .iter()
+        .map(|item| {
+            let owner = item
+                .participant_id
+                .map_or_else(|| "unassigned".to_owned(), |id| id.to_string());
+            let modules = if item.target_modules.is_empty() {
+                "未指定模块".to_owned()
+            } else {
+                item.target_modules.join(", ")
+            };
+            let boundary = item.boundary.as_deref().unwrap_or("未指定");
+            format!(
+                "- **{}**（owner `{owner}`）\n  - 模块：{modules}\n  - 产出：{}\n  - 边界：{boundary}",
+                item.title, item.expected_output
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use veon_protocol::{AdapterKind, DecisionId, MessageId, ParticipantId, RoomId};
@@ -189,6 +280,23 @@ mod tests {
 
         let path = write_decision_file(dir.path(), &payload)?;
         assert!(path.exists());
+        assert!(path.to_string_lossy().contains("/decisions/001-"));
+        assert!(
+            dir.path()
+                .join(".veon")
+                .join("rooms")
+                .join(payload.room_id.to_string())
+                .join("current.md")
+                .exists()
+        );
+        assert!(
+            dir.path()
+                .join(".veon")
+                .join("rooms")
+                .join(payload.room_id.to_string())
+                .join("decision.md")
+                .exists()
+        );
         let body = fs::read_to_string(&path)?;
         assert!(body.contains("就按这个结果"));
         assert!(body.contains("codex-thread-123"));

@@ -37,12 +37,27 @@ impl RoomActor {
             .map(|message| format_room_message(message))
             .collect();
 
+        let round_start_seq = self
+            .checkpoints
+            .iter()
+            .filter(|checkpoint| checkpoint.resets_context)
+            .max_by_key(|checkpoint| checkpoint.created_at)
+            .map_or(0, |checkpoint| {
+                checkpoint
+                    .source_message_ids
+                    .iter()
+                    .filter_map(|id| messages_by_id.get(id))
+                    .map(|message| message.seq)
+                    .max()
+                    .unwrap_or(0)
+            });
         let recent_messages: Vec<_> = self
             .messages
             .iter()
-            .filter(|message| message.kind != MessageKind::Decision)
             .rev()
-            .take(8)
+            .filter(|message| {
+                message.seq > round_start_seq && message.kind != MessageKind::Decision
+            })
             .collect();
         let participant_names: HashMap<_, _> = self
             .participants
@@ -87,20 +102,37 @@ impl RoomActor {
             .collect();
         agent_conclusions.reverse();
 
+        let referenced_files =
+            self.collect_referenced_files(&messages_by_id, &unique_source_ids, &recent_messages);
+
+        Ok(DecisionHandoffContext {
+            source_message_ids: unique_source_ids,
+            selected_proposals,
+            discussion_summary,
+            agent_conclusions,
+            referenced_files,
+        })
+    }
+}
+
+impl RoomActor {
+    fn collect_referenced_files(
+        &self,
+        messages_by_id: &HashMap<MessageId, &RoomMessage>,
+        source_ids: &[MessageId],
+        round_messages: &[&RoomMessage],
+    ) -> Vec<String> {
         let mut referenced_files = Vec::new();
         let mut seen_files = HashSet::new();
-        // Preserve files from explicitly selected proposals even when they are older than the
-        // bounded discussion window. Then add files from the recent alignment and approved L0
-        // packets so the handoff remains useful without copying the entire room history.
         let mut context_messages = Vec::new();
-        for id in &unique_source_ids {
+        for id in source_ids {
             if let Some(message) = messages_by_id.get(id)
                 && message.kind != MessageKind::Decision
             {
                 context_messages.push(*message);
             }
         }
-        for message in &recent_messages {
+        for message in round_messages {
             if !context_messages
                 .iter()
                 .any(|candidate| candidate.id == message.id)
@@ -118,14 +150,7 @@ impl RoomActor {
                 append_file(file, &mut referenced_files, &mut seen_files);
             }
         }
-
-        Ok(DecisionHandoffContext {
-            source_message_ids: unique_source_ids,
-            selected_proposals,
-            discussion_summary,
-            agent_conclusions,
-            referenced_files,
-        })
+        referenced_files
     }
 }
 

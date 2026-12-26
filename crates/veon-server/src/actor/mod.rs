@@ -1,3 +1,4 @@
+mod checkpoints;
 mod command;
 mod decision_context;
 mod effects;

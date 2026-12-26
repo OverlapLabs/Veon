@@ -55,6 +55,7 @@ pub(crate) async fn run_codex_decision_followup(
         peer_contexts: Vec::new(),
         unread_messages: Vec::new(),
         read_only: true,
+        ..Default::default()
     };
 
     let cancel = CancellationToken::new();

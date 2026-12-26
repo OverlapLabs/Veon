@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 use veon_protocol::{
-    ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageAttachment, MessageKind,
-    OrchestratorError, ParticipantId, ParticipantStatus, ParticipantSummary, QueuedAgentTurn,
-    RoomEngine, RoomMessage, RoomState, RoomSummary, TurnRunId, WsEnvelope, WsEvent,
-    validate_message_attachments,
+    Checkpoint, ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageAttachment,
+    MessageKind, OrchestratorError, ParticipantId, ParticipantStatus, ParticipantSummary,
+    QueuedAgentTurn, RoomEngine, RoomMessage, RoomState, RoomSummary, TurnRunId, WsEnvelope,
+    WsEvent, validate_message_attachments,
 };
 
 use crate::actor::command::{AppendMessageInput, RoomCommand};
@@ -31,7 +31,8 @@ pub(crate) struct RoomActor {
     pub(super) last_trigger_seq: Option<i64>,
     pub(super) queued_trigger_seqs: HashMap<ParticipantId, i64>,
     pub(super) decisions: Vec<DecisionRecord>,
-    pub(super) last_seen_seq_by_agent: HashMap<ParticipantId, i64>,
+    pub(super) checkpoints: Vec<Checkpoint>,
+    pub(super) context_cursor_by_agent: HashMap<ParticipantId, veon_protocol::RoundContextCursor>,
     pub(super) events_tx: broadcast::Sender<WsEnvelope>,
     pub(super) repo: Arc<dyn RoomRepository>,
     pub(super) turn_lease: Duration,

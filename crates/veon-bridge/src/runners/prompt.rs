@@ -6,6 +6,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use veon_protocol::{MessageAttachment, TurnStartPayload};
 
 use crate::error::BridgeError;
+use crate::extractor::context_packet_is_stale;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedTurnPrompt {
@@ -75,8 +76,19 @@ pub fn prepare_turn_prompt(
         }
     }
 
+    let mut prompt = render_turn_prompt(req, &image_paths);
+    let stale_context = req
+        .code_contexts
+        .iter()
+        .chain(req.peer_contexts.iter())
+        .any(|context| context_packet_is_stale(context, workspace_root));
+    if stale_context {
+        prompt.push_str(
+            "\n\n## Staleness Guard\nAt least one approved L0 code packet no longer matches the current HEAD or dirty-file set. Refresh L0 before relying on it.\n",
+        );
+    }
     Ok(PreparedTurnPrompt {
-        prompt: render_turn_prompt(req, &image_paths),
+        prompt,
         image_paths,
     })
 }
@@ -98,51 +110,151 @@ fn render_turn_prompt(req: &TurnStartPayload, image_paths: &[PathBuf]) -> String
          - Mention `@OtherAgent` if you want another agent to answer next.\n\n",
     );
 
-    if !req.peer_contexts.is_empty() {
-        out.push_str("## Approved Session Summaries (L0)\n");
-        for ctx in &req.peer_contexts {
-            let _ = writeln!(
-                out,
-                "- [{}] {} (files: {})",
-                ctx.tool_name,
-                ctx.summary.trim(),
-                if ctx.files.is_empty() {
-                    "none".to_owned()
-                } else {
-                    ctx.files.join(", ")
-                }
-            );
-            if !ctx.assumptions.is_empty() {
-                let _ = writeln!(out, "  Assumptions: {}", ctx.assumptions.join("; "));
-            }
-        }
-        out.push('\n');
-    }
-
-    if !req.unread_messages.is_empty() {
-        out.push_str("## Recent Room Messages (L1 Delta)\n");
-        let mut image_index = 0;
-        for msg in &req.unread_messages {
-            let text = msg.content.trim();
-            let summary =
-                format_attachment_summary(&msg.attachments, image_paths, &mut image_index);
-            match (text.is_empty(), summary) {
-                (false, Some(summary)) => {
-                    let _ = writeln!(out, "- [#{}] {text} {summary}", msg.seq);
-                }
-                (true, Some(summary)) => {
-                    let _ = writeln!(out, "- [#{}] {summary}", msg.seq);
-                }
-                (_, None) => {
-                    let _ = writeln!(out, "- [#{}] {text}", msg.seq);
-                }
-            }
-        }
-        out.push('\n');
-    }
+    render_decision_baseline(&mut out, req);
+    render_pinned_checkpoints(&mut out, req);
+    render_code_state(&mut out, req);
+    render_discussion_delta(&mut out, req, image_paths);
 
     out.push_str("Respond concisely for the group room.");
     out
+}
+
+fn render_decision_baseline(out: &mut String, req: &TurnStartPayload) {
+    if req.baseline_decisions.is_empty() {
+        return;
+    }
+    out.push_str("## Active Decision Baseline\n");
+    for decision in &req.baseline_decisions {
+        let _ = writeln!(
+            out,
+            "- [{} v{}] {}",
+            decision.status_label(),
+            decision.version.max(1),
+            decision.content.trim()
+        );
+    }
+    out.push('\n');
+}
+
+fn render_pinned_checkpoints(out: &mut String, req: &TurnStartPayload) {
+    if req.pinned_checkpoints.is_empty() {
+        return;
+    }
+    out.push_str("## Pinned Round Signals\n");
+    for checkpoint in &req.pinned_checkpoints {
+        let _ = writeln!(
+            out,
+            "- [{}] {}",
+            checkpoint.kind_label(),
+            checkpoint.summary.trim()
+        );
+    }
+    out.push('\n');
+}
+
+fn render_code_state(out: &mut String, req: &TurnStartPayload) {
+    let contexts = if req.code_contexts.is_empty() {
+        &req.peer_contexts
+    } else {
+        &req.code_contexts
+    };
+    if contexts.is_empty() {
+        return;
+    }
+    out.push_str("## Code State (L0)\n");
+    for ctx in contexts {
+        let dirty = if ctx.dirty_files.is_empty() {
+            "clean"
+        } else {
+            "changed"
+        };
+        let _ = writeln!(
+            out,
+            "- [{}] {} (repo: {}; branch: {}; HEAD: {}; dirty: {}; test: {}; build: {})",
+            ctx.tool_name,
+            ctx.summary.trim(),
+            ctx.repo_identifier.as_deref().unwrap_or("unknown"),
+            ctx.branch_name.as_deref().unwrap_or("unknown"),
+            ctx.head_commit.as_deref().unwrap_or("unknown"),
+            dirty,
+            ctx.test_status.as_deref().unwrap_or("unknown"),
+            ctx.build_status.as_deref().unwrap_or("unknown")
+        );
+        if !ctx.files.is_empty() {
+            let _ = writeln!(out, "  Files: {}", ctx.files.join(", "));
+        }
+        if !ctx.assumptions.is_empty() {
+            let _ = writeln!(out, "  Assumptions: {}", ctx.assumptions.join("; "));
+        }
+    }
+    out.push('\n');
+}
+
+fn render_discussion_delta(out: &mut String, req: &TurnStartPayload, image_paths: &[PathBuf]) {
+    let messages = if req.discussion_messages.is_empty() {
+        &req.unread_messages
+    } else {
+        &req.discussion_messages
+    };
+    if messages.is_empty() {
+        return;
+    }
+    out.push_str("## Recent Room Messages (L1 Delta)\n");
+    let mut image_index = 0;
+    for msg in messages {
+        let text = msg.content.trim();
+        let summary = format_attachment_summary(&msg.attachments, image_paths, &mut image_index);
+        match (text.is_empty(), summary) {
+            (false, Some(summary)) => {
+                let _ = writeln!(out, "- [#{}] {text} {summary}", msg.seq);
+            }
+            (true, Some(summary)) => {
+                let _ = writeln!(out, "- [#{}] {summary}", msg.seq);
+            }
+            (_, None) => {
+                let _ = writeln!(out, "- [#{}] {text}", msg.seq);
+            }
+        }
+    }
+    out.push('\n');
+}
+
+trait PromptLabel {
+    fn status_label(&self) -> &'static str;
+    fn kind_label(&self) -> &'static str;
+}
+
+impl PromptLabel for veon_protocol::DecisionRecord {
+    fn status_label(&self) -> &'static str {
+        match self.status {
+            veon_protocol::DecisionStatus::Draft => "draft",
+            veon_protocol::DecisionStatus::Confirmed => "confirmed",
+            veon_protocol::DecisionStatus::HandedOff => "handed_off",
+            veon_protocol::DecisionStatus::Verified => "verified",
+            veon_protocol::DecisionStatus::Superseded => "superseded",
+        }
+    }
+
+    fn kind_label(&self) -> &'static str {
+        "decision"
+    }
+}
+
+impl PromptLabel for veon_protocol::Checkpoint {
+    fn status_label(&self) -> &'static str {
+        "checkpoint"
+    }
+
+    fn kind_label(&self) -> &'static str {
+        match self.kind {
+            veon_protocol::CheckpointKind::Decision => "decision",
+            veon_protocol::CheckpointKind::Handoff => "handoff",
+            veon_protocol::CheckpointKind::ScopeChange => "scope_change",
+            veon_protocol::CheckpointKind::ManualCheckpoint => "manual_checkpoint",
+            veon_protocol::CheckpointKind::Artifact => "artifact",
+            veon_protocol::CheckpointKind::Blocked => "blocked",
+        }
+    }
 }
 
 fn format_attachment_summary(
@@ -276,6 +388,7 @@ mod tests {
             peer_contexts: vec![],
             unread_messages: messages,
             read_only: true,
+            ..Default::default()
         }
     }
 
@@ -335,6 +448,7 @@ mod tests {
                 created_at: Utc::now(),
             }],
             read_only: true,
+            ..Default::default()
         };
 
         let prompt = build_turn_prompt(&req);

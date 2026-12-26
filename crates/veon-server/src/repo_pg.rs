@@ -2,8 +2,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Row};
 use veon_protocol::{
-    ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId, ParticipantSummary, RoomId,
-    RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary, TurnRun, UserId,
+    Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
+    ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary, TurnRun,
+    UserId,
 };
 
 use crate::actor::RoomInvite;
@@ -17,7 +18,8 @@ use crate::repo_pg_codec::{
     room_state_str,
 };
 use crate::repo_pg_read::{
-    list_rooms_for_user, load_contexts, load_decisions, load_messages, load_participants,
+    list_rooms_for_user, load_checkpoints, load_contexts, load_decisions, load_messages,
+    load_participants,
 };
 use crate::repo_pg_write;
 
@@ -154,6 +156,7 @@ impl RoomRepository for PgRoomRepository {
         let contexts = load_contexts(&self.pool, room_id).await?;
         let messages = load_messages(&self.pool, room_id).await?;
         let decisions = load_decisions(&self.pool, room_id).await?;
+        let checkpoints = load_checkpoints(&self.pool, room_id).await?;
 
         Ok(Some(RoomSnapshotPayload {
             room,
@@ -164,6 +167,7 @@ impl RoomRepository for PgRoomRepository {
             active_turns: Vec::new(),
             queued_turns: Vec::new(),
             decisions,
+            checkpoints,
         }))
     }
 
@@ -271,6 +275,10 @@ impl RoomRepository for PgRoomRepository {
 
     async fn save_context_packet(&self, packet: &ContextPacket) -> Result<(), ServerError> {
         repo_pg_write::save_context_packet(&self.pool, packet).await
+    }
+
+    async fn save_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), ServerError> {
+        repo_pg_write::save_checkpoint(&self.pool, checkpoint).await
     }
 
     async fn save_turn_run(&self, turn: &TurnRun) -> Result<(), ServerError> {

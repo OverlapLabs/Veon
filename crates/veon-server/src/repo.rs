@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::RwLock;
 use veon_protocol::{
-    ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
+    Checkpoint, ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
     ParticipantKind, ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
     TurnRun, UserId,
 };
@@ -43,6 +43,7 @@ pub trait RoomRepository: Send + Sync {
     async fn upsert_participant(&self, participant: &ParticipantSummary)
     -> Result<(), ServerError>;
     async fn save_context_packet(&self, packet: &ContextPacket) -> Result<(), ServerError>;
+    async fn save_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), ServerError>;
     async fn save_turn_run(&self, turn: &TurnRun) -> Result<(), ServerError>;
     async fn append_message(&self, message: &RoomMessage) -> Result<(), ServerError>;
     async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError>;
@@ -94,6 +95,7 @@ impl RoomRepository for InMemoryRoomRepository {
                 active_turns: Vec::new(),
                 queued_turns: Vec::new(),
                 decisions: Vec::new(),
+                checkpoints: Vec::new(),
             });
         Ok(())
     }
@@ -162,6 +164,23 @@ impl RoomRepository for InMemoryRoomRepository {
         snap.contexts
             .retain(|c| c.participant_id != packet.participant_id);
         snap.contexts.push(packet.clone());
+        Ok(())
+    }
+
+    async fn save_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), ServerError> {
+        let mut guard = self.rooms.write().await;
+        let snap = guard.get_mut(&checkpoint.room_id).ok_or_else(|| {
+            ServerError::NotFound(format!("room {} not found", checkpoint.room_id))
+        })?;
+        if let Some(existing) = snap
+            .checkpoints
+            .iter_mut()
+            .find(|item| item.id == checkpoint.id)
+        {
+            *existing = checkpoint.clone();
+        } else {
+            snap.checkpoints.push(checkpoint.clone());
+        }
         Ok(())
     }
 

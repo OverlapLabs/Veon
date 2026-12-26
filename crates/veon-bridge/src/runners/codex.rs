@@ -242,6 +242,7 @@ mod tests {
             peer_contexts: vec![],
             unread_messages: vec![],
             read_only: true,
+            ..Default::default()
         }
     }
 

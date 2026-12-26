@@ -33,6 +33,7 @@ impl RoomActor {
                 active_turns: Vec::new(),
                 queued_turns: Vec::new(),
                 decisions: Vec::new(),
+                checkpoints: Vec::new(),
             },
             repo,
             turn_lease,
@@ -62,6 +63,7 @@ impl RoomActor {
             active_turns,
             queued_turns: self.queued_turn_snapshots(),
             decisions: self.decisions.clone(),
+            checkpoints: self.checkpoints.clone(),
         }
     }
 
@@ -118,6 +120,7 @@ impl RoomActor {
         repo: Arc<dyn RoomRepository>,
         turn_lease: Duration,
     ) -> RoomActorHandle {
+        let context_cursor_by_agent = build_context_cursors(&snapshot);
         let mut summary = snapshot.room;
         let room_id = summary.id;
         let mut engine = RoomEngine::new(room_id, summary.default_turn_limit);
@@ -154,25 +157,6 @@ impl RoomActor {
             .unwrap_or(0)
             .saturating_add(1);
 
-        let agent_ids: HashSet<_> = snapshot
-            .participants
-            .iter()
-            .filter(|p| p.kind == ParticipantKind::Agent)
-            .map(|p| p.id)
-            .collect();
-        let mut last_seen_seq_by_agent = HashMap::new();
-        for msg in &snapshot.messages {
-            if let Some(sender) = msg.sender_participant_id
-                && agent_ids.contains(&sender)
-                && !msg.is_interrupted
-            {
-                last_seen_seq_by_agent
-                    .entry(sender)
-                    .and_modify(|seq: &mut i64| *seq = (*seq).max(msg.seq))
-                    .or_insert(msg.seq);
-            }
-        }
-
         let contexts = snapshot
             .contexts
             .into_iter()
@@ -194,7 +178,8 @@ impl RoomActor {
             last_trigger_seq: None,
             queued_trigger_seqs: HashMap::new(),
             decisions: snapshot.decisions,
-            last_seen_seq_by_agent,
+            checkpoints: snapshot.checkpoints,
+            context_cursor_by_agent,
             events_tx: events_tx.clone(),
             repo,
             turn_lease,
@@ -226,6 +211,61 @@ impl RoomActor {
 
         RoomActorHandle::new(room_id, tx, events_tx)
     }
+}
+
+fn build_context_cursors(
+    snapshot: &RoomSnapshotPayload,
+) -> HashMap<veon_protocol::ParticipantId, veon_protocol::RoundContextCursor> {
+    let agent_ids: HashSet<_> = snapshot
+        .participants
+        .iter()
+        .filter(|p| p.kind == ParticipantKind::Agent)
+        .map(|p| p.id)
+        .collect();
+    let latest_reset_checkpoint = snapshot
+        .checkpoints
+        .iter()
+        .filter(|checkpoint| checkpoint.resets_context)
+        .max_by_key(|checkpoint| checkpoint.created_at);
+    let (checkpoint_id, round_id, checkpoint_seq) =
+        latest_reset_checkpoint.map_or((None, 0, 0), |checkpoint| {
+            let seq = checkpoint
+                .source_message_ids
+                .iter()
+                .filter_map(|id| snapshot.messages.iter().find(|message| message.id == *id))
+                .map(|message| message.seq)
+                .max()
+                .unwrap_or(0);
+            (Some(checkpoint.id), checkpoint.round_id, seq)
+        });
+    let mut cursors = HashMap::new();
+    for msg in &snapshot.messages {
+        if let Some(sender) = msg.sender_participant_id
+            && agent_ids.contains(&sender)
+            && !msg.is_interrupted
+        {
+            cursors
+                .entry(sender)
+                .and_modify(|cursor: &mut veon_protocol::RoundContextCursor| {
+                    cursor.last_seen_seq = cursor.last_seen_seq.max(msg.seq);
+                })
+                .or_insert(veon_protocol::RoundContextCursor {
+                    checkpoint_id,
+                    round_id,
+                    last_seen_seq: checkpoint_seq.max(msg.seq),
+                });
+        }
+    }
+    for agent_id in agent_ids {
+        cursors
+            .entry(agent_id)
+            .or_insert(veon_protocol::RoundContextCursor {
+                checkpoint_id,
+                round_id,
+                last_seen_seq: checkpoint_seq,
+            });
+    }
+    cursors
 }
 
 fn restore_engine_participants(engine: &mut RoomEngine, participants: &[ParticipantSummary]) {

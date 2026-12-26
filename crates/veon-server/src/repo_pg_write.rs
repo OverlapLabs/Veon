@@ -3,13 +3,14 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 use veon_protocol::{
-    ContextPacket, DecisionAck, DecisionId, DecisionRecord, ParticipantId, RoomMessage, TurnRun,
-    TurnRunId,
+    Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, ParticipantId, RoomMessage,
+    TurnRun, TurnRunId,
 };
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
-    abort_reason_str, decision_ack_status_str, message_kind_str, turn_status_str,
+    abort_reason_str, checkpoint_kind_str, decision_ack_status_str, decision_status_str,
+    message_kind_str, turn_status_str, verification_status_str,
 };
 
 const DEFAULT_TURN_LEASE_SECONDS: i64 = 120;
@@ -22,9 +23,12 @@ pub(crate) async fn save_context_packet(
     sqlx::query(
         "INSERT INTO context_packets (
              id, room_id, participant_id, version, summary, goal,
-             findings, contracts, assumptions, files, tool_name, branch_name, approved_at
+             findings, contracts, assumptions, files, tool_name, branch_name,
+             repo_identifier, head_commit, dirty_files, local_session_ref,
+             last_handoff_at, test_status, build_status, captured_at, approved_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                 $15, $16, $17, $18, $19, $20, $21)
          ON CONFLICT (participant_id, version) DO UPDATE SET
              summary = EXCLUDED.summary,
              goal = EXCLUDED.goal,
@@ -34,6 +38,14 @@ pub(crate) async fn save_context_packet(
              files = EXCLUDED.files,
              tool_name = EXCLUDED.tool_name,
              branch_name = EXCLUDED.branch_name,
+             repo_identifier = EXCLUDED.repo_identifier,
+             head_commit = EXCLUDED.head_commit,
+             dirty_files = EXCLUDED.dirty_files,
+             local_session_ref = EXCLUDED.local_session_ref,
+             last_handoff_at = EXCLUDED.last_handoff_at,
+             test_status = EXCLUDED.test_status,
+             build_status = EXCLUDED.build_status,
+             captured_at = EXCLUDED.captured_at,
              approved_at = EXCLUDED.approved_at",
     )
     .bind(packet.id.as_uuid())
@@ -48,6 +60,14 @@ pub(crate) async fn save_context_packet(
     .bind(Json(&packet.files))
     .bind(&packet.tool_name)
     .bind(&packet.branch_name)
+    .bind(&packet.repo_identifier)
+    .bind(&packet.head_commit)
+    .bind(Json(&packet.dirty_files))
+    .bind(&packet.local_session_ref)
+    .bind(packet.last_handoff_at)
+    .bind(&packet.test_status)
+    .bind(&packet.build_status)
+    .bind(packet.captured_at)
     .bind(packet.approved_at)
     .execute(pool)
     .await?;
@@ -78,6 +98,40 @@ pub(crate) async fn save_turn_run(pool: &PgPool, turn: &TurnRun) -> Result<(), S
     .bind(lease_expires_at)
     .bind(turn.started_at)
     .bind(turn.ended_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn save_checkpoint(
+    pool: &PgPool,
+    checkpoint: &Checkpoint,
+) -> Result<(), ServerError> {
+    let round_id = i32::try_from(checkpoint.round_id).unwrap_or(i32::MAX);
+    sqlx::query(
+        "INSERT INTO checkpoints (
+             id, room_id, round_id, kind, title, summary, source_message_ids,
+             resets_context, resolved_at, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (id) DO UPDATE SET
+             resolved_at = EXCLUDED.resolved_at",
+    )
+    .bind(checkpoint.id.as_uuid())
+    .bind(checkpoint.room_id.as_uuid())
+    .bind(round_id)
+    .bind(checkpoint_kind_str(checkpoint.kind))
+    .bind(&checkpoint.title)
+    .bind(&checkpoint.summary)
+    .bind(
+        checkpoint
+            .source_message_ids
+            .iter()
+            .map(|id| id.as_uuid())
+            .collect::<Vec<_>>(),
+    )
+    .bind(checkpoint.resets_context)
+    .bind(checkpoint.resolved_at)
+    .bind(checkpoint.created_at)
     .execute(pool)
     .await?;
     Ok(())
@@ -135,9 +189,12 @@ pub(crate) async fn save_decision(
         "INSERT INTO decisions (
              id, room_id, author_user_id, content, source_message_ids,
              selected_proposals, discussion_summary, agent_conclusions,
-             referenced_files, created_at
+             referenced_files, version, status, rejected_options, agent_actions,
+             source_checkpoint_id, evidence_refs, ai_provenance, supersedes_decision_id,
+             verification_status, created_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                 $15, $16, $17, $18, $19, $20)",
     )
     .bind(decision.id.as_uuid())
     .bind(decision.room_id.as_uuid())
@@ -154,6 +211,25 @@ pub(crate) async fn save_decision(
     .bind(&decision.discussion_summary)
     .bind(Json(&decision.agent_conclusions))
     .bind(Json(&decision.referenced_files))
+    .bind(i32::try_from(decision.version.max(1)).unwrap_or(i32::MAX))
+    .bind(decision_status_str(decision.status))
+    .bind(Json(&decision.rejected_options))
+    .bind(Json(&decision.agent_actions))
+    .bind(
+        decision
+            .source_checkpoint_id
+            .map(veon_protocol::CheckpointId::as_uuid),
+    )
+    .bind(
+        decision
+            .evidence_refs
+            .iter()
+            .map(|id| id.as_uuid())
+            .collect::<Vec<_>>(),
+    )
+    .bind(decision.ai_provenance.as_ref().map(Json))
+    .bind(decision.supersedes_decision_id.map(DecisionId::as_uuid))
+    .bind(verification_status_str(decision.verification_status))
     .bind(decision.created_at)
     .execute(&mut *tx)
     .await?;

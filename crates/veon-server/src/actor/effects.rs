@@ -1,7 +1,7 @@
 use chrono::Utc;
 use tracing::warn;
 use veon_protocol::{
-    DecisionAck, DecisionAckPayload, DecisionAckStatus, DecisionId, DecisionRecord,
+    CheckpointKind, DecisionAck, DecisionAckPayload, DecisionAckStatus, DecisionId, DecisionRecord,
     DecisionSyncPayload, DeviceId, EngineEffect, EngineInput, MessageId, MessageKind,
     OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, RoomMessage, RoomState,
     RoomStateChangedPayload, TurnAbortReason, TurnRunId, UserId, WsEvent,
@@ -27,6 +27,14 @@ impl RoomActor {
             return Err(OrchestratorError::RoomArchived.into());
         }
         let handoff = self.build_decision_handoff_context(source_message_ids)?;
+        let checkpoint = self
+            .create_checkpoint(
+                CheckpointKind::Decision,
+                "Decision confirmed".to_owned(),
+                content.trim().to_owned(),
+                handoff.source_message_ids.clone(),
+            )
+            .await?;
         let now = Utc::now();
         let decision_id = DecisionId::new();
         let target_agents: Vec<_> = self
@@ -60,7 +68,7 @@ impl RoomActor {
             status: veon_protocol::DecisionStatus::Confirmed,
             rejected_options: Vec::new(),
             agent_actions: Vec::new(),
-            source_checkpoint_id: None,
+            source_checkpoint_id: Some(checkpoint.id),
             evidence_refs: Vec::new(),
             ai_provenance: None,
             supersedes_decision_id: None,
@@ -90,22 +98,9 @@ impl RoomActor {
         self.emit(WsEvent::DecisionUpdated(record.clone()));
 
         for agent in target_agents {
-            self.emit(WsEvent::DecisionSync(DecisionSyncPayload {
-                decision_id,
-                room_id: self.summary.id,
-                participant_id: agent.id,
-                local_session_ref: agent.local_session_ref,
-                attach_mode: agent.attach_mode.unwrap_or_default(),
-                content: content.to_owned(),
-                source_message_ids: handoff.source_message_ids.clone(),
-                selected_proposals: handoff.selected_proposals.clone(),
-                discussion_summary: handoff.discussion_summary.clone(),
-                agent_conclusions: handoff.agent_conclusions.clone(),
-                referenced_files: handoff.referenced_files.clone(),
-                runtime_session_ref: None,
-                adapter_kind: agent.adapter_kind,
-                ..Default::default()
-            }));
+            self.emit(WsEvent::DecisionSync(decision_sync_payload(
+                &record, &agent,
+            )));
         }
 
         Ok(record)
@@ -303,5 +298,31 @@ impl RoomActor {
                 }
             }
         }
+    }
+}
+
+fn decision_sync_payload(
+    record: &DecisionRecord,
+    agent: &veon_protocol::ParticipantSummary,
+) -> DecisionSyncPayload {
+    DecisionSyncPayload {
+        decision_id: record.id,
+        room_id: record.room_id,
+        participant_id: agent.id,
+        local_session_ref: agent.local_session_ref.clone(),
+        attach_mode: agent.attach_mode.unwrap_or_default(),
+        content: record.content.clone(),
+        source_message_ids: record.source_message_ids.clone(),
+        selected_proposals: record.selected_proposals.clone(),
+        discussion_summary: record.discussion_summary.clone(),
+        agent_conclusions: record.agent_conclusions.clone(),
+        referenced_files: record.referenced_files.clone(),
+        runtime_session_ref: None,
+        adapter_kind: agent.adapter_kind,
+        version: record.version,
+        status: record.status,
+        rejected_options: record.rejected_options.clone(),
+        agent_actions: record.agent_actions.clone(),
+        source_checkpoint_id: record.source_checkpoint_id,
     }
 }

@@ -259,6 +259,7 @@ mod tests {
             peer_contexts: vec![],
             unread_messages: vec![],
             read_only: true,
+            ..Default::default()
         };
         let in_place = ClaudeCodeAdapter::build_read_only_args(&req, "check cache");
         assert!(!in_place.contains(&"--fork-session".to_owned()));

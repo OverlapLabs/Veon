@@ -125,4 +125,27 @@ pub struct PublishContextRequest {
     #[serde(default)]
     #[ts(optional)]
     pub branch_name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub repo_identifier: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub head_commit: Option<String>,
+    #[serde(default)]
+    pub dirty_files: Vec<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub local_session_ref: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub last_handoff_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub test_status: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub build_status: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub captured_at: Option<DateTime<Utc>>,
 }

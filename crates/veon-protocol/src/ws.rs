@@ -7,7 +7,7 @@ use crate::domain::{
     ActiveTurnSnapshot, AdapterKind, AgentActionItem, Checkpoint, ClientCapability, ContextPacket,
     DecisionAckStatus, DecisionRecord, DecisionStatus, MessageAttachment, PROTOCOL_VERSION,
     ParticipantSummary, QueuedAgentTurn, RejectedOption, RoadmapPatch, RoomMessage, RoomState,
-    RoomSummary, SessionAttachMode, TurnAbortReason, TurnRun,
+    RoomSummary, RoundContextCursor, SessionAttachMode, TurnAbortReason, TurnRun,
 };
 use crate::ids::{
     CheckpointId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId,
@@ -102,6 +102,8 @@ pub struct RoomSnapshotPayload {
     #[serde(default)]
     pub queued_turns: Vec<QueuedAgentTurn>,
     pub decisions: Vec<DecisionRecord>,
+    #[serde(default)]
+    pub checkpoints: Vec<Checkpoint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -153,7 +155,7 @@ pub struct TurnStopPayload {
 }
 
 /// Server -> Bridge instruction granting the floor to a specific local agent session.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct TurnStartPayload {
     pub turn_run_id: TurnRunId,
@@ -182,6 +184,17 @@ pub struct TurnStartPayload {
     pub unread_messages: Vec<RoomMessage>,
     /// Hard read-only guard: always true during group A2A turns.
     pub read_only: bool,
+    /// Four-segment context assembly. The legacy peer/unread fields remain populated for v1 clients.
+    #[serde(default)]
+    pub baseline_decisions: Vec<DecisionRecord>,
+    #[serde(default)]
+    pub pinned_checkpoints: Vec<Checkpoint>,
+    #[serde(default)]
+    pub code_contexts: Vec<ContextPacket>,
+    #[serde(default)]
+    pub discussion_messages: Vec<RoomMessage>,
+    #[serde(default)]
+    pub context_cursor: Option<RoundContextCursor>,
 }
 
 /// Bridge -> Server -> Clients lightweight tool-activity heartbeat (e.g. reading a file).

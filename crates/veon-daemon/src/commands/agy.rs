@@ -79,6 +79,7 @@ pub async fn run_test_agy(
             created_at: chrono::Utc::now(),
         }],
         read_only: true,
+        ..Default::default()
     };
 
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);

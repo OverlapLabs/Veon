@@ -4,16 +4,17 @@ use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
-    ContextPacket, ContextPacketId, DecisionAck, DecisionId, DecisionRecord, DeviceId,
-    MessageAttachment, MessageId, ParticipantId, ParticipantSummary, RoomId, RoomMessage,
-    RoomSummary, TurnRunId, UserId,
+    Checkpoint, CheckpointId, ContextPacket, ContextPacketId, DecisionAck, DecisionId,
+    DecisionRecord, DeviceId, MessageAttachment, MessageId, ParticipantId, ParticipantSummary,
+    RoomId, RoomMessage, RoomSummary, TurnRunId, UserId,
 };
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
     parse_abort_reason, parse_adapter_kind, parse_attach_mode, parse_capability_mode,
-    parse_decision_ack_status, parse_message_kind, parse_participant_kind,
-    parse_participant_status, parse_room_mode, parse_room_state,
+    parse_checkpoint_kind, parse_decision_ack_status, parse_decision_status, parse_message_kind,
+    parse_participant_kind, parse_participant_status, parse_room_mode, parse_room_state,
+    parse_verification_status,
 };
 
 pub(crate) async fn list_rooms_for_user(
@@ -117,7 +118,9 @@ pub(crate) async fn load_contexts(
     let rows = sqlx::query(
         "SELECT DISTINCT ON (participant_id)
                 id, room_id, participant_id, version, summary, goal,
-                findings, contracts, assumptions, files, tool_name, branch_name, approved_at
+                findings, contracts, assumptions, files, tool_name, branch_name,
+                repo_identifier, head_commit, dirty_files, local_session_ref,
+                last_handoff_at, test_status, build_status, captured_at, approved_at
          FROM context_packets
          WHERE room_id = $1
          ORDER BY participant_id, version DESC",
@@ -144,14 +147,14 @@ pub(crate) async fn load_contexts(
                 files: row.try_get::<Json<Vec<String>>, _>("files")?.0,
                 tool_name: row.try_get("tool_name")?,
                 branch_name: row.try_get("branch_name")?,
-                repo_identifier: None,
-                head_commit: None,
-                dirty_files: Vec::new(),
-                local_session_ref: None,
-                last_handoff_at: None,
-                test_status: None,
-                build_status: None,
-                captured_at: row.try_get("approved_at")?,
+                repo_identifier: row.try_get("repo_identifier")?,
+                head_commit: row.try_get("head_commit")?,
+                dirty_files: row.try_get::<Json<Vec<String>>, _>("dirty_files")?.0,
+                local_session_ref: row.try_get("local_session_ref")?,
+                last_handoff_at: row.try_get("last_handoff_at")?,
+                test_status: row.try_get("test_status")?,
+                build_status: row.try_get("build_status")?,
+                captured_at: row.try_get("captured_at")?,
                 approved_at: row.try_get("approved_at")?,
             })
         })
@@ -211,6 +214,41 @@ pub(crate) async fn load_messages(
         .collect()
 }
 
+pub(crate) async fn load_checkpoints(
+    pool: &PgPool,
+    room_id: RoomId,
+) -> Result<Vec<Checkpoint>, ServerError> {
+    let rows = sqlx::query(
+        "SELECT id, room_id, round_id, kind, title, summary, source_message_ids,
+                resets_context, resolved_at, created_at
+         FROM checkpoints
+         WHERE room_id = $1
+         ORDER BY created_at ASC, id ASC",
+    )
+    .bind(room_id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            let source_ids: Vec<Uuid> = row.try_get("source_message_ids")?;
+            let round_id = u32::try_from(row.try_get::<i32, _>("round_id")?).unwrap_or(0);
+            Ok(Checkpoint {
+                id: CheckpointId::from_uuid(row.try_get("id")?),
+                room_id: RoomId::from_uuid(row.try_get("room_id")?),
+                round_id,
+                kind: parse_checkpoint_kind(row.try_get::<String, _>("kind")?.as_str())?,
+                title: row.try_get("title")?,
+                summary: row.try_get("summary")?,
+                source_message_ids: source_ids.into_iter().map(MessageId::from_uuid).collect(),
+                resets_context: row.try_get("resets_context")?,
+                resolved_at: row.try_get("resolved_at")?,
+                created_at: row.try_get("created_at")?,
+            })
+        })
+        .collect()
+}
+
 pub(crate) async fn load_decisions(
     pool: &PgPool,
     room_id: RoomId,
@@ -218,7 +256,9 @@ pub(crate) async fn load_decisions(
     let decision_rows = sqlx::query(
         "SELECT id, room_id, author_user_id, content,
                 source_message_ids, selected_proposals, discussion_summary,
-                agent_conclusions, referenced_files, created_at
+                agent_conclusions, referenced_files, version, status, rejected_options,
+                agent_actions, source_checkpoint_id, evidence_refs, ai_provenance,
+                supersedes_decision_id, verification_status, created_at
          FROM decisions
          WHERE room_id = $1
          ORDER BY created_at ASC, id ASC",
@@ -271,15 +311,31 @@ pub(crate) async fn load_decisions(
                 discussion_summary: row.try_get("discussion_summary")?,
                 agent_conclusions: row.try_get::<Json<Vec<String>>, _>("agent_conclusions")?.0,
                 referenced_files: row.try_get::<Json<Vec<String>>, _>("referenced_files")?.0,
-                version: 1,
-                status: veon_protocol::DecisionStatus::Confirmed,
-                rejected_options: Vec::new(),
-                agent_actions: Vec::new(),
-                source_checkpoint_id: None,
-                evidence_refs: Vec::new(),
-                ai_provenance: None,
-                supersedes_decision_id: None,
-                verification_status: veon_protocol::VerificationStatus::Unknown,
+                version: u32::try_from(row.try_get::<i32, _>("version")?).unwrap_or(1),
+                status: parse_decision_status(row.try_get::<String, _>("status")?.as_str())?,
+                rejected_options: row
+                    .try_get::<Json<Vec<veon_protocol::RejectedOption>>, _>("rejected_options")?
+                    .0,
+                agent_actions: row
+                    .try_get::<Json<Vec<veon_protocol::AgentActionItem>>, _>("agent_actions")?
+                    .0,
+                source_checkpoint_id: row
+                    .try_get::<Option<Uuid>, _>("source_checkpoint_id")?
+                    .map(veon_protocol::CheckpointId::from_uuid),
+                evidence_refs: row
+                    .try_get::<Vec<Uuid>, _>("evidence_refs")?
+                    .into_iter()
+                    .map(veon_protocol::EvidenceId::from_uuid)
+                    .collect(),
+                ai_provenance: row
+                    .try_get::<Option<Json<veon_protocol::AiProvenance>>, _>("ai_provenance")?
+                    .map(|value| value.0),
+                supersedes_decision_id: row
+                    .try_get::<Option<Uuid>, _>("supersedes_decision_id")?
+                    .map(DecisionId::from_uuid),
+                verification_status: parse_verification_status(
+                    row.try_get::<String, _>("verification_status")?.as_str(),
+                )?,
                 created_at: row.try_get("created_at")?,
                 acks: acks_by_decision.remove(&id).unwrap_or_default(),
             })

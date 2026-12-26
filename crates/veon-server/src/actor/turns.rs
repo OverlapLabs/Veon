@@ -135,8 +135,14 @@ impl RoomActor {
                 reply_to_seq: completed.trigger_seq,
             })
             .await?;
-        self.last_seen_seq_by_agent
-            .insert(payload.participant_id, message.seq);
+        self.context_cursor_by_agent
+            .entry(payload.participant_id)
+            .and_modify(|cursor| cursor.last_seen_seq = cursor.last_seen_seq.max(message.seq))
+            .or_insert(veon_protocol::RoundContextCursor {
+                checkpoint_id: None,
+                round_id: 0,
+                last_seen_seq: message.seq,
+            });
         self.last_trigger_seq = Some(message.seq);
         for &mentioned_id in &resolved_mentions {
             if mentioned_id != payload.participant_id {
@@ -268,15 +274,19 @@ impl RoomActor {
             },
         );
 
-        let last_seen = self
-            .last_seen_seq_by_agent
-            .get(&participant_id)
-            .copied()
-            .unwrap_or(0);
-        let unread_messages = self
+        let cursor = self
+            .context_cursor_by_agent
+            .entry(participant_id)
+            .or_insert(veon_protocol::RoundContextCursor {
+                checkpoint_id: None,
+                round_id: 0,
+                last_seen_seq: 0,
+            })
+            .clone();
+        let unread_messages: Vec<_> = self
             .messages
             .iter()
-            .filter(|m| m.seq > last_seen)
+            .filter(|m| m.seq > cursor.last_seen_seq)
             .cloned()
             .collect();
         let participant = self.participants.iter().find(|p| p.id == participant_id);
@@ -297,9 +307,14 @@ impl RoomActor {
             round_index,
             round_limit,
             trigger_seq,
-            peer_contexts,
-            unread_messages,
+            peer_contexts: peer_contexts.clone(),
+            unread_messages: unread_messages.clone(),
             read_only: true,
+            baseline_decisions: self.active_decision_baseline(),
+            pinned_checkpoints: self.active_pinned_checkpoints(cursor.round_id),
+            code_contexts: peer_contexts,
+            discussion_messages: unread_messages,
+            context_cursor: Some(cursor),
         }));
     }
 

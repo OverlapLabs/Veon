@@ -164,6 +164,7 @@ mod tests {
                 peer_contexts: Vec::new(),
                 unread_messages: Vec::new(),
                 read_only: true,
+                ..Default::default()
             }));
             send_raw_envelope(&mut tx, &turn)
                 .await
@@ -342,6 +343,7 @@ mod tests {
                     peer_contexts: Vec::new(),
                     unread_messages: Vec::new(),
                     read_only: true,
+                    ..Default::default()
                 })),
             )
             .await;
@@ -671,6 +673,7 @@ mod tests {
                 peer_contexts: Vec::new(),
                 unread_messages: Vec::new(),
                 read_only: true,
+                ..Default::default()
             })),
         )
         .await;
@@ -705,6 +708,7 @@ mod tests {
                 peer_contexts: Vec::new(),
                 unread_messages: Vec::new(),
                 read_only: true,
+                ..Default::default()
             })),
         )
         .await;
