@@ -209,9 +209,10 @@ export const veonClient = {
     if (isTauriRuntime()) {
       return listen<WsEnvelope>('veon://ws', (event) => handler(event.payload));
     }
-    browserState.wsListeners.add(handler);
+    const listener = (env: WsEnvelope) => handler(env);
+    browserState.wsListeners.add(listener);
     return () => {
-      browserState.wsListeners.delete(handler);
+      browserState.wsListeners.delete(listener);
     };
   },
 
@@ -219,9 +220,10 @@ export const veonClient = {
     if (isTauriRuntime()) {
       return listen<BridgeConnectionStatus>('veon://status', (event) => handler(event.payload));
     }
-    browserState.statusListeners.add(handler);
+    const listener = (status: BridgeConnectionStatus) => handler(status);
+    browserState.statusListeners.add(listener);
     return () => {
-      browserState.statusListeners.delete(handler);
+      browserState.statusListeners.delete(listener);
     };
   },
 
