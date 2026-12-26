@@ -121,14 +121,13 @@ export function RoomHeader({
         )}
         <button
           type="button"
-          className={`header-panel-toggle${drawerOpen ? ' active' : ''}`}
+          className={`icon-btn${drawerOpen ? ' active' : ''}`}
           onClick={onToggleDrawer}
           title={drawerOpen ? '收起群信息' : '查看群信息'}
           aria-label={drawerOpen ? '收起房间信息' : '打开房间信息'}
           aria-expanded={drawerOpen}
         >
           <PanelRight size={17} />
-          <span>{drawerOpen ? '收起信息' : '房间信息'}</span>
         </button>
       </div>
     </header>

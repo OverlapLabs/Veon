@@ -901,32 +901,6 @@ code {
   border-left: 1px solid var(--border-subtle);
 }
 
-.header-panel-toggle {
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 9px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  transition: background-color 0.14s, border-color 0.14s, color 0.14s;
-}
-
-.header-panel-toggle:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.header-panel-toggle.active {
-  color: var(--accent-primary);
-  background: var(--accent-primary-soft);
-  border-color: transparent;
-}
-
 /* Modern Flat Left-Aligned Feed */
 .message-feed {
   flex: 1;
@@ -2654,15 +2628,4 @@ code {
   background: var(--status-green-bg);
   border-color: var(--status-green-border);
   color: var(--status-green-text);
-}
-
-@media (max-width: 760px) {
-  .header-panel-toggle {
-    width: 32px;
-    padding: 0;
-  }
-
-  .header-panel-toggle span {
-    display: none;
-  }
 }
