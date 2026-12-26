@@ -261,6 +261,14 @@ pub async fn mount_local_session(
         files: args.files,
         tool_name: None,
         branch_name: args.branch_name,
+        repo_identifier: None,
+        head_commit: None,
+        dirty_files: Vec::new(),
+        local_session_ref: None,
+        last_handoff_at: None,
+        test_status: None,
+        build_status: None,
+        captured_at: None,
     };
     let context: ContextPacket = post_json(
         &state,
