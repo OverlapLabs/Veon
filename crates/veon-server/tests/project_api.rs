@@ -242,3 +242,33 @@ async fn existing_room_can_be_linked_to_a_work_item_and_updated() -> Result<()> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn existing_room_can_be_linked_to_a_project_without_a_work_item() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:project-only-link:Project Only";
+    let room: RoomSnapshotPayload = server
+        .post(
+            "/api/v1/rooms",
+            owner,
+            json!({"title": "Project discussion", "mode": "persistent"}),
+        )
+        .await?;
+    let created: ProjectResponse = server
+        .post(
+            "/api/v1/projects",
+            owner,
+            json!({"name": "Project-only link"}),
+        )
+        .await?;
+    let linked: RoomSnapshotPayload = server
+        .post(
+            &format!("/api/v1/projects/{}/link-room", created.snapshot.project.id),
+            owner,
+            json!({"room_id": room.room.id}),
+        )
+        .await?;
+    assert_eq!(linked.room.project_id, Some(created.snapshot.project.id));
+    assert_eq!(linked.room.work_item_id, None);
+    Ok(())
+}

@@ -49,9 +49,9 @@ pub enum RoomCommand {
     UnarchiveRoom {
         reply: Reply<RoomSummary>,
     },
-    LinkWorkItem {
+    LinkProject {
         project_id: ProjectId,
-        work_item_id: WorkItemId,
+        work_item_id: Option<WorkItemId>,
         reply: Reply<RoomSummary>,
     },
     RelayTurnStatus {

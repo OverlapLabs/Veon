@@ -1,7 +1,8 @@
 use tauri::State;
 use veon_protocol::{
     ApplyRoadmapPatchRequest, CreateMilestoneRequest, CreateProjectRequest, CreateWorkItemRequest,
-    LinkWorkItemRoomRequest, ProjectId, ProjectListResponse, ProjectResponse, RoomSnapshotPayload,
+    LinkProjectRoomRequest, LinkWorkItemRoomRequest, ProjectId, ProjectListResponse,
+    ProjectResponse, RoomSnapshotPayload,
     UpdateWorkItemRequest, WorkItemId,
 };
 
@@ -80,6 +81,20 @@ pub async fn link_work_item_room(
     post_json(
         &state,
         &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/link-room"),
+        &request,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn link_project_room(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    request: LinkProjectRoomRequest,
+) -> Result<RoomSnapshotPayload, String> {
+    post_json(
+        &state,
+        &format!("/api/v1/projects/{project_id}/link-room"),
         &request,
     )
     .await

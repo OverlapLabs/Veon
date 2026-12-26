@@ -91,14 +91,14 @@ impl RoomActor {
             RoomCommand::UnarchiveRoom { reply } => {
                 let _ = reply.send(self.on_unarchive_room().await);
             }
-            RoomCommand::LinkWorkItem {
+            RoomCommand::LinkProject {
                 project_id,
                 work_item_id,
                 reply,
             } => {
                 let mut summary = self.summary.clone();
                 summary.project_id = Some(project_id);
-                summary.work_item_id = Some(work_item_id);
+                summary.work_item_id = work_item_id;
                 summary.updated_at = chrono::Utc::now();
                 let result = self.repo.save_room(&summary).await.map(|_| {
                     self.summary = summary.clone();

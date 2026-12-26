@@ -213,6 +213,15 @@ pub struct LinkWorkItemRoomRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct LinkProjectRoomRequest {
+    pub room_id: RoomId,
+    #[serde(default)]
+    #[ts(optional)]
+    pub work_item_id: Option<WorkItemId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct ProjectResponse {
     pub snapshot: ProjectSnapshot,
 }

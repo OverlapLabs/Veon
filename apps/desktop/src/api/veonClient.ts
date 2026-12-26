@@ -20,6 +20,7 @@ import type {
   CreateProjectRequest,
   CreateWorkItemRequest,
   LinkWorkItemRoomRequest,
+  LinkProjectRoomRequest,
   ProjectListResponse,
   ProjectResponse,
   PublishContextRequest,
@@ -382,6 +383,16 @@ export const veonClient = {
       `/api/v1/projects/${projectId}/work-items/${workItemId}/link-room`,
       { method: 'POST', body: JSON.stringify(request) },
     );
+  },
+
+  async linkProjectRoom(projectId: string, request: LinkProjectRoomRequest): Promise<RoomSnapshotPayload> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSnapshotPayload>('link_project_room', { projectId, request });
+    }
+    return browserFetch<RoomSnapshotPayload>(`/api/v1/projects/${projectId}/link-room`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
   },
 
   async updateWorkItem(

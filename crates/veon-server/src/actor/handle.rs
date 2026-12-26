@@ -128,12 +128,12 @@ impl RoomActorHandle {
             .await
     }
 
-    pub async fn link_work_item(
+    pub async fn link_project(
         &self,
         project_id: ProjectId,
-        work_item_id: WorkItemId,
+        work_item_id: Option<WorkItemId>,
     ) -> Result<RoomSummary, ServerError> {
-        self.call(|reply| RoomCommand::LinkWorkItem {
+        self.call(|reply| RoomCommand::LinkProject {
             project_id,
             work_item_id,
             reply,
