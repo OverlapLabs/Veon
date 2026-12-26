@@ -92,6 +92,14 @@ pub struct UpsertParticipantRequest {
     #[serde(default)]
     #[ts(optional)]
     pub role_tag: Option<String>,
+    /// Empty string clears a previously saved model override. Omitted leaves it unchanged.
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
+    /// Empty string clears a previously saved reasoning-effort override. Omitted leaves it unchanged.
+    #[serde(default)]
+    #[ts(optional)]
+    pub reasoning_effort: Option<String>,
     #[serde(default)]
     #[ts(optional)]
     pub status: Option<ParticipantStatus>,

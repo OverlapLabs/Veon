@@ -134,6 +134,8 @@ pub(crate) async fn join_room(
             attach_mode: None,
             local_session_ref: None,
             role_tag: None,
+            model: None,
+            reasoning_effort: None,
             status: ParticipantStatus::Live,
             has_approved_context: false,
         };

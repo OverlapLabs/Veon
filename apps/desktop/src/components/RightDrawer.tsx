@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   AtSign,
   Bot,
@@ -7,6 +8,7 @@ import {
   FileCode2,
   GitBranch,
   RefreshCw,
+  Save,
   Trash2,
   UserPlus,
   XCircle,
@@ -34,6 +36,11 @@ interface RightDrawerProps {
   onOpenInviteAgent: () => void;
   onMentionAgent: (agent: ParticipantSummary) => void;
   onUpdateAgentContext: (agent: ParticipantSummary) => void;
+  onUpdateAgentSettings: (
+    agent: ParticipantSummary,
+    model: string,
+    reasoningEffort: string,
+  ) => Promise<void>;
   onDetachAgent: (agent: ParticipantSummary) => void;
   onCopyHandoff: (decision: DecisionRecord) => void;
 }
@@ -47,6 +54,7 @@ export function RightDrawer({
   onOpenInviteAgent,
   onMentionAgent,
   onUpdateAgentContext,
+  onUpdateAgentSettings,
   onDetachAgent,
   onCopyHandoff,
 }: RightDrawerProps) {
@@ -55,6 +63,37 @@ export function RightDrawer({
   const agents = participants.filter((p) => p.kind === 'agent' && p.status !== 'detached');
   const participantById = new Map(participants.map((p) => [p.id, p]));
   const isArchived = room.state === 'archived';
+  const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
+  const [draftModel, setDraftModel] = useState('');
+  const [draftEffort, setDraftEffort] = useState('');
+  const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  const toggleAgentSettings = (agent: ParticipantSummary) => {
+    if (agent.owner_user_id !== currentUserId || isArchived) return;
+    if (expandedAgentId === agent.id) {
+      setExpandedAgentId(null);
+      setSettingsError(null);
+      return;
+    }
+    setExpandedAgentId(agent.id);
+    setDraftModel(agent.model ?? '');
+    setDraftEffort(agent.reasoning_effort ?? '');
+    setSettingsError(null);
+  };
+
+  const saveAgentSettings = async (agent: ParticipantSummary) => {
+    setSavingAgentId(agent.id);
+    setSettingsError(null);
+    try {
+      await onUpdateAgentSettings(agent, draftModel.trim(), draftEffort);
+      setExpandedAgentId(null);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingAgentId(null);
+    }
+  };
 
   return (
     <aside className="right-drawer" aria-label="群信息抽屉">
@@ -142,7 +181,20 @@ export function RightDrawer({
                   const ownerName = ownerNameForParticipant(a, participants);
                   const tone = stableOwnerTone(a.owner_user_id, currentUserId);
                   return (
-                    <div key={a.id} className="member-card">
+                    <div
+                      key={a.id}
+                      className={`member-card${isMine ? ' agent-member-card' : ''}`}
+                      onClick={() => toggleAgentSettings(a)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          toggleAgentSettings(a);
+                        }
+                      }}
+                      role={isMine ? 'button' : undefined}
+                      tabIndex={isMine ? 0 : undefined}
+                      title={isMine ? '点击配置模型和思考强度' : undefined}
+                    >
                       <Avatar
                         name={a.display_name}
                         kind="agent"
@@ -164,8 +216,16 @@ export function RightDrawer({
                           {a.role_tag ? ` · ${a.role_tag}` : ''} ·{' '}
                           {a.attach_mode === 'fork_new_session' ? 'Fork' : 'Continue'}
                         </div>
+                        {isMine && (
+                          <div className="member-runtime-summary">
+                            {a.model ?? '默认模型'} · {a.reasoning_effort ?? '官方默认思考'}
+                          </div>
+                        )}
                         {!isArchived && (
-                          <div className="member-actions">
+                          <div
+                            className="member-actions"
+                            onClick={(event) => event.stopPropagation()}
+                          >
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
@@ -195,6 +255,53 @@ export function RightDrawer({
                                 </button>
                               </>
                             )}
+                          </div>
+                        )}
+                        {isMine && expandedAgentId === a.id && !isArchived && (
+                          <div
+                            className="agent-runtime-settings"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <div className="agent-runtime-settings-title">运行配置</div>
+                            <label className="agent-runtime-field">
+                              <span>模型</span>
+                              <input
+                                className="input"
+                                value={draftModel}
+                                onChange={(event) => setDraftModel(event.target.value)}
+                                placeholder="跟随原会话"
+                                aria-label={`${a.display_name} 模型`}
+                              />
+                            </label>
+                            <label className="agent-runtime-field">
+                              <span>思考强度</span>
+                              <select
+                                className="select"
+                                value={draftEffort}
+                                onChange={(event) => setDraftEffort(event.target.value)}
+                                aria-label={`${a.display_name} 思考强度`}
+                              >
+                                <option value="">官方默认</option>
+                                <option value="low">low</option>
+                                <option value="medium">medium</option>
+                                <option value="high">high</option>
+                              </select>
+                            </label>
+                            {settingsError && (
+                              <div className="agent-runtime-settings-error">{settingsError}</div>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={savingAgentId === a.id}
+                              onClick={() => void saveAgentSettings(a)}
+                            >
+                              <Save size={12} />
+                              <span>{savingAgentId === a.id ? '保存中...' : '保存配置'}</span>
+                            </button>
+                            <div className="agent-runtime-settings-hint">
+                              留空表示使用原会话和官方默认值，下一回合生效。
+                            </div>
                           </div>
                         )}
                       </div>

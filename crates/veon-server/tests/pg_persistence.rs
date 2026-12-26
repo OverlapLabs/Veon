@@ -196,6 +196,8 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
         attach_mode: None,
         local_session_ref: None,
         role_tag: None,
+        model: None,
+        reasoning_effort: None,
         status: ParticipantStatus::Live,
         has_approved_context: false,
     };
@@ -211,6 +213,8 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
         attach_mode: Some(SessionAttachMode::ForkNewSession),
         local_session_ref: Some("thread-123".to_owned()),
         role_tag: Some("backend".to_owned()),
+        model: None,
+        reasoning_effort: None,
         status: ParticipantStatus::Live,
         has_approved_context: false,
     };

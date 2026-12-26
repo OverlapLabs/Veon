@@ -319,6 +319,8 @@ impl RoomActor {
         let attach_mode = participant
             .and_then(|p| p.attach_mode)
             .unwrap_or(SessionAttachMode::ContinueInPlace);
+        let model = participant.and_then(|p| p.model.clone());
+        let reasoning_effort = participant.and_then(|p| p.reasoning_effort.clone());
         let mut peer_contexts: Vec<_> = self.contexts.values().cloned().collect();
         peer_contexts.sort_by_key(|c| c.approved_at);
 
@@ -328,6 +330,8 @@ impl RoomActor {
             participant_id,
             local_session_ref,
             attach_mode,
+            model,
+            reasoning_effort,
             round_index,
             round_limit,
             peer_contexts,

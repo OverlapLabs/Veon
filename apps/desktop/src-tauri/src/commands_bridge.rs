@@ -240,6 +240,8 @@ pub async fn mount_local_session(
         ),
         local_session_ref: args.local_session_ref,
         role_tag: args.role_tag,
+        model: None,
+        reasoning_effort: None,
         status: Some(ParticipantStatus::Live),
     };
     let participant: ParticipantSummary = post_json(

@@ -97,6 +97,20 @@ export function App() {
     setEditingAgent({ participant: agent, context: existingCtx });
   };
 
+  const updateAgentSettings = async (
+    agent: ParticipantSummary,
+    model: string,
+    reasoningEffort: string,
+  ) => {
+    if (!activeSnapshot) return;
+    await veonClient.upsertParticipant(activeSnapshot.room.id, {
+      participant_id: agent.id,
+      model,
+      reasoning_effort: reasoningEffort,
+    });
+    store.showToast('success', `${agent.display_name} 的模型和思考强度已更新，下一回合生效`);
+  };
+
   const selectDecisionSource = (message: RoomMessage) => {
     if (!activeSnapshot) return;
     const sender = message.sender_participant_id
@@ -242,6 +256,7 @@ export function App() {
               onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
               onMentionAgent={(agent) => triggerMentionInsert([agent])}
               onUpdateAgentContext={openUpdateContext}
+              onUpdateAgentSettings={updateAgentSettings}
               onDetachAgent={(agent) =>
                 void store.unmountSession(activeSnapshot.room.id, agent.id)
               }

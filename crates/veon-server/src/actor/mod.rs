@@ -43,6 +43,8 @@ mod tests {
             attach_mode: Some(SessionAttachMode::ContinueInPlace),
             local_session_ref: Some(format!("session-{name}")),
             role_tag: Some("backend".to_owned()),
+            model: None,
+            reasoning_effort: None,
             status: ParticipantStatus::Live,
             has_approved_context: false,
         }
@@ -83,6 +85,8 @@ mod tests {
             attach_mode: None,
             local_session_ref: None,
             role_tag: None,
+            model: None,
+            reasoning_effort: None,
             status: ParticipantStatus::Live,
             has_approved_context: false,
         }
@@ -220,6 +224,71 @@ mod tests {
                 content: "Client sends page=2; I can switch to next_cursor.".to_owned(),
                 referenced_files: vec!["useFeed.ts".to_owned()],
                 mentions: vec![],
+            })
+            .await?;
+
+        let snapshot = handle.snapshot(None).await?;
+        assert_eq!(snapshot.room.state, RoomState::AwaitingHuman);
+        assert!(snapshot.active_turn.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn room_actor_only_dispatches_the_agent_named_by_human() -> Result<(), ServerError> {
+        let registry = RoomRegistry::new();
+        let lin = UserId::new();
+        let zhou = UserId::new();
+        let handle = registry
+            .create_room(
+                "Mentioned Agent Only".to_owned(),
+                RoomMode::Ephemeral,
+                DEFAULT_TURN_LIMIT,
+                lin,
+            )
+            .await?;
+        let room_id = handle.room_id();
+        let human = make_human(room_id, lin, "Lin");
+        let agent_a = make_agent(room_id, lin, DeviceId::new(), "Codex", AdapterKind::Codex);
+        let agent_b = make_agent(
+            room_id,
+            zhou,
+            DeviceId::new(),
+            "Claude Code",
+            AdapterKind::ClaudeCode,
+        );
+        handle.upsert_participant(human.clone()).await?;
+        handle.upsert_participant(agent_a.clone()).await?;
+        handle.upsert_participant(agent_b).await?;
+
+        let mut events = handle.subscribe();
+        let human_message = handle
+            .send_human_message(
+                human.id,
+                "@Codex, please inspect the feed contract.".to_owned(),
+                Vec::new(),
+            )
+            .await?;
+        assert_eq!(human_message.mentions, vec![agent_a.id]);
+
+        let turn = loop {
+            let envelope = events
+                .recv()
+                .await
+                .map_err(|err| ServerError::Internal(format!("missing turn start: {err}")))?;
+            if let WsEvent::TurnStart(start) = envelope.event {
+                break start;
+            }
+        };
+        assert_eq!(turn.participant_id, agent_a.id);
+
+        handle
+            .complete_turn(TurnDonePayload {
+                turn_run_id: turn.turn_run_id,
+                room_id,
+                participant_id: agent_a.id,
+                content: "The current contract already supports a cursor.".to_owned(),
+                referenced_files: Vec::new(),
+                mentions: Vec::new(),
             })
             .await?;
 
@@ -388,6 +457,8 @@ mod tests {
             attach_mode: None,
             local_session_ref: None,
             role_tag: None,
+            model: None,
+            reasoning_effort: None,
             status: ParticipantStatus::Live,
             has_approved_context: false,
         };
@@ -417,6 +488,42 @@ mod tests {
             handle.snapshot(None).await?.room.state,
             RoomState::AwaitingHuman
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn turn_start_carries_agent_runtime_settings() -> Result<(), ServerError> {
+        let registry = RoomRegistry::new();
+        let lin = UserId::new();
+        let handle = registry
+            .create_room(
+                "Runtime Settings Test".to_owned(),
+                RoomMode::Ephemeral,
+                DEFAULT_TURN_LIMIT,
+                lin,
+            )
+            .await?;
+        let room_id = handle.room_id();
+        let human = make_human(room_id, lin, "Lin");
+        let mut agent = make_agent(room_id, lin, DeviceId::new(), "Codex", AdapterKind::Codex);
+        agent.model = Some("gpt-5-codex".to_owned());
+        agent.reasoning_effort = Some("high".to_owned());
+        handle.upsert_participant(human).await?;
+        handle.upsert_participant(agent).await?;
+
+        let mut events = handle.subscribe();
+        handle.start_alignment().await?;
+        loop {
+            let envelope = events
+                .recv()
+                .await
+                .map_err(|err| ServerError::Internal(format!("missing turn start: {err}")))?;
+            if let WsEvent::TurnStart(start) = envelope.event {
+                assert_eq!(start.model.as_deref(), Some("gpt-5-codex"));
+                assert_eq!(start.reasoning_effort.as_deref(), Some("high"));
+                break;
+            }
+        }
         Ok(())
     }
 }

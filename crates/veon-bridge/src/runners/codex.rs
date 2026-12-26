@@ -110,6 +110,19 @@ impl CodexAdapter {
             ));
         }
 
+        if let Some(model) = req.model.as_deref().filter(|s| !s.trim().is_empty()) {
+            args.push("--model".to_owned());
+            args.push(model.to_owned());
+        }
+        if let Some(effort) = req
+            .reasoning_effort
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            args.push("--effort".to_owned());
+            args.push(effort.to_owned());
+        }
+
         args.push(prompt.to_owned());
         Ok(args)
     }
@@ -151,17 +164,30 @@ impl CodexAdapter {
         request_id: u64,
         thread_id: &str,
         prompt: &str,
+        model: Option<&str>,
+        reasoning_effort: Option<&str>,
     ) -> Value {
+        let mut params = json!({
+            "threadId": thread_id,
+            "input": [{ "type": "text", "text": prompt }],
+            "sandboxPolicy": { "type": "readOnly" },
+            "approvalPolicy": "never"
+        });
+        if let Some(model) = model.filter(|s| !s.trim().is_empty())
+            && let Some(params) = params.as_object_mut()
+        {
+            params.insert("model".to_owned(), json!(model));
+        }
+        if let Some(effort) = reasoning_effort.filter(|s| !s.trim().is_empty())
+            && let Some(params) = params.as_object_mut()
+        {
+            params.insert("effort".to_owned(), json!(effort));
+        }
         json!({
             "jsonrpc": "2.0",
             "id": request_id,
             "method": "turn/start",
-            "params": {
-                "threadId": thread_id,
-                "input": [{ "type": "text", "text": prompt }],
-                "sandboxPolicy": { "type": "readOnly" },
-                "approvalPolicy": "never"
-            }
+            "params": params
         })
     }
 
@@ -488,19 +514,20 @@ async fn run_codex_app_server_once(
             BridgeError::Internal("Codex app-server did not return a thread id".to_owned())
         })?;
 
-        let turn_request = json!({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "turn/start",
-            "params": {
-                "threadId": thread_id,
-                "cwd": workspace_root.to_string_lossy(),
-                "input": [{ "type": "text", "text": prompt }],
-                "sandboxPolicy": { "type": "readOnly" },
-                "approvalPolicy": "never",
-                "turnTrigger": "veon"
-            }
-        });
+        let mut turn_request = CodexAdapter::build_app_server_turn_start_rpc(
+            3,
+            &thread_id,
+            prompt,
+            request.model.as_deref(),
+            request.reasoning_effort.as_deref(),
+        );
+        if let Some(params) = turn_request
+            .get_mut("params")
+            .and_then(Value::as_object_mut)
+        {
+            params.insert("cwd".to_owned(), json!(workspace_root.to_string_lossy()));
+            params.insert("turnTrigger".to_owned(), json!("veon"));
+        }
         send_app_server_message(&mut stdin, turn_request).await?;
         let turn_result = read_app_server_response(&mut lines, cancel, 3).await?;
         let turn_id = turn_result
@@ -690,6 +717,8 @@ mod tests {
             participant_id: ParticipantId::new(),
             local_session_ref: Some("thr_123".to_owned()),
             attach_mode: SessionAttachMode::ContinueInPlace,
+            model: None,
+            reasoning_effort: None,
             round_index: 1,
             round_limit: 2,
             peer_contexts: vec![],
@@ -749,8 +778,16 @@ mod tests {
         assert_eq!(fork_rpc["method"], "thread/fork");
         assert_eq!(fork_rpc["params"]["threadId"], "thr_123");
 
-        let start_rpc = CodexAdapter::build_app_server_turn_start_rpc(3, "thr_123", "hi");
+        let start_rpc = CodexAdapter::build_app_server_turn_start_rpc(
+            3,
+            "thr_123",
+            "hi",
+            Some("gpt-5-codex"),
+            Some("high"),
+        );
         assert_eq!(start_rpc["params"]["sandboxPolicy"]["type"], "readOnly");
+        assert_eq!(start_rpc["params"]["model"], "gpt-5-codex");
+        assert_eq!(start_rpc["params"]["effort"], "high");
 
         let interrupt_rpc = CodexAdapter::build_app_server_interrupt_rpc(4, "thr_123");
         assert_eq!(interrupt_rpc["method"], "turn/interrupt");

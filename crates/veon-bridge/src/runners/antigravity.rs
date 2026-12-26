@@ -98,6 +98,7 @@ impl AntigravityAdapter {
     ///   the approved L0 summary and resumes *that* CLI thread ID on follow-up turns.
     pub fn build_read_only_args(
         resume_cli_session_id: Option<&str>,
+        model: Option<&str>,
         effort: Option<&str>,
         prompt: &str,
     ) -> Vec<String> {
@@ -115,6 +116,10 @@ impl AntigravityAdapter {
         if let Some(level) = effort.filter(|s| !s.trim().is_empty()) {
             args.push("--effort".to_owned());
             args.push(level.to_owned());
+        }
+        if let Some(model_name) = model.filter(|s| !s.trim().is_empty()) {
+            args.push("--model".to_owned());
+            args.push(model_name.to_owned());
         }
         args.extend([
             "--output-format".to_owned(),
@@ -239,8 +244,16 @@ impl AgentAdapter for AntigravityAdapter {
                     .await
             }
         };
-        let args =
-            Self::build_read_only_args(resumable_id.as_deref(), self.effort.as_deref(), &prompt);
+        let effort = request
+            .reasoning_effort
+            .as_deref()
+            .or(self.effort.as_deref());
+        let args = Self::build_read_only_args(
+            resumable_id.as_deref(),
+            request.model.as_deref(),
+            effort,
+            &prompt,
+        );
         run_streaming_cli_with_policy(
             &binary,
             &args,
@@ -306,7 +319,12 @@ mod tests {
     #[test]
     fn builds_verified_agy_read_only_args_and_gui_followup_payload()
     -> Result<(), Box<dyn std::error::Error>> {
-        let args = AntigravityAdapter::build_read_only_args(Some("cli-123"), Some("low"), "hello");
+        let args = AntigravityAdapter::build_read_only_args(
+            Some("cli-123"),
+            Some("gemini-test"),
+            Some("low"),
+            "hello",
+        );
         assert_eq!(
             args,
             vec![
@@ -318,6 +336,8 @@ mod tests {
                 READ_ONLY_AGY_SETTINGS,
                 "--effort",
                 "low",
+                "--model",
+                "gemini-test",
                 "--output-format",
                 "stream-json",
                 "--print",

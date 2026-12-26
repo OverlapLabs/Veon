@@ -9,4 +9,12 @@ import type { RoomId } from "./RoomId";
 import type { SessionAttachMode } from "./SessionAttachMode";
 import type { UserId } from "./UserId";
 
-export type ParticipantSummary = { id: ParticipantId, room_id: RoomId, kind: ParticipantKind, display_name: string, owner_user_id: UserId, device_id: DeviceId | null, adapter_kind: AdapterKind | null, capability_mode: AdapterCapabilityMode | null, attach_mode: SessionAttachMode | null, local_session_ref: string | null, role_tag: string | null, status: ParticipantStatus, has_approved_context: boolean, };
+export type ParticipantSummary = { id: ParticipantId, room_id: RoomId, kind: ParticipantKind, display_name: string, owner_user_id: UserId, device_id: DeviceId | null, adapter_kind: AdapterKind | null, capability_mode: AdapterCapabilityMode | null, attach_mode: SessionAttachMode | null, local_session_ref: string | null, role_tag: string | null, 
+/**
+ * Optional model override passed to the official local agent on the next turn.
+ */
+model: string | null, 
+/**
+ * Optional reasoning-effort override passed to the official local agent on the next turn.
+ */
+reasoning_effort: string | null, status: ParticipantStatus, has_approved_context: boolean, };

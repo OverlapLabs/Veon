@@ -115,6 +115,12 @@ pub struct ParticipantSummary {
     pub attach_mode: Option<SessionAttachMode>,
     pub local_session_ref: Option<String>,
     pub role_tag: Option<String>,
+    /// Optional model override passed to the official local agent on the next turn.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Optional reasoning-effort override passed to the official local agent on the next turn.
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     pub status: ParticipantStatus,
     pub has_approved_context: bool,
 }

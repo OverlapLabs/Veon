@@ -6,4 +6,12 @@ import type { ParticipantId } from "./ParticipantId";
 import type { ParticipantStatus } from "./ParticipantStatus";
 import type { SessionAttachMode } from "./SessionAttachMode";
 
-export type UpsertParticipantRequest = { participant_id?: ParticipantId, display_name?: string, device_id?: DeviceId, adapter_kind?: AdapterKind, capability_mode?: AdapterCapabilityMode, attach_mode?: SessionAttachMode, local_session_ref?: string, role_tag?: string, status?: ParticipantStatus, };
+export type UpsertParticipantRequest = { participant_id?: ParticipantId, display_name?: string, device_id?: DeviceId, adapter_kind?: AdapterKind, capability_mode?: AdapterCapabilityMode, attach_mode?: SessionAttachMode, local_session_ref?: string, role_tag?: string, 
+/**
+ * Empty string clears a previously saved model override. Omitted leaves it unchanged.
+ */
+model?: string, 
+/**
+ * Empty string clears a previously saved reasoning-effort override. Omitted leaves it unchanged.
+ */
+reasoning_effort?: string, status?: ParticipantStatus, };

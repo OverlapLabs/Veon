@@ -72,6 +72,8 @@ mod tests {
             participant_id: pid,
             local_session_ref: Some("sess-1".to_owned()),
             attach_mode: SessionAttachMode::ContinueInPlace,
+            model: None,
+            reasoning_effort: None,
             round_index: 1,
             round_limit: 2,
             peer_contexts: vec![ContextPacket {

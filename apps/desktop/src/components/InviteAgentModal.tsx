@@ -186,7 +186,7 @@ export function InviteAgentModal({
       session,
       displayName: suggested,
       attachMode: session.recommended_attach_mode ?? defaultAttachMode,
-      workspaceRoot: session.workspace_path ?? '/Users/james/repo/Veon/Veon',
+      workspaceRoot: session.workspace_path ?? '',
       roleTag: projectName !== '未绑定工作区' ? projectName : '',
       goal: sessionDisplayTitle(session),
       summary: session.preview.trim() || sessionDisplayTitle(session),
@@ -306,6 +306,10 @@ export function InviteAgentModal({
 
     if (selected.length === 0) {
       setError('请先从左侧选择至少一个 Agent 会话');
+      return;
+    }
+    if (selected.some((item) => !item.workspaceRoot.trim())) {
+      setError('所选会话没有可识别的原项目目录，无法接入');
       return;
     }
     if (missingRequiredClis.length > 0) {
@@ -778,15 +782,6 @@ export function InviteAgentModal({
                                   updateSelected(item.key, { summary: e.target.value })
                                 }
                                 placeholder="分享到群里的 L0 摘要"
-                              />
-                              <input
-                                className="input"
-                                style={{ padding: '5px 9px', fontSize: 12 }}
-                                value={item.workspaceRoot}
-                                onChange={(e) =>
-                                  updateSelected(item.key, { workspaceRoot: e.target.value })
-                                }
-                                placeholder="本地工作区路径"
                               />
                               {item.allFiles.length > 0 && (
                                 <div className="file-toggle-grid">

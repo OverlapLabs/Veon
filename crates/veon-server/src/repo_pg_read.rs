@@ -60,7 +60,7 @@ pub(crate) async fn load_participants(
     let rows = sqlx::query(
         "SELECT id, room_id, kind, display_name, owner_user_id, device_id,
                 adapter_kind, capability_mode, attach_mode, local_session_ref,
-                role_tag, status, has_approved_context
+                role_tag, model, reasoning_effort, status, has_approved_context
          FROM room_participants
          WHERE room_id = $1
          ORDER BY joined_at ASC, id ASC",
@@ -100,6 +100,8 @@ pub(crate) async fn load_participants(
                 attach_mode,
                 local_session_ref: row.try_get("local_session_ref")?,
                 role_tag: row.try_get("role_tag")?,
+                model: row.try_get("model")?,
+                reasoning_effort: row.try_get("reasoning_effort")?,
                 status: parse_participant_status(row.try_get::<String, _>("status")?.as_str())?,
                 has_approved_context: row.try_get("has_approved_context")?,
             })

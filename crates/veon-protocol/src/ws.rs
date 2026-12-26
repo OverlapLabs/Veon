@@ -140,6 +140,12 @@ pub struct TurnStartPayload {
     pub participant_id: ParticipantId,
     pub local_session_ref: Option<String>,
     pub attach_mode: SessionAttachMode,
+    /// Optional model override selected for this participant.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Optional reasoning-effort override selected for this participant.
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     pub round_index: u8,
     pub round_limit: u8,
     /// Approved L0 packets of all participating agents for cross-context grounding.

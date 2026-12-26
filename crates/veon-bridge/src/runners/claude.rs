@@ -71,6 +71,18 @@ impl ClaudeCodeAdapter {
                 args.push("--fork-session".to_owned());
             }
         }
+        if let Some(model) = req.model.as_deref().filter(|s| !s.trim().is_empty()) {
+            args.push("--model".to_owned());
+            args.push(model.to_owned());
+        }
+        if let Some(effort) = req
+            .reasoning_effort
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            args.push("--effort".to_owned());
+            args.push(effort.to_owned());
+        }
         args.extend([
             "-p".to_owned(),
             prompt.to_owned(),
@@ -242,6 +254,8 @@ mod tests {
             participant_id: ParticipantId::new(),
             local_session_ref: Some("claude-42".to_owned()),
             attach_mode: SessionAttachMode::ContinueInPlace,
+            model: None,
+            reasoning_effort: None,
             round_index: 1,
             round_limit: 2,
             peer_contexts: vec![],

@@ -113,6 +113,8 @@ mod tests {
             attach_mode: Some(SessionAttachMode::ContinueInPlace),
             local_session_ref: None,
             role_tag: None,
+            model: None,
+            reasoning_effort: None,
             status,
             has_approved_context: true,
         }
@@ -173,6 +175,8 @@ mod tests {
             attach_mode: None,
             local_session_ref: None,
             role_tag: None,
+            model: None,
+            reasoning_effort: None,
             status,
             has_approved_context: false,
         }

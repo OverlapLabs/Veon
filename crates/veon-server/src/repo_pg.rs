@@ -230,9 +230,9 @@ impl RoomRepository for PgRoomRepository {
             "INSERT INTO room_participants (
                  id, room_id, kind, display_name, owner_user_id, device_id,
                  adapter_kind, capability_mode, attach_mode, local_session_ref,
-                 role_tag, status, has_approved_context, updated_at
+                 role_tag, model, reasoning_effort, status, has_approved_context, updated_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
              ON CONFLICT (id) DO UPDATE SET
                  display_name = EXCLUDED.display_name,
                  device_id = EXCLUDED.device_id,
@@ -241,6 +241,8 @@ impl RoomRepository for PgRoomRepository {
                  attach_mode = EXCLUDED.attach_mode,
                  local_session_ref = EXCLUDED.local_session_ref,
                  role_tag = EXCLUDED.role_tag,
+                 model = EXCLUDED.model,
+                 reasoning_effort = EXCLUDED.reasoning_effort,
                  status = EXCLUDED.status,
                  has_approved_context = EXCLUDED.has_approved_context,
                  updated_at = NOW()",
@@ -256,6 +258,8 @@ impl RoomRepository for PgRoomRepository {
         .bind(participant.attach_mode.map(attach_mode_str))
         .bind(&participant.local_session_ref)
         .bind(&participant.role_tag)
+        .bind(&participant.model)
+        .bind(&participant.reasoning_effort)
         .bind(participant_status_str(participant.status))
         .bind(participant.has_approved_context)
         .execute(&self.pool)

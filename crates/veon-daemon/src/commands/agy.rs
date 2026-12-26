@@ -54,6 +54,8 @@ pub async fn run_test_agy(
         participant_id,
         local_session_ref: resume,
         attach_mode,
+        model: None,
+        reasoning_effort: None,
         round_index: 1,
         round_limit: 2,
         peer_contexts: Vec::new(),

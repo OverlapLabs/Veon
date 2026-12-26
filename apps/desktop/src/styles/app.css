@@ -1686,6 +1686,15 @@ code {
   margin-bottom: 8px;
 }
 
+.agent-member-card {
+  cursor: pointer;
+}
+
+.agent-member-card:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
 .member-info {
   flex: 1;
   min-width: 0;
@@ -1710,11 +1719,72 @@ code {
   color: var(--text-muted);
 }
 
+.member-runtime-summary {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .member-actions {
   margin-top: 8px;
   display: flex;
   gap: 5px;
   flex-wrap: wrap;
+}
+
+.agent-runtime-settings {
+  margin-top: 9px;
+  padding: 9px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  cursor: default;
+}
+
+.agent-runtime-settings-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.agent-runtime-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.agent-runtime-field > span {
+  width: 52px;
+  flex: none;
+}
+
+.agent-runtime-field .input,
+.agent-runtime-field .select {
+  min-width: 0;
+  flex: 1;
+  height: 28px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.agent-runtime-settings-error {
+  color: var(--status-red);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.agent-runtime-settings-hint {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.4;
 }
 
 .drawer-card {

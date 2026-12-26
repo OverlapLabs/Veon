@@ -86,6 +86,8 @@ fn build_new_agent(
         attach_mode: Some(attach_mode),
         local_session_ref: trim_non_empty(req.local_session_ref),
         role_tag: trim_non_empty(req.role_tag),
+        model: trim_non_empty(req.model),
+        reasoning_effort: trim_non_empty(req.reasoning_effort),
         status,
         has_approved_context: false,
     })
@@ -130,6 +132,12 @@ fn merge_existing_agent(
     }
     if let Some(role_tag) = req.role_tag {
         existing.role_tag = trim_non_empty(Some(role_tag));
+    }
+    if let Some(model) = req.model {
+        existing.model = trim_non_empty(Some(model));
+    }
+    if let Some(reasoning_effort) = req.reasoning_effort {
+        existing.reasoning_effort = trim_non_empty(Some(reasoning_effort));
     }
     if let Some(status) = req.status {
         existing.status = status;
