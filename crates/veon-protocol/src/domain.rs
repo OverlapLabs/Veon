@@ -175,6 +175,10 @@ pub struct RoomMessage {
     pub referenced_files: Vec<String>,
     pub mentions: Vec<ParticipantId>,
     pub turn_run_id: Option<TurnRunId>,
+    /// Sequence number of the triggering message so completed/interrupted replies anchor in place.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub reply_to_seq: Option<i64>,
     #[serde(default)]
     pub is_interrupted: bool,
     #[serde(default)]
@@ -195,6 +199,18 @@ pub enum AgentQueueState {
 pub struct QueuedAgentTurn {
     pub participant_id: ParticipantId,
     pub state: AgentQueueState,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub trigger_seq: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TurnActivityEntry {
+    pub status_text: String,
+    #[serde(default)]
+    pub active_file: Option<String>,
+    pub timestamp: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -203,6 +219,8 @@ pub struct ActiveTurnSnapshot {
     pub turn: TurnRun,
     pub status_text: String,
     pub active_file: Option<String>,
+    #[serde(default)]
+    pub activity_log: Vec<TurnActivityEntry>,
     pub partial_content: String,
     #[serde(default)]
     #[ts(type = "number | null")]

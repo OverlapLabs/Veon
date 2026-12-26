@@ -1,8 +1,10 @@
+use chrono::Utc;
 use tokio::sync::oneshot;
 use veon_protocol::{
     ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, MessageId,
     MessageKind, ParticipantId, ParticipantSummary, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId,
+    TurnActivityEntry, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId,
+    TurnStatusPayload, UserId,
 };
 
 use crate::error::ServerError;
@@ -42,6 +44,9 @@ pub enum RoomCommand {
         reply: Reply<()>,
     },
     ArchiveRoom {
+        reply: Reply<RoomSummary>,
+    },
+    UnarchiveRoom {
         reply: Reply<RoomSummary>,
     },
     RelayTurnStatus {
@@ -87,4 +92,31 @@ pub(super) struct AppendMessageInput {
     pub referenced_files: Vec<String>,
     pub mentions: Vec<ParticipantId>,
     pub turn_run_id: Option<TurnRunId>,
+    pub reply_to_seq: Option<i64>,
+}
+
+const MAX_ACTIVITY_LOG_ENTRIES: usize = 24;
+
+pub(super) fn push_turn_activity(
+    log: &mut Vec<TurnActivityEntry>,
+    status_text: &str,
+    active_file: Option<&str>,
+) {
+    if status_text.trim().is_empty() {
+        return;
+    }
+    let duplicate = log.last().is_some_and(|last| {
+        last.status_text == status_text && last.active_file.as_deref() == active_file
+    });
+    if duplicate {
+        return;
+    }
+    if log.len() >= MAX_ACTIVITY_LOG_ENTRIES {
+        log.remove(0);
+    }
+    log.push(TurnActivityEntry {
+        status_text: status_text.to_owned(),
+        active_file: active_file.map(ToOwned::to_owned),
+        timestamp: Utc::now(),
+    });
 }

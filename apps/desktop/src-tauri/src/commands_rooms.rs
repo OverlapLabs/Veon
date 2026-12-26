@@ -54,6 +54,14 @@ pub async fn archive_room(
 }
 
 #[tauri::command]
+pub async fn unarchive_room(
+    state: State<'_, DesktopState>,
+    room_id: RoomId,
+) -> Result<RoomSummary, String> {
+    post_empty(&state, &format!("/api/v1/rooms/{room_id}/unarchive")).await
+}
+
+#[tauri::command]
 pub async fn create_invite(
     state: State<'_, DesktopState>,
     room_id: RoomId,

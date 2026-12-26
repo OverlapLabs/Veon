@@ -1,7 +1,14 @@
 use serde_json::Value;
 
 use crate::adapter::LocalTurnEvent;
-use crate::runners::process::ParsedStreamState;
+use crate::runners::process::{
+    ParsedStreamState, flush_thought_buffer, push_thought_delta, summarize_thought_text,
+};
+
+enum ExtractedThought<'a> {
+    Delta(&'a str),
+    Full(&'a str),
+}
 
 /// Parses verified `agy --output-format stream-json` NDJSON frames:
 /// - `event == "init"` -> captures `conversation_id`
@@ -52,7 +59,15 @@ fn parse_agy_step_update(update: &Value, state: &mut ParsedStreamState) -> Vec<L
         .and_then(Value::as_str)
         .unwrap_or_default();
 
+    if matches!(
+        step_type,
+        "thinking" | "thought" | "reasoning" | "planner_thought"
+    ) {
+        return handle_agy_thinking_step(update, step_state, state);
+    }
+
     if step_type == "tool" && step_state == "ACTIVE" {
+        let mut events = status_events(flush_thought_buffer(state));
         let tool_name = update
             .get("tool_name")
             .or_else(|| update.pointer("/tool_info/name"))
@@ -62,24 +77,12 @@ fn parse_agy_step_update(update: &Value, state: &mut ParsedStreamState) -> Vec<L
         if let Some(path) = file.as_deref() {
             state.record_file(path);
         }
-        let status_text = file.as_deref().map_or_else(
-            || {
-                update
-                    .pointer("/tool_info/parameters/CommandLine")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|cmd| !cmd.is_empty())
-                    .map_or_else(
-                        || format!("Running {tool_name}"),
-                        |cmd| format!("Inspecting via: {cmd}"),
-                    )
-            },
-            |f| format!("Inspecting {f}"),
-        );
-        return vec![LocalTurnEvent::Status {
+        let status_text = format_agy_tool_status(tool_name, file.as_deref(), update);
+        events.push(LocalTurnEvent::Status {
             status_text,
             active_file: file,
-        }];
+        });
+        return events;
     }
 
     if step_type == "tool"
@@ -91,17 +94,164 @@ fn parse_agy_step_update(update: &Value, state: &mut ParsedStreamState) -> Vec<L
             .filter(|m| !m.is_empty())
     {
         state.last_tool_error = Some(msg.to_owned());
-    } else if step_type == "agent_response"
-        && let Some(delta) = update.get("text_delta").and_then(Value::as_str)
-        && !delta.is_empty()
-    {
-        state.full_text.push_str(delta);
-        return vec![LocalTurnEvent::Delta {
-            text: delta.to_owned(),
-        }];
+    } else if step_type == "agent_response" {
+        return handle_agy_agent_response(update, step_state, state);
     }
 
     Vec::new()
+}
+
+fn status_events(status: Option<String>) -> Vec<LocalTurnEvent> {
+    status
+        .map(|status_text| LocalTurnEvent::Status {
+            status_text,
+            active_file: None,
+        })
+        .into_iter()
+        .collect()
+}
+
+fn handle_agy_thinking_step(
+    update: &Value,
+    step_state: &str,
+    state: &mut ParsedStreamState,
+) -> Vec<LocalTurnEvent> {
+    match extract_agy_thinking_step_text(update) {
+        Some(ExtractedThought::Delta(delta)) => {
+            let status = push_thought_delta(state, delta).or_else(|| {
+                (step_state == "DONE")
+                    .then(|| flush_thought_buffer(state))
+                    .flatten()
+            });
+            if step_state == "DONE" {
+                state.thought_buffer.clear();
+                state.thought_emitted_len = 0;
+            }
+            status_events(status)
+        }
+        Some(ExtractedThought::Full(text)) => {
+            state.thought_buffer.clear();
+            state.thought_emitted_len = 0;
+            let status = summarize_thought_text(text)
+                .or_else(|| (step_state != "DONE").then(|| "思考中…".to_owned()));
+            status_events(status)
+        }
+        None => {
+            let status = if step_state == "DONE" {
+                flush_thought_buffer(state)
+            } else if state.thought_buffer.is_empty() {
+                Some("思考中…".to_owned())
+            } else {
+                None
+            };
+            status_events(status)
+        }
+    }
+}
+
+fn handle_agy_agent_response(
+    update: &Value,
+    step_state: &str,
+    state: &mut ParsedStreamState,
+) -> Vec<LocalTurnEvent> {
+    if let Some(delta) = update.get("text_delta").and_then(Value::as_str)
+        && !delta.is_empty()
+    {
+        let mut events = status_events(flush_thought_buffer(state));
+        state.full_text.push_str(delta);
+        events.push(LocalTurnEvent::Delta {
+            text: delta.to_owned(),
+        });
+        return events;
+    }
+
+    match extract_agy_explicit_thought(update) {
+        Some(ExtractedThought::Delta(delta)) => {
+            let status = push_thought_delta(state, delta).or_else(|| {
+                (step_state == "DONE")
+                    .then(|| flush_thought_buffer(state))
+                    .flatten()
+            });
+            if step_state == "DONE" {
+                state.thought_buffer.clear();
+                state.thought_emitted_len = 0;
+            }
+            status_events(status)
+        }
+        Some(ExtractedThought::Full(text)) => {
+            state.thought_buffer.clear();
+            state.thought_emitted_len = 0;
+            status_events(summarize_thought_text(text))
+        }
+        None => {
+            if step_state == "DONE" {
+                status_events(flush_thought_buffer(state))
+            } else {
+                Vec::new()
+            }
+        }
+    }
+}
+
+fn extract_agy_explicit_thought(update: &Value) -> Option<ExtractedThought<'_>> {
+    for key in ["thought_delta", "thinking_delta"] {
+        if let Some(text) = update.get(key).and_then(Value::as_str)
+            && !text.is_empty()
+        {
+            return Some(ExtractedThought::Delta(text));
+        }
+    }
+    for key in ["thought", "thinking"] {
+        if let Some(text) = update.get(key).and_then(Value::as_str)
+            && !text.trim().is_empty()
+        {
+            return Some(ExtractedThought::Full(text));
+        }
+    }
+    None
+}
+
+fn extract_agy_thinking_step_text(update: &Value) -> Option<ExtractedThought<'_>> {
+    if let Some(explicit) = extract_agy_explicit_thought(update) {
+        return Some(explicit);
+    }
+    if let Some(delta) = update.get("text_delta").and_then(Value::as_str)
+        && !delta.is_empty()
+    {
+        return Some(ExtractedThought::Delta(delta));
+    }
+    for key in ["summary", "text"] {
+        if let Some(text) = update.get(key).and_then(Value::as_str)
+            && !text.trim().is_empty()
+        {
+            return Some(ExtractedThought::Full(text));
+        }
+    }
+    None
+}
+
+fn format_agy_tool_status(tool_name: &str, file: Option<&str>, update: &Value) -> String {
+    if let Some(path) = file {
+        return format!("Inspecting {path}");
+    }
+    if let Some(cmd) = update
+        .pointer("/tool_info/parameters/CommandLine")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return format!("Inspecting via: {cmd}");
+    }
+    if let Some(query) = update
+        .pointer("/tool_info/parameters/Query")
+        .or_else(|| update.pointer("/tool_info/parameters/Pattern"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return format!("Searching: {query}");
+    }
+    format!("Running {tool_name}")
 }
 
 fn parse_agy_result(res: &Value, state: &mut ParsedStreamState) {
@@ -259,5 +409,78 @@ mod tests {
                 .as_deref()
                 .is_some_and(|e| e.contains("Bash"))
         );
+    }
+
+    #[test]
+    fn parses_agy_thinking_steps_and_search_tools() {
+        let mut state = ParsedStreamState::default();
+        let thinking = r#"{"event":"step_update","step_update":{"step_type":"thinking","state":"ACTIVE","thought":"Checking how turn anchoring interacts with queued human messages."}}"#;
+        let ev1 = parse_agy_stream_line(thinking, &mut state);
+        assert_eq!(
+            ev1,
+            vec![LocalTurnEvent::Status {
+                status_text:
+                    "思考：Checking how turn anchoring interacts with queued human messages."
+                        .to_owned(),
+                active_file: None,
+            }]
+        );
+
+        let search = r#"{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"grep_search","tool_info":{"name":"grep_search","parameters":{"Query":"trigger_seq"}}}}"#;
+        let ev2 = parse_agy_stream_line(search, &mut state);
+        assert_eq!(
+            ev2,
+            vec![LocalTurnEvent::Status {
+                status_text: "Searching: trigger_seq".to_owned(),
+                active_file: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn final_done_agent_response_text_is_not_thinking_and_thought_deltas_buffer() {
+        let mut state = ParsedStreamState::default();
+
+        // Incremental thought_delta chunks buffer until punctuation / >= 48 bytes / DONE.
+        let td1 = r#"{"event":"step_update","step_update":{"step_type":"thinking","state":"ACTIVE","thought_delta":"Checking "}}"#;
+        let td2 = r#"{"event":"step_update","step_update":{"step_type":"thinking","state":"ACTIVE","thought_delta":"queue sync"}}"#;
+        assert_eq!(parse_agy_stream_line(td1, &mut state), Vec::new());
+        assert_eq!(parse_agy_stream_line(td2, &mut state), Vec::new());
+
+        let td3 = r#"{"event":"step_update","step_update":{"step_type":"thinking","state":"ACTIVE","thought_delta":" logic."}}"#;
+        assert_eq!(
+            parse_agy_stream_line(td3, &mut state),
+            vec![LocalTurnEvent::Status {
+                status_text: "思考：Checking queue sync logic.".to_owned(),
+                active_file: None,
+            }]
+        );
+
+        // Trailing unemitted delta flushes on thinking DONE, and subsequent empty DONE emits nothing.
+        let td4 = r#"{"event":"step_update","step_update":{"step_type":"thinking","state":"ACTIVE","thought_delta":"\nComparing seq"}}"#;
+        assert_eq!(
+            parse_agy_stream_line(td4, &mut state),
+            vec![LocalTurnEvent::Status {
+                status_text: "思考：Comparing seq".to_owned(),
+                active_file: None,
+            }]
+        );
+        let td5 = r#"{"event":"step_update","step_update":{"step_type":"thinking","state":"ACTIVE","thought_delta":" anchors"}}"#;
+        assert_eq!(parse_agy_stream_line(td5, &mut state), Vec::new());
+        let thinking_done =
+            r#"{"event":"step_update","step_update":{"step_type":"thinking","state":"DONE"}}"#;
+        assert_eq!(
+            parse_agy_stream_line(thinking_done, &mut state),
+            vec![LocalTurnEvent::Status {
+                status_text: "思考：Comparing seq anchors".to_owned(),
+                active_file: None,
+            }]
+        );
+        // Empty thinking DONE with no buffered text must NOT emit "思考中…".
+        assert_eq!(parse_agy_stream_line(thinking_done, &mut state), Vec::new());
+
+        // Final DONE agent_response with "text" (no text_delta) must emit 0 thinking events.
+        let done_resp = r#"{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text":"Here is the final answer for the user."}}"#;
+        assert_eq!(parse_agy_stream_line(done_resp, &mut state), Vec::new());
     }
 }

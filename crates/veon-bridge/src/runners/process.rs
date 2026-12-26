@@ -18,6 +18,8 @@ pub struct ParsedStreamState {
     pub session_id: Option<String>,
     pub error_message: Option<String>,
     pub last_tool_error: Option<String>,
+    pub thought_buffer: String,
+    pub thought_emitted_len: usize,
 }
 
 impl ParsedStreamState {
@@ -27,7 +29,17 @@ impl ParsedStreamState {
             self.referenced_files.push(trimmed.to_owned());
         }
     }
+
+    pub(crate) fn has_unemitted_thought(&self) -> bool {
+        self.thought_buffer
+            .get(self.thought_emitted_len..)
+            .is_some_and(|tail| !tail.trim().is_empty())
+    }
 }
+
+pub(crate) use crate::runners::thought::{
+    flush_thought_buffer, push_thought_delta, scrub_turn_event, summarize_thought_text,
+};
 
 /// Resolves an executable from an explicit env override, `$PATH`, or extra candidate paths.
 pub fn resolve_binary(
@@ -38,13 +50,8 @@ pub fn resolve_binary(
     resolve_binary_with_home(None, env_override, name, None, extra_candidates)
 }
 
-/// Resolves a CLI binary in priority order:
-/// 1. User-configured override path (persisted in Veon settings)
-/// 2. Explicit environment variable (`env_override`)
-/// 3. `$PATH`
-/// 4. Standard user/system CLI locations (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`)
-///    so macOS GUI apps launched without a shell `$PATH` still find standalone CLIs
-/// 5. Adapter-specific `extra_candidates`
+/// Resolves a CLI binary in priority order: configured override, `env_override`, `$PATH`,
+/// standard user/system bins (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`), then extras.
 pub fn resolve_binary_with_home(
     configured_override: Option<&Path>,
     env_override: &str,
@@ -52,50 +59,33 @@ pub fn resolve_binary_with_home(
     home_dir: Option<&Path>,
     extra_candidates: &[&str],
 ) -> Option<PathBuf> {
-    if let Some(explicit) = configured_override
-        && explicit.is_file()
-    {
+    if let Some(explicit) = configured_override.filter(|p| p.is_file()) {
         return Some(explicit.to_path_buf());
     }
-
     if let Ok(explicit) = std::env::var(env_override) {
         let path = PathBuf::from(explicit.trim());
         if path.is_file() {
             return Some(path);
         }
     }
-
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
+    if let Ok(path_var) = std::env::var("PATH")
+        && let Some(found) = std::env::split_paths(&path_var)
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+    {
+        return Some(found);
     }
-
-    if let Some(home) = home_dir {
-        let local_bin = home.join(".local").join("bin").join(name);
-        if local_bin.is_file() {
-            return Some(local_bin);
-        }
+    if let Some(local_bin) = home_dir
+        .map(|home| home.join(".local").join("bin").join(name))
+        .filter(|p| p.is_file())
+    {
+        return Some(local_bin);
     }
-
-    for std_dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
-        let candidate = Path::new(std_dir).join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-
-    for candidate in extra_candidates {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-
-    None
+    ["/opt/homebrew/bin", "/usr/local/bin"]
+        .into_iter()
+        .map(|dir| Path::new(dir).join(name))
+        .chain(extra_candidates.iter().map(PathBuf::from))
+        .find(|p| p.is_file())
 }
 
 pub(crate) const DECISION_FOLLOWUP_TIMEOUT: Duration = Duration::from_secs(90);
@@ -214,16 +204,7 @@ where
                 match next? {
                     Some(line) => {
                         for event in on_line(&line, &mut state) {
-                            let safe_event = match event {
-                                LocalTurnEvent::Delta { text } => {
-                                    let scrubbed = scrub_outbound_text(&text);
-                                    LocalTurnEvent::Delta {
-                                        text: scrubbed.redacted_text,
-                                    }
-                                }
-                                other => other,
-                            };
-                            let _ = events_tx.send(safe_event).await;
+                            let _ = events_tx.send(scrub_turn_event(event)).await;
                         }
                     }
                     None => break,

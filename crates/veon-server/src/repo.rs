@@ -249,6 +249,7 @@ mod tests {
             referenced_files: Vec::new(),
             mentions: Vec::new(),
             turn_run_id: None,
+            reply_to_seq: None,
             is_interrupted: false,
             abort_reason: None,
             created_at: now,

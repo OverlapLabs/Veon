@@ -5,8 +5,8 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use veon_protocol::{
     ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageAttachment, MessageKind,
-    OrchestratorError, ParticipantId, ParticipantStatus, ParticipantSummary, RoomEngine,
-    RoomMessage, RoomState, RoomSummary, TurnRunId, WsEnvelope, WsEvent,
+    OrchestratorError, ParticipantId, ParticipantStatus, ParticipantSummary, QueuedAgentTurn,
+    RoomEngine, RoomMessage, RoomState, RoomSummary, TurnRunId, WsEnvelope, WsEvent,
     validate_message_attachments,
 };
 
@@ -29,6 +29,7 @@ pub(crate) struct RoomActor {
     pub(super) active_turns: HashMap<TurnRunId, ActiveTurnRuntime>,
     pub(super) pending_abort_details: HashMap<TurnRunId, String>,
     pub(super) last_trigger_seq: Option<i64>,
+    pub(super) queued_trigger_seqs: HashMap<ParticipantId, i64>,
     pub(super) decisions: Vec<DecisionRecord>,
     pub(super) last_seen_seq_by_agent: HashMap<ParticipantId, i64>,
     pub(super) events_tx: broadcast::Sender<WsEnvelope>,
@@ -53,51 +54,41 @@ impl RoomActor {
                 let _ = reply.send(self.on_publish_context(packet).await);
             }
             RoomCommand::SendHumanMessage {
-                sender_participant_id,
+                sender_participant_id: sender,
                 content,
                 mentions,
                 attachments,
                 reply,
             } => {
-                let _ = reply.send(
-                    self.on_send_human_message(
-                        sender_participant_id,
-                        content,
-                        mentions,
-                        attachments,
-                    )
-                    .await,
-                );
+                let res = self
+                    .on_send_human_message(sender, content, mentions, attachments)
+                    .await;
+                let _ = reply.send(res);
             }
             RoomCommand::StartAlignment { reply } => {
-                self.last_trigger_seq = self.messages.last().map(|m| m.seq);
-                let _ = reply.send(
-                    self.dispatch_engine_input(EngineInput::StartAlignment)
-                        .await,
-                );
+                let input = EngineInput::StartAlignment;
+                let _ = reply.send(self.dispatch_alignment_input(input).await);
             }
             RoomCommand::ContinueAlignment { extra_turns, reply } => {
-                self.last_trigger_seq = self.messages.last().map(|m| m.seq);
-                let _ = reply.send(
-                    self.dispatch_engine_input(EngineInput::ContinueAlignment { extra_turns })
-                        .await,
-                );
+                let input = EngineInput::ContinueAlignment { extra_turns };
+                let _ = reply.send(self.dispatch_alignment_input(input).await);
             }
             RoomCommand::ManualStop {
                 participant_id,
                 turn_run_id,
                 reply,
             } => {
-                let _ = reply.send(
-                    self.dispatch_engine_input(EngineInput::ManualStop {
-                        participant_id,
-                        turn_run_id,
-                    })
-                    .await,
-                );
+                let input = EngineInput::ManualStop {
+                    participant_id,
+                    turn_run_id,
+                };
+                let _ = reply.send(self.dispatch_engine_input(input).await);
             }
             RoomCommand::ArchiveRoom { reply } => {
                 let _ = reply.send(self.on_archive_room().await);
+            }
+            RoomCommand::UnarchiveRoom { reply } => {
+                let _ = reply.send(self.on_unarchive_room().await);
             }
             RoomCommand::RelayTurnStatus { payload, reply } => {
                 let _ = reply.send(self.on_relay_turn_status(payload));
@@ -112,15 +103,13 @@ impl RoomActor {
                 let _ = reply.send(self.on_fail_turn(&payload).await);
             }
             RoomCommand::CreateDecision {
-                author_user_id,
+                author_user_id: author,
                 content,
-                source_message_ids,
+                source_message_ids: sources,
                 reply,
             } => {
-                let _ = reply.send(
-                    self.on_create_decision(author_user_id, &content, &source_message_ids)
-                        .await,
-                );
+                let res = self.on_create_decision(author, &content, &sources).await;
+                let _ = reply.send(res);
             }
             RoomCommand::ReportDecisionAck { payload, reply } => {
                 let _ = reply.send(self.on_report_decision_ack(payload).await);
@@ -138,15 +127,65 @@ impl RoomActor {
         &mut self,
         input: EngineInput,
     ) -> Result<(), ServerError> {
-        let prev_queue = self.engine.queued_turns();
+        let prev_queue = self.queued_turn_snapshots();
+        let prev_active = self.sorted_active_turn_ids();
+        self.dispatch_engine_input_from(input, &prev_queue, &prev_active)
+            .await
+    }
+
+    async fn dispatch_engine_input_from(
+        &mut self,
+        input: EngineInput,
+        prev_queue: &[QueuedAgentTurn],
+        prev_active: &[TurnRunId],
+    ) -> Result<(), ServerError> {
+        let effects = self.engine.handle(input)?;
+        self.finish_engine_effects(effects, prev_queue, prev_active)
+            .await;
+        Ok(())
+    }
+
+    async fn dispatch_alignment_input(&mut self, input: EngineInput) -> Result<(), ServerError> {
+        self.last_trigger_seq = self.messages.last().map(|m| m.seq);
+        let prev_queue = self.queued_turn_snapshots();
         let prev_active = self.sorted_active_turn_ids();
         let effects = self.engine.handle(input)?;
+        if let Some(seq) = self.last_trigger_seq {
+            for queued in self.engine.queued_turns() {
+                self.queued_trigger_seqs
+                    .entry(queued.participant_id)
+                    .or_insert(seq);
+            }
+        }
+        self.finish_engine_effects(effects, &prev_queue, &prev_active)
+            .await;
+        Ok(())
+    }
+
+    async fn finish_engine_effects(
+        &mut self,
+        effects: Vec<veon_protocol::EngineEffect>,
+        prev_queue: &[QueuedAgentTurn],
+        prev_active: &[TurnRunId],
+    ) {
         self.apply_effects(effects).await;
-        if self.engine.queued_turns() != prev_queue || self.sorted_active_turn_ids() != prev_active
+        self.prune_stale_queued_trigger_seqs();
+        if self.queued_turn_snapshots() != prev_queue
+            || self.sorted_active_turn_ids() != prev_active
         {
             self.emit_queue_updated();
         }
-        Ok(())
+    }
+
+    pub(super) fn prune_stale_queued_trigger_seqs(&mut self) {
+        let queued_ids: Vec<ParticipantId> = self
+            .engine
+            .queued_turns()
+            .into_iter()
+            .map(|item| item.participant_id)
+            .collect();
+        self.queued_trigger_seqs
+            .retain(|pid, _| queued_ids.contains(pid));
     }
 
     async fn on_upsert_participant(
@@ -157,7 +196,7 @@ impl RoomActor {
             return Err(OrchestratorError::RoomArchived.into());
         }
         self.repo.upsert_participant(&participant).await?;
-        let prev_queue = self.engine.queued_turns();
+        let prev_queue = self.queued_turn_snapshots();
         let prev_active = self.sorted_active_turn_ids();
         let engine_participant = EngineParticipant {
             id: participant.id,
@@ -186,11 +225,8 @@ impl RoomActor {
             self.participants.push(participant.clone());
         }
         self.emit(WsEvent::ParticipantUpdated(participant.clone()));
-        self.apply_effects(effects).await;
-        if self.engine.queued_turns() != prev_queue || self.sorted_active_turn_ids() != prev_active
-        {
-            self.emit_queue_updated();
-        }
+        self.finish_engine_effects(effects, &prev_queue, &prev_active)
+            .await;
         Ok(participant)
     }
 
@@ -241,6 +277,7 @@ impl RoomActor {
             referenced_files: packet.files.clone(),
             mentions: Vec::new(),
             turn_run_id: None,
+            reply_to_seq: None,
         })
         .await?;
         self.apply_effects(effects).await;
@@ -273,12 +310,24 @@ impl RoomActor {
                 referenced_files: Vec::new(),
                 mentions: resolved_mentions.clone(),
                 turn_run_id: None,
+                reply_to_seq: None,
             })
             .await?;
-        self.last_trigger_seq = Some(message.seq);
-        self.dispatch_engine_input(EngineInput::HumanMessage {
-            mentions: resolved_mentions,
-        })
+        let prev_queue = self.queued_turn_snapshots();
+        let prev_active = self.sorted_active_turn_ids();
+        if !resolved_mentions.is_empty() {
+            self.last_trigger_seq = Some(message.seq);
+            for &mentioned_id in &resolved_mentions {
+                self.queued_trigger_seqs.insert(mentioned_id, message.seq);
+            }
+        }
+        self.dispatch_engine_input_from(
+            EngineInput::HumanMessage {
+                mentions: resolved_mentions,
+            },
+            &prev_queue,
+            &prev_active,
+        )
         .await?;
         Ok(message)
     }

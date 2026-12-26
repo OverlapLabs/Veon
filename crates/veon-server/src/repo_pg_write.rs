@@ -97,9 +97,9 @@ pub(crate) async fn append_message(
         "INSERT INTO messages (
              id, room_id, seq, sender_participant_id, kind, content,
              attachments, referenced_files, mentions, turn_run_id,
-             is_interrupted, abort_reason, created_at
+             reply_to_seq, is_interrupted, abort_reason, created_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
     )
     .bind(message.id.as_uuid())
     .bind(message.room_id.as_uuid())
@@ -111,6 +111,7 @@ pub(crate) async fn append_message(
     .bind(Json(&message.referenced_files))
     .bind(&mentions)
     .bind(message.turn_run_id.map(TurnRunId::as_uuid))
+    .bind(message.reply_to_seq)
     .bind(message.is_interrupted)
     .bind(message.abort_reason.map(abort_reason_str))
     .bind(message.created_at)

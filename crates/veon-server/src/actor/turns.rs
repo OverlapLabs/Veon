@@ -3,12 +3,12 @@ use tokio::time::Instant;
 use tracing::warn;
 use veon_protocol::{
     ActiveTurnSnapshot, DeviceId, EngineInput, MessageKind, OrchestratorError, ParticipantId,
-    RoomMessage, RoomQueueUpdatedPayload, SessionAttachMode, TurnAbortPayload, TurnAbortReason,
-    TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRun, TurnRunId, TurnRunStatus,
-    TurnStartPayload, TurnStatusPayload, WsEvent,
+    QueuedAgentTurn, RoomMessage, RoomQueueUpdatedPayload, SessionAttachMode, TurnAbortPayload,
+    TurnAbortReason, TurnActivityEntry, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
+    TurnRun, TurnRunId, TurnRunStatus, TurnStartPayload, TurnStatusPayload, WsEvent,
 };
 
-use crate::actor::command::AppendMessageInput;
+use crate::actor::command::{AppendMessageInput, push_turn_activity};
 use crate::actor::mentions::merge_mentions;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
@@ -17,6 +17,7 @@ pub(crate) struct ActiveTurnRuntime {
     pub turn: TurnRun,
     pub status_text: String,
     pub active_file: Option<String>,
+    pub activity_log: Vec<TurnActivityEntry>,
     pub partial_content: String,
     pub trigger_seq: Option<i64>,
     pub lease_deadline: Instant,
@@ -38,6 +39,7 @@ impl RoomActor {
                 turn: rt.turn.clone(),
                 status_text: rt.status_text.clone(),
                 active_file: rt.active_file.clone(),
+                activity_log: rt.activity_log.clone(),
                 partial_content: rt.partial_content.clone(),
                 trigger_seq: rt.trigger_seq,
             })
@@ -51,11 +53,22 @@ impl RoomActor {
         snapshots
     }
 
+    pub(super) fn queued_turn_snapshots(&self) -> Vec<QueuedAgentTurn> {
+        self.engine
+            .queued_turns()
+            .into_iter()
+            .map(|mut item| {
+                item.trigger_seq = self.queued_trigger_seqs.get(&item.participant_id).copied();
+                item
+            })
+            .collect()
+    }
+
     pub(super) fn emit_queue_updated(&self) {
         self.emit(WsEvent::RoomQueueUpdated(RoomQueueUpdatedPayload {
             room_id: self.summary.id,
             active_turns: self.active_turn_snapshots(),
-            queued_turns: self.engine.queued_turns(),
+            queued_turns: self.queued_turn_snapshots(),
         }));
     }
 
@@ -70,6 +83,11 @@ impl RoomActor {
         active.turn.status = TurnRunStatus::Streaming;
         active.status_text.clone_from(&payload.status_text);
         active.active_file.clone_from(&payload.active_file);
+        push_turn_activity(
+            &mut active.activity_log,
+            &payload.status_text,
+            payload.active_file.as_deref(),
+        );
         active.lease_deadline = (Instant::now() + lease).min(active.hard_deadline);
         self.emit(WsEvent::TurnStatus(payload));
         Ok(())
@@ -114,17 +132,24 @@ impl RoomActor {
                 referenced_files: payload.referenced_files,
                 mentions: resolved_mentions.clone(),
                 turn_run_id: Some(payload.turn_run_id),
+                reply_to_seq: completed.trigger_seq,
             })
             .await?;
         self.last_seen_seq_by_agent
             .insert(payload.participant_id, message.seq);
         self.last_trigger_seq = Some(message.seq);
+        for &mentioned_id in &resolved_mentions {
+            if mentioned_id != payload.participant_id {
+                self.queued_trigger_seqs.insert(mentioned_id, message.seq);
+            }
+        }
 
         let effects = self.engine.handle(EngineInput::TurnCompleted {
             turn_run_id: payload.turn_run_id,
             mentions: resolved_mentions,
         })?;
         self.apply_effects(effects).await;
+        self.prune_stale_queued_trigger_seqs();
         self.emit_queue_updated();
         Ok(message)
     }
@@ -168,6 +193,7 @@ impl RoomActor {
                         participant_id,
                         runtime.partial_content,
                         turn_run_id,
+                        runtime.trigger_seq,
                         reason,
                     )
                     .await
@@ -224,13 +250,17 @@ impl RoomActor {
             warn!(error = %err, %turn_run_id, "failed to persist queued turn run");
         }
         let now = Instant::now();
-        let trigger_seq = self.last_trigger_seq;
+        let trigger_seq = self
+            .queued_trigger_seqs
+            .remove(&participant_id)
+            .or(self.last_trigger_seq);
         self.active_turns.insert(
             turn_run_id,
             ActiveTurnRuntime {
                 turn,
                 status_text: String::new(),
                 active_file: None,
+                activity_log: Vec::new(),
                 partial_content: String::new(),
                 trigger_seq,
                 lease_deadline: now + self.turn_lease,
@@ -250,12 +280,6 @@ impl RoomActor {
             .cloned()
             .collect();
         let participant = self.participants.iter().find(|p| p.id == participant_id);
-        let local_session_ref = participant.and_then(|p| p.local_session_ref.clone());
-        let attach_mode = participant
-            .and_then(|p| p.attach_mode)
-            .unwrap_or(SessionAttachMode::ContinueInPlace);
-        let model = participant.and_then(|p| p.model.clone());
-        let reasoning_effort = participant.and_then(|p| p.reasoning_effort.clone());
         let mut peer_contexts: Vec<_> = self.contexts.values().cloned().collect();
         peer_contexts.sort_by_key(|c| c.approved_at);
 
@@ -263,11 +287,13 @@ impl RoomActor {
             turn_run_id,
             room_id: self.summary.id,
             participant_id,
-            local_session_ref,
+            local_session_ref: participant.and_then(|p| p.local_session_ref.clone()),
             runtime_session_ref: None,
-            attach_mode,
-            model,
-            reasoning_effort,
+            attach_mode: participant
+                .and_then(|p| p.attach_mode)
+                .unwrap_or(SessionAttachMode::ContinueInPlace),
+            model: participant.and_then(|p| p.model.clone()),
+            reasoning_effort: participant.and_then(|p| p.reasoning_effort.clone()),
             round_index,
             round_limit,
             trigger_seq,

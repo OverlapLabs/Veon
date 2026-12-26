@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use veon_protocol::{
@@ -13,9 +12,9 @@ use crate::adapter::{AdapterCliStatus, AgentAdapter, LocalTurnEvent, WriteBackOu
 use crate::discovery::{DiscoveryConfig, claude::discover_claude_sessions};
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
+pub use crate::runners::claude_stream::parse_claude_stream_line;
 use crate::runners::process::{
-    DECISION_FOLLOWUP_TIMEOUT, ParsedStreamState, resolve_binary_with_home, run_one_shot_cli,
-    run_streaming_cli,
+    DECISION_FOLLOWUP_TIMEOUT, resolve_binary_with_home, run_one_shot_cli, run_streaming_cli,
 };
 use crate::runners::prompt::prepare_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
@@ -111,72 +110,6 @@ impl ClaudeCodeAdapter {
             "--verbose".to_owned(),
         ]
     }
-}
-
-pub fn parse_claude_stream_line(line: &str, state: &mut ParsedStreamState) -> Vec<LocalTurnEvent> {
-    let Ok(val) = serde_json::from_str::<Value>(line) else {
-        return Vec::new();
-    };
-    let mut events = Vec::new();
-    if state.session_id.is_none()
-        && let Some(sid) = val
-            .get("session_id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    {
-        state.session_id = Some(sid.to_owned());
-        events.push(LocalTurnEvent::SessionBound {
-            session_id: sid.to_owned(),
-        });
-    }
-    let kind = val.get("type").and_then(Value::as_str).unwrap_or_default();
-
-    if kind == "assistant"
-        && let Some(items) = val.pointer("/message/content").and_then(Value::as_array)
-    {
-        for item in items {
-            match item.get("type").and_then(Value::as_str) {
-                Some("text") => {
-                    if let Some(text) = item.get("text").and_then(Value::as_str)
-                        && !text.is_empty()
-                    {
-                        state.full_text.push_str(text);
-                        events.push(LocalTurnEvent::Delta {
-                            text: text.to_owned(),
-                        });
-                    }
-                }
-                Some("tool_use") => {
-                    let tool = item.get("name").and_then(Value::as_str).unwrap_or("tool");
-                    let file = item
-                        .pointer("/input/file_path")
-                        .or_else(|| item.pointer("/input/path"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
-                    if let Some(path) = file.as_deref() {
-                        state.record_file(path);
-                    }
-                    events.push(LocalTurnEvent::Status {
-                        status_text: file.as_deref().map_or_else(
-                            || format!("Running {tool}"),
-                            |f| format!("Inspecting {f}"),
-                        ),
-                        active_file: file,
-                    });
-                }
-                _ => {}
-            }
-        }
-    } else if kind == "result"
-        && state.full_text.is_empty()
-        && let Some(result) = val.get("result").and_then(Value::as_str)
-        && !result.is_empty()
-    {
-        state.full_text.push_str(result);
-    }
-
-    events
 }
 
 #[async_trait]
@@ -338,18 +271,5 @@ mod tests {
         let followup = ClaudeCodeAdapter::build_decision_followup_args("claude-42", "confirmed");
         assert_eq!(followup[0..4], ["--resume", "claude-42", "-p", "confirmed"]);
         assert!(followup.contains(&"plan".to_owned()));
-    }
-
-    #[test]
-    fn parses_claude_assistant_tool_use_and_text_stream_lines() {
-        let mut state = ParsedStreamState::default();
-        let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"src/permissions.ts"}},{"type":"text","text":"Cache keys miss due to unsorted query params."}]}}"#;
-        let events = parse_claude_stream_line(line, &mut state);
-        assert_eq!(events.len(), 2);
-        assert_eq!(state.referenced_files, vec!["src/permissions.ts"]);
-        assert_eq!(
-            state.full_text,
-            "Cache keys miss due to unsorted query params."
-        );
     }
 }

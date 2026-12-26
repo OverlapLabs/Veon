@@ -2,4 +2,4 @@
 import type { AgentQueueState } from "./AgentQueueState";
 import type { ParticipantId } from "./ParticipantId";
 
-export type QueuedAgentTurn = { participant_id: ParticipantId, state: AgentQueueState, };
+export type QueuedAgentTurn = { participant_id: ParticipantId, state: AgentQueueState, trigger_seq: number | null, };

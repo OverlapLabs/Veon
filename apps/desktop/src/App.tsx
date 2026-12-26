@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { veonClient } from './api/veonClient';
 import { Composer } from './components/Composer';
@@ -28,6 +28,7 @@ export function App() {
   // The room feed is the primary work surface. Context stays closed until the user asks for it.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
   const [inviteModal, setInviteModal] = useState<{
     open: boolean;
@@ -42,16 +43,33 @@ export function App() {
     seq: number;
     participants: ParticipantSummary[];
   } | null>(null);
-  const [decisionSource, setDecisionSource] = useState<{
-    messageId: string;
-    authorName: string;
-    content: string;
-  } | null>(null);
+  const mentionSeqRef = useRef(0);
 
   const totalUnread = useMemo(
     () => Object.values(store.unreadByRoom).reduce((sum, n) => sum + n, 0),
     [store.unreadByRoom],
   );
+
+  const activeParticipants = store.activeSnapshot?.participants;
+
+  useEffect(() => {
+    setSelectedAgentId(null);
+    setPendingMention(null);
+  }, [store.activeRoomId]);
+
+  useEffect(() => {
+    if (!selectedAgentId) return;
+    const stillMounted = activeParticipants?.some(
+      (p) => p.id === selectedAgentId && p.kind === 'agent' && p.status !== 'detached',
+    );
+    if (!stillMounted) {
+      setSelectedAgentId(null);
+    }
+  }, [activeParticipants, selectedAgentId]);
+
+  const consumePendingMention = useCallback(() => {
+    setPendingMention(null);
+  }, []);
 
   if (!store.connection || !store.connection.connected || !store.currentUser) {
     return <ConnectScreen onConnect={store.connect} />;
@@ -66,9 +84,15 @@ export function App() {
       const invite = await veonClient.createInvite(activeSnapshot.room.id);
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(invite.invite_token);
-        store.showToast('success', `群邀请码已复制，发给队友即可加入：${invite.invite_token}`);
+        store.showToast(
+          'success',
+          `邀请码已复制，发给队友在「邀请码加入」中输入即可进群：${invite.invite_token}`,
+        );
       } else {
-        store.showToast('info', `群邀请码：${invite.invite_token}`);
+        store.showToast(
+          'info',
+          `房间邀请码（发给队友在「邀请码加入」中输入）：${invite.invite_token}`,
+        );
       }
     } catch (err) {
       store.showToast('error', `生成邀请码失败：${String(err)}`);
@@ -89,7 +113,8 @@ export function App() {
 
   const triggerMentionInsert = (participants: ParticipantSummary[]) => {
     if (participants.length === 0) return;
-    setPendingMention((prev) => ({ seq: (prev?.seq ?? 0) + 1, participants }));
+    mentionSeqRef.current += 1;
+    setPendingMention({ seq: mentionSeqRef.current, participants });
   };
 
   const openUpdateContext = (agent: ParticipantSummary) => {
@@ -116,11 +141,17 @@ export function App() {
     const sender = message.sender_participant_id
       ? activeSnapshot.participants.find((p) => p.id === message.sender_participant_id)
       : undefined;
-    setDecisionSource({
-      messageId: message.id,
-      authorName: sender?.display_name ?? '系统',
-      content: message.content,
-    });
+    store.updateRoomDraft(activeSnapshot.room.id, (prev) => ({
+      ...prev,
+      decisionMode: true,
+      decisionSource: {
+        messageId: message.id,
+        authorName: sender?.display_name ?? '系统',
+        content: message.content,
+      },
+      text: message.content,
+      explicitMentions: {},
+    }));
     store.showToast('info', '已选择方案来源，请在决策框中确认或补充执行说明');
   };
 
@@ -147,11 +178,14 @@ export function App() {
             rooms={store.rooms}
             snapshots={store.snapshots}
             activeRoomId={store.activeRoomId}
+            currentUserId={currentUser.user_id}
             unreadByRoom={store.unreadByRoom}
             onSelectRoom={(id) => {
-              setDecisionSource(null);
+              setPendingMention(null);
+              setSelectedAgentId(null);
               void store.openRoom(id);
             }}
+            onUnarchiveRoom={(id) => void store.unarchiveRoom(id)}
             onOpenCreateModal={() => setRoomModal('create')}
             onOpenJoinModal={() => setRoomModal('join')}
           />
@@ -172,13 +206,16 @@ export function App() {
                   onInviteTeammate={() => void handleInviteTeammate()}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
+                  onUnarchive={() => void store.unarchiveRoom(activeSnapshot.room.id)}
                 />
 
                 <MessageFeed
                   snapshot={activeSnapshot}
-                  streaming={store.activeStreaming}
+                  streamingTurns={store.activeStreamingTurns}
                   preservedTurns={store.activePreservedTurns}
                   currentUserId={currentUser.user_id}
+                  selectedAgentId={selectedAgentId}
+                  onSelectAgent={setSelectedAgentId}
                   onInspectContext={() => {
                     setDrawerTab('context');
                     setDrawerOpen(true);
@@ -191,17 +228,17 @@ export function App() {
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
                   onSelectDecisionSource={selectDecisionSource}
-                  onStopTurn={async () => {
+                  onStopTurn={async (target?: { participantId?: string; turnRunId?: string }) => {
                     try {
-                      await veonClient.stopTurn(
-                        activeSnapshot.room.id,
-                        store.activeStreaming
+                      const resolved =
+                        target ??
+                        (store.activeStreaming
                           ? {
                               participantId: store.activeStreaming.participant_id,
                               turnRunId: store.activeStreaming.turn_run_id,
                             }
-                          : undefined,
-                      );
+                          : undefined);
+                      await veonClient.stopTurn(activeSnapshot.room.id, resolved);
                     } catch (err) {
                       store.showToast('error', `停止回合失败：${String(err)}`);
                     }
@@ -216,8 +253,11 @@ export function App() {
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
                   localSessions={store.localSessions}
+                  draft={store.activeDraft}
                   pendingMention={pendingMention}
-                  decisionSource={decisionSource}
+                  onUpdateDraft={store.updateRoomDraft}
+                  onClearDraft={store.clearRoomDraft}
+                  onConsumePendingMention={consumePendingMention}
                   onSendMessage={(content, mentions, attachments) =>
                     veonClient.sendMessage(activeSnapshot.room.id, content, mentions, attachments)
                   }
@@ -228,10 +268,8 @@ export function App() {
                       content,
                       sourceMessageIds,
                     );
-                    setDecisionSource(null);
                     store.showToast('success', '已确认决策并同步给相关 Agent');
                   }}
-                  onClearDecisionSource={() => setDecisionSource(null)}
                   onStartAlignment={() => veonClient.startAlignment(activeSnapshot.room.id)}
                   onContinueAlignment={(extra) =>
                     veonClient.continueAlignment(activeSnapshot.room.id, extra)
@@ -285,15 +323,20 @@ export function App() {
               snapshot={activeSnapshot}
               currentUserId={currentUser.user_id}
               tab={drawerTab}
+              selectedAgentId={selectedAgentId}
               onSelectTab={setDrawerTab}
+              onSelectAgent={setSelectedAgentId}
               onInviteTeammate={() => void handleInviteTeammate()}
               onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
               onMentionAgent={(agent) => triggerMentionInsert([agent])}
               onUpdateAgentContext={openUpdateContext}
               onUpdateAgentSettings={updateAgentSettings}
-              onDetachAgent={(agent) =>
-                void store.unmountSession(activeSnapshot.room.id, agent.id)
-              }
+              onDetachAgent={(agent) => {
+                if (selectedAgentId === agent.id) {
+                  setSelectedAgentId(null);
+                }
+                void store.unmountSession(activeSnapshot.room.id, agent.id);
+              }}
               onCopyHandoff={() => {
                 const instruction =
                   '请读取 @.veon/rooms/' +
@@ -334,10 +377,12 @@ export function App() {
           initialTab={roomModal}
           onCreate={async (title, mode, limit) => {
             await store.createRoom(title, mode, limit);
+            setSelectedAgentId(null);
             setSection('chats');
           }}
           onJoin={async (token, name) => {
             await store.joinRoomByInvite(token, name);
+            setSelectedAgentId(null);
             setSection('chats');
           }}
           onClose={() => setRoomModal(null)}

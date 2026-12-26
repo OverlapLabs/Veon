@@ -13,9 +13,9 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use veon_protocol::{
     AlignStartPayload, ClientCapability, DecisionCreatePayload, DeviceId, HelloPayload,
-    MessageSendPayload, ParticipantStatus, ParticipantSummary, ProtocolErrorCode, RoomId,
-    RoomSnapshotPayload, RoomState, RoomSubscribePayload, RoomSummary, RoomUnsubscribePayload,
-    TurnAbortReason, TurnDeltaPayload, WsEnvelope, WsEvent,
+    MessageKind, MessageSendPayload, ParticipantStatus, ParticipantSummary, ProtocolErrorCode,
+    RoomId, RoomSnapshotPayload, RoomState, RoomSubscribePayload, RoomSummary,
+    RoomUnsubscribePayload, TurnAbortReason, TurnDeltaPayload, WsEnvelope, WsEvent,
 };
 use veon_server::actor::{RoomInvite, RoomRegistry};
 use veon_server::auth::DevTokenAuthProvider;
@@ -848,6 +848,7 @@ async fn targeted_stop_saves_interrupted_draft_and_defers_queue() -> Result<()> 
     assert!(draft_msg.is_interrupted);
     assert_eq!(draft_msg.abort_reason, Some(TurnAbortReason::ManualStop));
     assert_eq!(draft_msg.content, "Partial investigation draft...");
+    assert_eq!(draft_msg.reply_to_seq, Some(1));
 
     let after_stop: RoomSnapshotPayload = server
         .client
@@ -864,7 +865,140 @@ async fn targeted_stop_saves_interrupted_draft_and_defers_queue() -> Result<()> 
         vec![veon_protocol::QueuedAgentTurn {
             participant_id: agent_b.id,
             state: veon_protocol::AgentQueueState::Deferred,
+            trigger_seq: Some(1),
         }]
     );
+    Ok(())
+}
+
+async fn setup_archived_room_for_unarchive(
+    server: &P0Server,
+    dev_bridge: DeviceId,
+) -> Result<(RoomId, ParticipantSummary)> {
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Archive Restore Room" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+    let invite: RoomInvite = server
+        .client
+        .post(server.http_url(&format!("/api/v1/rooms/{room_id}/invites")))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let _: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms/join",
+            "dev:zhou:Zhou",
+            &json!({ "invite_token": invite.invite_token }),
+        )
+        .await?;
+    let agent = mount_test_agent(server, room_id, dev_bridge, "Codex", "codex").await?;
+    let archived: RoomSummary = server
+        .client
+        .post(server.http_url(&format!("/api/v1/rooms/{room_id}/archive")))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(archived.state, RoomState::Archived);
+    Ok((room_id, agent))
+}
+
+#[tokio::test]
+async fn unarchive_room_api_enforces_creator_guard_and_restores_messaging() -> Result<()> {
+    let server = P0Server::start(Duration::from_secs(30)).await?;
+    let dev_bridge = DeviceId::new();
+    let (room_id, agent) = setup_archived_room_for_unarchive(&server, dev_bridge).await?;
+
+    let mut ws = open_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        dev_bridge,
+        vec![ClientCapability::Client, ClientCapability::Bridge],
+    )
+    .await?;
+    subscribe_ws(&mut ws, room_id).await?;
+
+    let denied = server
+        .client
+        .post(server.http_url(&format!("/api/v1/rooms/{room_id}/unarchive")))
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+    let active_before = server
+        .list_rooms("dev:lin:Lin", "?include_archived=false")
+        .await?;
+    assert_eq!(active_before, Vec::new());
+
+    let restored: RoomSummary = server
+        .client
+        .post(server.http_url(&format!("/api/v1/rooms/{room_id}/unarchive")))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(restored.state, RoomState::Idle);
+
+    wait_for_event(&mut ws, Duration::from_secs(2), |ev| {
+        matches!(ev, WsEvent::RoomStateChanged(s) if s.state == RoomState::Idle).then_some(())
+    })
+    .await?;
+    wait_for_event(&mut ws, Duration::from_secs(2), |ev| {
+        matches!(
+            ev,
+            WsEvent::MessageCreated(m)
+                if m.kind == MessageKind::System && m.content == "已取消归档群聊"
+        )
+        .then_some(())
+    })
+    .await?;
+
+    let active_after = server
+        .list_rooms("dev:lin:Lin", "?include_archived=false")
+        .await?;
+    assert_eq!(active_after.len(), 1);
+    assert_eq!(active_after[0].id, room_id);
+    assert_eq!(active_after[0].state, RoomState::Idle);
+
+    let idempotent: RoomSummary = server
+        .client
+        .post(server.http_url(&format!("/api/v1/rooms/{room_id}/unarchive")))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(idempotent.state, RoomState::Idle);
+
+    send_ws(
+        &mut ws,
+        WsEvent::MessageSend(MessageSendPayload {
+            room_id,
+            content: "@Codex resumed after unarchive".to_owned(),
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+        }),
+    )
+    .await?;
+    let turn = wait_for_event(&mut ws, Duration::from_secs(2), |ev| match ev {
+        WsEvent::TurnStart(t) if t.participant_id == agent.id => Some(t),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(turn.room_id, room_id);
     Ok(())
 }

@@ -23,6 +23,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import type { RoomDraft } from '../store/useVeonStore';
 import type {
   DiscoveredSession,
   MessageAttachment,
@@ -49,19 +50,19 @@ interface PendingMention {
   participants: ParticipantSummary[];
 }
 
-interface DecisionSource {
-  messageId: string;
-  authorName: string;
-  content: string;
-}
-
 interface ComposerProps {
   snapshot: RoomSnapshotPayload;
   streaming: StreamingTurnState | null;
   currentUserId: string;
   localSessions: DiscoveredSession[];
+  draft: RoomDraft;
   pendingMention: PendingMention | null;
-  decisionSource: DecisionSource | null;
+  onUpdateDraft: (
+    roomId: string,
+    updater: Partial<RoomDraft> | ((prev: RoomDraft) => RoomDraft),
+  ) => void;
+  onClearDraft: (roomId: string) => void;
+  onConsumePendingMention: () => void;
   onSendMessage: (
     content: string,
     mentions: string[],
@@ -69,7 +70,6 @@ interface ComposerProps {
   ) => Promise<void>;
   onNotifyError?: (message: string) => void;
   onCreateDecision: (content: string, sourceMessageIds: string[]) => Promise<void>;
-  onClearDecisionSource: () => void;
   onStartAlignment: () => Promise<void>;
   onContinueAlignment: (extraTurns: number) => Promise<void>;
   onStopTurn: () => Promise<void>;
@@ -158,25 +158,24 @@ export function Composer({
   streaming,
   currentUserId,
   localSessions,
+  draft,
   pendingMention,
-  decisionSource,
+  onUpdateDraft,
+  onClearDraft,
+  onConsumePendingMention,
   onSendMessage,
   onNotifyError,
   onCreateDecision,
-  onClearDecisionSource,
   onStartAlignment,
   onContinueAlignment,
   onStopTurn,
   onOpenInviteModal,
 }: ComposerProps) {
-  const [text, setText] = useState('');
-  const [caretPos, setCaretPos] = useState(0);
-  const [decisionMode, setDecisionMode] = useState(false);
+  const { text, decisionMode, decisionSource, attachments } = draft;
+  const [caretPos, setCaretPos] = useState(() => draft.text.length);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [hasNavigatedPopover, setHasNavigatedPopover] = useState(false);
-  const [explicitMentions, setExplicitMentions] = useState<Map<string, string>>(new Map());
-  const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [processingImages, setProcessingImages] = useState(false);
   const [draggingImages, setDraggingImages] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -192,14 +191,14 @@ export function Composer({
   const popoverPointerOriginRef = useRef<{ x: number; y: number } | null>(null);
   const hasPointerMovedInPopoverRef = useRef(false);
   const popoverOpenRef = useRef(false);
-  const textRef = useRef(text);
-  textRef.current = text;
-  const attachmentsRef = useRef<MessageAttachment[]>([]);
-  attachmentsRef.current = attachments;
+  const draftRef = useRef<RoomDraft>(draft);
+  draftRef.current = draft;
 
   const { room, participants } = snapshot;
   const roomIdRef = useRef(room.id);
   roomIdRef.current = room.id;
+  const prevRoomIdForDecisionRef = useRef(room.id);
+  const prevDecisionSourceRef = useRef(draft.decisionSource);
   const isArchived = room.state === 'archived';
   const isSpeaking = room.state === 'agent_speaking' || Boolean(streaming);
 
@@ -294,15 +293,14 @@ export function Composer({
     });
   }, []);
 
-  // Reset per-room transient composer state on room switch.
+  // Reset transient popover/drag state on room switch while preserving each room's stored draft.
   useEffect(() => {
     setPopoverOpen(false);
     setHasNavigatedPopover(false);
-    setExplicitMentions(new Map());
-    setAttachments([]);
     setProcessingImages(false);
     setDraggingImages(false);
     dragDepthRef.current = 0;
+    setCaretPos(draftRef.current.text.length);
   }, [room.id]);
 
   // Track the latest pointer coordinates so mounting or filtering the mention
@@ -351,14 +349,14 @@ export function Composer({
     setHasNavigatedPopover(false);
   }, [filterQuery, popoverOpen]);
 
-  // Auto-resize textarea height smoothly to fit multi-line content (24px..150px).
+  // Auto-resize textarea height smoothly to fit multi-line content (44px..160px).
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    const nextHeight = Math.min(150, Math.max(24, el.scrollHeight));
+    const nextHeight = Math.min(160, Math.max(44, el.scrollHeight));
     el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > 150 ? 'auto' : 'hidden';
+    el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden';
   }, [text, room.id]);
 
   // Close popover when clicking outside the composer.
@@ -374,57 +372,92 @@ export function Composer({
     return () => document.removeEventListener('mousedown', handleOutsideMouseDown);
   }, [popoverOpen]);
 
-  // Insert newly invited or drawer-triggered @mentions cleanly into the composer.
+  // Insert newly invited or drawer-triggered @mentions cleanly into the active room's draft.
   useEffect(() => {
     if (!pendingMention || pendingMention.seq === lastSeqRef.current) return;
     lastSeqRef.current = pendingMention.seq;
-    if (pendingMention.participants.length === 0) return;
+    const validParticipants = pendingMention.participants.filter(
+      (p) => p.room_id === room.id && p.status !== 'detached',
+    );
+    if (validParticipants.length === 0) {
+      onConsumePendingMention();
+      return;
+    }
 
-    setDecisionMode(false);
-    const tags = pendingMention.participants.map((p) => `@${p.display_name}`).join(' ');
-    const prev = textRef.current;
+    const tags = validParticipants.map((p) => `@${p.display_name}`).join(' ');
+    const prev = draftRef.current.text;
     const el = textareaRef.current;
     const curPos =
       el && document.activeElement === el ? (el.selectionStart ?? prev.length) : prev.length;
     const { nextText, nextCaret } = computeMentionInsertion(prev, curPos, tags);
-    textRef.current = nextText;
-    setText(nextText);
-    setExplicitMentions((prevMap) => {
-      const next = new Map(prevMap);
-      for (const p of pendingMention.participants) {
-        next.set(p.display_name, p.id);
-      }
-      return next;
-    });
+    const addedMentions: Record<string, string> = {};
+    for (const p of validParticipants) {
+      addedMentions[p.display_name] = p.id;
+    }
+    draftRef.current = {
+      ...draftRef.current,
+      decisionMode: false,
+      text: nextText,
+      explicitMentions: {
+        ...draftRef.current.explicitMentions,
+        ...addedMentions,
+      },
+    };
+    onUpdateDraft(room.id, (cur) => ({
+      ...cur,
+      decisionMode: false,
+      text: nextText,
+      explicitMentions: {
+        ...cur.explicitMentions,
+        ...addedMentions,
+      },
+    }));
     setPopoverOpen(false);
     setHasNavigatedPopover(false);
     focusAndPlaceCaret(nextCaret);
-  }, [focusAndPlaceCaret, pendingMention]);
+    onConsumePendingMention();
+  }, [focusAndPlaceCaret, onConsumePendingMention, onUpdateDraft, pendingMention, room.id]);
 
+  // Focus the composer when a decision source is freshly selected in the same room
+  // without overwriting restored drafts on room switch or Settings round-trip.
   useEffect(() => {
-    if (!decisionSource) return;
-    setDecisionMode(true);
-    setPopoverOpen(false);
-    setHasNavigatedPopover(false);
-    textRef.current = decisionSource.content;
-    setText(decisionSource.content);
-    setExplicitMentions(new Map());
-    focusAndPlaceCaret(decisionSource.content.length);
-  }, [decisionSource, focusAndPlaceCaret]);
+    if (prevRoomIdForDecisionRef.current !== room.id) {
+      prevRoomIdForDecisionRef.current = room.id;
+      prevDecisionSourceRef.current = draft.decisionSource;
+      return;
+    }
+    if (draft.decisionSource && draft.decisionSource !== prevDecisionSourceRef.current) {
+      prevDecisionSourceRef.current = draft.decisionSource;
+      setPopoverOpen(false);
+      setHasNavigatedPopover(false);
+      focusAndPlaceCaret(draftRef.current.text.length);
+      return;
+    }
+    prevDecisionSourceRef.current = draft.decisionSource;
+  }, [draft.decisionSource, focusAndPlaceCaret, room.id]);
 
   const insertMentionParticipant = (participant: ParticipantSummary) => {
     const tag = `@${participant.display_name}`;
-    const prev = textRef.current;
+    const prev = draftRef.current.text;
     const el = textareaRef.current;
     const curPos = el?.selectionStart ?? caretPos;
     const { nextText, nextCaret } = computeMentionInsertion(prev, curPos, tag);
-    textRef.current = nextText;
-    setText(nextText);
-    setExplicitMentions((prevMap) => {
-      const next = new Map(prevMap);
-      next.set(participant.display_name, participant.id);
-      return next;
-    });
+    draftRef.current = {
+      ...draftRef.current,
+      text: nextText,
+      explicitMentions: {
+        ...draftRef.current.explicitMentions,
+        [participant.display_name]: participant.id,
+      },
+    };
+    onUpdateDraft(room.id, (cur) => ({
+      ...cur,
+      text: nextText,
+      explicitMentions: {
+        ...cur.explicitMentions,
+        [participant.display_name]: participant.id,
+      },
+    }));
     setPopoverOpen(false);
     setHasNavigatedPopover(false);
     focusAndPlaceCaret(nextCaret);
@@ -471,19 +504,21 @@ export function Composer({
   const addImageFiles = useCallback(
     async (files: File[]) => {
       if (isArchived || files.length === 0) return;
-      if (decisionMode) {
+      if (draftRef.current.decisionMode) {
         onNotifyError?.('群决策模式暂不支持发送图片，请先切回普通消息');
         return;
       }
       const targetRoomId = roomIdRef.current;
       setProcessingImages(true);
       try {
-        const { added, errors } = await prepareImageAttachments(files, attachmentsRef.current);
-        if (roomIdRef.current !== targetRoomId) return;
+        const { added, errors } = await prepareImageAttachments(files, draftRef.current.attachments);
         if (added.length > 0) {
-          setAttachments((prev) => [...prev, ...added].slice(0, MAX_MESSAGE_ATTACHMENTS));
+          onUpdateDraft(targetRoomId, (cur) => ({
+            ...cur,
+            attachments: [...cur.attachments, ...added].slice(0, MAX_MESSAGE_ATTACHMENTS),
+          }));
         }
-        if (errors.length > 0) {
+        if (errors.length > 0 && roomIdRef.current === targetRoomId) {
           onNotifyError?.(errors.join('；'));
         }
       } catch (err) {
@@ -495,11 +530,14 @@ export function Composer({
         }
       }
     },
-    [decisionMode, isArchived, onNotifyError],
+    [isArchived, onNotifyError, onUpdateDraft],
   );
 
   const removeAttachment = (index: number) => {
-    setAttachments((prev) => prev.filter((_, i) => i !== index));
+    onUpdateDraft(room.id, (cur) => ({
+      ...cur,
+      attachments: cur.attachments.filter((_, i) => i !== index),
+    }));
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -580,19 +618,24 @@ export function Composer({
 
   const submit = async () => {
     if (busy || processingImages || isArchived) return;
-    const trimmed = text.trim();
+    const targetRoomId = room.id;
+    const curDraft = draftRef.current;
+    const trimmed = curDraft.text.trim();
 
-    if (decisionMode) {
+    if (curDraft.decisionMode) {
       if (!trimmed) return;
       setBusy(true);
       try {
-        await onCreateDecision(trimmed, decisionSource ? [decisionSource.messageId] : []);
-        setDecisionMode(false);
-        setText('');
-        setCaretPos(0);
-        setExplicitMentions(new Map());
-        setPopoverOpen(false);
-        setHasNavigatedPopover(false);
+        await onCreateDecision(
+          trimmed,
+          curDraft.decisionSource ? [curDraft.decisionSource.messageId] : [],
+        );
+        onClearDraft(targetRoomId);
+        if (roomIdRef.current === targetRoomId) {
+          setCaretPos(0);
+          setPopoverOpen(false);
+          setHasNavigatedPopover(false);
+        }
       } catch (err) {
         onNotifyError?.(`发布决策失败：${err instanceof Error ? err.message : String(err)}`);
       } finally {
@@ -601,35 +644,49 @@ export function Composer({
       return;
     }
 
-    if (trimmed === '@' && attachments.length === 0) {
+    if (trimmed === '@' && curDraft.attachments.length === 0) {
       setPopoverOpen(false);
       setHasNavigatedPopover(false);
       onNotifyError?.('请选择要 @ 的成员，或继续输入消息内容');
       return;
     }
 
-    if (!trimmed && attachments.length === 0) return;
+    if (!trimmed && curDraft.attachments.length === 0) return;
 
     setBusy(true);
     try {
+      // Filter/validate mentions strictly against the current room's active participants
+      // so stale cross-room or detached participant IDs can never be submitted.
+      const activeParticipantById = new Map(
+        participants
+          .filter((p) => p.room_id === targetRoomId && p.status !== 'detached')
+          .map((p) => [p.id, p]),
+      );
+      const lowerText = trimmed.toLowerCase();
       const resolvedIds: string[] = [];
-      const candidates = Array.from(explicitMentions.entries())
-        .map(([name, id]) => ({
-          id,
-          idx: trimmed.toLowerCase().indexOf(`@${name.toLowerCase()}`),
-        }))
-        .filter((entry) => entry.idx !== -1)
+      const candidates = Object.entries(curDraft.explicitMentions)
+        .map(([name, id]) => {
+          const participant = activeParticipantById.get(id);
+          if (!participant) return null;
+          const lowerName = name.toLowerCase();
+          if (participant.display_name.toLowerCase() !== lowerName) return null;
+          const idx = lowerText.indexOf(`@${lowerName}`);
+          if (idx === -1) return null;
+          return { id, idx };
+        })
+        .filter((entry): entry is { id: string; idx: number } => entry !== null)
         .sort((a, b) => a.idx - b.idx);
       for (const c of candidates) {
         if (!resolvedIds.includes(c.id)) resolvedIds.push(c.id);
       }
-      await onSendMessage(trimmed, resolvedIds, attachments);
-      setText('');
-      setCaretPos(0);
-      setAttachments([]);
-      setExplicitMentions(new Map());
-      setPopoverOpen(false);
-      setHasNavigatedPopover(false);
+
+      await onSendMessage(trimmed, resolvedIds, curDraft.attachments);
+      onClearDraft(targetRoomId);
+      if (roomIdRef.current === targetRoomId) {
+        setCaretPos(0);
+        setPopoverOpen(false);
+        setHasNavigatedPopover(false);
+      }
     } catch (err) {
       onNotifyError?.(`发送消息失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -727,7 +784,8 @@ export function Composer({
   };
 
   const handleChange = (val: string, selectionStart: number) => {
-    setText(val);
+    draftRef.current = { ...draftRef.current, text: val };
+    onUpdateDraft(room.id, (cur) => ({ ...cur, text: val }));
     setCaretPos(selectionStart);
     if (decisionMode) {
       setPopoverOpen(false);
@@ -738,7 +796,6 @@ export function Composer({
   };
 
   const handleMentionButtonClick = () => {
-    setDecisionMode(false);
     const el = textareaRef.current;
     const curPos = el?.selectionStart ?? caretPos;
     const safePos = Math.max(0, Math.min(curPos, text.length));
@@ -748,11 +805,13 @@ export function Composer({
       // Closing via toolbar button: clean up a bare empty '@' at caret so nothing gets stuck.
       if (currentTrigger && currentTrigger.query === '') {
         const nextText = `${text.slice(0, currentTrigger.start)}${text.slice(currentTrigger.end)}`;
-        setText(nextText);
+        draftRef.current = { ...draftRef.current, decisionMode: false, text: nextText };
+        onUpdateDraft(room.id, (cur) => ({ ...cur, decisionMode: false, text: nextText }));
         setPopoverOpen(false);
         setHasNavigatedPopover(false);
         focusAndPlaceCaret(currentTrigger.start);
       } else {
+        onUpdateDraft(room.id, (cur) => (cur.decisionMode ? { ...cur, decisionMode: false } : cur));
         setPopoverOpen(false);
         setHasNavigatedPopover(false);
         el?.focus();
@@ -761,6 +820,7 @@ export function Composer({
     }
 
     if (currentTrigger) {
+      onUpdateDraft(room.id, (cur) => (cur.decisionMode ? { ...cur, decisionMode: false } : cur));
       setPopoverOpen(true);
       setHasNavigatedPopover(false);
       el?.focus();
@@ -773,7 +833,8 @@ export function Composer({
     const insert = `${needsLeadingSpace ? ' ' : ''}@`;
     const nextText = `${before}${insert}${after}`;
     const nextPos = safePos + insert.length;
-    setText(nextText);
+    draftRef.current = { ...draftRef.current, decisionMode: false, text: nextText };
+    onUpdateDraft(room.id, (cur) => ({ ...cur, decisionMode: false, text: nextText }));
     setPopoverOpen(true);
     setHasNavigatedPopover(false);
     focusAndPlaceCaret(nextPos);
@@ -930,6 +991,13 @@ export function Composer({
               </>
             )}
 
+            {Boolean(activeTrigger?.query.trim()) &&
+              matchingRoomHumans.length === 0 &&
+              matchingRoomAgents.length === 0 &&
+              matchingLocalToInvite.length === 0 && (
+                <div className="mention-empty-state">未找到匹配成员或会话</div>
+              )}
+
             {(() => {
               const idx = runningIndex;
               const isHighlighted = willEnterSelectMention && highlightIdx === idx;
@@ -958,7 +1026,7 @@ export function Composer({
               title="@ 成员或 Agent"
             >
               <AtSign size={14} />
-              <span>@</span>
+              <span>提及</span>
             </button>
             <button
               type="button"
@@ -987,7 +1055,10 @@ export function Composer({
               type="button"
               className={`tool-btn${decisionMode ? ' active' : ''}`}
               onClick={() => {
-                setDecisionMode((v) => !v);
+                onUpdateDraft(room.id, (cur) => ({
+                  ...cur,
+                  decisionMode: !cur.decisionMode,
+                }));
                 setPopoverOpen(false);
                 setHasNavigatedPopover(false);
                 textareaRef.current?.focus();
@@ -1010,6 +1081,7 @@ export function Composer({
                   type="button"
                   className="btn btn-danger btn-sm"
                   onClick={() => void onStopTurn()}
+                  title="停止当前发言的 Agent"
                 >
                   <Square size={11} fill="currentColor" />
                   <span>停止</span>
@@ -1022,6 +1094,7 @@ export function Composer({
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => void onContinueAlignment(room.default_turn_limit)}
+                    title={`继续自动对齐 ${room.default_turn_limit} 轮`}
                   >
                     <FastForward size={13} />
                     <span>+{room.default_turn_limit} 轮</span>
@@ -1032,6 +1105,7 @@ export function Composer({
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => void onStartAlignment()}
+                    title="让已接入的 Agent 发起一轮自动对齐"
                   >
                     <Play size={12} />
                     <span>对齐</span>
@@ -1050,10 +1124,13 @@ export function Composer({
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={() => {
-                setText('');
+                onUpdateDraft(room.id, (cur) => ({
+                  ...cur,
+                  text: '',
+                  decisionMode: false,
+                  decisionSource: null,
+                }));
                 setCaretPos(0);
-                setDecisionMode(false);
-                onClearDecisionSource();
               }}
             >
               清除
@@ -1123,18 +1200,13 @@ export function Composer({
               decisionMode
                 ? '输入群决策...（Enter 发送，Shift+Enter 换行）'
                 : isSpeaking
-                  ? '输入消息以打断当前发言...（支持粘贴或拖拽图片）'
+                  ? '输入消息（当前发言结束后将排队处理，支持粘贴或拖拽图片）'
                   : '发送消息，@ 提及成员或 Agent，支持粘贴/拖拽图片（Enter 发送，Shift+Enter 换行）'
             }
           />
           <button
             type="button"
-            className="btn btn-primary"
-            style={
-              decisionMode
-                ? { background: 'var(--status-green)', borderColor: 'transparent' }
-                : undefined
-            }
+            className={decisionMode ? 'btn btn-decision' : 'btn btn-primary'}
             onClick={() => void submit()}
             disabled={busy || processingImages || !canSubmit}
           >

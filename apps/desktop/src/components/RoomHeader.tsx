@@ -1,4 +1,4 @@
-import { Archive, Bot, PanelRight, UserPlus } from 'lucide-react';
+import { Archive, Bot, PanelRight, RotateCcw, UserPlus } from 'lucide-react';
 import type { RoomSnapshotPayload, StreamingTurnState } from '../types/protocol';
 import { Avatar, GroupAvatar } from './Avatar';
 
@@ -12,6 +12,7 @@ interface RoomHeaderProps {
   onInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onArchive: () => void;
+  onUnarchive: () => void;
 }
 
 export function RoomHeader({
@@ -24,6 +25,7 @@ export function RoomHeader({
   onInviteTeammate,
   onOpenInviteAgent,
   onArchive,
+  onUnarchive,
 }: RoomHeaderProps) {
   const { room, participants } = snapshot;
   const humans = participants.filter((p) => p.kind === 'human');
@@ -72,6 +74,7 @@ export function RoomHeader({
         className="header-roster"
         onClick={onOpenMembersDrawer}
         title="查看群成员与已接入的 Agent 会话"
+        aria-label="查看群成员与已接入的 Agent 会话"
       >
         {visibleRoster.map((p) => (
           <Avatar
@@ -86,22 +89,37 @@ export function RoomHeader({
       </button>
 
       <div className="header-actions">
-        {!isArchived && (
+        {isArchived ? (
+          isCreator && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm room-unarchive-btn"
+              onClick={onUnarchive}
+              title="取消归档并恢复发言"
+              aria-label="取消归档"
+            >
+              <RotateCcw size={14} />
+              <span>取消归档</span>
+            </button>
+          )
+        ) : (
           <>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               onClick={onInviteTeammate}
-              title="生成并复制房间邀请码发给队友"
+              title="生成并复制房间邀请码，发给队友输入即可加入"
+              aria-label="复制邀请码"
             >
               <UserPlus size={14} />
-              <span>邀队友</span>
+              <span>复制邀请码</span>
             </button>
             <button
               type="button"
               className="btn btn-primary btn-sm"
               onClick={onOpenInviteAgent}
               title="按 Agent → 项目 → 会话列表接入"
+              aria-label="接入 Agent"
             >
               <Bot size={14} />
               <span>接入 Agent</span>

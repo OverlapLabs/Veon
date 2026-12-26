@@ -104,10 +104,11 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
             <button
               type="button"
               className="btn btn-secondary"
-              style={{ height: 37, padding: '0 12px' }}
+              style={{ padding: '0 12px' }}
               onClick={checkServer}
               disabled={checking}
               title="测试连通"
+              aria-label="测试服务端连通"
             >
               {health ? (
                 <CheckCircle2 size={15} style={{ color: 'var(--status-green)' }} />

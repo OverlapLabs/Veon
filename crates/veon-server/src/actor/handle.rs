@@ -119,6 +119,11 @@ impl RoomActorHandle {
         self.call(|reply| RoomCommand::ArchiveRoom { reply }).await
     }
 
+    pub async fn unarchive_room(&self) -> Result<RoomSummary, ServerError> {
+        self.call(|reply| RoomCommand::UnarchiveRoom { reply })
+            .await
+    }
+
     pub async fn relay_turn_status(&self, payload: TurnStatusPayload) -> Result<(), ServerError> {
         self.call(|reply| RoomCommand::RelayTurnStatus { payload, reply })
             .await
