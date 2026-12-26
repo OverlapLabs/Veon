@@ -196,6 +196,20 @@ pub(crate) const fn abort_reason_str(reason: TurnAbortReason) -> &'static str {
     }
 }
 
+pub(crate) fn parse_abort_reason(raw: &str) -> Result<TurnAbortReason, ServerError> {
+    match raw {
+        "human_interrupt" => Ok(TurnAbortReason::HumanInterrupt),
+        "manual_stop" => Ok(TurnAbortReason::ManualStop),
+        "lease_expired" => Ok(TurnAbortReason::LeaseExpired),
+        "device_disconnected" => Ok(TurnAbortReason::DeviceDisconnected),
+        "policy_blocked" => Ok(TurnAbortReason::PolicyBlocked),
+        "bridge_error" => Ok(TurnAbortReason::BridgeError),
+        other => Err(ServerError::Internal(format!(
+            "unexpected turn abort reason in database: {other}"
+        ))),
+    }
+}
+
 pub(crate) const fn decision_ack_status_str(status: DecisionAckStatus) -> &'static str {
     match status {
         DecisionAckStatus::Pending => "pending",

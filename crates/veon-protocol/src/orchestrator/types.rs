@@ -50,7 +50,10 @@ pub enum EngineInput {
     ContinueAlignment {
         extra_turns: Option<u8>,
     },
-    ManualStop,
+    ManualStop {
+        participant_id: Option<ParticipantId>,
+        turn_run_id: Option<TurnRunId>,
+    },
     TurnCompleted {
         turn_run_id: TurnRunId,
         mentions: Vec<ParticipantId>,

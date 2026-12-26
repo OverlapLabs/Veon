@@ -1,9 +1,28 @@
-use crate::domain::{RoomState, TurnAbortReason};
+use crate::domain::{AgentQueueState, QueuedAgentTurn, RoomState, TurnAbortReason};
 use crate::ids::{ParticipantId, TurnRunId};
 use crate::orchestrator::RoomEngine;
 use crate::orchestrator::types::{ActiveTurn, EngineEffect, EngineParticipant};
 
 impl RoomEngine {
+    pub fn queued_turns(&self) -> Vec<QueuedAgentTurn> {
+        let mut items = Vec::with_capacity(self.pending_queue.len() + self.deferred_queue.len());
+        for &participant_id in &self.pending_queue {
+            items.push(QueuedAgentTurn {
+                participant_id,
+                state: AgentQueueState::Queued,
+            });
+        }
+        for &participant_id in &self.deferred_queue {
+            if !self.pending_queue.contains(&participant_id) {
+                items.push(QueuedAgentTurn {
+                    participant_id,
+                    state: AgentQueueState::Deferred,
+                });
+            }
+        }
+        items
+    }
+
     pub(super) fn begin_wave(&mut self, limit: u8) {
         self.wave_limit = limit.max(1);
         self.completed_in_wave = 0;
@@ -32,9 +51,37 @@ impl RoomEngine {
     }
 
     pub(super) fn enqueue_unique(&mut self, participant_id: ParticipantId) {
+        self.deferred_queue.retain(|&id| id != participant_id);
         if !self.pending_queue.contains(&participant_id) {
             self.pending_queue.push_back(participant_id);
         }
+    }
+
+    pub(super) fn enqueue_deferred(&mut self, participant_id: ParticipantId) {
+        if !self.pending_queue.contains(&participant_id)
+            && !self.deferred_queue.contains(&participant_id)
+        {
+            self.deferred_queue.push_back(participant_id);
+        }
+    }
+
+    pub(super) fn defer_pending_queue(&mut self) {
+        while let Some(id) = self.pending_queue.pop_front() {
+            if !self.deferred_queue.contains(&id) {
+                self.deferred_queue.push_back(id);
+            }
+        }
+    }
+
+    pub(super) fn promote_deferred_to_pending(&mut self) -> bool {
+        let deferred: Vec<ParticipantId> = self.deferred_queue.drain(..).collect();
+        let eligible = self.filter_live_active_agents(&deferred);
+        for id in eligible {
+            if !self.pending_queue.contains(&id) {
+                self.pending_queue.push_back(id);
+            }
+        }
+        !self.pending_queue.is_empty()
     }
 
     pub(super) fn dispatch_next_from_queue(&mut self, effects: &mut Vec<EngineEffect>) {
@@ -50,7 +97,7 @@ impl RoomEngine {
 
             let turn_run_id = TurnRunId::new();
             let round_index = self.completed_in_wave.saturating_add(1);
-            let round_limit = self.wave_limit;
+            let round_limit = self.wave_limit.max(round_index);
             self.active_turn = Some(ActiveTurn {
                 turn_run_id,
                 participant_id: next_id,

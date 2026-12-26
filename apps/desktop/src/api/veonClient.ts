@@ -339,11 +339,23 @@ export const veonClient = {
     });
   },
 
-  async stopTurn(roomId: string): Promise<void> {
+  async stopTurn(
+    roomId: string,
+    target?: { participantId?: string | null; turnRunId?: string | null },
+  ): Promise<void> {
+    const participantId = target?.participantId ?? null;
+    const turnRunId = target?.turnRunId ?? null;
     if (isTauriRuntime()) {
-      return invoke('stop_turn', { roomId });
+      return invoke('stop_turn', { roomId, participantId, turnRunId });
     }
-    sendBrowserEvent({ type: 'turn_stop', payload: { room_id: roomId } });
+    sendBrowserEvent({
+      type: 'turn_stop',
+      payload: {
+        room_id: roomId,
+        participant_id: participantId,
+        turn_run_id: turnRunId,
+      },
+    });
   },
 
   async createDecision(

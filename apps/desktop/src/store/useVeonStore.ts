@@ -69,6 +69,7 @@ export function useVeonStore() {
   });
 
   const activeRoomRef = useRef<string | null>(null);
+  const pendingMessagesRef = useRef<Record<string, RoomMessage[]>>({});
   activeRoomRef.current = activeRoomId;
 
   const showToast = useCallback((kind: 'error' | 'success' | 'info', message: string) => {
@@ -166,14 +167,52 @@ export function useVeonStore() {
       switch (env.type) {
         case 'room_snapshot': {
           const snap = env.payload;
+          const pending = pendingMessagesRef.current[snap.room.id] ?? [];
+          if (pending.length > 0) {
+            delete pendingMessagesRef.current[snap.room.id];
+          }
           setSnapshots((prev) => {
             const existing = prev[snap.room.id];
             const messages = existing
-              ? mergeMessages(existing.messages, snap.messages)
-              : snap.messages;
+              ? mergeMessages(existing.messages, [...snap.messages, ...pending])
+              : mergeMessages(snap.messages, pending);
             return { ...prev, [snap.room.id]: { ...snap, messages } };
           });
+          if (snap.active_turns && snap.active_turns.length > 0) {
+            const active = snap.active_turns[0];
+            setStreamingByRoom((prev) => ({
+              ...prev,
+              [snap.room.id]: {
+                turn_run_id: active.turn.id,
+                room_id: snap.room.id,
+                participant_id: active.turn.participant_id,
+                round_index: active.turn.round_index,
+                round_limit: active.turn.round_limit,
+                trigger_seq: active.trigger_seq,
+                status_text: active.status_text || '正在思考并准备只读检查...',
+                active_file: active.active_file,
+                delta_text: active.partial_content,
+              },
+            }));
+          }
           setRooms((prev) => upsertById(prev, snap.room));
+          break;
+        }
+        case 'room_queue_updated': {
+          const q = env.payload;
+          setSnapshots((prev) => {
+            const existing = prev[q.room_id];
+            if (!existing) return prev;
+            return {
+              ...prev,
+              [q.room_id]: {
+                ...existing,
+                active_turn: q.active_turns[0]?.turn ?? null,
+                active_turns: q.active_turns,
+                queued_turns: q.queued_turns,
+              },
+            };
+          });
           break;
         }
         case 'room_state_changed': {
@@ -237,7 +276,13 @@ export function useVeonStore() {
           const msg = env.payload;
           setSnapshots((prev) => {
             const existing = prev[msg.room_id];
-            if (!existing) return prev;
+            if (!existing) {
+              pendingMessagesRef.current[msg.room_id] = mergeMessages(
+                pendingMessagesRef.current[msg.room_id] ?? [],
+                [msg],
+              );
+              return prev;
+            }
             return {
               ...prev,
               [msg.room_id]: {
@@ -280,6 +325,7 @@ export function useVeonStore() {
               participant_id: t.participant_id,
               round_index: t.round_index,
               round_limit: t.round_limit,
+              trigger_seq: t.trigger_seq,
               status_text: '正在思考并准备只读检查...',
               active_file: null,
               delta_text: '',
@@ -328,9 +374,19 @@ export function useVeonStore() {
             return copy;
           });
           if (a.reason === 'bridge_error') {
-            showToast('error', '本地 Agent 执行失败，请检查日志或重新挂载该会话');
+            showToast(
+              'error',
+              a.detail
+                ? `本地 Agent 执行失败：${a.detail}`
+                : '本地 Agent 执行失败，请检查日志或重新挂载该会话',
+            );
           } else if (a.reason === 'policy_blocked') {
-            showToast('error', '回复触发本地安全策略拦截，已阻止发送');
+            showToast(
+              'error',
+              a.detail
+                ? `回复触发本地安全策略拦截：${a.detail}`
+                : '回复触发本地安全策略拦截，已阻止发送',
+            );
           } else if (a.reason === 'lease_expired') {
             showToast('error', '本地 Agent 响应超时，已释放发言权');
           } else if (a.reason === 'device_disconnected') {
@@ -432,6 +488,7 @@ export function useVeonStore() {
     );
     setRooms([]);
     setSnapshots({});
+    pendingMessagesRef.current = {};
     setActiveRoomId(null);
     setStreamingByRoom({});
   }, []);

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use chrono::{Duration, Utc};
@@ -22,6 +22,7 @@ pub const MAX_INVITE_TTL_SECONDS: i64 = 604_800;
 pub struct RoomRegistry {
     rooms: Arc<RwLock<HashMap<RoomId, RoomActorHandle>>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
+    bridge_connections: Arc<Mutex<HashMap<DeviceId, usize>>>,
     repo: Arc<dyn RoomRepository>,
     turn_lease: StdDuration,
 }
@@ -41,6 +42,7 @@ impl RoomRegistry {
         Self {
             rooms: Arc::new(RwLock::new(HashMap::new())),
             invites: Arc::new(RwLock::new(HashMap::new())),
+            bridge_connections: Arc::new(Mutex::new(HashMap::new())),
             repo,
             turn_lease: StdDuration::from_secs(DEFAULT_TURN_LEASE_SECONDS),
         }
@@ -175,6 +177,35 @@ impl RoomRegistry {
         }
 
         Ok(invite)
+    }
+
+    pub fn register_bridge_connection(&self, device_id: DeviceId) {
+        if let Ok(mut guard) = self.bridge_connections.lock() {
+            let count = guard.entry(device_id).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+    }
+
+    pub async fn unregister_bridge_connection(&self, device_id: DeviceId) {
+        let should_disconnect = if let Ok(mut guard) = self.bridge_connections.lock() {
+            if let Some(count) = guard.get_mut(&device_id) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    guard.remove(&device_id);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                true
+            }
+        } else {
+            true
+        };
+
+        if should_disconnect {
+            self.device_disconnected(device_id).await;
+        }
     }
 
     pub async fn device_disconnected(&self, device_id: DeviceId) {

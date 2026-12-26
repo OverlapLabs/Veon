@@ -51,30 +51,26 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
         let text = match msg {
             Message::Text(t) => t,
             Message::Close(_) => break,
-            Message::Ping(_) | Message::Pong(_) | Message::Binary(_) => continue,
+            _ => continue,
         };
 
         let envelope: WsEnvelope = match serde_json::from_str(&text) {
             Ok(env) => env,
             Err(err) => {
-                let err_payload = ServerError::InvalidPayload(format!("invalid json frame: {err}"))
+                let payload = ServerError::InvalidPayload(format!("invalid json frame: {err}"))
                     .to_protocol_payload(None);
-                let _ = out_tx
-                    .send(WsEnvelope::new(WsEvent::Error(err_payload)))
-                    .await;
+                let _ = out_tx.send(WsEnvelope::new(WsEvent::Error(payload))).await;
                 continue;
             }
         };
 
         if envelope.v != PROTOCOL_VERSION {
-            let err_payload = ServerError::VersionMismatch {
+            let payload = ServerError::VersionMismatch {
                 expected: PROTOCOL_VERSION,
                 got: envelope.v,
             }
             .to_protocol_payload(Some(envelope.id));
-            let _ = out_tx
-                .send(WsEnvelope::new(WsEvent::Error(err_payload)))
-                .await;
+            let _ = out_tx.send(WsEnvelope::new(WsEvent::Error(payload))).await;
             break;
         }
 
@@ -89,7 +85,10 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             forwarder.abort();
         }
         if ctx.capabilities.contains(&ClientCapability::Bridge) {
-            state.rooms.device_disconnected(ctx.device_id).await;
+            state
+                .rooms
+                .unregister_bridge_connection(ctx.device_id)
+                .await;
         }
         debug!(device_id = %ctx.device_id, "websocket session disconnected");
     }
@@ -143,7 +142,8 @@ async fn dispatch_event(
         }
         WsEvent::TurnStop(payload) => {
             let (room, _) = require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
-            room.manual_stop().await?;
+            room.manual_stop_target(payload.participant_id, payload.turn_run_id)
+                .await?;
         }
         WsEvent::TurnStatus(payload) => {
             require_owned_bridge_agent(state, payload.room_id, payload.participant_id, ctx)
@@ -217,6 +217,17 @@ async fn handle_hello(
         device_id: hello.device_id,
         server_time: Utc::now(),
     };
+    if hello.capabilities.contains(&ClientCapability::Bridge) {
+        state.rooms.register_bridge_connection(hello.device_id);
+    }
+    if let Some(prev) = session.take()
+        && prev.capabilities.contains(&ClientCapability::Bridge)
+    {
+        state
+            .rooms
+            .unregister_bridge_connection(prev.device_id)
+            .await;
+    }
     *session = Some(SessionContext {
         user,
         device_id: hello.device_id,
@@ -288,8 +299,8 @@ async fn require_human_in_room(
     user_id: veon_protocol::UserId,
 ) -> Result<(RoomActorHandle, ParticipantId), ServerError> {
     let room = require_room(state, room_id).await?;
-    let snapshot = room.snapshot(None).await?;
-    let participant_id = resolve_human_participant(&snapshot.participants, user_id)?;
+    let participant_id =
+        resolve_human_participant(&room.snapshot(None).await?.participants, user_id)?;
     Ok((room, participant_id))
 }
 

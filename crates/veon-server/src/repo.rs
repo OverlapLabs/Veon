@@ -91,6 +91,8 @@ impl RoomRepository for InMemoryRoomRepository {
                 contexts: Vec::new(),
                 messages: Vec::new(),
                 active_turn: None,
+                active_turns: Vec::new(),
+                queued_turns: Vec::new(),
                 decisions: Vec::new(),
             });
         Ok(())
@@ -246,6 +248,8 @@ mod tests {
             referenced_files: Vec::new(),
             mentions: Vec::new(),
             turn_run_id: None,
+            is_interrupted: false,
+            abort_reason: None,
             created_at: now,
         })
         .await?;

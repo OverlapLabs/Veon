@@ -7,8 +7,8 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 use tracing::{Instrument, info_span, warn};
 use veon_protocol::{
-    EngineInput, EngineParticipant, ParticipantKind, RoomEngine, RoomSnapshotPayload, RoomState,
-    RoomSummary,
+    EngineInput, EngineParticipant, ParticipantKind, ParticipantSummary, RoomEngine,
+    RoomSnapshotPayload, RoomState, RoomSummary, TurnRunId,
 };
 
 use crate::actor::handle::RoomActorHandle;
@@ -29,6 +29,8 @@ impl RoomActor {
                 contexts: Vec::new(),
                 messages: Vec::new(),
                 active_turn: None,
+                active_turns: Vec::new(),
+                queued_turns: Vec::new(),
                 decisions: Vec::new(),
             },
             repo,
@@ -48,19 +50,22 @@ impl RoomActor {
         };
         let mut contexts: Vec<_> = self.contexts.values().cloned().collect();
         contexts.sort_by_key(|c| c.approved_at);
+        let active_turns = self.active_turn_snapshots();
+        let active_turn = active_turns.first().map(|a| a.turn.clone());
         RoomSnapshotPayload {
             room: self.summary.clone(),
             participants: self.participants.clone(),
             contexts,
             messages,
-            active_turn: self.active_turn.clone(),
+            active_turn,
+            active_turns,
+            queued_turns: self.engine.queued_turns(),
             decisions: self.decisions.clone(),
         }
     }
 
     pub(super) async fn on_archive_room(&mut self) -> Result<RoomSummary, ServerError> {
-        let effects = self.engine.handle(EngineInput::ArchiveRoom)?;
-        self.apply_effects(effects).await;
+        self.dispatch_engine_input(EngineInput::ArchiveRoom).await?;
         Ok(self.summary.clone())
     }
 
@@ -72,28 +77,24 @@ impl RoomActor {
         let mut summary = snapshot.room;
         let room_id = summary.id;
         let mut engine = RoomEngine::new(room_id, summary.default_turn_limit);
-
-        for p in &snapshot.participants {
-            let _ = engine.handle(EngineInput::UpsertParticipant(EngineParticipant {
-                id: p.id,
-                kind: p.kind,
-                device_id: p.device_id,
-                capability_mode: p.capability_mode,
-                status: p.status,
-                has_approved_context: p.has_approved_context,
-            }));
-        }
+        restore_engine_participants(&mut engine, &snapshot.participants);
 
         let mut recovered_speaking = false;
         match summary.state {
             RoomState::AgentSpeaking => {
                 summary.state = RoomState::AwaitingHuman;
                 summary.updated_at = Utc::now();
-                let _ = engine.handle(EngineInput::ManualStop);
+                let _ = engine.handle(EngineInput::ManualStop {
+                    participant_id: None,
+                    turn_run_id: None,
+                });
                 recovered_speaking = true;
             }
             RoomState::AwaitingHuman => {
-                let _ = engine.handle(EngineInput::ManualStop);
+                let _ = engine.handle(EngineInput::ManualStop {
+                    participant_id: None,
+                    turn_run_id: None,
+                });
             }
             RoomState::Archived => {
                 let _ = engine.handle(EngineInput::ArchiveRoom);
@@ -119,6 +120,7 @@ impl RoomActor {
         for msg in &snapshot.messages {
             if let Some(sender) = msg.sender_participant_id
                 && agent_ids.contains(&sender)
+                && !msg.is_interrupted
             {
                 last_seen_seq_by_agent
                     .entry(sender)
@@ -143,14 +145,14 @@ impl RoomActor {
             participants: snapshot.participants,
             contexts,
             messages: snapshot.messages,
-            active_turn: None,
+            active_turns: HashMap::new(),
+            pending_abort_details: HashMap::new(),
+            last_trigger_seq: None,
             decisions: snapshot.decisions,
             last_seen_seq_by_agent,
             events_tx: events_tx.clone(),
             repo,
             turn_lease,
-            turn_lease_deadline: None,
-            turn_hard_deadline: None,
         };
 
         let span = info_span!("room_actor", %room_id);
@@ -160,7 +162,7 @@ impl RoomActor {
                     warn!(error = %err, "failed to persist recovered room state");
                 }
                 loop {
-                    let deadline = actor.active_turn_deadline();
+                    let next_expiry = actor.next_turn_lease_deadline();
                     tokio::select! {
                         maybe_cmd = rx.recv() => {
                             let Some(cmd) = maybe_cmd else {
@@ -168,8 +170,8 @@ impl RoomActor {
                             };
                             actor.handle_command(cmd).await;
                         }
-                        () = sleep_until_optional(deadline) => {
-                            actor.on_turn_lease_expired().await;
+                        turn_run_id = sleep_until_turn_deadline(next_expiry) => {
+                            actor.on_turn_lease_expired(turn_run_id).await;
                         }
                     }
                 }
@@ -181,9 +183,25 @@ impl RoomActor {
     }
 }
 
-async fn sleep_until_optional(deadline: Option<Instant>) {
-    match deadline {
-        Some(target) => tokio::time::sleep_until(target).await,
-        None => std::future::pending::<()>().await,
+fn restore_engine_participants(engine: &mut RoomEngine, participants: &[ParticipantSummary]) {
+    for participant in participants {
+        let _ = engine.handle(EngineInput::UpsertParticipant(EngineParticipant {
+            id: participant.id,
+            kind: participant.kind,
+            device_id: participant.device_id,
+            capability_mode: participant.capability_mode,
+            status: participant.status,
+            has_approved_context: participant.has_approved_context,
+        }));
+    }
+}
+
+async fn sleep_until_turn_deadline(next: Option<(TurnRunId, Instant)>) -> TurnRunId {
+    match next {
+        Some((turn_run_id, target)) => {
+            tokio::time::sleep_until(target).await;
+            turn_run_id
+        }
+        None => std::future::pending::<TurnRunId>().await,
     }
 }

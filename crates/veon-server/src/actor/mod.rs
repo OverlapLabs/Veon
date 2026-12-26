@@ -434,61 +434,108 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn human_interrupt_immediately_aborts_speaking_agent() -> Result<(), ServerError> {
+    async fn human_message_continues_speaking_agent_and_targeted_stop_persists_draft()
+    -> Result<(), ServerError> {
         let registry = RoomRegistry::new();
         let lin = UserId::new();
         let handle = registry
             .create_room(
-                "Interrupt Test".to_owned(),
+                "Non-Preemptive & Draft Test".to_owned(),
                 RoomMode::Ephemeral,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
             .await?;
         let room_id = handle.room_id();
-        let human = ParticipantSummary {
-            id: ParticipantId::new(),
+        let human = make_human(room_id, lin, "Lin");
+        let agent_a = make_agent(room_id, lin, DeviceId::new(), "Codex", AdapterKind::Codex);
+        let agent_b = make_agent(
             room_id,
-            kind: ParticipantKind::Human,
-            display_name: "Lin".to_owned(),
-            owner_user_id: lin,
-            device_id: None,
-            adapter_kind: None,
-            capability_mode: None,
-            attach_mode: None,
-            local_session_ref: None,
-            role_tag: None,
-            model: None,
-            reasoning_effort: None,
-            status: ParticipantStatus::Live,
-            has_approved_context: false,
-        };
-        let agent = make_agent(room_id, lin, DeviceId::new(), "Codex", AdapterKind::Codex);
+            lin,
+            DeviceId::new(),
+            "Claude Code",
+            AdapterKind::ClaudeCode,
+        );
         handle.upsert_participant(human.clone()).await?;
-        handle.upsert_participant(agent.clone()).await?;
+        handle.upsert_participant(agent_a.clone()).await?;
+        handle.upsert_participant(agent_b.clone()).await?;
 
         let mut rx = handle.subscribe();
         handle.start_alignment().await?;
+        let turn_run_id = loop {
+            let envelope = rx
+                .recv()
+                .await
+                .map_err(|err| ServerError::Internal(format!("missing turn start: {err}")))?;
+            if let WsEvent::TurnStart(start) = envelope.event {
+                break start.turn_run_id;
+            }
+        };
+
         handle
+            .relay_turn_delta(veon_protocol::TurnDeltaPayload {
+                turn_run_id,
+                room_id,
+                participant_id: agent_a.id,
+                delta: "I found the root cause in orchestrator.rs.".to_owned(),
+            })
+            .await?;
+
+        // Human sends a normal chat message while Agent A is streaming:
+        // Agent A MUST continue speaking (no TurnAbort), while queued Agent B becomes Deferred.
+        let human_msg = handle
             .send_human_message(
                 human.id,
-                "Hold on, let's check prod logs first.".to_owned(),
+                "Let me share a screenshot in a second.".to_owned(),
                 vec![],
             )
             .await?;
+        let mid_snap = handle.snapshot(None).await?;
+        assert_eq!(mid_snap.room.state, RoomState::AgentSpeaking);
+        assert_eq!(mid_snap.active_turns.len(), 1);
+        assert_eq!(
+            mid_snap.active_turns[0].partial_content,
+            "I found the root cause in orchestrator.rs."
+        );
+        assert_eq!(
+            mid_snap.queued_turns,
+            vec![veon_protocol::QueuedAgentTurn {
+                participant_id: agent_b.id,
+                state: veon_protocol::AgentQueueState::Deferred,
+            }]
+        );
 
-        let mut saw_abort = false;
+        // Targeted stop on Agent A aborts only Agent A, persists its partial draft with
+        // `is_interrupted = true`, and keeps Agent B deferred for the next round.
+        handle
+            .manual_stop_target(Some(agent_a.id), Some(turn_run_id))
+            .await?;
+
+        let mut saw_manual_abort = false;
         while let Ok(env) = rx.try_recv() {
             if let WsEvent::TurnAbort(abort) = env.event {
-                assert_eq!(abort.reason, TurnAbortReason::HumanInterrupt);
-                saw_abort = true;
+                assert_eq!(abort.turn_run_id, turn_run_id);
+                assert_eq!(abort.reason, TurnAbortReason::ManualStop);
+                saw_manual_abort = true;
             }
         }
-        assert!(saw_abort);
-        assert_eq!(
-            handle.snapshot(None).await?.room.state,
-            RoomState::AwaitingHuman
-        );
+        assert!(saw_manual_abort);
+
+        let final_snap = handle.snapshot(None).await?;
+        assert_eq!(final_snap.room.state, RoomState::AwaitingHuman);
+        assert!(final_snap.active_turn.is_none());
+        assert_eq!(final_snap.active_turns, Vec::new());
+        assert_eq!(final_snap.queued_turns.len(), 1);
+
+        let draft = final_snap
+            .messages
+            .iter()
+            .find(|m| m.turn_run_id == Some(turn_run_id))
+            .ok_or_else(|| ServerError::Internal("missing persisted interrupted draft".into()))?;
+        assert!(draft.is_interrupted);
+        assert_eq!(draft.abort_reason, Some(TurnAbortReason::ManualStop));
+        assert_eq!(draft.content, "I found the root cause in orchestrator.rs.");
+        assert!(draft.seq > human_msg.seq);
         Ok(())
     }
 
