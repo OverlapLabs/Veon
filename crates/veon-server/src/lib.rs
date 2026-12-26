@@ -5,6 +5,7 @@ pub mod db;
 pub mod error;
 pub mod http;
 pub mod http_participants;
+pub mod http_project_rooms;
 pub mod http_projects;
 pub mod http_rooms;
 pub mod repo;

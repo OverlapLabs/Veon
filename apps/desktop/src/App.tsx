@@ -373,7 +373,15 @@ export function App() {
         />
       )}
 
-      {section === 'projects' && <ProjectsView onToast={store.showToast} />}
+      {section === 'projects' && (
+        <ProjectsView
+          onToast={store.showToast}
+          onOpenRoom={(roomId) => {
+            setSection('chats');
+            void store.openRoom(roomId);
+          }}
+        />
+      )}
 
       {roomModal && (
         <CreateJoinRoomModal

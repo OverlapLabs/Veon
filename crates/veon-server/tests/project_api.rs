@@ -6,7 +6,9 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
-use veon_protocol::{ProjectResponse, ProjectSnapshot, WorkItemId, WorkItemStatus};
+use veon_protocol::{
+    ProjectResponse, ProjectSnapshot, RoomSnapshotPayload, WorkItemId, WorkItemStatus,
+};
 use veon_server::actor::RoomRegistry;
 use veon_server::auth::DevTokenAuthProvider;
 use veon_server::http::{AppState, build_router};
@@ -126,6 +128,19 @@ async fn project_roadmap_lifecycle_enforces_ownership_and_dependencies() -> Resu
     assert_eq!(item.snapshot.work_items[0].milestone_id, Some(milestone_id));
     assert_eq!(item.snapshot.work_items[0].status, WorkItemStatus::Backlog);
 
+    let room: RoomSnapshotPayload = server
+        .post(
+            &format!(
+                "/api/v1/projects/{project_id}/work-items/{}/room",
+                item.snapshot.work_items[0].id
+            ),
+            owner,
+            json!({}),
+        )
+        .await?;
+    assert_eq!(room.room.title, "Veon roadmap · Project API");
+    assert_eq!(room.participants.len(), 1);
+
     let invalid_dependency_id = WorkItemId::new();
     let invalid_dependency = server
         .client
@@ -150,5 +165,6 @@ async fn project_roadmap_lifecycle_enforces_ownership_and_dependencies() -> Resu
         .map(|response: ProjectResponse| response.snapshot)?;
     assert_eq!(snapshot.milestones[0].id, milestone_id);
     assert_eq!(snapshot.work_items.len(), 1);
+    assert_eq!(snapshot.work_items[0].task_room_id, Some(room.room.id));
     Ok(())
 }

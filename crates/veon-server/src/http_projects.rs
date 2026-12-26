@@ -158,7 +158,7 @@ pub(crate) async fn apply_roadmap_patch(
     Ok(Json(snapshot.into()))
 }
 
-async fn load_owned_project(
+pub(crate) async fn load_owned_project(
     state: &AppState,
     project_id: ProjectId,
     user_id: veon_protocol::UserId,
@@ -177,7 +177,7 @@ async fn load_owned_project(
     Ok(snapshot)
 }
 
-async fn save_updated_snapshot(
+pub(crate) async fn save_updated_snapshot(
     state: &AppState,
     snapshot: &mut ProjectSnapshot,
 ) -> Result<(), ServerError> {
@@ -285,7 +285,7 @@ fn validate_dependencies(
     Ok(())
 }
 
-fn invalid_patch(message: impl Into<String>) -> ServerError {
+pub(crate) fn invalid_patch(message: impl Into<String>) -> ServerError {
     ServerError::InvalidPayload(message.into())
 }
 

@@ -17,6 +17,7 @@ use crate::actor::RoomRegistry;
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
 use crate::http_participants::{detach_participant, upsert_participant};
+use crate::http_project_rooms::create_work_item_room;
 use crate::http_projects::{
     apply_roadmap_patch, create_milestone, create_project, create_work_item, get_project,
     list_projects,
@@ -61,6 +62,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/projects/{project_id}/work-items",
             post(create_work_item),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/work-items/{work_item_id}/room",
+            post(create_work_item_room),
         )
         .route(
             "/api/v1/projects/{project_id}/patches",

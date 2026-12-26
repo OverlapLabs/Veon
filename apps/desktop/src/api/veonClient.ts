@@ -358,6 +358,16 @@ export const veonClient = {
     });
   },
 
+  async createWorkItemRoom(projectId: string, workItemId: string): Promise<RoomSnapshotPayload> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSnapshotPayload>('create_work_item_room', { projectId, workItemId });
+    }
+    return browserFetch<RoomSnapshotPayload>(
+      `/api/v1/projects/${projectId}/work-items/${workItemId}/room`,
+      { method: 'POST' },
+    );
+  },
+
   async applyRoadmapPatch(projectId: string, request: ApplyRoadmapPatchRequest): Promise<ProjectResponse> {
     if (isTauriRuntime()) {
       return invoke<ProjectResponse>('apply_roadmap_patch', { projectId, request });

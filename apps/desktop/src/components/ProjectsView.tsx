@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { CheckCircle2, FileDiff, FolderKanban, Plus, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, FileDiff, FolderKanban, Plus, RefreshCw } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
 import type {
   CreateWorkItemRequest,
@@ -9,6 +9,7 @@ import type {
 
 interface ProjectsViewProps {
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
+  onOpenRoom: (roomId: string) => void;
 }
 
 const statusLabel: Record<string, string> = {
@@ -21,7 +22,7 @@ const statusLabel: Record<string, string> = {
   cancelled: '已取消',
 };
 
-export function ProjectsView({ onToast }: ProjectsViewProps) {
+export function ProjectsView({ onToast, onOpenRoom }: ProjectsViewProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -35,6 +36,7 @@ export function ProjectsView({ onToast }: ProjectsViewProps) {
   const [activeView, setActiveView] = useState<'roadmap' | 'decisions'>('roadmap');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [roomLoadingId, setRoomLoadingId] = useState<string | null>(null);
 
   const loadProjects = async () => {
     setLoading(true);
@@ -153,6 +155,21 @@ export function ProjectsView({ onToast }: ProjectsViewProps) {
     }
   };
 
+  const openWorkItemRoom = async (workItemId: string) => {
+    if (!selectedId || roomLoadingId) return;
+    setRoomLoadingId(workItemId);
+    try {
+      const room = await veonClient.createWorkItemRoom(selectedId, workItemId);
+      await refreshSnapshot();
+      onOpenRoom(room.room.id);
+      onToast('success', '已打开任务群');
+    } catch (err) {
+      onToast('error', `打开任务群失败：${String(err)}`);
+    } finally {
+      setRoomLoadingId(null);
+    }
+  };
+
   return (
     <div className="project-workspace">
       <aside className="project-list-pane">
@@ -204,7 +221,7 @@ export function ProjectsView({ onToast }: ProjectsViewProps) {
                 </section>
                 <section className="project-section">
                   <div className="section-heading"><div><span className="eyebrow">WORK ITEMS</span><h2>功能工单</h2></div><span className="muted">{snapshot.work_items.length} 项</span></div>
-                  <div className="work-item-list">{snapshot.work_items.map((item) => <article className="work-item-card" key={item.id}><div><strong>{item.title}</strong><p>{item.target_outcome}</p></div><span className={`work-status status-${item.status}`}>{statusLabel[item.status] ?? item.status}</span>{item.status === 'verified' && <CheckCircle2 size={16} className="verified-icon" />}</article>)}</div>
+                  <div className="work-item-list">{snapshot.work_items.map((item) => <article className="work-item-card" key={item.id}><div><strong>{item.title}</strong><p>{item.target_outcome}</p></div><span className={`work-status status-${item.status}`}>{statusLabel[item.status] ?? item.status}</span>{item.status === 'verified' && <CheckCircle2 size={16} className="verified-icon" />}<button className="btn btn-ghost btn-sm work-room-btn" type="button" disabled={roomLoadingId !== null} onClick={() => void openWorkItemRoom(item.id)}>{roomLoadingId === item.id ? <RefreshCw size={13} className="spin" /> : <ArrowUpRight size={13} />}{item.task_room_id ? '打开任务群' : '创建任务群'}</button></article>)}</div>
                   <form className="inline-form work-item-form" onSubmit={createWorkItem}><input value={workItemTitle} onChange={(event) => setWorkItemTitle(event.target.value)} placeholder="工单标题" aria-label="工单标题" /><input value={workItemOutcome} onChange={(event) => setWorkItemOutcome(event.target.value)} placeholder="可验收目标结果" aria-label="工单目标结果" /><select value={workItemMilestoneId} onChange={(event) => setWorkItemMilestoneId(event.target.value)} aria-label="所属里程碑"><option value="">未分配阶段</option>{snapshot.milestones.map((milestone) => <option key={milestone.id} value={milestone.id}>{milestone.title}</option>)}</select><button className="btn btn-secondary btn-sm" type="submit" disabled={saving}><Plus size={14} /> 添加</button></form>
                 </section>
               </>

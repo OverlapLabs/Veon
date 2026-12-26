@@ -1400,6 +1400,11 @@ code {
   color: var(--status-green-text);
 }
 
+.work-room-btn {
+  flex: none;
+  color: var(--accent-primary);
+}
+
 .empty-state.compact {
   min-height: 180px;
   padding: 24px;
