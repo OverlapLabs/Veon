@@ -14,7 +14,7 @@ use veon_protocol::{
 };
 
 use crate::actor::command::RoomCommand;
-use crate::actor::mentions::resolve_participant_mentions;
+use crate::actor::mentions::merge_mentions;
 use crate::error::ServerError;
 use crate::repo::RoomRepository;
 
@@ -333,18 +333,4 @@ impl RoomActor {
             .as_ref()
             .is_some_and(|turn| turn.id == turn_run_id)
     }
-}
-
-fn merge_mentions(
-    content: &str,
-    provided: Vec<ParticipantId>,
-    participants: &[ParticipantSummary],
-) -> Vec<ParticipantId> {
-    let mut resolved = resolve_participant_mentions(content, participants);
-    for id in provided {
-        if !resolved.contains(&id) {
-            resolved.push(id);
-        }
-    }
-    resolved
 }
