@@ -123,11 +123,37 @@ fn parse_agy_result(res: &Value, state: &mut ParsedStreamState) {
             str::to_owned,
         );
         state.error_message = Some(detail);
-    } else if state.full_text.is_empty()
-        && let Some(resp) = res.get("response").and_then(Value::as_str)
-        && !resp.is_empty()
-    {
-        state.full_text.push_str(resp);
+    } else if state.full_text.is_empty() {
+        if let Some(resp) = res.get("response").and_then(Value::as_str)
+            && !resp.is_empty()
+        {
+            state.full_text.push_str(resp);
+        } else if state.last_tool_error.is_none()
+            && let Some(denied) = format_denied_actions(res)
+        {
+            state.error_message = Some(format!(
+                "agy headless turn stopped because permission was denied for: {denied}"
+            ));
+        }
+    }
+}
+
+fn format_denied_actions(res: &Value) -> Option<String> {
+    let items = res.get("denied_actions")?.as_array()?;
+    let names: Vec<&str> = items
+        .iter()
+        .filter_map(|item| {
+            item.get("display_name")
+                .or_else(|| item.get("action"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .collect();
+    if names.is_empty() {
+        None
+    } else {
+        Some(names.join(", "))
     }
 }
 
@@ -223,5 +249,15 @@ mod tests {
         assert!(canceled_state.error_message.as_deref().is_some_and(|e| {
             e.contains("CANCELED") && e.contains("user denied permission to run command")
         }));
+
+        let mut denied_only_state = ParsedStreamState::default();
+        let denied_res = r#"{"event":"result","result":{"conversation_id":"739e22af","status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}}"#;
+        parse_agy_stream_line(denied_res, &mut denied_only_state);
+        assert!(
+            denied_only_state
+                .error_message
+                .as_deref()
+                .is_some_and(|e| e.contains("Bash"))
+        );
     }
 }

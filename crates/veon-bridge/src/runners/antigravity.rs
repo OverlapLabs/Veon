@@ -29,10 +29,15 @@ const MACOS_AGY_CANDIDATES: &[&str] = &["/Applications/Antigravity.app/Contents/
 ///
 /// - Pins `agentMode` to default (`""`) and pairs with `--disable-slash-commands` so headless runs
 ///   do not expand `/plan` artifact prompts or fall into `auto` file-edit mode.
-/// - Enforces read-only via `permissions.deny` (`write_file(*)`, web/browser, MCP) plus `--sandbox`.
-/// - Pre-approves safe read-only inspection commands under `toolPermission: "request-review"` so
-///   headless print mode does not soft-deny and cancel the turn when the model inspects the repo.
-const READ_ONLY_AGY_SETTINGS: &str = r#"{"agentMode":"","toolPermission":"request-review","artifactReviewPolicy":"always-proceed","allowNonWorkspaceAccess":false,"permissions":{"allow":["command(ls)","command(cat)","command(head)","command(tail)","command(wc)","command(rg)","command(grep)","command(pwd)","command(tree)","command(stat)","command(file)","command(git status)","command(git diff)","command(git log)","command(git show)","command(git rev-parse)","command(git ls-files)","command(git grep)"],"deny":["write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}"#;
+/// - Enables OS-level terminal sandboxing (`enableTerminalSandbox: true`) together with
+///   `permissions.deny: ["write_file(*)", ...]` so both file-editing tools and sandboxed shell
+///   commands are blocked from modifying workspace files at the OS sandbox layer, with no outbound
+///   network or MCP access.
+/// - Uses `toolPermission: "proceed-in-sandbox"` so compound read-only inspection commands (such
+///   as `git branch --show-current && find ... | sort`) execute inside the read-only sandbox
+///   without triggering headless `Ask` aborts, while keeping a safe read-only `permissions.allow`
+///   fallback for hosts without OS sandbox support.
+const READ_ONLY_AGY_SETTINGS: &str = r#"{"agentMode":"","enableTerminalSandbox":true,"toolPermission":"proceed-in-sandbox","artifactReviewPolicy":"always-proceed","allowNonWorkspaceAccess":false,"permissions":{"allow":["command(ls)","command(cat)","command(head)","command(tail)","command(wc)","command(rg)","command(grep)","command(pwd)","command(tree)","command(stat)","command(file)","command(sort)","command(uniq)","command(cut)","command(tr)","command(diff)","command(which)","command(git status)","command(git diff)","command(git log)","command(git show)","command(git rev-parse)","command(git branch --show-current)","command(git branch --list)","command(git ls-files)","command(git grep)","command(git describe)"],"deny":["write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)","command(rm)","command(sudo)","command(git push)"]}}"#;
 
 #[derive(Debug, Clone)]
 pub struct AntigravityAdapter {
@@ -346,7 +351,8 @@ mod tests {
         );
         let settings: Value = serde_json::from_str(READ_ONLY_AGY_SETTINGS)?;
         assert_eq!(settings["agentMode"], "");
-        assert_eq!(settings["toolPermission"], "request-review");
+        assert_eq!(settings["enableTerminalSandbox"], true);
+        assert_eq!(settings["toolPermission"], "proceed-in-sandbox");
         assert_eq!(settings["allowNonWorkspaceAccess"], false);
         assert!(
             settings["permissions"]["deny"]
