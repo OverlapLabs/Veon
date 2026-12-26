@@ -11,6 +11,7 @@ export type { ErrorPayload } from '../../../../crates/veon-protocol/bindings/Err
 export type { HealthResponse } from '../../../../crates/veon-protocol/bindings/HealthResponse';
 export type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/HelloAckPayload';
 export type { JoinRoomRequest } from '../../../../crates/veon-protocol/bindings/JoinRoomRequest';
+export type { MessageAttachment } from '../../../../crates/veon-protocol/bindings/MessageAttachment';
 export type { MessageKind } from '../../../../crates/veon-protocol/bindings/MessageKind';
 export type { ParticipantKind } from '../../../../crates/veon-protocol/bindings/ParticipantKind';
 export type { ParticipantStatus } from '../../../../crates/veon-protocol/bindings/ParticipantStatus';
@@ -37,6 +38,7 @@ import type { ContextPacket } from '../../../../crates/veon-protocol/bindings/Co
 import type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/HelloAckPayload';
 import type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
 import type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
+import type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
 
 export type SessionSurface = 'gui' | 'cli' | 'unknown';
 
@@ -129,6 +131,18 @@ export interface StreamingTurnState {
   status_text: string;
   active_file: string | null;
   delta_text: string;
+}
+
+export interface PreservedTurn {
+  turn_run_id: string;
+  room_id: string;
+  participant_id: string;
+  round_index: number;
+  round_limit: number;
+  content: string;
+  reason: TurnAbortReason;
+  after_seq: number;
+  created_at: string;
 }
 
 export type ThemeMode = 'light' | 'dark';
