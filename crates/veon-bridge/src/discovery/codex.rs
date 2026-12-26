@@ -82,7 +82,7 @@ pub fn discover_codex_sessions(
         };
 
         let active_writer_detected = active_turns.contains(&id);
-        let recommended_attach_mode = if active_writer_detected {
+        let recommended_attach_mode = if active_writer_detected || surface == SessionSurface::Gui {
             SessionAttachMode::ForkNewSession
         } else {
             SessionAttachMode::ContinueInPlace

@@ -154,6 +154,7 @@ where
         .stdout
         .take()
         .ok_or_else(|| BridgeError::Internal("failed to capture agent stdout".to_owned()))?;
+    let stderr_task = child.stderr.take().map(spawn_stderr_collector);
     let mut lines = BufReader::new(stdout).lines();
     let mut state = ParsedStreamState::default();
 
@@ -187,13 +188,20 @@ where
     }
 
     let status = child.wait().await?;
+    let stderr_tail = match stderr_task {
+        Some(handle) => handle.await.unwrap_or_default(),
+        None => String::new(),
+    };
     if let Some(err_msg) = state.error_message {
         return Err(BridgeError::Internal(err_msg));
     }
     if !status.success() {
-        return Err(BridgeError::Internal(format!(
-            "agent process exited with status {status}"
-        )));
+        let detail = if stderr_tail.is_empty() {
+            format!("agent process exited with status {status}")
+        } else {
+            format!("agent process exited with status {status}: {stderr_tail}")
+        };
+        return Err(BridgeError::Internal(detail));
     }
     if state.full_text.trim().is_empty() {
         let detail = state.last_tool_error.map_or_else(
@@ -232,6 +240,23 @@ where
         })
         .await;
     Ok(())
+}
+
+fn spawn_stderr_collector(stderr: tokio::process::ChildStderr) -> tokio::task::JoinHandle<String> {
+    tokio::spawn(async move {
+        let mut err_lines = BufReader::new(stderr).lines();
+        let mut tail = Vec::new();
+        while let Ok(Some(line)) = err_lines.next_line().await {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                if tail.len() >= 12 {
+                    tail.remove(0);
+                }
+                tail.push(trimmed.to_owned());
+            }
+        }
+        tail.join(" | ")
+    })
 }
 
 #[cfg(test)]

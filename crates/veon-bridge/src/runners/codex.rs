@@ -21,8 +21,7 @@ use crate::writeback::write_decision_file;
 
 const CODEX_INSTALL_HINT: &str = "npm install -g @openai/codex";
 
-/// Bundled Codex binaries shipped inside macOS `ChatGPT` / Codex desktop apps so users do not need
-/// to install or configure a separate `codex` CLI when the desktop app is already present.
+/// Bundled Codex binaries in macOS `ChatGPT` / Codex desktop apps (no separate CLI needed).
 const MACOS_CODEX_CANDIDATES: &[&str] = &[
     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
@@ -221,6 +220,11 @@ pub fn parse_codex_json_line(line: &str, state: &mut ParsedStreamState) -> Vec<L
     events
 }
 
+fn is_codex_writer_lock_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("already has an active writer") || lower.contains("thread-store conflict")
+}
+
 #[async_trait]
 impl AgentAdapter for CodexAdapter {
     fn kind(&self) -> AdapterKind {
@@ -276,19 +280,18 @@ impl AgentAdapter for CodexAdapter {
         cancel: CancellationToken,
     ) -> Result<(), BridgeError> {
         let policy = ReadOnlySandboxPolicy::new(workspace_root.to_path_buf())?;
+        let mut effective_req = request.clone();
 
-        // Guard against Codex's single-writer lockout when continuing in-place while GUI is active.
-        if request.attach_mode == SessionAttachMode::ContinueInPlace
-            && let Some(session_ref) = request.local_session_ref.as_deref()
+        // Codex Desktop holds a single-writer lock on open GUI threads; fork automatically if active.
+        if effective_req.attach_mode == SessionAttachMode::ContinueInPlace
+            && let Some(session_ref) = effective_req.local_session_ref.as_deref()
         {
             let discovered = self.discover_sessions().await?;
             if discovered
                 .iter()
                 .any(|s| s.session_id == session_ref && s.active_writer_detected)
             {
-                return Err(BridgeError::ActiveWriterConflict(format!(
-                    "codex thread {session_ref} has an active writer in GUI; switch attach_mode to fork_new_session or wait until idle"
-                )));
+                effective_req.attach_mode = SessionAttachMode::ForkNewSession;
             }
         }
 
@@ -296,11 +299,11 @@ impl AgentAdapter for CodexAdapter {
             self.resolve_codex_binary()
                 .ok_or_else(|| BridgeError::AdapterUnavailable {
                     adapter: "codex".to_owned(),
-                    detail: "could not locate 'codex' CLI binary".to_owned(),
+                    detail: "could not locate 'codex' binary".to_owned(),
                 })?;
-        let prompt = build_turn_prompt(request);
-        let args = Self::build_exec_resume_args(request, &prompt)?;
-        run_streaming_cli(
+        let prompt = build_turn_prompt(&effective_req);
+        let args = Self::build_exec_resume_args(&effective_req, &prompt)?;
+        let res = run_streaming_cli(
             &binary,
             &args,
             policy.workspace_root(),
@@ -308,7 +311,25 @@ impl AgentAdapter for CodexAdapter {
             &cancel,
             parse_codex_json_line,
         )
-        .await
+        .await;
+
+        if let Err(BridgeError::Internal(ref msg)) = res
+            && effective_req.attach_mode == SessionAttachMode::ContinueInPlace
+            && is_codex_writer_lock_error(msg)
+        {
+            effective_req.attach_mode = SessionAttachMode::ForkNewSession;
+            let fork_args = Self::build_exec_resume_args(&effective_req, &prompt)?;
+            return run_streaming_cli(
+                &binary,
+                &fork_args,
+                policy.workspace_root(),
+                &events_tx,
+                &cancel,
+                parse_codex_json_line,
+            )
+            .await;
+        }
+        res
     }
 
     async fn write_back_decision(
@@ -385,6 +406,10 @@ mod tests {
         assert_eq!(state.session_id.as_deref(), Some("thr_fork_9"));
         assert_eq!(state.full_text, "Retry-After missing.");
         assert_eq!(evs.len(), 1);
+        assert!(is_codex_writer_lock_error(
+            "thread-store conflict: thread 01a2 already has an active writer (code -32600)"
+        ));
+        assert!(!is_codex_writer_lock_error("network timeout"));
 
         let resume_rpc = CodexAdapter::build_app_server_resume_rpc(1, "thr_123");
         assert_eq!(resume_rpc["method"], "thread/resume");
