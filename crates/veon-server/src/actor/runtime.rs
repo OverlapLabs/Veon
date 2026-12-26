@@ -100,7 +100,7 @@ impl RoomActor {
                 summary.project_id = Some(project_id);
                 summary.work_item_id = work_item_id;
                 summary.updated_at = chrono::Utc::now();
-                let result = self.repo.save_room(&summary).await.map(|_| {
+                let result = self.repo.save_room(&summary).await.map(|()| {
                     self.summary = summary.clone();
                     summary
                 });

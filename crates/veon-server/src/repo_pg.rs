@@ -113,8 +113,8 @@ impl RoomRepository for PgRoomRepository {
         .bind(room.created_at)
         .bind(room.updated_at)
         .bind(archived_at)
-        .bind(room.project_id.map(|id| id.as_uuid()))
-        .bind(room.work_item_id.map(|id| id.as_uuid()))
+        .bind(room.project_id.map(veon_protocol::ProjectId::as_uuid))
+        .bind(room.work_item_id.map(veon_protocol::WorkItemId::as_uuid))
         .execute(&self.pool)
         .await?;
         Ok(())
