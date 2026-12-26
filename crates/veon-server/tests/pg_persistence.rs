@@ -238,7 +238,12 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
         })
         .await?;
     let msg_before = handle
-        .send_human_message(human.id, "Before restart".to_owned(), Vec::new())
+        .send_human_message(
+            human.id,
+            "Before restart".to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
         .await?;
     drop(handle);
     drop(registry_before);
@@ -264,7 +269,7 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
     }));
 
     let msg_after = recovered
-        .send_human_message(human.id, "After restart".to_owned(), Vec::new())
+        .send_human_message(human.id, "After restart".to_owned(), Vec::new(), Vec::new())
         .await?;
     assert_eq!(msg_after.seq, msg_before.seq + 1);
     Ok(())
@@ -283,6 +288,7 @@ async fn run_ws_turn_and_decision(
             room_id,
             content: "Hey @Codex, verify persistence!".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -516,6 +522,7 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
             room_id,
             content: "Post-restart message from Zhou".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;

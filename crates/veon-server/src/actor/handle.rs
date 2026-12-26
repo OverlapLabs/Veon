@@ -1,8 +1,8 @@
 use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
-    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, ParticipantId, ParticipantSummary,
-    RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload,
-    TurnFailedPayload, TurnStatusPayload, UserId, WsEnvelope,
+    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, ParticipantId,
+    ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload,
+    TurnDonePayload, TurnFailedPayload, TurnStatusPayload, UserId, WsEnvelope,
 };
 
 use crate::actor::command::{Reply, RoomCommand};
@@ -76,11 +76,13 @@ impl RoomActorHandle {
         sender_participant_id: ParticipantId,
         content: String,
         mentions: Vec<ParticipantId>,
+        attachments: Vec<MessageAttachment>,
     ) -> Result<RoomMessage, ServerError> {
         self.call(|reply| RoomCommand::SendHumanMessage {
             sender_participant_id,
             content,
             mentions,
+            attachments,
             reply,
         })
         .await

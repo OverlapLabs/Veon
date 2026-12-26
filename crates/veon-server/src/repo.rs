@@ -243,6 +243,7 @@ mod tests {
             sender_participant_id: None,
             kind: MessageKind::System,
             content: "Room created".to_owned(),
+            attachments: Vec::new(),
             referenced_files: Vec::new(),
             mentions: Vec::new(),
             turn_run_id: None,

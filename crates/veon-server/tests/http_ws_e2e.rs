@@ -378,6 +378,7 @@ async fn run_two_turn_mention_handoff(
             room_id,
             content: "Hey @Codex, please explain the feed contract.".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -600,6 +601,7 @@ async fn participant_update_preserves_context_detach_aborts_turn_and_reconnect_r
             room_id,
             content: "@Antigravity please check logs".to_owned(),
             mentions: Vec::new(),
+            attachments: Vec::new(),
         }),
     )
     .await?;
@@ -625,5 +627,84 @@ async fn participant_update_preserves_context_detach_aborts_turn_and_reconnect_r
     })
     .await?;
     assert_eq!(abort.reason, TurnAbortReason::DeviceDisconnected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ws_message_send_roundtrips_image_attachment_and_rejects_invalid() -> Result<()> {
+    let server = TestServer::start().await?;
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Image Attachments E2E" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+
+    let mut ws = connect_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        DeviceId::new(),
+        room_id,
+        vec![ClientCapability::Client],
+    )
+    .await?;
+
+    let attachment = veon_protocol::MessageAttachment {
+        file_name: "mockup.png".to_owned(),
+        mime_type: "image/png".to_owned(),
+        data_base64: "AQIDBA==".to_owned(),
+        size_bytes: 4,
+        width: Some(120),
+        height: Some(80),
+    };
+
+    // Image-only send over WS round-trips via MessageCreated and RoomSnapshot.
+    send_ws(
+        &mut ws,
+        WsEvent::MessageSend(MessageSendPayload {
+            room_id,
+            content: String::new(),
+            mentions: Vec::new(),
+            attachments: vec![attachment.clone()],
+        }),
+    )
+    .await?;
+
+    let created_msg = wait_for_event(&mut ws, |ev| match ev {
+        WsEvent::MessageCreated(m) if !m.attachments.is_empty() => Some(m),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(created_msg.attachments, vec![attachment.clone()]);
+
+    let snap = server.get_snapshot(room_id, "dev:lin:Lin").await?;
+    assert!(
+        snap.messages
+            .iter()
+            .any(|m| m.id == created_msg.id && m.attachments == vec![attachment.clone()])
+    );
+
+    // Invalid attachment (SVG) returns ProtocolErrorCode::InvalidPayload.
+    let mut bad_attachment = attachment;
+    bad_attachment.mime_type = "image/svg+xml".to_owned();
+    send_ws(
+        &mut ws,
+        WsEvent::MessageSend(MessageSendPayload {
+            room_id,
+            content: "bad".to_owned(),
+            mentions: Vec::new(),
+            attachments: vec![bad_attachment],
+        }),
+    )
+    .await?;
+
+    let err = wait_for_event(&mut ws, |ev| match ev {
+        WsEvent::Error(e) => Some(e),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(err.code, veon_protocol::ProtocolErrorCode::InvalidPayload);
     Ok(())
 }
