@@ -28,6 +28,7 @@ This file adds UI and interaction rules for `apps/desktop`. The product-level so
 - Do not add a top-level navigation item for a future feature that has no usable workflow.
 - Put each new feature into the smallest existing level that can explain it.
 - Keep one primary task and one primary action in each visible region.
+- Keep the room feed in the center work surface. Context drawers stay closed by default and open from the room header.
 - Use progressive disclosure for long forms, L0 details, files, and advanced controls.
 - Use section headers and disclosure controls for growing lists.
 - Keep Agent, project, and session selection in the `Agent → Project → Session` tree.

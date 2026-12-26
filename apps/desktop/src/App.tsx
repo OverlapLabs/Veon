@@ -24,7 +24,8 @@ import type {
 export function App() {
   const store = useVeonStore();
   const [section, setSection] = useState<NavSection>('chats');
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  // The room feed is the primary work surface. Context stays closed until the user asks for it.
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
   const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
   const [inviteModal, setInviteModal] = useState<{
