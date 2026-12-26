@@ -40,12 +40,16 @@ export function SettingsView({
 
   return (
     <section className="full-pane settings-pane">
-      <header className="full-pane-header settings-header">
-        <div>
-          <span className="pane-eyebrow">工作区</span>
-          <h2>设置</h2>
+      <header className="full-pane-header settings-header" data-tauri-drag-region>
+        <div data-tauri-drag-region>
+          <span className="pane-eyebrow" data-tauri-drag-region>
+            工作区
+          </span>
+          <h2 data-tauri-drag-region>设置</h2>
         </div>
-        <span className="settings-header-note">只显示当前范围的设置</span>
+        <span className="settings-header-note" data-tauri-drag-region>
+          只显示当前范围的设置
+        </span>
       </header>
 
       <div className="settings-layout">

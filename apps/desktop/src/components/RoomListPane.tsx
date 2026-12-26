@@ -115,10 +115,14 @@ export function RoomListPane({
 
   return (
     <section className="room-list-pane" aria-label="群聊列表">
-      <div className="room-list-header">
-        <div className="room-list-title-wrap">
-          <span className="pane-eyebrow">工作区</span>
-          <span className="room-list-heading">群聊</span>
+      <div className="room-list-header" data-tauri-drag-region>
+        <div className="room-list-title-wrap" data-tauri-drag-region>
+          <span className="pane-eyebrow" data-tauri-drag-region>
+            工作区
+          </span>
+          <span className="room-list-heading" data-tauri-drag-region>
+            群聊
+          </span>
         </div>
         <div className="plus-menu-wrap" ref={menuRef}>
           <button

@@ -37,7 +37,7 @@ export function LeftRail({
         : '未连接';
 
   return (
-    <aside className="left-rail" aria-label="主导航">
+    <aside className="left-rail" aria-label="主导航" data-tauri-drag-region>
       <div className="rail-brand" title="Veon">
         <img src={veonLogo} alt="Veon" />
       </div>

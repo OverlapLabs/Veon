@@ -69,7 +69,8 @@ export function ConnectScreen({ onConnect }: ConnectScreenProps) {
   };
 
   return (
-    <div className="connect-screen">
+    <div className="connect-screen" data-tauri-drag-region>
+      <div className="window-drag-strip" data-tauri-drag-region />
       <form className="connect-card" onSubmit={handleSubmit}>
         <div className="connect-brand" style={{ marginBottom: 22 }}>
           <img src={veonLogo} alt="Veon" />

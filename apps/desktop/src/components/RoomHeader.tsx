@@ -35,7 +35,7 @@ export function RoomHeader({
   const visibleRoster = [...humans, ...activeAgents].slice(0, 6);
 
   return (
-    <header className="room-header">
+    <header className="room-header" data-tauri-drag-region>
       <GroupAvatar
         title={room.title}
         participants={participants}
@@ -43,24 +43,24 @@ export function RoomHeader({
         archived={isArchived}
       />
 
-      <div className="room-header-identity">
-        <div className="room-header-title">
-          <h2>{room.title}</h2>
+      <div className="room-header-identity" data-tauri-drag-region>
+        <div className="room-header-title" data-tauri-drag-region>
+          <h2 data-tauri-drag-region>{room.title}</h2>
         </div>
-        <div className="room-header-sub">
+        <div className="room-header-sub" data-tauri-drag-region>
           <i
             className={`status-dot${
               streaming ? '' : liveAgents.length > 0 ? '' : ' offline'
             }`}
           />
           {streaming ? (
-            <span style={{ color: 'var(--accent-primary)', fontWeight: 500 }}>
+            <span style={{ color: 'var(--accent-primary)', fontWeight: 500 }} data-tauri-drag-region>
               发言中 {streaming.round_index}/{streaming.round_limit}
             </span>
           ) : isArchived ? (
-            <span>已归档</span>
+            <span data-tauri-drag-region>已归档</span>
           ) : (
-            <span>
+            <span data-tauri-drag-region>
               {humans.length} 人{activeAgents.length > 0 ? ` · ${liveAgents.length} 对话` : ''}
             </span>
           )}

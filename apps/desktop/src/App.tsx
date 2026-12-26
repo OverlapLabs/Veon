@@ -92,7 +92,7 @@ export function App() {
 
   return (
     <div className="workspace-shell">
-      <div className="rail-drag-region" data-tauri-drag-region />
+      <div className="window-drag-strip" data-tauri-drag-region />
 
       <LeftRail
         displayName={currentUser.display_name}

@@ -54,7 +54,7 @@ export function RightDrawer({
 
   return (
     <aside className="right-drawer" aria-label="群信息抽屉">
-      <div className="drawer-tabs">
+      <div className="drawer-tabs" data-tauri-drag-region>
         <button
           type="button"
           className={`drawer-tab${tab === 'members' ? ' active' : ''}`}
