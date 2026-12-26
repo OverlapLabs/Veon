@@ -15,13 +15,14 @@ use crate::discovery::{
 };
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
-use crate::runners::codex_app_server::run_codex_app_server_turn;
+use crate::runners::codex_app_server::run_codex_app_server_turn_with_images;
+use crate::runners::codex_followup::{CodexFollowupOutcome, run_codex_decision_followup};
 pub use crate::runners::codex_rpc::parse_codex_json_line;
 use crate::runners::process::resolve_binary_with_home;
-use crate::runners::prompt::build_turn_prompt;
+use crate::runners::prompt::prepare_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::session::{DiscoveredSession, RefreshMechanism};
-use crate::writeback::write_decision_file;
+use crate::writeback::{decision_followup_prompt, write_decision_file};
 
 const CODEX_INSTALL_HINT: &str = "npm install -g @openai/codex";
 
@@ -152,12 +153,13 @@ impl AgentAdapter for CodexAdapter {
                     adapter: "codex".to_owned(),
                     detail: "could not locate 'codex' binary".to_owned(),
                 })?;
-        let prompt = build_turn_prompt(&effective_req);
-        run_codex_app_server_turn(
+        let prepared = prepare_turn_prompt(&effective_req, policy.workspace_root())?;
+        run_codex_app_server_turn_with_images(
             &binary,
             &effective_req,
             policy.workspace_root(),
-            &prompt,
+            &prepared.prompt,
+            &prepared.image_paths,
             &events_tx,
             &cancel,
         )
@@ -170,12 +172,46 @@ impl AgentAdapter for CodexAdapter {
         payload: &DecisionSyncPayload,
     ) -> Result<WriteBackOutcome, BridgeError> {
         let decision_file = write_decision_file(workspace_root, payload)?;
+        if payload
+            .local_session_ref
+            .as_deref()
+            .or(payload.runtime_session_ref.as_deref())
+            .is_some_and(|session| !session.trim().is_empty())
+        {
+            let binary =
+                self.resolve_codex_binary()
+                    .ok_or_else(|| BridgeError::AdapterUnavailable {
+                        adapter: "codex".to_owned(),
+                        detail: "could not locate 'codex' binary for decision follow-up".to_owned(),
+                    })?;
+            let outcome = run_codex_decision_followup(
+                &binary,
+                workspace_root,
+                payload,
+                &decision_followup_prompt(payload, &decision_file),
+            )
+            .await?;
+            let note = match outcome {
+                CodexFollowupOutcome::DeliveredToThread(thread_id) => format!(
+                    "Decision was sent to the original Codex thread ({thread_id}) through app-server."
+                ),
+                CodexFollowupOutcome::DeferredActiveWriter(thread_id) => format!(
+                    "Saved decision markdown; original Codex thread ({thread_id}) is currently open in Codex Desktop."
+                ),
+            };
+            return Ok(WriteBackOutcome {
+                decision_file,
+                refresh_applied: RefreshMechanism::FocusWindowRefresh {
+                    app_name: "Codex".to_owned(),
+                },
+                note,
+            });
+        }
         Ok(WriteBackOutcome {
             decision_file,
-            refresh_applied: RefreshMechanism::FocusWindowRefresh {
-                app_name: "Codex".to_owned(),
-            },
-            note: "Saved decision markdown; focusing the Codex desktop window triggers thread/list + thread/read refresh.".to_owned(),
+            refresh_applied: RefreshMechanism::WorkspaceFileAndMcp,
+            note: "Saved decision markdown because no original Codex thread was attached."
+                .to_owned(),
         })
     }
 }
@@ -269,6 +305,20 @@ mod tests {
         let ephemeral_rpc = CodexAdapter::build_app_server_ephemeral_fork_rpc(2, "thr_123");
         assert_eq!(ephemeral_rpc["params"]["ephemeral"], true);
         assert!(ephemeral_rpc["params"].get("threadSource").is_none());
+
+        let image_rpc = CodexAdapter::build_app_server_turn_start_rpc_with_images(
+            3,
+            "thr_123",
+            "inspect the screenshot",
+            None,
+            None,
+            &[PathBuf::from("/workspace/.veon/rooms/r/attachments/1.png")],
+        );
+        assert_eq!(image_rpc["params"]["input"][1]["type"], "localImage");
+        assert_eq!(
+            image_rpc["params"]["input"][1]["path"],
+            "/workspace/.veon/rooms/r/attachments/1.png"
+        );
         Ok(())
     }
 
@@ -330,6 +380,76 @@ for raw in sys.stdin:
             "ephemeral fallback must not overwrite saved runtime thread ID"
         );
         assert_eq!(done_session_id, None);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn decision_sync_prefers_original_codex_thread_and_tolerates_writer_lock()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let script = dir.path().join("mock-codex-followup.py");
+        std::fs::write(
+            &script,
+            r#"#!/usr/bin/env python3
+import json, pathlib, sys
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    mid = msg.get("id")
+    method = msg.get("method")
+    if method == "initialize":
+        print(json.dumps({"id": mid, "result": {}}), flush=True)
+    elif method == "thread/resume":
+        tid = msg["params"]["threadId"]
+        pathlib.Path("resumed-thread.txt").write_text(tid)
+        if tid == "codex-locked":
+            print(json.dumps({"id": mid, "error": {"code": -32600, "message": "thread-store conflict: already has an active writer"}}), flush=True)
+        else:
+            print(json.dumps({"id": mid, "result": {"thread": {"id": tid}}}), flush=True)
+    elif method == "turn/start":
+        print(json.dumps({"id": mid, "result": {"turn": {"id": "decision-turn"}}}), flush=True)
+        print(json.dumps({"method": "item/agentMessage/delta", "params": {"itemId": "m1", "delta": "Decision received."}}), flush=True)
+        print(json.dumps({"method": "turn/completed", "params": {"turn": {"id": "decision-turn", "status": "completed"}}}), flush=True)
+"#,
+        )?;
+        let mut perms = std::fs::metadata(&script)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms)?;
+
+        let adapter = CodexAdapter::with_home(dir.path().to_path_buf());
+        adapter.set_binary_override(Some(script));
+        let mut payload = DecisionSyncPayload {
+            decision_id: veon_protocol::DecisionId::new(),
+            room_id: RoomId::new(),
+            participant_id: ParticipantId::new(),
+            local_session_ref: Some("codex-original".to_owned()),
+            attach_mode: SessionAttachMode::ForkNewSession,
+            content: "Use the agreed cursor contract.".to_owned(),
+            source_message_ids: Vec::new(),
+            selected_proposals: Vec::new(),
+            discussion_summary: String::new(),
+            agent_conclusions: Vec::new(),
+            referenced_files: Vec::new(),
+            runtime_session_ref: Some("codex-shadow-fork".to_owned()),
+            adapter_kind: Some(AdapterKind::Codex),
+        };
+
+        let outcome = adapter.write_back_decision(dir.path(), &payload).await?;
+        assert!(outcome.note.contains("codex-original"));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("resumed-thread.txt"))?,
+            "codex-original"
+        );
+        assert!(outcome.decision_file.exists());
+
+        // When Codex Desktop holds the writer lock on the original thread, write-back still succeeds.
+        payload.local_session_ref = Some("codex-locked".to_owned());
+        let locked_outcome = adapter.write_back_decision(dir.path(), &payload).await?;
+        assert!(
+            locked_outcome
+                .note
+                .contains("currently open in Codex Desktop")
+        );
         Ok(())
     }
 }

@@ -95,13 +95,6 @@ pub(super) struct AppendMessageInput {
     pub reply_to_seq: Option<i64>,
 }
 
-pub(super) fn strip_attachment_data(mut message: RoomMessage) -> RoomMessage {
-    for attachment in &mut message.attachments {
-        attachment.data_base64.clear();
-    }
-    message
-}
-
 const MAX_ACTIVITY_LOG_ENTRIES: usize = 24;
 
 pub(super) fn push_turn_activity(

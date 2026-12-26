@@ -581,8 +581,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn human_image_attachment_roundtrips_and_strips_base64_for_agent_turns()
-    -> Result<(), ServerError> {
+    async fn human_image_attachment_roundtrips_for_agent_turns() -> Result<(), ServerError> {
         let registry = RoomRegistry::new();
         let lin = UserId::new();
         let handle = registry
@@ -664,7 +663,10 @@ mod tests {
                     assert_eq!(unread.attachments[0].size_bytes, 3);
                     assert_eq!(unread.attachments[0].width, Some(640));
                     assert_eq!(unread.attachments[0].height, Some(480));
-                    assert_eq!(unread.attachments[0].data_base64, "");
+                    assert_eq!(
+                        unread.attachments[0].data_base64,
+                        valid_attachment.data_base64
+                    );
                     saw_turn_start = true;
                 }
                 _ => {}

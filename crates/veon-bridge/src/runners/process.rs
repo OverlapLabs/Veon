@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -36,85 +37,9 @@ impl ParsedStreamState {
     }
 }
 
-const MAX_THOUGHT_SUMMARY_CHARS: usize = 120;
-const THOUGHT_FLUSH_MIN_BYTES: usize = 48;
-
-/// Normalizes and scrubs a thinking/reasoning snippet into a concise one-line status update.
-pub(crate) fn summarize_thought_text(raw: &str) -> Option<String> {
-    let scrubbed = scrub_outbound_text(raw).redacted_text;
-    let last_meaningful = scrubbed
-        .lines()
-        .rev()
-        .map(|line| {
-            line.trim()
-                .trim_start_matches(['#', '-', '*', '>', ' '])
-                .replace("**", "")
-        })
-        .find(|line| !line.trim().is_empty())?;
-    let collapsed = last_meaningful
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if collapsed.is_empty() {
-        return None;
-    }
-    let truncated = if collapsed.chars().count() > MAX_THOUGHT_SUMMARY_CHARS {
-        let head: String = collapsed.chars().take(MAX_THOUGHT_SUMMARY_CHARS).collect();
-        format!("{head}…")
-    } else {
-        collapsed
-    };
-    Some(format!("思考：{truncated}"))
-}
-
-/// Buffers streamed thought deltas and flushes on newline, sentence punctuation, or >= 48 bytes.
-pub(crate) fn push_thought_delta(state: &mut ParsedStreamState, delta: &str) -> Option<String> {
-    if delta.is_empty() {
-        return None;
-    }
-    state.thought_buffer.push_str(delta);
-    let should_emit = delta.contains('\n')
-        || delta.trim_end().ends_with(['.', '。', '!', '?', '；', ';'])
-        || state
-            .thought_buffer
-            .len()
-            .saturating_sub(state.thought_emitted_len)
-            >= THOUGHT_FLUSH_MIN_BYTES;
-    if !state.has_unemitted_thought() || !should_emit {
-        return None;
-    }
-    let status = summarize_thought_text(&state.thought_buffer)?;
-    state.thought_emitted_len = state.thought_buffer.len();
-    Some(status)
-}
-
-/// Flushes any unemitted buffered thought text and clears the thought buffer.
-pub(crate) fn flush_thought_buffer(state: &mut ParsedStreamState) -> Option<String> {
-    let status = state
-        .has_unemitted_thought()
-        .then(|| summarize_thought_text(&state.thought_buffer))
-        .flatten();
-    state.thought_buffer.clear();
-    state.thought_emitted_len = 0;
-    status
-}
-
-/// Scrubs outbound streamed text and status payloads before forwarding to the event channel.
-pub(crate) fn scrub_turn_event(event: LocalTurnEvent) -> LocalTurnEvent {
-    match event {
-        LocalTurnEvent::Delta { text } => LocalTurnEvent::Delta {
-            text: scrub_outbound_text(&text).redacted_text,
-        },
-        LocalTurnEvent::Status {
-            status_text,
-            active_file,
-        } => LocalTurnEvent::Status {
-            status_text: scrub_outbound_text(&status_text).redacted_text,
-            active_file,
-        },
-        other => other,
-    }
-}
+pub(crate) use crate::runners::thought::{
+    flush_thought_buffer, push_thought_delta, scrub_turn_event, summarize_thought_text,
+};
 
 /// Resolves an executable from an explicit env override, `$PATH`, or extra candidate paths.
 pub fn resolve_binary(
@@ -161,6 +86,50 @@ pub fn resolve_binary_with_home(
         .map(|dir| Path::new(dir).join(name))
         .chain(extra_candidates.iter().map(PathBuf::from))
         .find(|p| p.is_file())
+}
+
+pub(crate) const DECISION_FOLLOWUP_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Runs a one-shot local CLI command with a hard timeout and `kill_on_drop` cleanup.
+/// Used for decision follow-ups whose generated answer is not part of the room stream.
+pub(crate) async fn run_one_shot_cli(
+    binary: &Path,
+    args: &[String],
+    workspace_root: &Path,
+    timeout_limit: Duration,
+) -> Result<(), BridgeError> {
+    let mut cmd = Command::new(binary);
+    cmd.args(args)
+        .current_dir(workspace_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+
+    let child = cmd.spawn()?;
+    let output = tokio::time::timeout(timeout_limit, child.wait_with_output())
+        .await
+        .map_err(|_| {
+            BridgeError::Internal(format!(
+                "decision follow-up CLI timed out after {}s",
+                timeout_limit.as_secs()
+            ))
+        })??;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let detail = if stderr.is_empty() {
+        format!("agent process exited with status {}", output.status)
+    } else {
+        format!(
+            "agent process exited with status {}: {stderr}",
+            output.status
+        )
+    };
+    Err(BridgeError::Internal(detail))
 }
 
 /// Spawns a read-only agent CLI in an isolated process group using fail-closed `AutoBlock` policy.

@@ -8,7 +8,7 @@ use veon_protocol::{
     TurnRun, TurnRunId, TurnRunStatus, TurnStartPayload, TurnStatusPayload, WsEvent,
 };
 
-use crate::actor::command::{AppendMessageInput, push_turn_activity, strip_attachment_data};
+use crate::actor::command::{AppendMessageInput, push_turn_activity};
 use crate::actor::mentions::merge_mentions;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
@@ -278,7 +278,6 @@ impl RoomActor {
             .iter()
             .filter(|m| m.seq > last_seen)
             .cloned()
-            .map(strip_attachment_data)
             .collect();
         let participant = self.participants.iter().find(|p| p.id == participant_id);
         let mut peer_contexts: Vec<_> = self.contexts.values().cloned().collect();
