@@ -343,9 +343,6 @@ pub enum DecisionAckStatus {
     Failed,
 }
 
-/// Per-session handoff lifecycle. Kept as an alias for wire compatibility with v1 clients.
-pub type HandoffStatus = DecisionAckStatus;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
