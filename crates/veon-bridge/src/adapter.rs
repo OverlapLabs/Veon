@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use veon_protocol::{AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, TurnStartPayload};
@@ -9,6 +10,17 @@ use crate::error::BridgeError;
 use crate::extractor::ContextPacketDraft;
 use crate::scrubber::SecretFinding;
 use crate::session::{DiscoveredSession, RefreshMechanism};
+
+/// Availability snapshot for a local agent's CLI executable (e.g. `agy`, `codex`, `claude`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdapterCliStatus {
+    pub adapter_kind: AdapterKind,
+    pub cli_name: String,
+    pub available: bool,
+    pub resolved_path: Option<String>,
+    pub configured_path: Option<String>,
+    pub install_hint: Option<String>,
+}
 
 /// Controls what `veon-bridge` does when an agent's final reply triggers the local secret scrubber.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -57,6 +69,21 @@ pub struct WriteBackOutcome {
 pub trait AgentAdapter: Send + Sync {
     fn kind(&self) -> AdapterKind;
     fn capability_mode(&self) -> AdapterCapabilityMode;
+
+    /// Reports whether this adapter's local CLI binary is currently available.
+    fn cli_status(&self) -> AdapterCliStatus {
+        AdapterCliStatus {
+            adapter_kind: self.kind(),
+            cli_name: format!("{:?}", self.kind()).to_ascii_lowercase(),
+            available: self.capability_mode() == AdapterCapabilityMode::Passive,
+            resolved_path: None,
+            configured_path: None,
+            install_hint: None,
+        }
+    }
+
+    /// Applies or clears a user-configured CLI executable path override at runtime.
+    fn set_binary_override(&self, _path: Option<PathBuf>) {}
 
     /// Discovers existing local sessions (both GUI and CLI when supported) without reading secrets.
     async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError>;

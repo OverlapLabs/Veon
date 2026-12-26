@@ -5,12 +5,13 @@ use std::sync::Arc;
 use tracing::warn;
 use veon_protocol::AdapterKind;
 
-use crate::adapter::AgentAdapter;
+use crate::adapter::{AdapterCliStatus, AgentAdapter};
 use crate::discovery::DiscoveryConfig;
 use crate::error::BridgeError;
 use crate::extractor::ContextPacketDraft;
 use crate::runners::{AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter};
 use crate::session::DiscoveredSession;
+use crate::state::LocalStateStore;
 
 /// Open-Closed registry for local AI agent adapters.
 ///
@@ -83,6 +84,75 @@ impl AdapterRegistry {
             })?;
         adapter.extract_l0(session_id).await
     }
+
+    /// Returns CLI readiness for all registered adapters in deterministic display order.
+    pub fn cli_statuses(&self) -> Vec<AdapterCliStatus> {
+        const ORDER: &[AdapterKind] = &[
+            AdapterKind::Antigravity,
+            AdapterKind::Codex,
+            AdapterKind::ClaudeCode,
+            AdapterKind::Cursor,
+            AdapterKind::OpenCode,
+            AdapterKind::Custom,
+        ];
+        let mut statuses = Vec::new();
+        for kind in ORDER {
+            if let Some(adapter) = self.adapters.get(kind) {
+                statuses.push(adapter.cli_status());
+            }
+        }
+        statuses
+    }
+
+    /// Loads any persisted user-configured CLI binary paths from `LocalStateStore`.
+    pub fn apply_persisted_cli_paths(&self, state: &LocalStateStore) {
+        for (&kind, adapter) in &self.adapters {
+            if let Ok(Some(path)) = state.get_adapter_cli_path(kind) {
+                adapter.set_binary_override(Some(path));
+            }
+        }
+    }
+
+    /// Validates, persists, and applies a user-supplied CLI path (or clears it when `None`).
+    pub fn configure_cli_path(
+        &self,
+        state: &LocalStateStore,
+        kind: AdapterKind,
+        raw_path: Option<&str>,
+    ) -> Result<AdapterCliStatus, BridgeError> {
+        let adapter = self
+            .get(kind)
+            .ok_or_else(|| BridgeError::AdapterUnavailable {
+                adapter: format!("{kind:?}"),
+                detail: "adapter is not registered".to_owned(),
+            })?;
+
+        let trimmed = raw_path.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(input) = trimmed {
+            let expanded = expand_tilde(input);
+            if !expanded.is_file() {
+                return Err(BridgeError::Internal(format!(
+                    "CLI executable not found at '{}'",
+                    expanded.display()
+                )));
+            }
+            state.set_adapter_cli_path(kind, &expanded)?;
+            adapter.set_binary_override(Some(expanded));
+        } else {
+            state.clear_adapter_cli_path(kind)?;
+            adapter.set_binary_override(None);
+        }
+        Ok(adapter.cli_status())
+    }
+}
+
+fn expand_tilde(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(rest);
+    }
+    PathBuf::from(raw)
 }
 
 #[cfg(test)]
@@ -159,5 +229,46 @@ mod tests {
         let found = registry.discover_all(10).await;
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].session_id, "custom-1");
+    }
+
+    #[test]
+    fn configures_and_rehydrates_adapter_cli_override_paths()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let fake_agy = dir.path().join("custom-agy");
+        std::fs::write(&fake_agy, "#!/bin/sh\n")?;
+        let state = LocalStateStore::open(dir.path().join("bridge.db"))?;
+
+        let registry = AdapterRegistry::with_default_adapters(dir.path().to_path_buf());
+        let updated =
+            registry.configure_cli_path(&state, AdapterKind::Antigravity, fake_agy.to_str())?;
+        assert!(updated.available);
+        assert_eq!(
+            updated.resolved_path.as_deref(),
+            Some(fake_agy.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            updated.configured_path.as_deref(),
+            Some(fake_agy.to_string_lossy().as_ref())
+        );
+
+        let missing = registry.configure_cli_path(
+            &state,
+            AdapterKind::Antigravity,
+            Some("/nonexistent/path/to/agy"),
+        );
+        assert!(missing.is_err());
+
+        let reloaded = AdapterRegistry::with_default_adapters(dir.path().to_path_buf());
+        reloaded.apply_persisted_cli_paths(&state);
+        let statuses = reloaded.cli_statuses();
+        let agy_status = statuses
+            .iter()
+            .find(|s| s.adapter_kind == AdapterKind::Antigravity);
+        assert_eq!(
+            agy_status.and_then(|s| s.configured_path.as_deref()),
+            Some(fake_agy.to_string_lossy().as_ref())
+        );
+        Ok(())
     }
 }

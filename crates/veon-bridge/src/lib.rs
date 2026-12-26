@@ -11,7 +11,9 @@ pub mod state;
 pub mod transport;
 pub mod writeback;
 
-pub use adapter::{AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome};
+pub use adapter::{
+    AdapterCliStatus, AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome,
+};
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;
 pub use extractor::{ContextPacketDraft, draft_from_discovered_session, extract_antigravity_l0};

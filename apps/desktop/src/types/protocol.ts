@@ -56,6 +56,15 @@ export interface DiscoveredSession {
   recommended_attach_mode: SessionAttachMode;
 }
 
+export interface AdapterCliStatus {
+  adapter_kind: AdapterKind;
+  cli_name: string;
+  available: boolean;
+  resolved_path: string | null;
+  configured_path: string | null;
+  install_hint: string | null;
+}
+
 export interface SecretFinding {
   rule_id: string;
   description: string;

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
+  AdapterCliStatus,
   AdapterKind,
   BridgeConnectionStatus,
   ConnectionInfo,
@@ -357,6 +358,26 @@ export const veonClient = {
       return invoke<DiscoveredSession[]>('discover_local_sessions', { limit });
     }
     return [];
+  },
+
+  async getAdapterCliStatuses(): Promise<AdapterCliStatus[]> {
+    if (isTauriRuntime()) {
+      return invoke<AdapterCliStatus[]>('get_adapter_cli_statuses');
+    }
+    return [];
+  },
+
+  async setAdapterCliPath(
+    adapterKind: AdapterKind,
+    binaryPath: string | null,
+  ): Promise<AdapterCliStatus> {
+    if (isTauriRuntime()) {
+      return invoke<AdapterCliStatus>('set_adapter_cli_path', {
+        adapterKind,
+        binaryPath,
+      });
+    }
+    throw new Error('本地 CLI 路径配置仅在 Tauri 桌面端可用');
   },
 
   async extractL0Draft(adapterKind: AdapterKind, sessionId: string): Promise<ContextPacketDraft> {

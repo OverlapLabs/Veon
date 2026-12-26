@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -8,42 +9,53 @@ use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, SessionAttachMode, TurnStartPayload,
 };
 
-use crate::adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
+use crate::adapter::{AdapterCliStatus, AgentAdapter, LocalTurnEvent, WriteBackOutcome};
 use crate::discovery::{DiscoveryConfig, codex::discover_codex_sessions};
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
-use crate::runners::process::{ParsedStreamState, resolve_binary, run_streaming_cli};
+use crate::runners::process::{ParsedStreamState, resolve_binary_with_home, run_streaming_cli};
 use crate::runners::prompt::build_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::session::{DiscoveredSession, RefreshMechanism};
 use crate::writeback::write_decision_file;
 
+const CODEX_INSTALL_HINT: &str = "npm install -g @openai/codex";
+
 #[derive(Debug, Clone)]
 pub struct CodexAdapter {
     home_dir: PathBuf,
-    binary_override: Option<PathBuf>,
+    binary_override: Arc<RwLock<Option<PathBuf>>>,
 }
 
 impl CodexAdapter {
     pub fn from_system() -> Result<Self, BridgeError> {
         let cfg = DiscoveryConfig::from_system()?;
-        Ok(Self {
-            home_dir: cfg.home_dir,
-            binary_override: None,
-        })
+        Ok(Self::with_home(cfg.home_dir))
     }
 
     pub fn with_home(home_dir: PathBuf) -> Self {
         Self {
             home_dir,
-            binary_override: None,
+            binary_override: Arc::new(RwLock::new(None)),
         }
     }
 
-    pub fn resolve_codex_binary(&self) -> Option<PathBuf> {
+    fn configured_override(&self) -> Option<PathBuf> {
         self.binary_override
-            .clone()
-            .or_else(|| resolve_binary("VEON_CODEX_BIN", "codex", &[]))
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub fn resolve_codex_binary(&self) -> Option<PathBuf> {
+        let configured = self.configured_override();
+        resolve_binary_with_home(
+            configured.as_deref(),
+            "VEON_CODEX_BIN",
+            "codex",
+            Some(&self.home_dir),
+            &[],
+        )
     }
 
     /// Builds `codex exec resume` arguments that preserve existing GUI/CLI thread lineage
@@ -169,6 +181,25 @@ impl AgentAdapter for CodexAdapter {
 
     fn capability_mode(&self) -> AdapterCapabilityMode {
         AdapterCapabilityMode::Active
+    }
+
+    fn cli_status(&self) -> AdapterCliStatus {
+        let configured = self.configured_override();
+        let resolved = self.resolve_codex_binary();
+        AdapterCliStatus {
+            adapter_kind: AdapterKind::Codex,
+            cli_name: "codex".to_owned(),
+            available: resolved.is_some(),
+            resolved_path: resolved.map(|p| p.display().to_string()),
+            configured_path: configured.map(|p| p.display().to_string()),
+            install_hint: Some(CODEX_INSTALL_HINT.to_owned()),
+        }
+    }
+
+    fn set_binary_override(&self, path: Option<PathBuf>) {
+        if let Ok(mut guard) = self.binary_override.write() {
+            *guard = path;
+        }
     }
 
     async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError> {

@@ -42,6 +42,7 @@ impl DesktopState {
     pub fn new() -> Result<Self, String> {
         let local_state = LocalStateStore::open_default().map_err(|e| e.to_string())?;
         let registry = AdapterRegistry::from_system().map_err(|e| e.to_string())?;
+        registry.apply_persisted_cli_paths(&local_state);
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(15))
             .build()

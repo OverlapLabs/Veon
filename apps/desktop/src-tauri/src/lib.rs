@@ -30,6 +30,8 @@ pub fn run() {
             commands_bridge::disconnect_workspace,
             commands_bridge::get_connection_info,
             commands_bridge::discover_local_sessions,
+            commands_bridge::get_adapter_cli_statuses,
+            commands_bridge::set_adapter_cli_path,
             commands_bridge::extract_l0_draft,
             commands_bridge::mount_local_session,
             commands_bridge::unmount_local_session,

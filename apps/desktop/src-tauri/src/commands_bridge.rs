@@ -6,8 +6,8 @@ use tauri::{AppHandle, Emitter, State};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use veon_bridge::{
-    BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus, ContextPacketDraft,
-    DiscoveredSession, LocalParticipantBinding,
+    AdapterCliStatus, BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus,
+    ContextPacketDraft, DiscoveredSession, LocalParticipantBinding,
 };
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, ClientCapability, ContextPacket, ParticipantId,
@@ -167,6 +167,25 @@ pub async fn discover_local_sessions(
 }
 
 #[tauri::command]
+pub async fn get_adapter_cli_statuses(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<AdapterCliStatus>, String> {
+    Ok(state.registry.cli_statuses())
+}
+
+#[tauri::command]
+pub async fn set_adapter_cli_path(
+    state: State<'_, DesktopState>,
+    adapter_kind: AdapterKind,
+    binary_path: Option<String>,
+) -> Result<AdapterCliStatus, String> {
+    state
+        .registry
+        .configure_cli_path(&state.local_state, adapter_kind, binary_path.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn extract_l0_draft(
     state: State<'_, DesktopState>,
     adapter_kind: AdapterKind,
@@ -195,13 +214,26 @@ pub async fn mount_local_session(
             args.adapter_kind
         )
     })?;
+    let capability_mode = args.capability_mode.unwrap_or(adapter.capability_mode());
+    if capability_mode == AdapterCapabilityMode::Active {
+        let cli = adapter.cli_status();
+        if !cli.available {
+            return Err(match cli.install_hint {
+                Some(hint) => format!(
+                    "未检测到 {} CLI，请先在设置中配置路径或安装（{}）后再接入",
+                    cli.cli_name, hint
+                ),
+                None => format!("未检测到 {} CLI，请先配置可执行文件路径后再接入", cli.cli_name),
+            });
+        }
+    }
 
     let upsert_req = UpsertParticipantRequest {
         participant_id: None,
         display_name: Some(args.display_name),
         device_id: Some(device_id),
         adapter_kind: Some(args.adapter_kind),
-        capability_mode: Some(args.capability_mode.unwrap_or(adapter.capability_mode())),
+        capability_mode: Some(capability_mode),
         attach_mode: Some(
             args.attach_mode
                 .unwrap_or(SessionAttachMode::ForkNewSession),

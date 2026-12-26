@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
+  AdapterCliStatus,
   AdapterKind,
   ContextPacketDraft,
   DiscoveredSession,
@@ -32,6 +33,7 @@ import {
   shortenWorkspacePath,
   suggestAgentMentionName,
 } from '../utils/sessionTree';
+import { AdapterCliConfigBox } from './AdapterCliConfigBox';
 import { Avatar, adapterLabel } from './Avatar';
 
 interface SelectedInviteItem {
@@ -57,10 +59,15 @@ interface InviteAgentModalProps {
   roomTitle: string;
   participants: ParticipantSummary[];
   localSessions: DiscoveredSession[];
+  cliStatuses: AdapterCliStatus[];
   discovering: boolean;
   defaultAttachMode: SessionAttachMode;
   initialSession?: DiscoveredSession | null;
   onRefreshSessions: () => void;
+  onConfigureCliPath: (
+    adapterKind: AdapterKind,
+    binaryPath: string | null,
+  ) => Promise<AdapterCliStatus>;
   onMountBatch: (items: MountSessionArgs[]) => Promise<ParticipantSummary[]>;
   onClose: () => void;
   onMounted?: (mounted: ParticipantSummary[]) => void;
@@ -75,10 +82,12 @@ export function InviteAgentModal({
   roomTitle,
   participants,
   localSessions,
+  cliStatuses,
   discovering,
   defaultAttachMode,
   initialSession,
   onRefreshSessions,
+  onConfigureCliPath,
   onMountBatch,
   onClose,
   onMounted,
@@ -130,6 +139,33 @@ export function InviteAgentModal({
     if (activeAdapter === 'all') return agentGroups;
     return agentGroups.filter((g) => g.adapterKind === activeAdapter);
   }, [agentGroups, activeAdapter]);
+
+  const cliByAdapter = useMemo(
+    () => new Map(cliStatuses.map((status) => [status.adapter_kind, status])),
+    [cliStatuses],
+  );
+
+  const relevantCliStatuses = useMemo(() => {
+    const kinds = new Set<AdapterKind>();
+    if (manualMode) {
+      kinds.add(manualAdapter);
+    } else {
+      for (const item of selected) {
+        kinds.add(item.session.adapter_kind);
+      }
+    }
+    const list: AdapterCliStatus[] = [];
+    for (const kind of kinds) {
+      const st = cliByAdapter.get(kind);
+      if (st) list.push(st);
+    }
+    return list;
+  }, [cliByAdapter, manualAdapter, manualMode, selected]);
+
+  const missingRequiredClis = useMemo(
+    () => (isTauriRuntime() ? relevantCliStatuses.filter((st) => !st.available) : []),
+    [relevantCliStatuses],
+  );
 
   const addSessionToSelection = (session: DiscoveredSession) => {
     const key = sessionKey(session);
@@ -215,6 +251,12 @@ export function InviteAgentModal({
     setError(null);
 
     if (manualMode) {
+      if (missingRequiredClis.length > 0) {
+        setError(
+          `请先安装或配置 ${missingRequiredClis.map((c) => c.cli_name).join('、')} CLI 后再接入`,
+        );
+        return;
+      }
       if (!manualName.trim() || !manualGoal.trim() || !manualSummary.trim()) {
         setError('请填写 Agent 显示名、目标与分享摘要');
         return;
@@ -256,6 +298,12 @@ export function InviteAgentModal({
 
     if (selected.length === 0) {
       setError('请先从左侧选择至少一个 Agent 会话');
+      return;
+    }
+    if (missingRequiredClis.length > 0) {
+      setError(
+        `请先提供 ${missingRequiredClis.map((c) => c.cli_name).join('、')} CLI 路径或完成安装后再接入`,
+      );
       return;
     }
 
@@ -397,6 +445,19 @@ export function InviteAgentModal({
                 placeholder="api/feed.rs, web/useFeed.ts"
               />
             </div>
+            {isTauriRuntime() && relevantCliStatuses.length > 0 && (
+              <div className="picker-cli-stack">
+                {relevantCliStatuses.map((status) => (
+                  <AdapterCliConfigBox
+                    key={status.adapter_kind}
+                    status={status}
+                    compact
+                    onSavePath={onConfigureCliPath}
+                    onRecheck={onRefreshSessions}
+                  />
+                ))}
+              </div>
+            )}
             {error && <div className="connect-error">{error}</div>}
           </div>
         ) : (
@@ -585,6 +646,19 @@ export function InviteAgentModal({
               </div>
 
               <div className="picker-selected-scroll">
+                {isTauriRuntime() && relevantCliStatuses.length > 0 && (
+                  <div className="picker-cli-stack">
+                    {relevantCliStatuses.map((status) => (
+                      <AdapterCliConfigBox
+                        key={status.adapter_kind}
+                        status={status}
+                        compact
+                        onSavePath={onConfigureCliPath}
+                        onRecheck={onRefreshSessions}
+                      />
+                    ))}
+                  </div>
+                )}
                 {selected.length === 0 ? (
                   <div className="picker-empty" style={{ paddingTop: 72 }}>
                     <p style={{ margin: 0, fontSize: 13 }}>未选择会话</p>
@@ -755,7 +829,11 @@ export function InviteAgentModal({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={submitting || (!manualMode && selected.length === 0)}
+              disabled={
+                submitting ||
+                missingRequiredClis.length > 0 ||
+                (!manualMode && selected.length === 0)
+              }
             >
               {submitting ? '邀请中...' : manualMode ? '邀请' : `邀请 (${selected.length})`}
             </button>

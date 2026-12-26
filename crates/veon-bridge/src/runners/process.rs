@@ -28,12 +28,35 @@ impl ParsedStreamState {
     }
 }
 
-/// Resolves an executable from an explicit env override, `$PATH`, or known macOS app helper paths.
+/// Resolves an executable from an explicit env override, `$PATH`, or extra candidate paths.
 pub fn resolve_binary(
     env_override: &str,
     name: &str,
     extra_candidates: &[&str],
 ) -> Option<PathBuf> {
+    resolve_binary_with_home(None, env_override, name, None, extra_candidates)
+}
+
+/// Resolves a CLI binary in priority order:
+/// 1. User-configured override path (persisted in Veon settings)
+/// 2. Explicit environment variable (`env_override`)
+/// 3. `$PATH`
+/// 4. Standard user/system CLI locations (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`)
+///    so macOS GUI apps launched without a shell `$PATH` still find standalone CLIs
+/// 5. Adapter-specific `extra_candidates`
+pub fn resolve_binary_with_home(
+    configured_override: Option<&Path>,
+    env_override: &str,
+    name: &str,
+    home_dir: Option<&Path>,
+    extra_candidates: &[&str],
+) -> Option<PathBuf> {
+    if let Some(explicit) = configured_override
+        && explicit.is_file()
+    {
+        return Some(explicit.to_path_buf());
+    }
+
     if let Ok(explicit) = std::env::var(env_override) {
         let path = PathBuf::from(explicit.trim());
         if path.is_file() {
@@ -47,6 +70,20 @@ pub fn resolve_binary(
             if candidate.is_file() {
                 return Some(candidate);
             }
+        }
+    }
+
+    if let Some(home) = home_dir {
+        let local_bin = home.join(".local").join("bin").join(name);
+        if local_bin.is_file() {
+            return Some(local_bin);
+        }
+    }
+
+    for std_dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        let candidate = Path::new(std_dir).join(name);
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
 

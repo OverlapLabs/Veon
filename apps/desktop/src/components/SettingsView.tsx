@@ -1,21 +1,29 @@
 import { Bot, Cable, ChevronRight, LogOut, Moon, Palette, RefreshCw, ShieldCheck, Sun } from 'lucide-react';
 import { useState } from 'react';
 import type {
+  AdapterCliStatus,
+  AdapterKind,
   ConnectionInfo,
   DiscoveredSession,
   SessionAttachMode,
   ThemeMode,
 } from '../types/protocol';
 import { groupSessionsByAgentAndProject } from '../utils/sessionTree';
-import { Avatar } from './Avatar';
+import { AdapterCliConfigBox } from './AdapterCliConfigBox';
+import { Avatar, adapterLabel } from './Avatar';
 
 interface SettingsViewProps {
   connection: ConnectionInfo;
   localSessions: DiscoveredSession[];
+  cliStatuses: AdapterCliStatus[];
   discovering: boolean;
   theme: ThemeMode;
   defaultAttachMode: SessionAttachMode;
   onRefreshSessions: () => void;
+  onConfigureCliPath: (
+    adapterKind: AdapterKind,
+    binaryPath: string | null,
+  ) => Promise<AdapterCliStatus>;
   onChangeTheme: (mode: ThemeMode) => void;
   onChangeAttachMode: (mode: SessionAttachMode) => void;
   onDisconnect: () => void;
@@ -26,10 +34,12 @@ type SettingsPanel = 'connection' | 'agents' | 'appearance';
 export function SettingsView({
   connection,
   localSessions,
+  cliStatuses,
   discovering,
   theme,
   defaultAttachMode,
   onRefreshSessions,
+  onConfigureCliPath,
   onChangeTheme,
   onChangeAttachMode,
   onDisconnect,
@@ -37,6 +47,11 @@ export function SettingsView({
   const [activePanel, setActivePanel] = useState<SettingsPanel>('connection');
   const ack = connection.status.state === 'connected' ? connection.status.ack : null;
   const agentGroups = groupSessionsByAgentAndProject(localSessions);
+  const groupByAdapter = new Map(agentGroups.map((g) => [g.adapterKind, g]));
+  const orderedAdapters: AdapterKind[] =
+    cliStatuses.length > 0
+      ? cliStatuses.map((s) => s.adapter_kind)
+      : agentGroups.map((g) => g.adapterKind);
 
   return (
     <section className="full-pane settings-pane">
@@ -179,27 +194,43 @@ export function SettingsView({
               </div>
 
               <div className="settings-card">
-                {agentGroups.length === 0 ? (
+                {orderedAdapters.length === 0 ? (
                   <div className="settings-empty-copy">暂无本地会话，点击右上角刷新后重试。</div>
                 ) : (
-                  agentGroups.map((group) => (
-                    <div key={group.adapterKind} className="settings-agent-row">
-                      <div className="settings-agent-identity">
-                        <Avatar
-                          name={group.label}
-                          kind="agent"
-                          adapterKind={group.adapterKind}
-                          size={30}
-                          round
-                        />
-                        <div>
-                          <strong>{group.label}</strong>
-                          <span>{group.projects.length} 个项目 · {group.totalCount} 个会话</span>
+                  orderedAdapters.map((kind) => {
+                    const group = groupByAdapter.get(kind);
+                    const cli = cliStatuses.find((s) => s.adapter_kind === kind);
+                    const label = group?.label ?? adapterLabel(kind);
+                    return (
+                      <div key={kind} className="settings-agent-item">
+                        <div className="settings-agent-row">
+                          <div className="settings-agent-identity">
+                            <Avatar name={label} kind="agent" adapterKind={kind} size={30} round />
+                            <div>
+                              <strong>{label}</strong>
+                              <span>
+                                {group
+                                  ? `${group.projects.length} 个项目 · ${group.totalCount} 个会话`
+                                  : '暂未扫描到会话'}
+                              </span>
+                            </div>
+                          </div>
+                          <span
+                            className={`settings-agent-state${cli && !cli.available ? ' missing' : ''}`}
+                          >
+                            {cli ? (cli.available ? '可接入' : `缺少 ${cli.cli_name}`) : '可接入'}
+                          </span>
                         </div>
+                        {cli && (
+                          <AdapterCliConfigBox
+                            status={cli}
+                            onSavePath={onConfigureCliPath}
+                            onRecheck={onRefreshSessions}
+                          />
+                        )}
                       </div>
-                      <span className="settings-agent-state">可接入</span>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>

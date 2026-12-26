@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -8,20 +9,21 @@ use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, SessionAttachMode, TurnStartPayload,
 };
 
-use crate::adapter::{AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome};
+use crate::adapter::{
+    AdapterCliStatus, AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome,
+};
 use crate::discovery::{DiscoveryConfig, antigravity::discover_antigravity_sessions};
 use crate::error::BridgeError;
 pub use crate::runners::antigravity_stream::parse_agy_stream_line;
-use crate::runners::process::{resolve_binary, run_streaming_cli_with_policy};
+use crate::runners::process::{resolve_binary_with_home, run_streaming_cli_with_policy};
 use crate::runners::prompt::build_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::session::{DiscoveredSession, RefreshMechanism, SessionSurface};
 use crate::writeback::write_decision_file;
 
-const MACOS_AGY_CANDIDATES: &[&str] = &[
-    "/Applications/Gemini.app/Contents/Helpers/agy",
-    "/Applications/Antigravity.app/Contents/Helpers/agy",
-];
+const AGY_INSTALL_HINT: &str = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
+
+const MACOS_AGY_CANDIDATES: &[&str] = &["/Applications/Antigravity.app/Contents/Helpers/agy"];
 
 /// Ephemeral per-session `agy --settings` policy for strictly read-only Veon group turns.
 ///
@@ -35,7 +37,7 @@ const READ_ONLY_AGY_SETTINGS: &str = r#"{"agentMode":"","toolPermission":"reques
 #[derive(Debug, Clone)]
 pub struct AntigravityAdapter {
     home_dir: PathBuf,
-    binary_override: Option<PathBuf>,
+    binary_override: Arc<RwLock<Option<PathBuf>>>,
     effort: Option<String>,
     review_policy: OutboundReviewPolicy,
 }
@@ -43,18 +45,13 @@ pub struct AntigravityAdapter {
 impl AntigravityAdapter {
     pub fn from_system() -> Result<Self, BridgeError> {
         let cfg = DiscoveryConfig::from_system()?;
-        Ok(Self {
-            home_dir: cfg.home_dir,
-            binary_override: None,
-            effort: None,
-            review_policy: OutboundReviewPolicy::AutoBlock,
-        })
+        Ok(Self::with_home(cfg.home_dir))
     }
 
     pub fn with_home(home_dir: PathBuf) -> Self {
         Self {
             home_dir,
-            binary_override: None,
+            binary_override: Arc::new(RwLock::new(None)),
             effort: None,
             review_policy: OutboundReviewPolicy::AutoBlock,
         }
@@ -70,10 +67,22 @@ impl AntigravityAdapter {
         self
     }
 
-    pub fn resolve_agy_binary(&self) -> Option<PathBuf> {
+    fn configured_override(&self) -> Option<PathBuf> {
         self.binary_override
-            .clone()
-            .or_else(|| resolve_binary("VEON_AGY_BIN", "agy", MACOS_AGY_CANDIDATES))
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub fn resolve_agy_binary(&self) -> Option<PathBuf> {
+        let configured = self.configured_override();
+        resolve_binary_with_home(
+            configured.as_deref(),
+            "VEON_AGY_BIN",
+            "agy",
+            Some(&self.home_dir),
+            MACOS_AGY_CANDIDATES,
+        )
     }
 
     /// Builds strictly read-only `agy` `stream-json` arguments verified against `agy 1.6.4`.
@@ -169,6 +178,25 @@ impl AgentAdapter for AntigravityAdapter {
 
     fn capability_mode(&self) -> AdapterCapabilityMode {
         AdapterCapabilityMode::Active
+    }
+
+    fn cli_status(&self) -> AdapterCliStatus {
+        let configured = self.configured_override();
+        let resolved = self.resolve_agy_binary();
+        AdapterCliStatus {
+            adapter_kind: AdapterKind::Antigravity,
+            cli_name: "agy".to_owned(),
+            available: resolved.is_some(),
+            resolved_path: resolved.map(|p| p.display().to_string()),
+            configured_path: configured.map(|p| p.display().to_string()),
+            install_hint: Some(AGY_INSTALL_HINT.to_owned()),
+        }
+    }
+
+    fn set_binary_override(&self, path: Option<PathBuf>) {
+        if let Ok(mut guard) = self.binary_override.write() {
+            *guard = path;
+        }
     }
 
     async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError> {

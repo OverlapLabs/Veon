@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type {
+  AdapterCliStatus,
+  AdapterKind,
   BridgeConnectionStatus,
   ConnectionInfo,
   ContextPacket,
@@ -52,6 +54,7 @@ export function useVeonStore() {
   const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
   const [streamingByRoom, setStreamingByRoom] = useState<Record<string, StreamingTurnState>>({});
   const [localSessions, setLocalSessions] = useState<DiscoveredSession[]>([]);
+  const [cliStatuses, setCliStatuses] = useState<AdapterCliStatus[]>([]);
   const [discovering, setDiscovering] = useState(false);
   const [toast, setToast] = useState<{ kind: 'error' | 'success' | 'info'; message: string } | null>(
     null,
@@ -92,11 +95,44 @@ export function useVeonStore() {
     localStorage.setItem(ATTACH_MODE_STORAGE_KEY, mode);
   }, []);
 
+  const refreshCliStatuses = useCallback(async () => {
+    try {
+      const statuses = await veonClient.getAdapterCliStatuses();
+      setCliStatuses(statuses);
+    } catch {
+      // Ignore in browser preview mode.
+    }
+  }, []);
+
+  const configureAdapterCliPath = useCallback(
+    async (adapterKind: AdapterKind, binaryPath: string | null) => {
+      const updated = await veonClient.setAdapterCliPath(adapterKind, binaryPath);
+      setCliStatuses((prev) => {
+        const exists = prev.some((item) => item.adapter_kind === updated.adapter_kind);
+        return exists
+          ? prev.map((item) => (item.adapter_kind === updated.adapter_kind ? updated : item))
+          : [...prev, updated];
+      });
+      showToast(
+        'success',
+        binaryPath
+          ? `已保存 ${updated.cli_name} CLI 路径`
+          : `已恢复 ${updated.cli_name} CLI 自动检测`,
+      );
+      return updated;
+    },
+    [showToast],
+  );
+
   const refreshLocalSessions = useCallback(async () => {
     setDiscovering(true);
     try {
-      const found = await veonClient.discoverLocalSessions(80);
+      const [found, statuses] = await Promise.all([
+        veonClient.discoverLocalSessions(80),
+        veonClient.getAdapterCliStatuses().catch(() => [] as AdapterCliStatus[]),
+      ]);
       setLocalSessions(found);
+      setCliStatuses(statuses);
     } catch (err) {
       showToast('error', `扫描本地会话失败：${String(err)}`);
     } finally {
@@ -511,6 +547,7 @@ export function useVeonStore() {
     unreadByRoom,
     streamingByRoom,
     localSessions,
+    cliStatuses,
     discovering,
     toast,
     theme,
@@ -522,6 +559,8 @@ export function useVeonStore() {
     disconnect,
     refreshRooms,
     refreshLocalSessions,
+    refreshCliStatuses,
+    configureAdapterCliPath,
     openRoom,
     createRoom,
     joinRoomByInvite,
