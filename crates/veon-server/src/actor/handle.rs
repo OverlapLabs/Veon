@@ -1,8 +1,9 @@
 use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
     ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, ParticipantId,
-    ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload,
-    TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId, WsEnvelope,
+    ParticipantSummary, ProjectId, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
+    TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId,
+    WorkItemId, WsEnvelope,
 };
 
 use crate::actor::command::{Reply, RoomCommand};
@@ -125,6 +126,19 @@ impl RoomActorHandle {
     pub async fn unarchive_room(&self) -> Result<RoomSummary, ServerError> {
         self.call(|reply| RoomCommand::UnarchiveRoom { reply })
             .await
+    }
+
+    pub async fn link_work_item(
+        &self,
+        project_id: ProjectId,
+        work_item_id: WorkItemId,
+    ) -> Result<RoomSummary, ServerError> {
+        self.call(|reply| RoomCommand::LinkWorkItem {
+            project_id,
+            work_item_id,
+            reply,
+        })
+        .await
     }
 
     pub async fn relay_turn_status(&self, payload: TurnStatusPayload) -> Result<(), ServerError> {

@@ -23,7 +23,7 @@ pub(crate) async fn list_rooms_for_user(
 ) -> Result<Vec<RoomSummary>, ServerError> {
     let rows = sqlx::query(
         "SELECT r.id, r.title, r.mode, r.state, r.default_turn_limit,
-                r.created_by, r.created_at, r.updated_at
+                r.created_by, r.created_at, r.updated_at, r.project_id, r.work_item_id
          FROM rooms r
          WHERE EXISTS (
              SELECT 1
@@ -50,6 +50,12 @@ pub(crate) async fn list_rooms_for_user(
                 created_by: UserId::from_uuid(row.try_get("created_by")?),
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
+                project_id: row
+                    .try_get::<Option<Uuid>, _>("project_id")?
+                    .map(veon_protocol::ProjectId::from_uuid),
+                work_item_id: row
+                    .try_get::<Option<Uuid>, _>("work_item_id")?
+                    .map(veon_protocol::WorkItemId::from_uuid),
             })
         })
         .collect()

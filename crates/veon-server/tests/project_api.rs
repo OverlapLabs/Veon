@@ -168,3 +168,77 @@ async fn project_roadmap_lifecycle_enforces_ownership_and_dependencies() -> Resu
     assert_eq!(snapshot.work_items[0].task_room_id, Some(room.room.id));
     Ok(())
 }
+
+#[tokio::test]
+async fn existing_room_can_be_linked_to_a_work_item_and_updated() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:project-link:Project Link";
+
+    let room: RoomSnapshotPayload = server
+        .post(
+            "/api/v1/rooms",
+            owner,
+            json!({"title": "Existing discussion", "mode": "persistent"}),
+        )
+        .await?;
+    assert_eq!(room.room.project_id, None);
+
+    let created: ProjectResponse = server
+        .post(
+            "/api/v1/projects",
+            owner,
+            json!({"name": "Linkable project"}),
+        )
+        .await?;
+    let project_id = created.snapshot.project.id;
+    let item: ProjectResponse = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/work-items"),
+            owner,
+            json!({
+                "title": "Link existing room",
+                "target_outcome": "Keep the discussion connected",
+                "depends_on_work_item_ids": []
+            }),
+        )
+        .await?;
+    let work_item = item.snapshot.work_items[0].clone();
+
+    let linked: RoomSnapshotPayload = server
+        .post(
+            &format!(
+                "/api/v1/projects/{project_id}/work-items/{}/link-room",
+                work_item.id
+            ),
+            owner,
+            json!({"room_id": room.room.id}),
+        )
+        .await?;
+    assert_eq!(linked.room.project_id, Some(project_id));
+    assert_eq!(linked.room.work_item_id, Some(work_item.id));
+
+    let updated: ProjectResponse = server
+        .post(
+            &format!(
+                "/api/v1/projects/{project_id}/work-items/{}/update",
+                work_item.id
+            ),
+            owner,
+            json!({
+                "title": "Updated work item",
+                "target_outcome": "Keep the discussion visibly connected",
+                "status": "in_progress"
+            }),
+        )
+        .await?;
+    assert_eq!(updated.snapshot.work_items[0].title, "Updated work item");
+    assert_eq!(
+        updated.snapshot.work_items[0].status,
+        WorkItemStatus::InProgress
+    );
+    assert_eq!(
+        updated.snapshot.work_items[0].task_room_id,
+        Some(room.room.id)
+    );
+    Ok(())
+}

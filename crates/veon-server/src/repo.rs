@@ -290,6 +290,8 @@ mod tests {
             created_by: UserId::new(),
             created_at: now,
             updated_at: now,
+            project_id: None,
+            work_item_id: None,
         };
         repo.save_room(&room).await?;
         repo.append_message(&RoomMessage {

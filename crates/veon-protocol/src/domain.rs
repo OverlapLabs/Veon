@@ -105,6 +105,12 @@ pub struct RoomSummary {
     pub created_by: UserId,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub project_id: Option<ProjectId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub work_item_id: Option<WorkItemId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

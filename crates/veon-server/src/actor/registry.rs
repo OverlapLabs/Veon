@@ -74,6 +74,8 @@ impl RoomRegistry {
             created_by,
             created_at: now,
             updated_at: now,
+            project_id: None,
+            work_item_id: None,
         };
         self.repo.save_room(&summary).await?;
         let handle = RoomActor::spawn(summary, Arc::clone(&self.repo), self.turn_lease);

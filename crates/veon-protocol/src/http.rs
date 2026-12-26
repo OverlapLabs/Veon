@@ -196,6 +196,23 @@ pub struct CreateWorkItemRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct UpdateWorkItemRequest {
+    pub title: String,
+    pub target_outcome: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub milestone_id: Option<MilestoneId>,
+    pub status: crate::domain::WorkItemStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LinkWorkItemRoomRequest {
+    pub room_id: RoomId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct ProjectResponse {
     pub snapshot: ProjectSnapshot,
 }

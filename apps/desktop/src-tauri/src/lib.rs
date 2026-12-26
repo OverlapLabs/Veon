@@ -60,6 +60,8 @@ pub fn run() {
             commands_projects::create_milestone,
             commands_projects::create_work_item,
             commands_projects::create_work_item_room,
+            commands_projects::link_work_item_room,
+            commands_projects::update_work_item,
             commands_projects::apply_roadmap_patch,
         ])
         .run(tauri::generate_context!());

@@ -2,9 +2,9 @@ use chrono::Utc;
 use tokio::sync::oneshot;
 use veon_protocol::{
     ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, MessageId,
-    MessageKind, ParticipantId, ParticipantSummary, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnActivityEntry, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId,
-    TurnStatusPayload, UserId,
+    MessageKind, ParticipantId, ParticipantSummary, ProjectId, RoomMessage, RoomSnapshotPayload,
+    RoomSummary, TurnActivityEntry, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
+    TurnRunId, TurnStatusPayload, UserId, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -47,6 +47,11 @@ pub enum RoomCommand {
         reply: Reply<RoomSummary>,
     },
     UnarchiveRoom {
+        reply: Reply<RoomSummary>,
+    },
+    LinkWorkItem {
+        project_id: ProjectId,
+        work_item_id: WorkItemId,
         reply: Reply<RoomSummary>,
     },
     RelayTurnStatus {

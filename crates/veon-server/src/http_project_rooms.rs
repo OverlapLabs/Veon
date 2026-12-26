@@ -4,13 +4,14 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use veon_protocol::{
-    DEFAULT_TURN_LIMIT, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary,
-    ProjectId, RoomMode, RoomSnapshotPayload, WorkItemId,
+    DEFAULT_TURN_LIMIT, LinkWorkItemRoomRequest, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, ProjectId, RoomMode, RoomSnapshotPayload, WorkItemId,
 };
 
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
 use crate::http_projects::{invalid_patch, load_owned_project, save_updated_snapshot};
+use crate::http_rooms::require_human_member;
 
 pub(crate) async fn create_work_item_room(
     State(state): State<Arc<AppState>>,
@@ -30,6 +31,7 @@ pub(crate) async fn create_work_item_room(
             .get_room(room_id)
             .await?
             .ok_or_else(|| ServerError::NotFound(format!("task room {room_id} not found")))?;
+        handle.link_work_item(project_id, work_item_id).await?;
         return Ok(Json(handle.snapshot(None).await?));
     }
 
@@ -69,5 +71,50 @@ pub(crate) async fn create_work_item_room(
         .ok_or_else(|| invalid_patch(format!("work item {work_item_id} not found")))?;
     item.task_room_id = Some(handle.room_id());
     save_updated_snapshot(&state, &mut project).await?;
+    handle.link_work_item(project_id, work_item_id).await?;
+    Ok(Json(handle.snapshot(None).await?))
+}
+
+pub(crate) async fn link_existing_work_item_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((project_id, work_item_id)): Path<(ProjectId, WorkItemId)>,
+    Json(req): Json<LinkWorkItemRoomRequest>,
+) -> Result<Json<RoomSnapshotPayload>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let mut project = load_owned_project(&state, project_id, user.user_id).await?;
+    let item = project
+        .work_items
+        .iter()
+        .find(|item| item.id == work_item_id)
+        .ok_or_else(|| invalid_patch(format!("work item {work_item_id} not found")))?;
+    if item
+        .task_room_id
+        .is_some_and(|room_id| room_id != req.room_id)
+    {
+        return Err(invalid_patch("work item already has a different task room"));
+    }
+
+    let handle = state
+        .rooms
+        .get_room(req.room_id)
+        .await?
+        .ok_or_else(|| ServerError::NotFound(format!("room {} not found", req.room_id)))?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+    if let Some(existing_project_id) = snapshot.room.project_id
+        && (existing_project_id != project_id || snapshot.room.work_item_id != Some(work_item_id))
+    {
+        return Err(invalid_patch("room is already linked to another work item"));
+    }
+
+    project
+        .work_items
+        .iter_mut()
+        .find(|item| item.id == work_item_id)
+        .ok_or_else(|| invalid_patch(format!("work item {work_item_id} not found")))?
+        .task_room_id = Some(req.room_id);
+    save_updated_snapshot(&state, &mut project).await?;
+    handle.link_work_item(project_id, work_item_id).await?;
     Ok(Json(handle.snapshot(None).await?))
 }

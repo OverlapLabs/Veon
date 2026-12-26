@@ -1,7 +1,8 @@
 use tauri::State;
 use veon_protocol::{
     ApplyRoadmapPatchRequest, CreateMilestoneRequest, CreateProjectRequest, CreateWorkItemRequest,
-    ProjectId, ProjectListResponse, ProjectResponse, RoomSnapshotPayload, WorkItemId,
+    LinkWorkItemRoomRequest, ProjectId, ProjectListResponse, ProjectResponse, RoomSnapshotPayload,
+    UpdateWorkItemRequest, WorkItemId,
 };
 
 use crate::http_proxy::{get_json, post_empty, post_json};
@@ -65,6 +66,36 @@ pub async fn create_work_item_room(
     post_empty(
         &state,
         &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/room"),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn link_work_item_room(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    work_item_id: WorkItemId,
+    request: LinkWorkItemRoomRequest,
+) -> Result<RoomSnapshotPayload, String> {
+    post_json(
+        &state,
+        &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/link-room"),
+        &request,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn update_work_item(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    work_item_id: WorkItemId,
+    request: UpdateWorkItemRequest,
+) -> Result<ProjectResponse, String> {
+    post_json(
+        &state,
+        &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/update"),
+        &request,
     )
     .await
 }
