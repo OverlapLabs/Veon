@@ -1,12 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
   AtSign,
@@ -186,6 +188,10 @@ export function Composer({
   const isComposingRef = useRef(false);
   const lastCompositionEndRef = useRef(0);
   const dragDepthRef = useRef(0);
+  const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const popoverPointerOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const hasPointerMovedInPopoverRef = useRef(false);
+  const popoverOpenRef = useRef(false);
   const textRef = useRef(text);
   textRef.current = text;
   const attachmentsRef = useRef<MessageAttachment[]>([]);
@@ -299,6 +305,46 @@ export function Composer({
     dragDepthRef.current = 0;
   }, [room.id]);
 
+  // Track the latest pointer coordinates so mounting or filtering the mention
+  // popover under a stationary cursor never falsely arms hover selection.
+  useEffect(() => {
+    const recordPointer = (x: number, y: number, allowArmMove: boolean) => {
+      const next = { x, y };
+      lastPointerPosRef.current = next;
+      if (!popoverOpenRef.current) return;
+      const origin = popoverPointerOriginRef.current;
+      if (!origin) {
+        popoverPointerOriginRef.current = next;
+        return;
+      }
+      if (allowArmMove && (origin.x !== x || origin.y !== y)) {
+        hasPointerMovedInPopoverRef.current = true;
+      }
+    };
+    const handleWindowMouseMove = (event: MouseEvent) => {
+      recordPointer(event.clientX, event.clientY, true);
+    };
+    const handleWindowMouseDown = (event: MouseEvent) => {
+      recordPointer(event.clientX, event.clientY, false);
+    };
+    window.addEventListener('mousemove', handleWindowMouseMove, { passive: true });
+    window.addEventListener('mousedown', handleWindowMouseDown, { passive: true });
+    return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove);
+      window.removeEventListener('mousedown', handleWindowMouseDown);
+    };
+  }, []);
+
+  // Snapshot pointer origin synchronously before paint when the popover opens
+  // or its query changes so a stationary cursor cannot arm hover.
+  useLayoutEffect(() => {
+    const visible = popoverOpen && !decisionMode;
+    popoverOpenRef.current = visible;
+    popoverPointerOriginRef.current =
+      visible && lastPointerPosRef.current ? { ...lastPointerPosRef.current } : null;
+    hasPointerMovedInPopoverRef.current = false;
+  }, [popoverOpen, decisionMode, filterQuery]);
+
   // Reset popover highlight & navigation state whenever popover opens or query changes.
   useEffect(() => {
     setHighlightIdx(0);
@@ -382,6 +428,28 @@ export function Composer({
     setPopoverOpen(false);
     setHasNavigatedPopover(false);
     focusAndPlaceCaret(nextCaret);
+  };
+
+  const handleOptionMouseMove = (idx: number, event: ReactMouseEvent<HTMLButtonElement>) => {
+    const x = event.clientX;
+    const y = event.clientY;
+    const origin = popoverPointerOriginRef.current;
+
+    if (!hasPointerMovedInPopoverRef.current) {
+      if (!origin) {
+        popoverPointerOriginRef.current = { x, y };
+        lastPointerPosRef.current = { x, y };
+        return;
+      }
+      if (origin.x === x && origin.y === y) {
+        return;
+      }
+      hasPointerMovedInPopoverRef.current = true;
+    }
+
+    lastPointerPosRef.current = { x, y };
+    if (highlightIdx !== idx) setHighlightIdx(idx);
+    if (!hasNavigatedPopover) setHasNavigatedPopover(true);
   };
 
   const handleSelectOption = (option: MentionOption) => {
@@ -598,6 +666,10 @@ export function Composer({
         } else {
           setHighlightIdx((i) => (i + 1) % options.length);
         }
+        popoverPointerOriginRef.current = lastPointerPosRef.current
+          ? { ...lastPointerPosRef.current }
+          : null;
+        hasPointerMovedInPopoverRef.current = false;
         setHasNavigatedPopover(true);
         return;
       }
@@ -608,6 +680,10 @@ export function Composer({
         } else {
           setHighlightIdx((i) => (i - 1 + options.length) % options.length);
         }
+        popoverPointerOriginRef.current = lastPointerPosRef.current
+          ? { ...lastPointerPosRef.current }
+          : null;
+        hasPointerMovedInPopoverRef.current = false;
         setHasNavigatedPopover(true);
         return;
       }
@@ -757,10 +833,7 @@ export function Composer({
                       type="button"
                       className={`mention-option${isHighlighted ? ' highlighted' : ''}`}
                       onMouseDown={(e) => e.preventDefault()}
-                      onMouseEnter={() => {
-                        setHighlightIdx(idx);
-                        setHasNavigatedPopover(true);
-                      }}
+                      onMouseMove={(e) => handleOptionMouseMove(idx, e)}
                       onClick={() => insertMentionParticipant(person)}
                     >
                       <Avatar name={person.display_name} kind="human" size={22} round />
@@ -791,10 +864,7 @@ export function Composer({
                       type="button"
                       className={`mention-option${isHighlighted ? ' highlighted' : ''}`}
                       onMouseDown={(e) => e.preventDefault()}
-                      onMouseEnter={() => {
-                        setHighlightIdx(idx);
-                        setHasNavigatedPopover(true);
-                      }}
+                      onMouseMove={(e) => handleOptionMouseMove(idx, e)}
                       onClick={() => insertMentionParticipant(agent)}
                     >
                       <Avatar
@@ -834,10 +904,7 @@ export function Composer({
                       type="button"
                       className={`mention-option${isHighlighted ? ' highlighted' : ''}`}
                       onMouseDown={(e) => e.preventDefault()}
-                      onMouseEnter={() => {
-                        setHighlightIdx(idx);
-                        setHasNavigatedPopover(true);
-                      }}
+                      onMouseMove={(e) => handleOptionMouseMove(idx, e)}
                       onClick={() =>
                         handleSelectOption({ kind: 'invite_local', session })
                       }
@@ -871,10 +938,7 @@ export function Composer({
                   type="button"
                   className={`mention-option mention-browse-btn${isHighlighted ? ' highlighted' : ''}`}
                   onMouseDown={(e) => e.preventDefault()}
-                  onMouseEnter={() => {
-                    setHighlightIdx(idx);
-                    setHasNavigatedPopover(true);
-                  }}
+                  onMouseMove={(e) => handleOptionMouseMove(idx, e)}
                   onClick={() => handleSelectOption({ kind: 'browse_all' })}
                 >
                   <FolderPlus size={15} style={{ color: 'var(--accent-primary)', flex: 'none' }} />
