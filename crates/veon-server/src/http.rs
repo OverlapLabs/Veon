@@ -19,7 +19,7 @@ use crate::error::ServerError;
 use crate::http_participants::{detach_participant, upsert_participant};
 use crate::http_rooms::{
     archive_room, create_invite, join_room, list_rooms, publish_context, require_human_member,
-    require_room,
+    require_room, unarchive_room,
 };
 use crate::ws::handle_socket;
 
@@ -37,6 +37,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/rooms/join", post(join_room))
         .route("/api/v1/rooms/{room_id}", get(get_room_snapshot))
         .route("/api/v1/rooms/{room_id}/archive", post(archive_room))
+        .route("/api/v1/rooms/{room_id}/unarchive", post(unarchive_room))
         .route("/api/v1/rooms/{room_id}/invites", post(create_invite))
         .route(
             "/api/v1/rooms/{room_id}/participants",
