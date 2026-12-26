@@ -3,10 +3,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::{
-    AdapterCapabilityMode, AdapterKind, DEFAULT_TURN_LIMIT, ParticipantStatus, RoomMode,
-    RoomSummary, SessionAttachMode,
+    AdapterCapabilityMode, AdapterKind, DEFAULT_TURN_LIMIT, ParticipantStatus, Project,
+    ProjectSnapshot, RoomMode, RoomSummary, SessionAttachMode,
 };
-use crate::ids::{DeviceId, ParticipantId, RoomId};
+use crate::ids::{DecisionId, DeviceId, MilestoneId, ParticipantId, RoomId, UserId, WorkItemId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -148,4 +148,69 @@ pub struct PublishContextRequest {
     #[serde(default)]
     #[ts(optional)]
     pub captured_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateProjectRequest {
+    pub name: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub repository: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectListResponse {
+    pub projects: Vec<Project>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateMilestoneRequest {
+    pub title: String,
+    pub target_outcome: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateWorkItemRequest {
+    pub title: String,
+    pub target_outcome: String,
+    #[serde(default)]
+    pub acceptance_criteria: Vec<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub milestone_id: Option<MilestoneId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub owner_user_id: Option<UserId>,
+    #[serde(default)]
+    pub uncertainty: Option<crate::domain::UncertaintyLevel>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub effort_estimate: Option<String>,
+    #[serde(default)]
+    pub depends_on_work_item_ids: Vec<WorkItemId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectResponse {
+    pub snapshot: ProjectSnapshot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApplyRoadmapPatchRequest {
+    pub source_decision_id: DecisionId,
+    pub operations: Vec<crate::domain::RoadmapPatchOp>,
+    #[serde(default)]
+    pub ai_provenance: Option<crate::domain::AiProvenance>,
+}
+
+impl From<ProjectSnapshot> for ProjectResponse {
+    fn from(snapshot: ProjectSnapshot) -> Self {
+        Self { snapshot }
+    }
 }

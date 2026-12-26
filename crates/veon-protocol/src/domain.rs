@@ -475,6 +475,15 @@ pub struct Project {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct ProjectSnapshot {
+    pub project: Project,
+    pub milestones: Vec<Milestone>,
+    pub work_items: Vec<WorkItem>,
+    pub patches: Vec<RoadmapPatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct Milestone {
     pub id: MilestoneId,
     pub project_id: ProjectId,

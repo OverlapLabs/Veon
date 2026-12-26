@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use tokio::sync::RwLock;
 use veon_protocol::{
     Checkpoint, ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
-    ParticipantKind, ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnRun, UserId,
+    ParticipantKind, ParticipantSummary, Project, ProjectId, ProjectSnapshot, RoomId, RoomMessage,
+    RoomSnapshotPayload, RoomSummary, TurnRun, UserId,
 };
 
 use crate::actor::RoomInvite;
@@ -53,12 +53,19 @@ pub trait RoomRepository: Send + Sync {
         decision_id: DecisionId,
         ack: &DecisionAck,
     ) -> Result<(), ServerError>;
+    async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError>;
+    async fn save_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ServerError>;
+    async fn load_project_snapshot(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Option<ProjectSnapshot>, ServerError>;
 }
 
 #[derive(Clone, Default)]
 pub struct InMemoryRoomRepository {
     rooms: Arc<RwLock<HashMap<RoomId, RoomSnapshotPayload>>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
+    projects: Arc<RwLock<HashMap<ProjectId, ProjectSnapshot>>>,
 }
 
 impl InMemoryRoomRepository {
@@ -232,6 +239,34 @@ impl RoomRepository for InMemoryRoomRepository {
             record.acks.push(ack.clone());
         }
         Ok(())
+    }
+
+    async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError> {
+        let mut projects: Vec<_> = self
+            .projects
+            .read()
+            .await
+            .values()
+            .filter(|snapshot| snapshot.project.created_by == user_id)
+            .map(|snapshot| snapshot.project.clone())
+            .collect();
+        projects.sort_by_key(|project| std::cmp::Reverse(project.updated_at));
+        Ok(projects)
+    }
+
+    async fn save_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ServerError> {
+        self.projects
+            .write()
+            .await
+            .insert(snapshot.project.id, snapshot.clone());
+        Ok(())
+    }
+
+    async fn load_project_snapshot(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Option<ProjectSnapshot>, ServerError> {
+        Ok(self.projects.read().await.get(&project_id).cloned())
     }
 }
 

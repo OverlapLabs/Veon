@@ -341,7 +341,7 @@ export function App() {
                 const instruction =
                   '请读取 @.veon/rooms/' +
                   activeSnapshot.room.id +
-                  '/decision.md。它包含已确认的团队方案、讨论上下文、Agent 结论和关联文件。请先复述执行步骤，再开始修改代码。';
+                  '/decisions/ 目录中的版本化文件。它包含已确认的团队方案、讨论上下文、Agent 结论和关联文件。请先复述执行步骤，再开始修改代码。';
                 if (navigator.clipboard?.writeText) {
                   void navigator.clipboard.writeText(instruction).then(
                     () => store.showToast('success', '交接指令已复制'),

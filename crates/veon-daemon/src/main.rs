@@ -66,7 +66,7 @@ enum Commands {
         #[arg(long)]
         text: String,
     },
-    /// Test atomic `.veon/rooms/<id>/decision.md` write-back in a workspace.
+    /// Test atomic versioned `.veon/rooms/<id>/decisions/` write-back in a workspace.
     WriteDecision {
         #[arg(long)]
         workspace: PathBuf,

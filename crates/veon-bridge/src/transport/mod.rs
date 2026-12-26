@@ -283,7 +283,7 @@ mod tests {
                 .join(".veon")
                 .join("rooms")
                 .join(room_id.to_string())
-                .join("decision.md")
+                .join("current.md")
                 .exists()
         );
         Ok(())

@@ -25,7 +25,6 @@ pub fn write_decision_file(
     let version = payload.version.max(1);
     let slug = decision_slug(&payload.content);
     let target = decisions_dir.join(format!("{version:03}-{slug}.md"));
-    let legacy_target = room_dir.join("decision.md");
     let current_target = room_dir.join("current.md");
     let resume = resume_command(payload);
     let markdown = format!(
@@ -60,7 +59,7 @@ pub fn write_decision_file(
          ## Continue\n\n\
          Read this handoff before changing code. For a GUI session, paste the following instruction\n\
          into the original conversation:\n\n\
-         > Read `@.veon/rooms/{}/decision.md`. It contains the human-confirmed team plan,\n\
+         > Read `@.veon/rooms/{}/decisions/{}.md`. It contains the human-confirmed team plan,\n\
          > discussion context, Agent conclusions, and referenced files. Review it against the\n\
          > current conversation, explain the implementation steps, then wait for confirmation\n\
          > before making changes.\n",
@@ -96,12 +95,14 @@ pub fn write_decision_file(
         render_agent_actions(payload),
         render_items(&payload.referenced_files, "暂无关联文件。"),
         payload.room_id,
+        target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("projection.md"),
     );
 
     write_atomic(&target, &markdown)?;
     write_atomic(&current_target, &markdown)?;
-    // Keep the v1 path as a compatibility pointer containing the same immutable snapshot.
-    write_atomic(&legacy_target, &markdown)?;
     Ok(target)
 }
 
@@ -287,14 +288,6 @@ mod tests {
                 .join("rooms")
                 .join(payload.room_id.to_string())
                 .join("current.md")
-                .exists()
-        );
-        assert!(
-            dir.path()
-                .join(".veon")
-                .join("rooms")
-                .join(payload.room_id.to_string())
-                .join("decision.md")
                 .exists()
         );
         let body = fs::read_to_string(&path)?;

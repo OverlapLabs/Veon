@@ -3,8 +3,8 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Row};
 use veon_protocol::{
     Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
-    ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary, TurnRun,
-    UserId,
+    ParticipantSummary, Project, ProjectId, ProjectSnapshot, RoomId, RoomMessage,
+    RoomSnapshotPayload, RoomState, RoomSummary, TurnRun, UserId,
 };
 
 use crate::actor::RoomInvite;
@@ -17,6 +17,7 @@ use crate::repo_pg_codec::{
     parse_room_mode, parse_room_state, participant_kind_str, participant_status_str, room_mode_str,
     room_state_str,
 };
+use crate::repo_pg_projects;
 use crate::repo_pg_read::{
     list_rooms_for_user, load_checkpoints, load_contexts, load_decisions, load_messages,
     load_participants,
@@ -300,5 +301,20 @@ impl RoomRepository for PgRoomRepository {
         ack: &DecisionAck,
     ) -> Result<(), ServerError> {
         repo_pg_write::update_decision_ack(&self.pool, decision_id, ack).await
+    }
+
+    async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError> {
+        repo_pg_projects::list_projects(&self.pool, user_id).await
+    }
+
+    async fn save_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ServerError> {
+        repo_pg_projects::save_snapshot(&self.pool, snapshot).await
+    }
+
+    async fn load_project_snapshot(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Option<ProjectSnapshot>, ServerError> {
+        repo_pg_projects::load_snapshot(&self.pool, project_id).await
     }
 }

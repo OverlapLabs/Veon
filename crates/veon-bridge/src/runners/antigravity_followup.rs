@@ -160,7 +160,7 @@ impl AntigravityAdapter {
                 None => "Saved self-contained handoff; original Antigravity GUI was left untouched. Paste the handoff instruction into the original GUI.".to_owned(),
             },
             SessionAttachMode::ContinueInPlace => {
-                "Saved self-contained handoff at .veon/rooms/<id>/decision.md. The original Antigravity GUI thread was left untouched.".to_owned()
+                "Saved self-contained handoff under .veon/rooms/<id>/decisions/. The original Antigravity GUI thread was left untouched.".to_owned()
             }
         }
     }

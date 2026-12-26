@@ -17,6 +17,10 @@ use crate::actor::RoomRegistry;
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
 use crate::http_participants::{detach_participant, upsert_participant};
+use crate::http_projects::{
+    apply_roadmap_patch, create_milestone, create_project, create_work_item, get_project,
+    list_projects,
+};
 use crate::http_rooms::{
     archive_room, create_invite, join_room, list_rooms, publish_context, require_human_member,
     require_room, unarchive_room,
@@ -48,6 +52,20 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(detach_participant),
         )
         .route("/api/v1/rooms/{room_id}/context", post(publish_context))
+        .route("/api/v1/projects", get(list_projects).post(create_project))
+        .route("/api/v1/projects/{project_id}", get(get_project))
+        .route(
+            "/api/v1/projects/{project_id}/milestones",
+            post(create_milestone),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/work-items",
+            post(create_work_item),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/patches",
+            post(apply_roadmap_patch),
+        )
         .route("/ws", get(ws_upgrade))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
