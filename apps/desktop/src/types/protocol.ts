@@ -31,6 +31,7 @@ export type { RoomSummary } from '../../../../crates/veon-protocol/bindings/Room
 export type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
 export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';
 export type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
+export type { TurnActivityEntry } from '../../../../crates/veon-protocol/bindings/TurnActivityEntry';
 export type { TurnRun } from '../../../../crates/veon-protocol/bindings/TurnRun';
 export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/TurnRunStatus';
 export type { TurnStopPayload } from '../../../../crates/veon-protocol/bindings/TurnStopPayload';
@@ -45,6 +46,7 @@ import type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/
 import type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
 import type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
 import type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
+import type { TurnActivityEntry } from '../../../../crates/veon-protocol/bindings/TurnActivityEntry';
 
 export type SessionSurface = 'gui' | 'cli' | 'unknown';
 
@@ -137,7 +139,9 @@ export interface StreamingTurnState {
   trigger_seq?: number | null;
   status_text: string;
   active_file: string | null;
+  activity_log: TurnActivityEntry[];
   delta_text: string;
+  started_at?: string;
 }
 
 export interface PreservedTurn {

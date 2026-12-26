@@ -491,6 +491,7 @@ mod tests {
             vec![QueuedAgentTurn {
                 participant_id: agent_b,
                 state: AgentQueueState::Queued,
+                trigger_seq: None,
             }]
         );
 
@@ -504,6 +505,7 @@ mod tests {
             vec![QueuedAgentTurn {
                 participant_id: agent_b,
                 state: AgentQueueState::Deferred,
+                trigger_seq: None,
             }]
         );
 
@@ -525,6 +527,7 @@ mod tests {
             vec![QueuedAgentTurn {
                 participant_id: agent_b,
                 state: AgentQueueState::Deferred,
+                trigger_seq: None,
             }]
         );
 
@@ -568,6 +571,7 @@ mod tests {
             vec![QueuedAgentTurn {
                 participant_id: agent_b,
                 state: AgentQueueState::Queued,
+                trigger_seq: None,
             }]
         );
 
@@ -615,6 +619,7 @@ mod tests {
             vec![QueuedAgentTurn {
                 participant_id: agent_c,
                 state: AgentQueueState::Queued,
+                trigger_seq: None,
             }]
         );
 
@@ -639,6 +644,7 @@ mod tests {
             vec![QueuedAgentTurn {
                 participant_id: agent_c,
                 state: AgentQueueState::Deferred,
+                trigger_seq: None,
             }]
         );
         Ok(())
