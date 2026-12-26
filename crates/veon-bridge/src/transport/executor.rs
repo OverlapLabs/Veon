@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use tracing::debug;
+use tracing::{debug, warn};
 use veon_protocol::{
     DecisionAckPayload, DecisionAckStatus, DecisionSyncPayload, ParticipantId, RoomId,
     SessionAttachMode, TurnAbortReason, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
@@ -22,6 +22,27 @@ pub(super) async fn spawn_turn_execution(
     let key = (payload.room_id, payload.participant_id);
     let binding = { client.bindings.read().await.get(&key).cloned() };
     let Some(binding) = binding else {
+        if client
+            .is_owned_participant(payload.room_id, payload.participant_id)
+            .await
+        {
+            warn!(
+                room_id = %payload.room_id,
+                participant_id = %payload.participant_id,
+                turn_run_id = %payload.turn_run_id,
+                "owned participant missing local workspace binding; failing turn immediately"
+            );
+            report_turn_error(
+                &out_tx,
+                payload.turn_run_id,
+                payload.room_id,
+                payload.participant_id,
+                BridgeError::Internal(
+                    "local workspace binding missing on this device; re-mount the agent session in this room".to_owned(),
+                ),
+            )
+            .await;
+        }
         return;
     };
 
@@ -81,6 +102,23 @@ pub(super) async fn handle_decision_sync(
     let key = (payload.room_id, payload.participant_id);
     let binding = { client.bindings.read().await.get(&key).cloned() };
     let Some(binding) = binding else {
+        if client
+            .is_owned_participant(payload.room_id, payload.participant_id)
+            .await
+        {
+            let _ = out_tx
+                .send(WsEnvelope::new(WsEvent::DecisionAck(DecisionAckPayload {
+                    decision_id: payload.decision_id,
+                    room_id: payload.room_id,
+                    participant_id: payload.participant_id,
+                    status: DecisionAckStatus::Failed,
+                    detail: Some(
+                        "local workspace binding missing on this device; re-mount the agent session"
+                            .to_owned(),
+                    ),
+                })))
+                .await;
+        }
         return;
     };
 

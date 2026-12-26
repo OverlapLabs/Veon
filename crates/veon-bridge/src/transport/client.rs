@@ -35,8 +35,9 @@ pub struct BridgeClient {
     config: BridgeConnectionConfig,
     pub(super) state: LocalStateStore,
     pub(super) bindings: Arc<RwLock<HashMap<(RoomId, ParticipantId), LocalParticipantBinding>>>,
+    pub(super) owned_participants: Arc<RwLock<HashSet<(RoomId, ParticipantId)>>>,
     pub(super) active_turns: Arc<Mutex<HashMap<TurnRunId, CancellationToken>>>,
-    subscribed_rooms: Arc<RwLock<HashSet<RoomId>>>,
+    pub(super) subscribed_rooms: Arc<RwLock<HashSet<RoomId>>>,
     outbound_tx: Arc<RwLock<Option<mpsc::Sender<WsEnvelope>>>>,
     incoming_tx: broadcast::Sender<WsEnvelope>,
     status_tx: watch::Sender<BridgeConnectionStatus>,
@@ -50,6 +51,7 @@ impl BridgeClient {
             config,
             state,
             bindings: Arc::new(RwLock::new(HashMap::new())),
+            owned_participants: Arc::new(RwLock::new(HashSet::new())),
             active_turns: Arc::new(Mutex::new(HashMap::new())),
             subscribed_rooms: Arc::new(RwLock::new(HashSet::new())),
             outbound_tx: Arc::new(RwLock::new(None)),
@@ -73,20 +75,6 @@ impl BridgeClient {
 
     pub fn subscribe_status(&self) -> watch::Receiver<BridgeConnectionStatus> {
         self.status_tx.subscribe()
-    }
-
-    pub async fn register_binding(&self, binding: LocalParticipantBinding) {
-        self.bindings
-            .write()
-            .await
-            .insert((binding.room_id, binding.participant_id), binding);
-    }
-
-    pub async fn unregister_binding(&self, room_id: RoomId, participant_id: ParticipantId) {
-        self.bindings
-            .write()
-            .await
-            .remove(&(room_id, participant_id));
     }
 
     /// Sends an outbound protocol event over the active WebSocket connection.
@@ -298,9 +286,13 @@ impl BridgeClient {
                     .await;
             }
             WsEvent::RoomSnapshot(snapshot) => {
+                self.sync_owned_participants(&snapshot.participants).await;
                 if let Some(max_seq) = snapshot.messages.iter().map(|m| m.seq).max() {
                     let _ = self.state.update_room_cursor(snapshot.room.id, max_seq);
                 }
+            }
+            WsEvent::ParticipantUpdated(participant) => {
+                self.sync_owned_participants(&[participant]).await;
             }
             WsEvent::MessageCreated(msg) => {
                 let _ = self.state.update_room_cursor(msg.room_id, msg.seq);

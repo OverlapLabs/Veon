@@ -1,0 +1,120 @@
+use tracing::warn;
+use veon_protocol::{ParticipantId, ParticipantStatus, ParticipantSummary, RoomId};
+
+use crate::error::BridgeError;
+use crate::registry::AdapterRegistry;
+use crate::state::PersistedParticipantBinding;
+use crate::transport::client::BridgeClient;
+use crate::transport::types::LocalParticipantBinding;
+
+impl BridgeClient {
+    /// Registers a local agent binding in memory and persists it in `~/.veon/bridge.db` so
+    /// subsequent app restarts or WebSocket reconnects continue serving turns for this room.
+    pub async fn register_binding(&self, binding: LocalParticipantBinding) {
+        let persisted = PersistedParticipantBinding {
+            room_id: binding.room_id,
+            participant_id: binding.participant_id,
+            adapter_kind: binding.adapter.kind(),
+            workspace_root: binding.workspace_root.clone(),
+        };
+        if let Err(err) = self.state.save_participant_binding(&persisted) {
+            warn!(
+                error = %err,
+                room_id = %binding.room_id,
+                participant_id = %binding.participant_id,
+                "failed to persist local participant binding"
+            );
+        }
+        self.owned_participants
+            .write()
+            .await
+            .insert((binding.room_id, binding.participant_id));
+        self.bindings
+            .write()
+            .await
+            .insert((binding.room_id, binding.participant_id), binding);
+    }
+
+    pub async fn unregister_binding(&self, room_id: RoomId, participant_id: ParticipantId) {
+        self.bindings
+            .write()
+            .await
+            .remove(&(room_id, participant_id));
+        self.owned_participants
+            .write()
+            .await
+            .remove(&(room_id, participant_id));
+        if let Err(err) = self
+            .state
+            .delete_participant_binding(room_id, participant_id)
+        {
+            warn!(error = %err, %room_id, %participant_id, "failed to remove persisted binding");
+        }
+        let _ = self.state.clear_runtime_session_id(room_id, participant_id);
+    }
+
+    /// Rehydrates persisted `(room_id, participant_id)` bindings from `~/.veon/bridge.db` using
+    /// `registry` and ensures their rooms are auto-subscribed on connect.
+    pub async fn restore_bindings_from_registry(
+        &self,
+        registry: &AdapterRegistry,
+    ) -> Result<usize, BridgeError> {
+        let persisted = self.state.list_participant_bindings()?;
+        let mut restored = 0usize;
+        let mut bindings = self.bindings.write().await;
+        let mut owned = self.owned_participants.write().await;
+        let mut rooms = self.subscribed_rooms.write().await;
+
+        for item in persisted {
+            let Some(adapter) = registry.get(item.adapter_kind) else {
+                warn!(
+                    adapter = ?item.adapter_kind,
+                    room_id = %item.room_id,
+                    participant_id = %item.participant_id,
+                    "skipping persisted binding for unregistered adapter"
+                );
+                continue;
+            };
+            let key = (item.room_id, item.participant_id);
+            rooms.insert(item.room_id);
+            owned.insert(key);
+            bindings.insert(
+                key,
+                LocalParticipantBinding {
+                    room_id: item.room_id,
+                    participant_id: item.participant_id,
+                    workspace_root: item.workspace_root,
+                    adapter,
+                },
+            );
+            restored += 1;
+        }
+        Ok(restored)
+    }
+
+    pub(super) async fn sync_owned_participants(&self, participants: &[ParticipantSummary]) {
+        let Ok(local_device_id) = self.state.get_or_create_device_id() else {
+            return;
+        };
+        let mut owned = self.owned_participants.write().await;
+        for p in participants {
+            let key = (p.room_id, p.id);
+            if p.device_id == Some(local_device_id) && p.status != ParticipantStatus::Detached {
+                owned.insert(key);
+            } else {
+                owned.remove(&key);
+            }
+        }
+    }
+
+    pub(super) async fn is_owned_participant(
+        &self,
+        room_id: RoomId,
+        participant_id: ParticipantId,
+    ) -> bool {
+        self.owned_participants
+            .read()
+            .await
+            .contains(&(room_id, participant_id))
+    }
+}

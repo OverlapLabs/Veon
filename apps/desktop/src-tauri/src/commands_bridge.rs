@@ -66,6 +66,9 @@ pub async fn connect_workspace(
     let mut cfg = BridgeConnectionConfig::new(ws_url, trimmed_token.clone());
     cfg.capabilities = vec![ClientCapability::Client, ClientCapability::Bridge];
     let client = BridgeClient::new(cfg, state.local_state.clone());
+    if let Err(err) = client.restore_bindings_from_registry(&state.registry).await {
+        warn!(error = %err, "failed to restore persisted local agent bindings");
+    }
     let shutdown = CancellationToken::new();
 
     let mut event_rx = client.subscribe_events();

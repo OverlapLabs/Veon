@@ -291,6 +291,15 @@ export function useVeonStore() {
             delete copy[a.room_id];
             return copy;
           });
+          if (a.reason === 'bridge_error') {
+            showToast('error', '本地 Agent 执行失败，请检查日志或重新挂载该会话');
+          } else if (a.reason === 'policy_blocked') {
+            showToast('error', '回复触发本地安全策略拦截，已阻止发送');
+          } else if (a.reason === 'lease_expired') {
+            showToast('error', '本地 Agent 响应超时，已释放发言权');
+          } else if (a.reason === 'device_disconnected') {
+            showToast('info', '本地 Agent 所在设备已离线，回合已中断');
+          }
           break;
         }
         case 'decision_updated': {

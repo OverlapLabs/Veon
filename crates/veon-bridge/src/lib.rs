@@ -23,7 +23,7 @@ pub use runners::{
 pub use sandbox::ReadOnlySandboxPolicy;
 pub use scrubber::{ScrubReport, SecretFinding, scrub_outbound_text};
 pub use session::{DiscoveredSession, RefreshMechanism, SessionSurface};
-pub use state::LocalStateStore;
+pub use state::{LocalStateStore, PersistedParticipantBinding};
 pub use transport::{
     BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding,
 };

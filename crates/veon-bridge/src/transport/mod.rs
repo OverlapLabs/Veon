@@ -1,3 +1,4 @@
+mod bindings;
 mod client;
 mod executor;
 mod types;
@@ -462,6 +463,71 @@ mod tests {
                 "msg:hello desktop".to_owned(),
                 format!("unsub:{room_id}"),
             ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn restores_persisted_bindings_across_bridge_restart()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp_dir = tempfile::tempdir()?;
+        let db_path = temp_dir.path().join("bridge.db");
+        let room_id = RoomId::new();
+        let participant_id = ParticipantId::new();
+
+        let adapter = Arc::new(FakeAdapter {
+            seen_refs: Arc::new(Mutex::new(Vec::new())),
+            sleep_ms: 0,
+            was_cancelled: Arc::new(AtomicBool::new(false)),
+        });
+
+        let client_before = BridgeClient::new(
+            BridgeConnectionConfig::new("ws://127.0.0.1:1", "dev:lin"),
+            LocalStateStore::open(db_path.clone())?,
+        );
+        client_before
+            .register_binding(LocalParticipantBinding {
+                room_id,
+                participant_id,
+                workspace_root: temp_dir.path().to_path_buf(),
+                adapter: adapter.clone(),
+            })
+            .await;
+
+        let mut registry = crate::registry::AdapterRegistry::new();
+        registry.register(adapter);
+
+        let client_after = BridgeClient::new(
+            BridgeConnectionConfig::new("ws://127.0.0.1:1", "dev:lin"),
+            LocalStateStore::open(db_path)?,
+        );
+        let restored = client_after
+            .restore_bindings_from_registry(&registry)
+            .await?;
+        assert_eq!(restored, 1);
+        assert!(
+            client_after
+                .is_owned_participant(room_id, participant_id)
+                .await
+        );
+
+        client_after
+            .unregister_binding(room_id, participant_id)
+            .await;
+        assert!(
+            !client_after
+                .is_owned_participant(room_id, participant_id)
+                .await
+        );
+        let client_final = BridgeClient::new(
+            BridgeConnectionConfig::new("ws://127.0.0.1:1", "dev:lin"),
+            LocalStateStore::open(temp_dir.path().join("bridge.db"))?,
+        );
+        assert_eq!(
+            client_final
+                .restore_bindings_from_registry(&registry)
+                .await?,
+            0
         );
         Ok(())
     }

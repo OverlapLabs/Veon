@@ -3,9 +3,19 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
-use veon_protocol::{DeviceId, ParticipantId, RoomId};
+use veon_protocol::{AdapterKind, DeviceId, ParticipantId, RoomId};
 
 use crate::error::BridgeError;
+
+/// Local `(room_id, participant_id)` adapter + workspace binding persisted in `~/.veon/bridge.db`
+/// so desktop restarts and reconnects automatically resume handling `TurnStart` and `DecisionSync`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistedParticipantBinding {
+    pub room_id: RoomId,
+    pub participant_id: ParticipantId,
+    pub adapter_kind: AdapterKind,
+    pub workspace_root: PathBuf,
+}
 
 /// Persistent local state stored in `~/.veon/bridge.db` (never synced to the cloud).
 ///
@@ -63,6 +73,14 @@ impl LocalStateStore {
                 room_id TEXT NOT NULL,
                 participant_id TEXT NOT NULL,
                 runtime_session_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (room_id, participant_id)
+            );
+            CREATE TABLE IF NOT EXISTS participant_bindings (
+                room_id TEXT NOT NULL,
+                participant_id TEXT NOT NULL,
+                adapter_kind TEXT NOT NULL,
+                workspace_root TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (room_id, participant_id)
             );",
@@ -181,6 +199,114 @@ impl LocalStateStore {
         })?;
         Ok(())
     }
+
+    pub fn save_participant_binding(
+        &self,
+        binding: &PersistedParticipantBinding,
+    ) -> Result<(), BridgeError> {
+        let conn = self.connect()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO participant_bindings
+                (room_id, participant_id, adapter_kind, workspace_root, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                binding.room_id.to_string(),
+                binding.participant_id.to_string(),
+                adapter_kind_str(binding.adapter_kind),
+                binding.workspace_root.to_string_lossy().as_ref(),
+                Utc::now().to_rfc3339()
+            ],
+        )
+        .map_err(|err| BridgeError::Internal(format!("save participant binding failed: {err}")))?;
+        Ok(())
+    }
+
+    pub fn delete_participant_binding(
+        &self,
+        room_id: RoomId,
+        participant_id: ParticipantId,
+    ) -> Result<(), BridgeError> {
+        let conn = self.connect()?;
+        conn.execute(
+            "DELETE FROM participant_bindings WHERE room_id = ?1 AND participant_id = ?2",
+            params![room_id.to_string(), participant_id.to_string()],
+        )
+        .map_err(|err| {
+            BridgeError::Internal(format!("delete participant binding failed: {err}"))
+        })?;
+        Ok(())
+    }
+
+    pub fn list_participant_bindings(
+        &self,
+    ) -> Result<Vec<PersistedParticipantBinding>, BridgeError> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT room_id, participant_id, adapter_kind, workspace_root
+                 FROM participant_bindings
+                 ORDER BY updated_at DESC",
+            )
+            .map_err(|err| {
+                BridgeError::Internal(format!("prepare list participant bindings failed: {err}"))
+            })?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|err| {
+                BridgeError::Internal(format!("query participant bindings failed: {err}"))
+            })?;
+
+        let mut bindings = Vec::new();
+        for item in rows {
+            let (raw_room, raw_participant, raw_adapter, raw_workspace) = item.map_err(|err| {
+                BridgeError::Internal(format!("decode participant binding row failed: {err}"))
+            })?;
+            let (Ok(room_id), Ok(participant_id), Some(adapter_kind)) = (
+                raw_room.parse::<RoomId>(),
+                raw_participant.parse::<ParticipantId>(),
+                parse_adapter_kind(&raw_adapter),
+            ) else {
+                continue;
+            };
+            bindings.push(PersistedParticipantBinding {
+                room_id,
+                participant_id,
+                adapter_kind,
+                workspace_root: PathBuf::from(raw_workspace),
+            });
+        }
+        Ok(bindings)
+    }
+}
+
+const fn adapter_kind_str(kind: AdapterKind) -> &'static str {
+    match kind {
+        AdapterKind::ClaudeCode => "claude_code",
+        AdapterKind::Codex => "codex",
+        AdapterKind::Cursor => "cursor",
+        AdapterKind::Antigravity => "antigravity",
+        AdapterKind::OpenCode => "open_code",
+        AdapterKind::Custom => "custom",
+    }
+}
+
+fn parse_adapter_kind(raw: &str) -> Option<AdapterKind> {
+    match raw {
+        "claude_code" => Some(AdapterKind::ClaudeCode),
+        "codex" => Some(AdapterKind::Codex),
+        "cursor" => Some(AdapterKind::Cursor),
+        "antigravity" => Some(AdapterKind::Antigravity),
+        "open_code" => Some(AdapterKind::OpenCode),
+        "custom" => Some(AdapterKind::Custom),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -224,6 +350,17 @@ mod tests {
             store_reopened.get_runtime_session_id(room, participant)?,
             None
         );
+
+        let persisted = PersistedParticipantBinding {
+            room_id: room,
+            participant_id: participant,
+            adapter_kind: AdapterKind::Antigravity,
+            workspace_root: PathBuf::from("/tmp/veon-repo"),
+        };
+        store_reopened.save_participant_binding(&persisted)?;
+        assert_eq!(store_reopened.list_participant_bindings()?, vec![persisted]);
+        store_reopened.delete_participant_binding(room, participant)?;
+        assert_eq!(store_reopened.list_participant_bindings()?, Vec::new());
         Ok(())
     }
 }
