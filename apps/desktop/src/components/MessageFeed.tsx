@@ -24,6 +24,7 @@ import {
   ownerNameForParticipant,
   stableOwnerTone,
 } from './Avatar';
+import { MarkdownMessage } from './MarkdownMessage';
 
 interface MessageFeedProps {
   snapshot: RoomSnapshotPayload;
@@ -34,31 +35,6 @@ interface MessageFeedProps {
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
-}
-
-function renderFormattedText(text: string, participantNames: string[]) {
-  const escaped = participantNames
-    .filter((n) => n.trim().length > 0)
-    .sort((a, b) => b.length - a.length)
-    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const pattern =
-    escaped.length > 0
-      ? new RegExp(`(\`[^\`\\n]+\`|@(?:${escaped.join('|')}))`, 'gi')
-      : /(`[^`\n]+`)/g;
-
-  return text.split(pattern).map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return <code key={idx}>{part.slice(1, -1)}</code>;
-    }
-    if (part.startsWith('@') && escaped.length > 0) {
-      return (
-        <span key={idx} className="msg-mention">
-          {part}
-        </span>
-      );
-    }
-    return <span key={idx}>{part}</span>;
-  });
 }
 
 function findDecisionForMessage(
@@ -280,7 +256,7 @@ export function MessageFeed({
                     </button>
                   </div>
                   <div className="msg-text" style={{ fontWeight: 500 }}>
-                    {msg.content}
+                    <MarkdownMessage text={msg.content} participantNames={participantNames} />
                   </div>
                   {linkedDecision && linkedDecision.acks.length > 0 && (
                     <div className="ack-list">
@@ -316,7 +292,9 @@ export function MessageFeed({
                 </div>
               ) : (
                 <>
-                  <div className="msg-text">{renderFormattedText(msg.content, participantNames)}</div>
+                  <div className="msg-text">
+                    <MarkdownMessage text={msg.content} participantNames={participantNames} />
+                  </div>
                   {msg.referenced_files.length > 0 && (
                     <div className="msg-files">
                       {msg.referenced_files.map((file) => (
@@ -380,7 +358,10 @@ export function MessageFeed({
               </div>
               {streaming.delta_text && (
                 <div className="msg-text">
-                  {renderFormattedText(streaming.delta_text, participantNames)}
+                  <MarkdownMessage
+                    text={streaming.delta_text}
+                    participantNames={participantNames}
+                  />
                 </div>
               )}
             </div>

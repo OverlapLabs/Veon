@@ -1020,7 +1020,6 @@ code {
   font-size: 14px;
   line-height: 1.68;
   color: var(--text-primary);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
@@ -1029,6 +1028,130 @@ code {
   border-radius: 5px;
   background: var(--bg-code);
   font-size: 12.5px;
+}
+
+.msg-text > :first-child {
+  margin-top: 0;
+}
+
+.msg-text > :last-child {
+  margin-bottom: 0;
+}
+
+.md-paragraph {
+  margin: 0 0 9px;
+  white-space: pre-wrap;
+}
+
+.md-heading {
+  margin: 14px 0 7px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+
+.md-heading-1 {
+  font-size: 18px;
+}
+
+.md-heading-2 {
+  font-size: 16px;
+}
+
+.md-heading-3,
+.md-heading-4 {
+  font-size: 14px;
+}
+
+.md-list {
+  margin: 5px 0 10px;
+  padding-left: 23px;
+}
+
+.md-list li {
+  padding-left: 3px;
+  margin: 3px 0;
+}
+
+.md-blockquote {
+  margin: 8px 0;
+  padding: 3px 0 3px 12px;
+  border-left: 3px solid var(--accent-primary);
+  color: var(--text-secondary);
+}
+
+.md-code-block {
+  margin: 9px 0;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-code);
+}
+
+.md-code-block code {
+  display: block;
+  min-width: max-content;
+  padding: 11px 13px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
+}
+
+.md-inline-code {
+  font-family: var(--font-mono);
+}
+
+.md-table-wrap {
+  margin: 9px 0;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.md-table-wrap table {
+  width: 100%;
+  min-width: 420px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.md-table-wrap th,
+.md-table-wrap td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-table-wrap th {
+  background: var(--bg-subtle);
+  font-weight: 650;
+}
+
+.md-table-wrap tr:last-child td {
+  border-bottom: none;
+}
+
+.md-task-checkbox {
+  width: 13px;
+  height: 13px;
+  margin: 0 6px 0 0;
+  vertical-align: -2px;
+  accent-color: var(--accent-primary);
+}
+
+.md-rule {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.msg-text a {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
+  text-underline-offset: 2px;
 }
 
 .msg-mention {
