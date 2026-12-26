@@ -2,20 +2,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
 use tokio::sync::broadcast;
-use tokio::time::Instant;
-use tracing::warn;
 use veon_protocol::{
     ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageAttachment, MessageKind,
     OrchestratorError, ParticipantId, ParticipantStatus, ParticipantSummary, RoomEngine,
-    RoomMessage, RoomState, RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
-    TurnRun, TurnRunId, TurnRunStatus, TurnStatusPayload, WsEnvelope, WsEvent,
+    RoomMessage, RoomState, RoomSummary, TurnRunId, WsEnvelope, WsEvent,
     validate_message_attachments,
 };
 
 use crate::actor::command::{AppendMessageInput, RoomCommand};
 use crate::actor::mentions::merge_mentions;
+use crate::actor::turns::ActiveTurnRuntime;
 use crate::error::ServerError;
 use crate::repo::RoomRepository;
 
@@ -29,14 +26,14 @@ pub(crate) struct RoomActor {
     pub(super) participants: Vec<ParticipantSummary>,
     pub(super) contexts: HashMap<ParticipantId, ContextPacket>,
     pub(super) messages: Vec<RoomMessage>,
-    pub(super) active_turn: Option<TurnRun>,
+    pub(super) active_turns: HashMap<TurnRunId, ActiveTurnRuntime>,
+    pub(super) pending_abort_details: HashMap<TurnRunId, String>,
+    pub(super) last_trigger_seq: Option<i64>,
     pub(super) decisions: Vec<DecisionRecord>,
     pub(super) last_seen_seq_by_agent: HashMap<ParticipantId, i64>,
     pub(super) events_tx: broadcast::Sender<WsEnvelope>,
     pub(super) repo: Arc<dyn RoomRepository>,
     pub(super) turn_lease: Duration,
-    pub(super) turn_lease_deadline: Option<Instant>,
-    pub(super) turn_hard_deadline: Option<Instant>,
 }
 
 impl RoomActor {
@@ -73,16 +70,31 @@ impl RoomActor {
                 );
             }
             RoomCommand::StartAlignment { reply } => {
-                let _ = reply.send(self.run_engine_unit(EngineInput::StartAlignment).await);
-            }
-            RoomCommand::ContinueAlignment { extra_turns, reply } => {
+                self.last_trigger_seq = self.messages.last().map(|m| m.seq);
                 let _ = reply.send(
-                    self.run_engine_unit(EngineInput::ContinueAlignment { extra_turns })
+                    self.dispatch_engine_input(EngineInput::StartAlignment)
                         .await,
                 );
             }
-            RoomCommand::ManualStop { reply } => {
-                let _ = reply.send(self.run_engine_unit(EngineInput::ManualStop).await);
+            RoomCommand::ContinueAlignment { extra_turns, reply } => {
+                self.last_trigger_seq = self.messages.last().map(|m| m.seq);
+                let _ = reply.send(
+                    self.dispatch_engine_input(EngineInput::ContinueAlignment { extra_turns })
+                        .await,
+                );
+            }
+            RoomCommand::ManualStop {
+                participant_id,
+                turn_run_id,
+                reply,
+            } => {
+                let _ = reply.send(
+                    self.dispatch_engine_input(EngineInput::ManualStop {
+                        participant_id,
+                        turn_run_id,
+                    })
+                    .await,
+                );
             }
             RoomCommand::ArchiveRoom { reply } => {
                 let _ = reply.send(self.on_archive_room().await);
@@ -122,9 +134,18 @@ impl RoomActor {
         }
     }
 
-    async fn run_engine_unit(&mut self, input: EngineInput) -> Result<(), ServerError> {
+    pub(super) async fn dispatch_engine_input(
+        &mut self,
+        input: EngineInput,
+    ) -> Result<(), ServerError> {
+        let prev_queue = self.engine.queued_turns();
+        let prev_active = self.sorted_active_turn_ids();
         let effects = self.engine.handle(input)?;
         self.apply_effects(effects).await;
+        if self.engine.queued_turns() != prev_queue || self.sorted_active_turn_ids() != prev_active
+        {
+            self.emit_queue_updated();
+        }
         Ok(())
     }
 
@@ -136,6 +157,8 @@ impl RoomActor {
             return Err(OrchestratorError::RoomArchived.into());
         }
         self.repo.upsert_participant(&participant).await?;
+        let prev_queue = self.engine.queued_turns();
+        let prev_active = self.sorted_active_turn_ids();
         let engine_participant = EngineParticipant {
             id: participant.id,
             kind: participant.kind,
@@ -164,6 +187,10 @@ impl RoomActor {
         }
         self.emit(WsEvent::ParticipantUpdated(participant.clone()));
         self.apply_effects(effects).await;
+        if self.engine.queued_turns() != prev_queue || self.sorted_active_turn_ids() != prev_active
+        {
+            self.emit_queue_updated();
+        }
         Ok(participant)
     }
 
@@ -248,101 +275,11 @@ impl RoomActor {
                 turn_run_id: None,
             })
             .await?;
-        let effects = self.engine.handle(EngineInput::HumanMessage {
+        self.last_trigger_seq = Some(message.seq);
+        self.dispatch_engine_input(EngineInput::HumanMessage {
             mentions: resolved_mentions,
-        })?;
-        self.apply_effects(effects).await;
+        })
+        .await?;
         Ok(message)
-    }
-
-    fn on_relay_turn_status(&mut self, payload: TurnStatusPayload) -> Result<(), ServerError> {
-        if !self.is_active_turn(payload.turn_run_id) {
-            return Err(OrchestratorError::TurnMismatch(payload.turn_run_id).into());
-        }
-        if let Some(active) = &mut self.active_turn {
-            active.status = TurnRunStatus::Streaming;
-        }
-        self.renew_turn_lease();
-        self.emit(WsEvent::TurnStatus(payload));
-        Ok(())
-    }
-
-    fn on_relay_turn_delta(&mut self, payload: TurnDeltaPayload) -> Result<(), ServerError> {
-        if !self.is_active_turn(payload.turn_run_id) {
-            return Err(OrchestratorError::TurnMismatch(payload.turn_run_id).into());
-        }
-        if let Some(active) = &mut self.active_turn {
-            active.status = TurnRunStatus::Streaming;
-        }
-        self.renew_turn_lease();
-        self.emit(WsEvent::TurnDelta(payload));
-        Ok(())
-    }
-
-    async fn on_complete_turn(
-        &mut self,
-        payload: TurnDonePayload,
-    ) -> Result<RoomMessage, ServerError> {
-        if !self.is_active_turn(payload.turn_run_id) {
-            return Err(OrchestratorError::TurnMismatch(payload.turn_run_id).into());
-        }
-        if let Some(mut turn) = self.active_turn.clone() {
-            turn.status = TurnRunStatus::Done;
-            turn.ended_at = Some(Utc::now());
-            self.repo.save_turn_run(&turn).await?;
-        }
-        let resolved_mentions =
-            merge_mentions(&payload.content, payload.mentions, &self.participants);
-        let message = self
-            .append_message(AppendMessageInput {
-                sender_participant_id: Some(payload.participant_id),
-                kind: MessageKind::Chat,
-                content: payload.content,
-                attachments: Vec::new(),
-                referenced_files: payload.referenced_files,
-                mentions: resolved_mentions.clone(),
-                turn_run_id: Some(payload.turn_run_id),
-            })
-            .await?;
-        self.last_seen_seq_by_agent
-            .insert(payload.participant_id, message.seq);
-        self.active_turn = None;
-        self.clear_turn_deadlines();
-
-        let effects = self.engine.handle(EngineInput::TurnCompleted {
-            turn_run_id: payload.turn_run_id,
-            mentions: resolved_mentions,
-        })?;
-        self.apply_effects(effects).await;
-        Ok(message)
-    }
-
-    async fn on_fail_turn(&mut self, payload: &TurnFailedPayload) -> Result<(), ServerError> {
-        let effects = self.engine.handle(EngineInput::TurnFailed {
-            turn_run_id: payload.turn_run_id,
-            reason: payload.reason,
-        })?;
-        if let Some(mut turn) = self.active_turn.take() {
-            self.clear_turn_deadlines();
-            turn.status = TurnRunStatus::Failed;
-            turn.abort_reason = Some(payload.reason);
-            turn.ended_at = Some(Utc::now());
-            if let Err(err) = self.repo.save_turn_run(&turn).await {
-                warn!(error = %err, "failed to persist failed turn run");
-            }
-        }
-        warn!(
-            turn_run_id = %payload.turn_run_id,
-            detail = %payload.detail,
-            "agent turn failed; releasing floor"
-        );
-        self.apply_effects(effects).await;
-        Ok(())
-    }
-
-    fn is_active_turn(&self, turn_run_id: TurnRunId) -> bool {
-        self.active_turn
-            .as_ref()
-            .is_some_and(|turn| turn.id == turn_run_id)
     }
 }

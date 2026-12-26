@@ -53,11 +53,13 @@ pub async fn run_test_agy(
         room_id,
         participant_id,
         local_session_ref: resume,
+        runtime_session_ref: None,
         attach_mode,
         model: None,
         reasoning_effort: None,
         round_index: 1,
         round_limit: 2,
+        trigger_seq: Some(1),
         peer_contexts: Vec::new(),
         unread_messages: vec![RoomMessage {
             id: MessageId::new(),
@@ -70,6 +72,8 @@ pub async fn run_test_agy(
             referenced_files: Vec::new(),
             mentions: Vec::new(),
             turn_run_id: None,
+            is_interrupted: false,
+            abort_reason: None,
             created_at: chrono::Utc::now(),
         }],
         read_only: true,
@@ -81,6 +85,9 @@ pub async fn run_test_agy(
     let printer = tokio::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
+                LocalTurnEvent::SessionBound { session_id } => {
+                    println!("\n[SESSION] {session_id}");
+                }
                 LocalTurnEvent::Status {
                     status_text,
                     active_file,

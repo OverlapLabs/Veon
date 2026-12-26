@@ -190,10 +190,19 @@ pub async fn continue_alignment(
 }
 
 #[tauri::command]
-pub async fn stop_turn(state: State<'_, DesktopState>, room_id: RoomId) -> Result<(), String> {
+pub async fn stop_turn(
+    state: State<'_, DesktopState>,
+    room_id: RoomId,
+    participant_id: Option<ParticipantId>,
+    turn_run_id: Option<veon_protocol::TurnRunId>,
+) -> Result<(), String> {
     let client = state.active_client().await?;
     client
-        .send_event(WsEvent::TurnStop(TurnStopPayload { room_id }))
+        .send_event(WsEvent::TurnStop(TurnStopPayload {
+            room_id,
+            participant_id,
+            turn_run_id,
+        }))
         .await
         .map_err(|e| e.to_string())
 }

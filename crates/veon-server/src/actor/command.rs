@@ -37,6 +37,8 @@ pub enum RoomCommand {
         reply: Reply<()>,
     },
     ManualStop {
+        participant_id: Option<ParticipantId>,
+        turn_run_id: Option<TurnRunId>,
         reply: Reply<()>,
     },
     ArchiveRoom {

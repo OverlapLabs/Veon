@@ -224,7 +224,8 @@ export function useVeonStore() {
         });
       }
 
-      const activeTurn = snap.active_turn;
+      const activeSnapshotTurn = snap.active_turns?.[0] ?? null;
+      const activeTurn = activeSnapshotTurn?.turn ?? snap.active_turn;
       const isActiveTurnRunning =
         activeTurn !== null &&
         (activeTurn.status === 'queued' || activeTurn.status === 'streaming');
@@ -240,12 +241,14 @@ export function useVeonStore() {
               participant_id: activeTurn.participant_id,
               round_index: activeTurn.round_index,
               round_limit: activeTurn.round_limit,
+              trigger_seq: activeSnapshotTurn?.trigger_seq ?? null,
               status_text:
-                activeTurn.status === 'queued'
+                activeSnapshotTurn?.status_text ||
+                (activeTurn.status === 'queued'
                   ? '等待 Agent 开始发言...'
-                  : 'Agent 正在工作中...',
-              active_file: null,
-              delta_text: '',
+                  : 'Agent 正在工作中...'),
+              active_file: activeSnapshotTurn?.active_file ?? null,
+              delta_text: activeSnapshotTurn?.partial_content ?? '',
             },
           }));
         }
@@ -368,6 +371,23 @@ export function useVeonStore() {
           const snap = env.payload;
           storeRoomSnapshot(snap);
           setRooms((prev) => upsertById(prev, snap.room));
+          break;
+        }
+        case 'room_queue_updated': {
+          const q = env.payload;
+          updateSnapshots((prev) => {
+            const existing = prev[q.room_id];
+            if (!existing) return prev;
+            return {
+              ...prev,
+              [q.room_id]: {
+                ...existing,
+                active_turn: q.active_turns[0]?.turn ?? null,
+                active_turns: q.active_turns,
+                queued_turns: q.queued_turns,
+              },
+            };
+          });
           break;
         }
         case 'room_state_changed': {
@@ -493,6 +513,7 @@ export function useVeonStore() {
               participant_id: t.participant_id,
               round_index: t.round_index,
               round_limit: t.round_limit,
+              trigger_seq: t.trigger_seq,
               status_text: '正在思考并准备只读检查...',
               active_file: null,
               delta_text: '',
@@ -547,7 +568,6 @@ export function useVeonStore() {
               return copy;
             });
           } else {
-            // Handle race where room_state_changed arrived slightly before turn_abort.
             const existingPreserved = preservedTurnsRef.current[a.room_id]?.find(
               (item) => item.turn_run_id === a.turn_run_id,
             );
@@ -570,38 +590,52 @@ export function useVeonStore() {
             }
           }
 
+          const hasPersistedDraft = Boolean(
+            snapshotsRef.current[a.room_id]?.messages.some(
+              (m) => m.turn_run_id === a.turn_run_id && m.is_interrupted,
+            ),
+          );
+          const hasSavedDraft = preserved || hasPersistedDraft;
+
           if (a.reason === 'manual_stop') {
             showToast(
               'info',
-              preserved ? '已停止 Agent 发言，已保留已生成内容' : '已停止 Agent 发言',
+              hasSavedDraft ? '已停止 Agent 发言，已保留已生成内容' : '已停止 Agent 发言',
             );
           } else if (a.reason === 'human_interrupt') {
             showToast(
               'info',
-              preserved
+              hasSavedDraft
                 ? '已因新消息打断 Agent，已保留已生成内容'
                 : '已因新消息打断当前 Agent 发言',
             );
           } else if (a.reason === 'bridge_error') {
             showToast(
               'error',
-              preserved
-                ? '本地 Agent 执行失败，已保留已生成内容'
-                : '本地 Agent 执行失败，请检查日志或重新挂载该会话',
+              a.detail
+                ? `本地 Agent 执行失败：${a.detail}`
+                : hasSavedDraft
+                  ? '本地 Agent 执行失败，已保留已生成内容'
+                  : '本地 Agent 执行失败，请检查日志或重新挂载该会话',
             );
           } else if (a.reason === 'policy_blocked') {
-            showToast('error', '回复触发本地安全策略拦截，已阻止发送');
+            showToast(
+              'error',
+              a.detail
+                ? `回复触发本地安全策略拦截：${a.detail}`
+                : '回复触发本地安全策略拦截，已阻止发送',
+            );
           } else if (a.reason === 'lease_expired') {
             showToast(
               'error',
-              preserved
+              hasSavedDraft
                 ? '本地 Agent 响应超时，已保留已生成内容并释放发言权'
                 : '本地 Agent 响应超时，已释放发言权',
             );
           } else if (a.reason === 'device_disconnected') {
             showToast(
               'info',
-              preserved
+              hasSavedDraft
                 ? '本地 Agent 所在设备已离线，已保留已生成内容'
                 : '本地 Agent 所在设备已离线，回合已中断',
             );

@@ -175,7 +175,38 @@ pub struct RoomMessage {
     pub referenced_files: Vec<String>,
     pub mentions: Vec<ParticipantId>,
     pub turn_run_id: Option<TurnRunId>,
+    #[serde(default)]
+    pub is_interrupted: bool,
+    #[serde(default)]
+    pub abort_reason: Option<TurnAbortReason>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum AgentQueueState {
+    Queued,
+    Deferred,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QueuedAgentTurn {
+    pub participant_id: ParticipantId,
+    pub state: AgentQueueState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ActiveTurnSnapshot {
+    pub turn: TurnRun,
+    pub status_text: String,
+    pub active_file: Option<String>,
+    pub partial_content: String,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub trigger_seq: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

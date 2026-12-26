@@ -193,7 +193,15 @@ export function App() {
                   onSelectDecisionSource={selectDecisionSource}
                   onStopTurn={async () => {
                     try {
-                      await veonClient.stopTurn(activeSnapshot.room.id);
+                      await veonClient.stopTurn(
+                        activeSnapshot.room.id,
+                        store.activeStreaming
+                          ? {
+                              participantId: store.activeStreaming.participant_id,
+                              turnRunId: store.activeStreaming.turn_run_id,
+                            }
+                          : undefined,
+                      );
                     } catch (err) {
                       store.showToast('error', `停止回合失败：${String(err)}`);
                     }
@@ -230,7 +238,15 @@ export function App() {
                   }
                   onStopTurn={async () => {
                     try {
-                      await veonClient.stopTurn(activeSnapshot.room.id);
+                      await veonClient.stopTurn(
+                        activeSnapshot.room.id,
+                        store.activeStreaming
+                          ? {
+                              participantId: store.activeStreaming.participant_id,
+                              turnRunId: store.activeStreaming.turn_run_id,
+                            }
+                          : undefined,
+                      );
                     } catch (err) {
                       store.showToast('error', `停止回合失败：${String(err)}`);
                     }

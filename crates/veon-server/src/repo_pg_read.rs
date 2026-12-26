@@ -11,9 +11,9 @@ use veon_protocol::{
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
-    parse_adapter_kind, parse_attach_mode, parse_capability_mode, parse_decision_ack_status,
-    parse_message_kind, parse_participant_kind, parse_participant_status, parse_room_mode,
-    parse_room_state,
+    parse_abort_reason, parse_adapter_kind, parse_attach_mode, parse_capability_mode,
+    parse_decision_ack_status, parse_message_kind, parse_participant_kind,
+    parse_participant_status, parse_room_mode, parse_room_state,
 };
 
 pub(crate) async fn list_rooms_for_user(
@@ -159,7 +159,8 @@ pub(crate) async fn load_messages(
 ) -> Result<Vec<RoomMessage>, ServerError> {
     let rows = sqlx::query(
         "SELECT id, room_id, seq, sender_participant_id, kind, content,
-                attachments, referenced_files, mentions, turn_run_id, created_at
+                attachments, referenced_files, mentions, turn_run_id,
+                is_interrupted, abort_reason, created_at
          FROM messages
          WHERE room_id = $1
          ORDER BY seq ASC",
@@ -171,6 +172,11 @@ pub(crate) async fn load_messages(
     rows.into_iter()
         .map(|row| {
             let mentions: Vec<Uuid> = row.try_get("mentions")?;
+            let abort_reason = row
+                .try_get::<Option<String>, _>("abort_reason")?
+                .as_deref()
+                .map(parse_abort_reason)
+                .transpose()?;
             Ok(RoomMessage {
                 id: MessageId::from_uuid(row.try_get("id")?),
                 room_id: RoomId::from_uuid(row.try_get("room_id")?),
@@ -188,6 +194,8 @@ pub(crate) async fn load_messages(
                 turn_run_id: row
                     .try_get::<Option<Uuid>, _>("turn_run_id")?
                     .map(TurnRunId::from_uuid),
+                is_interrupted: row.try_get("is_interrupted")?,
+                abort_reason,
                 created_at: row.try_get("created_at")?,
             })
         })

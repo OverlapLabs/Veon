@@ -161,6 +161,8 @@ impl RoomRepository for PgRoomRepository {
             contexts,
             messages,
             active_turn: None,
+            active_turns: Vec::new(),
+            queued_turns: Vec::new(),
             decisions,
         }))
     }

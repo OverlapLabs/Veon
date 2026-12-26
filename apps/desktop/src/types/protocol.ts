@@ -1,5 +1,7 @@
+export type { ActiveTurnSnapshot } from '../../../../crates/veon-protocol/bindings/ActiveTurnSnapshot';
 export type { AdapterCapabilityMode } from '../../../../crates/veon-protocol/bindings/AdapterCapabilityMode';
 export type { AdapterKind } from '../../../../crates/veon-protocol/bindings/AdapterKind';
+export type { AgentQueueState } from '../../../../crates/veon-protocol/bindings/AgentQueueState';
 export type { ClientCapability } from '../../../../crates/veon-protocol/bindings/ClientCapability';
 export type { ContextPacket } from '../../../../crates/veon-protocol/bindings/ContextPacket';
 export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindings/CreateInviteRequest';
@@ -17,17 +19,21 @@ export type { ParticipantKind } from '../../../../crates/veon-protocol/bindings/
 export type { ParticipantStatus } from '../../../../crates/veon-protocol/bindings/ParticipantStatus';
 export type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
 export type { PublishContextRequest } from '../../../../crates/veon-protocol/bindings/PublishContextRequest';
+export type { QueuedAgentTurn } from '../../../../crates/veon-protocol/bindings/QueuedAgentTurn';
 export type { RoomInvite } from '../../../../crates/veon-protocol/bindings/RoomInvite';
 export type { RoomListResponse } from '../../../../crates/veon-protocol/bindings/RoomListResponse';
 export type { RoomMessage } from '../../../../crates/veon-protocol/bindings/RoomMessage';
 export type { RoomMode } from '../../../../crates/veon-protocol/bindings/RoomMode';
+export type { RoomQueueUpdatedPayload } from '../../../../crates/veon-protocol/bindings/RoomQueueUpdatedPayload';
 export type { RoomSnapshotPayload } from '../../../../crates/veon-protocol/bindings/RoomSnapshotPayload';
 export type { RoomState } from '../../../../crates/veon-protocol/bindings/RoomState';
 export type { RoomSummary } from '../../../../crates/veon-protocol/bindings/RoomSummary';
 export type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
+export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';
 export type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
 export type { TurnRun } from '../../../../crates/veon-protocol/bindings/TurnRun';
 export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/TurnRunStatus';
+export type { TurnStopPayload } from '../../../../crates/veon-protocol/bindings/TurnStopPayload';
 export type { UpsertParticipantRequest } from '../../../../crates/veon-protocol/bindings/UpsertParticipantRequest';
 export type { WsEnvelope } from '../../../../crates/veon-protocol/bindings/WsEnvelope';
 export type { WsEvent } from '../../../../crates/veon-protocol/bindings/WsEvent';
@@ -128,6 +134,7 @@ export interface StreamingTurnState {
   participant_id: string;
   round_index: number;
   round_limit: number;
+  trigger_seq?: number | null;
   status_text: string;
   active_file: string | null;
   delta_text: string;

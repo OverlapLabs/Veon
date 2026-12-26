@@ -2,7 +2,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
     ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, ParticipantId,
     ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload,
-    TurnDonePayload, TurnFailedPayload, TurnStatusPayload, UserId, WsEnvelope,
+    TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId, WsEnvelope,
 };
 
 use crate::actor::command::{Reply, RoomCommand};
@@ -99,7 +99,20 @@ impl RoomActorHandle {
     }
 
     pub async fn manual_stop(&self) -> Result<(), ServerError> {
-        self.call(|reply| RoomCommand::ManualStop { reply }).await
+        self.manual_stop_target(None, None).await
+    }
+
+    pub async fn manual_stop_target(
+        &self,
+        participant_id: Option<ParticipantId>,
+        turn_run_id: Option<TurnRunId>,
+    ) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::ManualStop {
+            participant_id,
+            turn_run_id,
+            reply,
+        })
+        .await
     }
 
     pub async fn archive_room(&self) -> Result<RoomSummary, ServerError> {

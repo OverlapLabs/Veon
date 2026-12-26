@@ -269,6 +269,8 @@ mod tests {
             referenced_files: Vec::new(),
             mentions: Vec::new(),
             turn_run_id: None,
+            is_interrupted: false,
+            abort_reason: None,
             created_at: Utc::now(),
         };
         let msg_json = serde_json::to_string(&msg)?;

@@ -659,6 +659,8 @@ export function MessageFeed({
             : false;
           const isCompactFollowUp =
             msg.kind === 'chat' &&
+            !msg.is_interrupted &&
+            !prevMsg?.is_interrupted &&
             !prevHasPreservedAfter &&
             prevMsg?.kind === 'chat' &&
             prevMsg.sender_participant_id === msg.sender_participant_id &&
@@ -751,7 +753,7 @@ export function MessageFeed({
           return (
             <Fragment key={msg.id}>
               <article
-                className={`msg-row${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
+                className={`msg-row${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
               >
                 {isCompactFollowUp ? (
                   <span className="msg-avatar-spacer" />
@@ -832,13 +834,34 @@ export function MessageFeed({
                     </div>
                   ) : (
                     <>
-                      {hasText && (
-                        <div className="msg-text">
-                          <MarkdownMessage
-                            text={msg.content}
-                            participantNames={participantNames}
-                          />
+                      {msg.is_interrupted ? (
+                        <div className="preserved-turn-card">
+                          <div className="preserved-turn-head">
+                            <span className="preserved-turn-badge">
+                              <PauseCircle size={13} />
+                              <span>
+                                {preservedReasonLabel(msg.abort_reason ?? 'manual_stop')}
+                              </span>
+                            </span>
+                          </div>
+                          {hasText && (
+                            <div className="msg-text">
+                              <MarkdownMessage
+                                text={msg.content}
+                                participantNames={participantNames}
+                              />
+                            </div>
+                          )}
                         </div>
+                      ) : (
+                        hasText && (
+                          <div className="msg-text">
+                            <MarkdownMessage
+                              text={msg.content}
+                              participantNames={participantNames}
+                            />
+                          </div>
+                        )
                       )}
 
                       {hasAttachments && (

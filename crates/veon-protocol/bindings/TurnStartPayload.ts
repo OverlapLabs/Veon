@@ -9,7 +9,11 @@ import type { TurnRunId } from "./TurnRunId";
 /**
  * Server -> Bridge instruction granting the floor to a specific local agent session.
  */
-export type TurnStartPayload = { turn_run_id: TurnRunId, room_id: RoomId, participant_id: ParticipantId, local_session_ref: string | null, attach_mode: SessionAttachMode, 
+export type TurnStartPayload = { turn_run_id: TurnRunId, room_id: RoomId, participant_id: ParticipantId, local_session_ref: string | null, 
+/**
+ * Runtime child/shadow ID learned locally by `veon-bridge` on prior turns.
+ */
+runtime_session_ref: string | null, attach_mode: SessionAttachMode, 
 /**
  * Optional model override selected for this participant.
  */
@@ -18,6 +22,10 @@ model: string | null,
  * Optional reasoning-effort override selected for this participant.
  */
 reasoning_effort: string | null, round_index: number, round_limit: number, 
+/**
+ * Message sequence number that triggered this turn, if any.
+ */
+trigger_seq: number | null, 
 /**
  * Approved L0 packets of all participating agents for cross-context grounding.
  */
