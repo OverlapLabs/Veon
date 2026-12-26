@@ -2,13 +2,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use veon_protocol::DecisionSyncPayload;
+use veon_protocol::{AdapterKind, DecisionSyncPayload, MessageId, SessionAttachMode};
 
 use crate::error::BridgeError;
 
-/// Writes an agreed team decision into `<workspace>/.veon/rooms/<room_id>/decision.md`.
+/// Writes a self-contained team decision handoff into the workspace Veon room directory.
 ///
-/// Strictly writes only Veon metadata files; never modifies repository source files.
+/// Strictly writes only Veon metadata files. It never modifies repository source files.
 pub fn write_decision_file(
     workspace_root: &Path,
     payload: &DecisionSyncPayload,
@@ -21,24 +21,61 @@ pub fn write_decision_file(
 
     let target = room_dir.join("decision.md");
     let tmp = room_dir.join(format!(".decision.{}.tmp", payload.decision_id));
-
+    let resume = resume_command(payload);
     let markdown = format!(
-        "# Veon Group Decision\n\n\
+        "# Veon Decision Handoff\n\n\
          - **Room ID**: `{}`\n\
          - **Decision ID**: `{}`\n\
          - **Participant ID**: `{}`\n\
-         - **Session Ref**: `{}`\n\
-         - **Attach Mode**: `{:?}`\n\
+         - **Adapter**: `{}`\n\
+         - **Source Session Ref**: `{}`\n\
+         - **Runtime / Fork Session Ref**: `{}`\n\
+         - **Source Message IDs**: `{}`\n\
+         - **Attach Mode**: `{}`\n\
+         - **Resume Command**: `{}`\n\
          - **Synced At**: `{}`\n\n\
-         ## Agreed Decision\n\n\
-         {}\n",
+         ## Human Confirmation\n\n\
+         {}\n\n\
+         ## Selected Proposal(s)\n\n\
+         {}\n\n\
+         ## Recent Room Alignment\n\n\
+         {}\n\n\
+         ## Agent Conclusions\n\n\
+         {}\n\n\
+         ## Referenced Files\n\n\
+         {}\n\n\
+         ## Continue\n\n\
+         Read this handoff before changing code. For a GUI session, paste the following instruction\n\
+         into the original conversation:\n\n\
+         > Read `@.veon/rooms/{}/decision.md`. It contains the human-confirmed team plan,\n\
+         > discussion context, Agent conclusions, and referenced files. Review it against the\n\
+         > current conversation, explain the implementation steps, then wait for confirmation\n\
+         > before making changes.\n",
         payload.room_id,
         payload.decision_id,
         payload.participant_id,
+        adapter_label(payload.adapter_kind),
         payload.local_session_ref.as_deref().unwrap_or("unassigned"),
-        payload.attach_mode,
+        payload
+            .runtime_session_ref
+            .as_deref()
+            .unwrap_or("unassigned"),
+        render_message_ids(&payload.source_message_ids),
+        attach_mode_label(payload.attach_mode),
+        resume
+            .as_deref()
+            .unwrap_or("use the selected session surface"),
         Utc::now().to_rfc3339(),
         payload.content.trim(),
+        render_items(&payload.selected_proposals, "没有单独选中的方案消息。"),
+        if payload.discussion_summary.trim().is_empty() {
+            "暂无可附带的群聊摘要。"
+        } else {
+            payload.discussion_summary.trim()
+        },
+        render_items(&payload.agent_conclusions, "暂无 Agent 结论。"),
+        render_items(&payload.referenced_files, "暂无关联文件。"),
+        payload.room_id,
     );
 
     fs::write(&tmp, markdown)?;
@@ -46,29 +83,129 @@ pub fn write_decision_file(
     Ok(target)
 }
 
+fn adapter_label(adapter: Option<AdapterKind>) -> &'static str {
+    match adapter {
+        Some(AdapterKind::Antigravity) => "Antigravity",
+        Some(AdapterKind::ClaudeCode) => "Claude Code",
+        Some(AdapterKind::Codex) => "Codex",
+        Some(AdapterKind::Cursor) => "Cursor",
+        Some(AdapterKind::OpenCode) => "OpenCode",
+        Some(AdapterKind::Custom) => "Custom",
+        None => "unknown",
+    }
+}
+
+const fn attach_mode_label(mode: SessionAttachMode) -> &'static str {
+    match mode {
+        SessionAttachMode::ContinueInPlace => "continue_in_place",
+        SessionAttachMode::ForkNewSession => "fork_new_session",
+    }
+}
+
+fn resume_command(payload: &DecisionSyncPayload) -> Option<String> {
+    let session_id = payload
+        .runtime_session_ref
+        .as_deref()
+        .or_else(|| {
+            // Antigravity GUI IDs live in a separate store and cannot be resumed by `agy`.
+            // The adapter may promote a verified CLI shadow ID into runtime_session_ref.
+            (payload.adapter_kind != Some(AdapterKind::Antigravity))
+                .then_some(payload.local_session_ref.as_deref())
+                .flatten()
+        })
+        .map(str::trim)
+        .filter(|id| !id.is_empty())?;
+    match payload.adapter_kind {
+        Some(AdapterKind::Antigravity) => Some(format!("agy --resume {session_id}")),
+        Some(AdapterKind::ClaudeCode) => Some(format!("claude --resume {session_id}")),
+        Some(AdapterKind::Codex) => Some(format!("codex exec resume {session_id}")),
+        _ => None,
+    }
+}
+
+fn render_items(items: &[String], empty_label: &str) -> String {
+    if items.is_empty() {
+        return empty_label.to_owned();
+    }
+    items
+        .iter()
+        .map(|item| format!("- {item}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_message_ids(ids: &[MessageId]) -> String {
+    if ids.is_empty() {
+        return "none".to_owned();
+    }
+    ids.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[cfg(test)]
 mod tests {
-    use veon_protocol::{DecisionId, ParticipantId, RoomId, SessionAttachMode};
+    use veon_protocol::{AdapterKind, DecisionId, MessageId, ParticipantId, RoomId};
 
     use super::*;
 
     #[test]
-    fn writes_structured_decision_markdown_atomically() -> Result<(), Box<dyn std::error::Error>> {
+    fn writes_self_contained_decision_handoff_atomically() -> Result<(), Box<dyn std::error::Error>>
+    {
         let dir = tempfile::tempdir()?;
+        let source_message_id = MessageId::new();
         let payload = DecisionSyncPayload {
             decision_id: DecisionId::new(),
             room_id: RoomId::new(),
             participant_id: ParticipantId::new(),
             local_session_ref: Some("codex-thread-123".to_owned()),
             attach_mode: SessionAttachMode::ForkNewSession,
-            content: "Keep total on page 1, use next_cursor for subsequent pages.".to_owned(),
+            content: "就按这个结果".to_owned(),
+            source_message_ids: vec![source_message_id],
+            selected_proposals: vec!["Use next_cursor after page 1.".to_owned()],
+            discussion_summary: "- Codex: The endpoint already returns a cursor.".to_owned(),
+            agent_conclusions: vec!["Codex: Preserve total on the first page.".to_owned()],
+            referenced_files: vec!["api/feed.ts".to_owned()],
+            runtime_session_ref: Some("codex-fork-456".to_owned()),
+            adapter_kind: Some(AdapterKind::Codex),
         };
 
         let path = write_decision_file(dir.path(), &payload)?;
         assert!(path.exists());
         let body = fs::read_to_string(&path)?;
-        assert!(body.contains("Keep total on page 1"));
+        assert!(body.contains("就按这个结果"));
         assert!(body.contains("codex-thread-123"));
+        assert!(body.contains("codex-fork-456"));
+        assert!(body.contains(&source_message_id.to_string()));
+        assert!(body.contains("api/feed.ts"));
+        assert!(body.contains("Use next_cursor after page 1."));
+        assert!(body.contains("codex exec resume codex-fork-456"));
+        Ok(())
+    }
+
+    #[test]
+    fn does_not_offer_gui_id_as_agy_resume_command() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let payload = DecisionSyncPayload {
+            decision_id: DecisionId::new(),
+            room_id: RoomId::new(),
+            participant_id: ParticipantId::new(),
+            local_session_ref: Some("gui-origin-123".to_owned()),
+            attach_mode: SessionAttachMode::ForkNewSession,
+            content: "Use the agreed API contract.".to_owned(),
+            source_message_ids: Vec::new(),
+            selected_proposals: Vec::new(),
+            discussion_summary: String::new(),
+            agent_conclusions: Vec::new(),
+            referenced_files: Vec::new(),
+            runtime_session_ref: None,
+            adapter_kind: Some(AdapterKind::Antigravity),
+        };
+
+        let body = fs::read_to_string(write_decision_file(dir.path(), &payload)?)?;
+        assert!(body.contains("use the selected session surface"));
+        assert!(!body.contains("agy --resume gui-origin-123"));
         Ok(())
     }
 }

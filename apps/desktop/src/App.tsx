@@ -19,6 +19,7 @@ import type {
   DrawerTab,
   NavSection,
   ParticipantSummary,
+  RoomMessage,
 } from './types/protocol';
 
 export function App() {
@@ -40,6 +41,11 @@ export function App() {
   const [pendingMention, setPendingMention] = useState<{
     seq: number;
     participants: ParticipantSummary[];
+  } | null>(null);
+  const [decisionSource, setDecisionSource] = useState<{
+    messageId: string;
+    authorName: string;
+    content: string;
   } | null>(null);
 
   const totalUnread = useMemo(
@@ -91,6 +97,19 @@ export function App() {
     setEditingAgent({ participant: agent, context: existingCtx });
   };
 
+  const selectDecisionSource = (message: RoomMessage) => {
+    if (!activeSnapshot) return;
+    const sender = message.sender_participant_id
+      ? activeSnapshot.participants.find((p) => p.id === message.sender_participant_id)
+      : undefined;
+    setDecisionSource({
+      messageId: message.id,
+      authorName: sender?.display_name ?? '系统',
+      content: message.content,
+    });
+    store.showToast('info', '已选择方案来源，请在决策框中确认或补充执行说明');
+  };
+
   return (
     <div className="workspace-shell">
       <div className="window-drag-strip" data-tauri-drag-region />
@@ -115,7 +134,10 @@ export function App() {
             snapshots={store.snapshots}
             activeRoomId={store.activeRoomId}
             unreadByRoom={store.unreadByRoom}
-            onSelectRoom={(id) => void store.openRoom(id)}
+            onSelectRoom={(id) => {
+              setDecisionSource(null);
+              void store.openRoom(id);
+            }}
             onOpenCreateModal={() => setRoomModal('create')}
             onOpenJoinModal={() => setRoomModal('join')}
           />
@@ -153,6 +175,7 @@ export function App() {
                   onOpenInviteTeammate={() => void handleInviteTeammate()}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
+                  onSelectDecisionSource={selectDecisionSource}
                 />
 
                 <Composer
@@ -161,12 +184,20 @@ export function App() {
                   currentUserId={currentUser.user_id}
                   localSessions={store.localSessions}
                   pendingMention={pendingMention}
+                  decisionSource={decisionSource}
                   onSendMessage={(content, mentions) =>
                     veonClient.sendMessage(activeSnapshot.room.id, content, mentions)
                   }
-                  onCreateDecision={(content) =>
-                    veonClient.createDecision(activeSnapshot.room.id, content)
-                  }
+                  onCreateDecision={async (content, sourceMessageIds) => {
+                    await veonClient.createDecision(
+                      activeSnapshot.room.id,
+                      content,
+                      sourceMessageIds,
+                    );
+                    setDecisionSource(null);
+                    store.showToast('success', '已确认决策并同步给相关 Agent');
+                  }}
+                  onClearDecisionSource={() => setDecisionSource(null)}
                   onStartAlignment={() => veonClient.startAlignment(activeSnapshot.room.id)}
                   onContinueAlignment={(extra) =>
                     veonClient.continueAlignment(activeSnapshot.room.id, extra)
@@ -214,6 +245,20 @@ export function App() {
               onDetachAgent={(agent) =>
                 void store.unmountSession(activeSnapshot.room.id, agent.id)
               }
+              onCopyHandoff={() => {
+                const instruction =
+                  '请读取 @.veon/rooms/' +
+                  activeSnapshot.room.id +
+                  '/decision.md。它包含已确认的团队方案、讨论上下文、Agent 结论和关联文件。请先复述执行步骤，再开始修改代码。';
+                if (navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(instruction).then(
+                    () => store.showToast('success', '交接指令已复制'),
+                    () => store.showToast('info', instruction),
+                  );
+                } else {
+                  store.showToast('info', instruction);
+                }
+              }}
             />
           )}
         </>

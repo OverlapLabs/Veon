@@ -193,7 +193,9 @@ pub(crate) async fn load_decisions(
     room_id: RoomId,
 ) -> Result<Vec<DecisionRecord>, ServerError> {
     let decision_rows = sqlx::query(
-        "SELECT id, room_id, author_user_id, content, created_at
+        "SELECT id, room_id, author_user_id, content,
+                source_message_ids, selected_proposals, discussion_summary,
+                agent_conclusions, referenced_files, created_at
          FROM decisions
          WHERE room_id = $1
          ORDER BY created_at ASC, id ASC",
@@ -232,11 +234,20 @@ pub(crate) async fn load_decisions(
         .into_iter()
         .map(|row| {
             let id: Uuid = row.try_get("id")?;
+            let source_message_ids: Vec<Uuid> = row.try_get("source_message_ids")?;
             Ok(DecisionRecord {
                 id: DecisionId::from_uuid(id),
                 room_id: RoomId::from_uuid(row.try_get("room_id")?),
                 author_user_id: UserId::from_uuid(row.try_get("author_user_id")?),
                 content: row.try_get("content")?,
+                source_message_ids: source_message_ids
+                    .into_iter()
+                    .map(MessageId::from_uuid)
+                    .collect(),
+                selected_proposals: row.try_get::<Json<Vec<String>>, _>("selected_proposals")?.0,
+                discussion_summary: row.try_get("discussion_summary")?,
+                agent_conclusions: row.try_get::<Json<Vec<String>>, _>("agent_conclusions")?.0,
+                referenced_files: row.try_get::<Json<Vec<String>>, _>("referenced_files")?.0,
                 created_at: row.try_get("created_at")?,
                 acks: acks_by_decision.remove(&id).unwrap_or_default(),
             })

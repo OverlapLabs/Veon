@@ -1,8 +1,8 @@
 use tokio::sync::oneshot;
 use veon_protocol::{
-    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, ParticipantId, ParticipantSummary,
-    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload,
-    TurnFailedPayload, TurnStatusPayload, UserId,
+    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageId, ParticipantId,
+    ParticipantSummary, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload,
+    TurnDonePayload, TurnFailedPayload, TurnStatusPayload, UserId,
 };
 
 use crate::error::ServerError;
@@ -60,6 +60,7 @@ pub enum RoomCommand {
     CreateDecision {
         author_user_id: UserId,
         content: String,
+        source_message_ids: Vec<MessageId>,
         reply: Reply<DecisionRecord>,
     },
     ReportDecisionAck {

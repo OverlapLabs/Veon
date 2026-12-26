@@ -4,11 +4,11 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::domain::{
-    ClientCapability, ContextPacket, DecisionAckStatus, DecisionRecord, PROTOCOL_VERSION,
-    ParticipantSummary, RoomMessage, RoomState, RoomSummary, SessionAttachMode, TurnAbortReason,
-    TurnRun,
+    AdapterKind, ClientCapability, ContextPacket, DecisionAckStatus, DecisionRecord,
+    PROTOCOL_VERSION, ParticipantSummary, RoomMessage, RoomState, RoomSummary, SessionAttachMode,
+    TurnAbortReason, TurnRun,
 };
-use crate::ids::{DecisionId, DeviceId, ParticipantId, RoomId, TurnRunId, UserId};
+use crate::ids::{DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -209,6 +209,9 @@ pub struct TurnFailedPayload {
 pub struct DecisionCreatePayload {
     pub room_id: RoomId,
     pub content: String,
+    /// Optional message IDs selected as the proposal or supporting evidence.
+    #[serde(default)]
+    pub source_message_ids: Vec<MessageId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -220,6 +223,21 @@ pub struct DecisionSyncPayload {
     pub local_session_ref: Option<String>,
     pub attach_mode: SessionAttachMode,
     pub content: String,
+    #[serde(default)]
+    pub source_message_ids: Vec<MessageId>,
+    #[serde(default)]
+    pub selected_proposals: Vec<String>,
+    #[serde(default)]
+    pub discussion_summary: String,
+    #[serde(default)]
+    pub agent_conclusions: Vec<String>,
+    #[serde(default)]
+    pub referenced_files: Vec<String>,
+    /// Runtime child/shadow ID learned locally after a turn starts.
+    #[serde(default)]
+    pub runtime_session_ref: Option<String>,
+    #[serde(default)]
+    pub adapter_kind: Option<AdapterKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -228,6 +228,21 @@ pub struct DecisionRecord {
     pub room_id: RoomId,
     pub author_user_id: UserId,
     pub content: String,
+    /// Messages selected as the proposal or evidence for this human-approved decision.
+    #[serde(default)]
+    pub source_message_ids: Vec<MessageId>,
+    /// The exact proposal text captured when the decision was created.
+    #[serde(default)]
+    pub selected_proposals: Vec<String>,
+    /// Bounded room discussion context captured at decision time.
+    #[serde(default)]
+    pub discussion_summary: String,
+    /// Final agent conclusions captured at decision time.
+    #[serde(default)]
+    pub agent_conclusions: Vec<String>,
+    /// Deduplicated files cited by the selected messages and approved L0 packets.
+    #[serde(default)]
+    pub referenced_files: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub acks: Vec<DecisionAck>,
 }

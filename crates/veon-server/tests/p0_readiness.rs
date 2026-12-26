@@ -640,6 +640,7 @@ async fn ws_enforces_room_membership_and_bridge_ownership() -> Result<()> {
         WsEvent::DecisionCreate(DecisionCreatePayload {
             room_id,
             content: "Unauthorized decision".to_owned(),
+            source_message_ids: Vec::new(),
         }),
     )
     .await?;

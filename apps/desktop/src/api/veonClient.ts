@@ -346,11 +346,18 @@ export const veonClient = {
     sendBrowserEvent({ type: 'turn_stop', payload: { room_id: roomId } });
   },
 
-  async createDecision(roomId: string, content: string): Promise<void> {
+  async createDecision(
+    roomId: string,
+    content: string,
+    sourceMessageIds: string[] = [],
+  ): Promise<void> {
     if (isTauriRuntime()) {
-      return invoke('create_decision', { roomId, content });
+      return invoke('create_decision', { roomId, content, sourceMessageIds });
     }
-    sendBrowserEvent({ type: 'decision_create', payload: { room_id: roomId, content } });
+    sendBrowserEvent({
+      type: 'decision_create',
+      payload: { room_id: roomId, content, source_message_ids: sourceMessageIds },
+    });
   },
 
   async discoverLocalSessions(limit = 30): Promise<DiscoveredSession[]> {

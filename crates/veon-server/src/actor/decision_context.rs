@@ -1,0 +1,150 @@
+use std::collections::{HashMap, HashSet};
+
+use veon_protocol::{MessageId, MessageKind, ParticipantKind};
+
+use crate::actor::runtime::RoomActor;
+use crate::error::ServerError;
+
+pub(super) struct DecisionHandoffContext {
+    pub source_message_ids: Vec<MessageId>,
+    pub selected_proposals: Vec<String>,
+    pub discussion_summary: String,
+    pub agent_conclusions: Vec<String>,
+    pub referenced_files: Vec<String>,
+}
+
+impl RoomActor {
+    pub(super) fn build_decision_handoff_context(
+        &self,
+        source_message_ids: &[MessageId],
+    ) -> Result<DecisionHandoffContext, ServerError> {
+        let messages_by_id: HashMap<_, _> = self.messages.iter().map(|m| (m.id, m)).collect();
+        let mut unique_source_ids = Vec::new();
+        for id in source_message_ids {
+            if !messages_by_id.contains_key(id) {
+                return Err(ServerError::InvalidPayload(format!(
+                    "decision source message {id} does not belong to this room"
+                )));
+            }
+            if !unique_source_ids.contains(id) {
+                unique_source_ids.push(*id);
+            }
+        }
+
+        let selected_proposals = unique_source_ids
+            .iter()
+            .filter_map(|id| messages_by_id.get(id))
+            .map(|message| format_message(message.content.as_str()))
+            .collect();
+
+        let recent_messages: Vec<_> = self
+            .messages
+            .iter()
+            .filter(|message| message.kind != MessageKind::Decision)
+            .rev()
+            .take(8)
+            .collect();
+        let participant_names: HashMap<_, _> = self
+            .participants
+            .iter()
+            .map(|participant| (participant.id, participant.display_name.as_str()))
+            .collect();
+
+        let discussion_lines: Vec<_> = recent_messages
+            .iter()
+            .rev()
+            .map(|message| {
+                let sender = message
+                    .sender_participant_id
+                    .and_then(|id| participant_names.get(&id).copied())
+                    .unwrap_or("系统");
+                format!("- {sender}: {}", format_message(message.content.as_str()))
+            })
+            .collect();
+        let discussion_summary = if discussion_lines.is_empty() {
+            "暂无可附带的群聊摘要。".to_owned()
+        } else {
+            discussion_lines.join("\n")
+        };
+
+        let mut agent_conclusions: Vec<_> = recent_messages
+            .iter()
+            .filter(|message| {
+                message.sender_participant_id.is_some_and(|id| {
+                    self.participants
+                        .iter()
+                        .any(|p| p.id == id && p.kind == ParticipantKind::Agent)
+                }) && message.kind == MessageKind::Chat
+            })
+            .take(4)
+            .map(|message| {
+                let sender = message
+                    .sender_participant_id
+                    .and_then(|id| participant_names.get(&id).copied())
+                    .unwrap_or("Agent");
+                format!("{sender}: {}", format_message(message.content.as_str()))
+            })
+            .collect();
+        agent_conclusions.reverse();
+
+        let mut referenced_files = Vec::new();
+        let mut seen_files = HashSet::new();
+        // Preserve files from explicitly selected proposals even when they are older than the
+        // bounded discussion window. Then add files from the recent alignment and approved L0
+        // packets so the handoff remains useful without copying the entire room history.
+        let mut context_messages = Vec::new();
+        for id in &unique_source_ids {
+            if let Some(message) = messages_by_id.get(id)
+                && message.kind != MessageKind::Decision
+            {
+                context_messages.push(*message);
+            }
+        }
+        for message in &recent_messages {
+            if !context_messages
+                .iter()
+                .any(|candidate| candidate.id == message.id)
+            {
+                context_messages.push(*message);
+            }
+        }
+        for message in context_messages {
+            for file in &message.referenced_files {
+                append_file(file, &mut referenced_files, &mut seen_files);
+            }
+        }
+        for context in self.contexts.values() {
+            for file in &context.files {
+                append_file(file, &mut referenced_files, &mut seen_files);
+            }
+        }
+
+        Ok(DecisionHandoffContext {
+            source_message_ids: unique_source_ids,
+            selected_proposals,
+            discussion_summary,
+            agent_conclusions,
+            referenced_files,
+        })
+    }
+}
+
+fn append_file(file: &str, files: &mut Vec<String>, seen: &mut HashSet<String>) {
+    let trimmed = file.trim();
+    if !trimmed.is_empty() && files.len() < 64 && seen.insert(trimmed.to_owned()) {
+        files.push(trimmed.to_owned());
+    }
+}
+
+fn format_message(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let head: String = chars.by_ref().take(1200).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else if head.is_empty() {
+        "（空消息）".to_owned()
+    } else {
+        head
+    }
+}

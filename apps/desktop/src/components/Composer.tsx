@@ -28,14 +28,22 @@ interface PendingMention {
   participants: ParticipantSummary[];
 }
 
+interface DecisionSource {
+  messageId: string;
+  authorName: string;
+  content: string;
+}
+
 interface ComposerProps {
   snapshot: RoomSnapshotPayload;
   streaming: StreamingTurnState | null;
   currentUserId: string;
   localSessions: DiscoveredSession[];
   pendingMention: PendingMention | null;
+  decisionSource: DecisionSource | null;
   onSendMessage: (content: string, mentions: string[]) => Promise<void>;
-  onCreateDecision: (content: string) => Promise<void>;
+  onCreateDecision: (content: string, sourceMessageIds: string[]) => Promise<void>;
+  onClearDecisionSource: () => void;
   onStartAlignment: () => Promise<void>;
   onContinueAlignment: (extraTurns: number) => Promise<void>;
   onStopTurn: () => Promise<void>;
@@ -68,8 +76,10 @@ export function Composer({
   currentUserId,
   localSessions,
   pendingMention,
+  decisionSource,
   onSendMessage,
   onCreateDecision,
+  onClearDecisionSource,
   onStartAlignment,
   onContinueAlignment,
   onStopTurn,
@@ -190,6 +200,15 @@ export function Composer({
     textareaRef.current?.focus();
   }, [pendingMention]);
 
+  useEffect(() => {
+    if (!decisionSource) return;
+    setDecisionMode(true);
+    setPopoverOpen(false);
+    setText(decisionSource.content);
+    setExplicitMentions(new Map());
+    textareaRef.current?.focus();
+  }, [decisionSource]);
+
   const selectInRoomAgent = (agent: ParticipantSummary) => {
     const tag = `@${agent.display_name} `;
     setText((prev) => {
@@ -248,7 +267,7 @@ export function Composer({
     setBusy(true);
     try {
       if (decisionMode) {
-        await onCreateDecision(trimmed);
+        await onCreateDecision(trimmed, decisionSource ? [decisionSource.messageId] : []);
         setDecisionMode(false);
       } else {
         // Resolve explicit participant IDs in order of textual appearance
@@ -533,6 +552,23 @@ export function Composer({
           </div>
         </div>
 
+        {decisionMode && decisionSource && (
+          <div className="decision-source-banner">
+            <CheckCircle2 size={13} />
+            <span>方案来源 · {decisionSource.authorName}</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setText('');
+                setDecisionMode(false);
+                onClearDecisionSource();
+              }}
+            >
+              清除
+            </button>
+          </div>
+        )}
         <div className="composer-input-row">
           <textarea
             ref={textareaRef}

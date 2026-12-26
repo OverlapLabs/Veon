@@ -127,13 +127,28 @@ pub(crate) async fn save_decision(
 ) -> Result<(), ServerError> {
     let mut tx = pool.begin().await?;
     sqlx::query(
-        "INSERT INTO decisions (id, room_id, author_user_id, content, created_at)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO decisions (
+             id, room_id, author_user_id, content, source_message_ids,
+             selected_proposals, discussion_summary, agent_conclusions,
+             referenced_files, created_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(decision.id.as_uuid())
     .bind(decision.room_id.as_uuid())
     .bind(decision.author_user_id.as_uuid())
     .bind(&decision.content)
+    .bind(
+        decision
+            .source_message_ids
+            .iter()
+            .map(|id| id.as_uuid())
+            .collect::<Vec<_>>(),
+    )
+    .bind(Json(&decision.selected_proposals))
+    .bind(&decision.discussion_summary)
+    .bind(Json(&decision.agent_conclusions))
+    .bind(Json(&decision.referenced_files))
     .bind(decision.created_at)
     .execute(&mut *tx)
     .await?;

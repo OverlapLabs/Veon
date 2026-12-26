@@ -122,9 +122,18 @@ pub(super) async fn handle_decision_sync(
         return;
     };
 
+    let mut writeback_payload = payload.clone();
+    if writeback_payload.runtime_session_ref.is_none() {
+        writeback_payload.runtime_session_ref = client
+            .state
+            .get_runtime_session_id(payload.room_id, payload.participant_id)
+            .ok()
+            .flatten();
+    }
+
     let ack = match binding
         .adapter
-        .write_back_decision(&binding.workspace_root, &payload)
+        .write_back_decision(&binding.workspace_root, &writeback_payload)
         .await
     {
         Ok(outcome) => DecisionAckPayload {

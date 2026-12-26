@@ -35,6 +35,7 @@ interface MessageFeedProps {
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
+  onSelectDecisionSource: (message: RoomMessage) => void;
 }
 
 function findDecisionForMessage(
@@ -61,6 +62,7 @@ export function MessageFeed({
   onOpenInviteTeammate,
   onOpenInviteAgent,
   onReplyToAgent,
+  onSelectDecisionSource,
 }: MessageFeedProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
@@ -305,8 +307,17 @@ export function MessageFeed({
                       ))}
                     </div>
                   )}
-                  {mentionsCurrentUser && isAgent && sender && (
-                    <div className="mention-actions">
+                  <div className="mention-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onSelectDecisionSource(msg)}
+                      title="把这条人类或 Agent 消息带入决策预览"
+                    >
+                      <CheckCircle2 size={12} />
+                      <span>设为方案</span>
+                    </button>
+                    {mentionsCurrentUser && isAgent && sender && (
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
@@ -314,8 +325,8 @@ export function MessageFeed({
                       >
                         回复 Agent
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </>
               )}
             </div>

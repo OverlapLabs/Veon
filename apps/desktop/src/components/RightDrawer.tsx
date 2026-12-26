@@ -3,6 +3,7 @@ import {
   Bot,
   CheckCircle2,
   Clock,
+  Copy,
   FileCode2,
   GitBranch,
   RefreshCw,
@@ -11,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  DecisionRecord,
   DrawerTab,
   ParticipantSummary,
   RoomSnapshotPayload,
@@ -33,6 +35,7 @@ interface RightDrawerProps {
   onMentionAgent: (agent: ParticipantSummary) => void;
   onUpdateAgentContext: (agent: ParticipantSummary) => void;
   onDetachAgent: (agent: ParticipantSummary) => void;
+  onCopyHandoff: (decision: DecisionRecord) => void;
 }
 
 export function RightDrawer({
@@ -45,6 +48,7 @@ export function RightDrawer({
   onMentionAgent,
   onUpdateAgentContext,
   onDetachAgent,
+  onCopyHandoff,
 }: RightDrawerProps) {
   const { room, participants, contexts, decisions } = snapshot;
   const humans = participants.filter((p) => p.kind === 'human');
@@ -272,6 +276,25 @@ export function RightDrawer({
                     <span className="msg-time">{formatShortTime(d.created_at)}</span>
                   </h4>
                   <p style={{ color: 'var(--text-primary)', whiteSpace: 'pre-wrap' }}>{d.content}</p>
+                  {d.selected_proposals.length > 0 && (
+                    <div className="decision-proposal-preview">
+                      <div className="drawer-section-title">方案来源</div>
+                      {d.selected_proposals.map((proposal, index) => (
+                        <p key={d.id + '-proposal-' + index} style={{ whiteSpace: 'pre-wrap' }}>
+                          {proposal}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onCopyHandoff(d)}
+                    title="复制给原 GUI 会话的交接指令"
+                  >
+                    <Copy size={12} />
+                    <span>复制交接指令</span>
+                  </button>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
                     {d.acks.map((ack) => {
                       const target = participantById.get(ack.participant_id);

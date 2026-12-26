@@ -329,6 +329,7 @@ async fn verify_decision_sync_roundtrip(
         WsEvent::DecisionCreate(DecisionCreatePayload {
             room_id,
             content: "Adopt next_cursor while preserving total on page 1.".to_owned(),
+            source_message_ids: Vec::new(),
         }),
     )
     .await?;

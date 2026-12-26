@@ -131,10 +131,12 @@ impl RoomActorHandle {
         &self,
         author_user_id: UserId,
         content: String,
+        source_message_ids: Vec<veon_protocol::MessageId>,
     ) -> Result<DecisionRecord, ServerError> {
         self.call(|reply| RoomCommand::CreateDecision {
             author_user_id,
             content,
+            source_message_ids,
             reply,
         })
         .await

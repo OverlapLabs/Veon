@@ -258,42 +258,35 @@ impl AgentAdapter for AntigravityAdapter {
         workspace_root: &Path,
         payload: &DecisionSyncPayload,
     ) -> Result<WriteBackOutcome, BridgeError> {
-        let decision_file = write_decision_file(workspace_root, payload)?;
-        let (refresh_applied, note) = match payload.attach_mode {
+        // A GUI conversation ID is not a valid `agy --resume` trajectory. Resolve a CLI
+        // shadow ID when the transport did not already persist one, and leave the field empty
+        // for GUI-only sessions so the generated handoff never advertises a broken command.
+        let mut handoff_payload = payload.clone();
+        if handoff_payload.runtime_session_ref.is_none() {
+            handoff_payload.runtime_session_ref = self
+                .resolve_resumable_cli_id(payload.local_session_ref.as_deref())
+                .await;
+        }
+        let decision_file = write_decision_file(workspace_root, &handoff_payload)?;
+        let (refresh_applied, note) = match handoff_payload.attach_mode {
             SessionAttachMode::ForkNewSession => {
-                if let Ok(client) = crate::runners::antigravity_api::ConversationServiceClient::from_env() {
-                    match client
-                        .create_decision_followup(payload, &decision_file, Some("flash_lite"), None)
-                        .await
-                    {
-                        Ok(created) => (
-                            RefreshMechanism::SpawnGuiFollowUp {
-                                app_name: "Antigravity".to_owned(),
-                            },
-                            format!(
-                                "Saved decision markdown and spawned Antigravity GUI conversation {}",
-                                created.id
-                            ),
+                let resume = handoff_payload
+                    .runtime_session_ref
+                    .as_deref()
+                    .map(|id| format!("agy --resume {id}"));
+                (
+                    RefreshMechanism::WorkspaceFileAndMcp,
+                    match resume {
+                        Some(command) => format!(
+                            "Saved self-contained handoff; original Antigravity GUI was left untouched. Continue the CLI shadow with '{command}' or paste the handoff instruction into the original GUI."
                         ),
-                        Err(err) => (
-                            RefreshMechanism::WorkspaceFileAndMcp,
-                            format!(
-                                "Saved decision markdown; Antigravity GUI followup failed ({err})"
-                            ),
-                        ),
-                    }
-                } else {
-                    (
-                        RefreshMechanism::SpawnGuiFollowUp {
-                            app_name: "Antigravity".to_owned(),
-                        },
-                        "Saved decision markdown; set ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN to spawn a live Antigravity GUI thread.".to_owned(),
-                    )
-                }
+                        None => "Saved self-contained handoff; original Antigravity GUI was left untouched. Paste the handoff instruction into the original GUI.".to_owned(),
+                    },
+                )
             }
             SessionAttachMode::ContinueInPlace => (
                 RefreshMechanism::WorkspaceFileAndMcp,
-                "Saved decision markdown at .veon/rooms/<id>/decision.md without mutating the original Antigravity GUI thread.".to_owned(),
+                "Saved self-contained handoff at .veon/rooms/<id>/decision.md. The original Antigravity GUI thread was left untouched.".to_owned(),
             ),
         };
         Ok(WriteBackOutcome {
@@ -353,6 +346,13 @@ mod tests {
             local_session_ref: Some("gui-123".to_owned()),
             attach_mode: SessionAttachMode::ForkNewSession,
             content: "Add Retry-After header to 429 responses.".to_owned(),
+            source_message_ids: Vec::new(),
+            selected_proposals: Vec::new(),
+            discussion_summary: String::new(),
+            agent_conclusions: Vec::new(),
+            referenced_files: Vec::new(),
+            runtime_session_ref: None,
+            adapter_kind: Some(AdapterKind::Antigravity),
         };
         let body = AntigravityAdapter::build_gui_followup_request(
             Some("proj-1"),

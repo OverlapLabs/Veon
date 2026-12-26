@@ -229,6 +229,13 @@ mod tests {
             local_session_ref: Some("gui-origin".to_owned()),
             attach_mode: SessionAttachMode::ForkNewSession,
             content: "Return Retry-After on 429 and add client jitter.".to_owned(),
+            source_message_ids: Vec::new(),
+            selected_proposals: Vec::new(),
+            discussion_summary: String::new(),
+            agent_conclusions: Vec::new(),
+            referenced_files: Vec::new(),
+            runtime_session_ref: None,
+            adapter_kind: Some(veon_protocol::AdapterKind::Antigravity),
         };
 
         let created = client

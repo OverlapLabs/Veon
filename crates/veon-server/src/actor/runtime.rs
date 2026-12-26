@@ -95,9 +95,13 @@ impl RoomActor {
             RoomCommand::CreateDecision {
                 author_user_id,
                 content,
+                source_message_ids,
                 reply,
             } => {
-                let _ = reply.send(self.on_create_decision(author_user_id, &content).await);
+                let _ = reply.send(
+                    self.on_create_decision(author_user_id, &content, &source_message_ids)
+                        .await,
+                );
             }
             RoomCommand::ReportDecisionAck { payload, reply } => {
                 let _ = reply.send(self.on_report_decision_ack(payload).await);

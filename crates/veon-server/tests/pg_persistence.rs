@@ -310,6 +310,7 @@ async fn run_ws_turn_and_decision(
         WsEvent::DecisionCreate(DecisionCreatePayload {
             room_id,
             content: "Ship PgRoomRepository with restart recovery.".to_owned(),
+            source_message_ids: Vec::new(),
         }),
     )
     .await?;

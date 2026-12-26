@@ -189,6 +189,13 @@ mod tests {
             local_session_ref: Some("gui-origin-1".to_owned()),
             attach_mode: SessionAttachMode::ForkNewSession,
             content: "Adopt cursor pagination.".to_owned(),
+            source_message_ids: Vec::new(),
+            selected_proposals: Vec::new(),
+            discussion_summary: String::new(),
+            agent_conclusions: Vec::new(),
+            referenced_files: Vec::new(),
+            runtime_session_ref: None,
+            adapter_kind: None,
         }));
         send_raw_envelope(&mut tx, &sync)
             .await

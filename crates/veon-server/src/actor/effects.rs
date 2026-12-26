@@ -16,6 +16,7 @@ impl RoomActor {
         &mut self,
         author_user_id: UserId,
         content: &str,
+        source_message_ids: &[MessageId],
     ) -> Result<DecisionRecord, ServerError> {
         if content.trim().is_empty() {
             return Err(ServerError::InvalidPayload(
@@ -25,6 +26,7 @@ impl RoomActor {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
+        let handoff = self.build_decision_handoff_context(source_message_ids)?;
         let now = Utc::now();
         let decision_id = DecisionId::new();
         let target_agents: Vec<_> = self
@@ -49,6 +51,11 @@ impl RoomActor {
             room_id: self.summary.id,
             author_user_id,
             content: content.to_owned(),
+            source_message_ids: handoff.source_message_ids.clone(),
+            selected_proposals: handoff.selected_proposals.clone(),
+            discussion_summary: handoff.discussion_summary.clone(),
+            agent_conclusions: handoff.agent_conclusions.clone(),
+            referenced_files: handoff.referenced_files.clone(),
             created_at: now,
             acks,
         };
@@ -79,6 +86,13 @@ impl RoomActor {
                 local_session_ref: agent.local_session_ref,
                 attach_mode: agent.attach_mode.unwrap_or_default(),
                 content: content.to_owned(),
+                source_message_ids: handoff.source_message_ids.clone(),
+                selected_proposals: handoff.selected_proposals.clone(),
+                discussion_summary: handoff.discussion_summary.clone(),
+                agent_conclusions: handoff.agent_conclusions.clone(),
+                referenced_files: handoff.referenced_files.clone(),
+                runtime_session_ref: None,
+                adapter_kind: agent.adapter_kind,
             }));
         }
 

@@ -119,12 +119,11 @@ fn read_summaries_db(
                 RefreshMechanism::CliResumeSharedStore,
                 RefreshMechanism::WorkspaceFileAndMcp,
             ],
-            SessionSurface::Gui | SessionSurface::Unknown => vec![
-                RefreshMechanism::SpawnGuiFollowUp {
-                    app_name: "Antigravity".to_owned(),
-                },
-                RefreshMechanism::WorkspaceFileAndMcp,
-            ],
+            // Antigravity GUI and `agy` use separate stores. Veon cannot append to the
+            // GUI trajectory, so the deterministic handoff is the only supported refresh.
+            SessionSurface::Gui | SessionSurface::Unknown => {
+                vec![RefreshMechanism::WorkspaceFileAndMcp]
+            }
         };
 
         let display_title = if title.trim().is_empty() {
@@ -141,11 +140,10 @@ fn read_summaries_db(
                 ],
                 SessionAttachMode::ContinueInPlace,
             ),
+            // A GUI session is used as a read-only discussion copy. It never mutates the
+            // original GUI thread and exposes no misleading continue/fork choice.
             SessionSurface::Gui | SessionSurface::Unknown => (
-                vec![
-                    SessionAttachMode::ForkNewSession,
-                    SessionAttachMode::ContinueInPlace,
-                ],
+                vec![SessionAttachMode::ForkNewSession],
                 SessionAttachMode::ForkNewSession,
             ),
         };
@@ -291,6 +289,14 @@ mod tests {
             .ok_or("missing gui session")?;
         assert_eq!(gui.surface, SessionSurface::Gui);
         assert!(gui.active_writer_detected);
+        assert_eq!(
+            gui.supported_attach_modes,
+            vec![SessionAttachMode::ForkNewSession]
+        );
+        assert_eq!(
+            gui.refresh_mechanisms,
+            vec![RefreshMechanism::WorkspaceFileAndMcp]
+        );
         assert_eq!(
             gui.workspace_path,
             Some(PathBuf::from("/Users/dev/repo/Veon"))

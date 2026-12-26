@@ -709,18 +709,32 @@ export function InviteAgentModal({
                       </div>
 
                       <div className="selected-card-controls">
-                        <select
-                          className="mini-select"
-                          value={item.attachMode}
-                          onChange={(e) =>
-                            updateSelected(item.key, {
-                              attachMode: e.target.value as SessionAttachMode,
-                            })
-                          }
-                        >
-                          <option value="fork_new_session">Fork 新会话</option>
-                          <option value="continue_in_place">原地继续</option>
-                        </select>
+                        {item.session.adapter_kind === 'antigravity' &&
+                        item.session.surface === 'gui' ? (
+                          <span
+                            className="role-tag"
+                            title="Antigravity GUI 与 agy 使用独立会话库，群聊只读，不会修改原 GUI 会话"
+                          >
+                            只读讨论副本
+                          </span>
+                        ) : (
+                          <select
+                            className="mini-select"
+                            value={item.attachMode}
+                            onChange={(e) =>
+                              updateSelected(item.key, {
+                                attachMode: e.target.value as SessionAttachMode,
+                              })
+                            }
+                          >
+                            {item.session.supported_attach_modes.includes('fork_new_session') && (
+                              <option value="fork_new_session">Fork 新会话</option>
+                            )}
+                            {item.session.supported_attach_modes.includes('continue_in_place') && (
+                              <option value="continue_in_place">原地继续</option>
+                            )}
+                          </select>
+                        )}
 
                         <button
                           type="button"

@@ -1200,6 +1200,20 @@ code {
   margin-top: 8px;
 }
 
+.decision-proposal-preview {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--status-green);
+  background: var(--bg-subtle);
+  border-radius: 6px;
+}
+
+.decision-proposal-preview p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 /* Compact Collapsible L0 Context Entry Card */
 .context-notice-row:hover {
   background: transparent;
@@ -1418,6 +1432,22 @@ code {
 
 .composer-box.decision-mode {
   border-color: var(--status-green);
+}
+
+.decision-source-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px 0 14px;
+  color: var(--status-green-text);
+  font-size: 11.5px;
+}
+
+.decision-source-banner .btn {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
 }
 
 .composer-toolbar {

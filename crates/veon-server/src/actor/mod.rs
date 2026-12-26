@@ -1,4 +1,5 @@
 mod command;
+mod decision_context;
 mod effects;
 mod handle;
 mod mentions;
@@ -16,8 +17,8 @@ mod tests {
     use veon_protocol::{
         AdapterCapabilityMode, AdapterKind, ContextPacket, ContextPacketId, DEFAULT_TURN_LIMIT,
         DecisionAckPayload, DecisionAckStatus, DeviceId, ParticipantId, ParticipantKind,
-        ParticipantStatus, ParticipantSummary, RoomId, RoomMode, RoomState, SessionAttachMode,
-        TurnAbortReason, TurnDonePayload, TurnStatusPayload, UserId, WsEvent,
+        ParticipantStatus, ParticipantSummary, RoomId, RoomMessage, RoomMode, RoomState,
+        SessionAttachMode, TurnAbortReason, TurnDonePayload, TurnStatusPayload, UserId, WsEvent,
     };
 
     use super::*;
@@ -67,6 +68,53 @@ mod tests {
             branch_name: Some("main".to_owned()),
             approved_at: Utc::now(),
         }
+    }
+
+    fn make_human(room_id: RoomId, owner_user_id: UserId, name: &str) -> ParticipantSummary {
+        ParticipantSummary {
+            id: ParticipantId::new(),
+            room_id,
+            kind: ParticipantKind::Human,
+            display_name: name.to_owned(),
+            owner_user_id,
+            device_id: None,
+            adapter_kind: None,
+            capability_mode: None,
+            attach_mode: None,
+            local_session_ref: None,
+            role_tag: None,
+            status: ParticipantStatus::Live,
+            has_approved_context: false,
+        }
+    }
+
+    async fn complete_first_agent_turn(
+        handle: &RoomActorHandle,
+        room_id: RoomId,
+        agent: &ParticipantSummary,
+    ) -> Result<RoomMessage, ServerError> {
+        let mut events = handle.subscribe();
+        handle.start_alignment().await?;
+        let turn_run_id = loop {
+            let envelope = events
+                .recv()
+                .await
+                .map_err(|err| ServerError::Internal(format!("missing turn start: {err}")))?;
+            if let WsEvent::TurnStart(start) = envelope.event {
+                break start.turn_run_id;
+            }
+        };
+        handle
+            .complete_turn(TurnDonePayload {
+                turn_run_id,
+                room_id,
+                participant_id: agent.id,
+                content: "Use next_cursor after the first page and keep total unchanged."
+                    .to_owned(),
+                referenced_files: vec!["api/feed.rs".to_owned()],
+                mentions: Vec::new(),
+            })
+            .await
     }
 
     #[tokio::test]
@@ -210,6 +258,7 @@ mod tests {
             .create_decision(
                 lin,
                 "Keep total on page 1, use next_cursor afterwards.".to_owned(),
+                Vec::new(),
             )
             .await?;
         assert_eq!(decision.acks.len(), 2);
@@ -232,6 +281,85 @@ mod tests {
         assert!(updated.acks.iter().any(|a| {
             a.participant_id == agent_a.id && a.status == DecisionAckStatus::Delivered
         }));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn decision_captures_selected_agent_proposal_and_sync_context() -> Result<(), ServerError>
+    {
+        let registry = RoomRegistry::new();
+        let owner = UserId::new();
+        let handle = registry
+            .create_room(
+                "Decision Context".to_owned(),
+                RoomMode::Ephemeral,
+                DEFAULT_TURN_LIMIT,
+                owner,
+            )
+            .await?;
+        let room_id = handle.room_id();
+        let human = make_human(room_id, owner, "Lin");
+        let agent = make_agent(room_id, owner, DeviceId::new(), "Codex", AdapterKind::Codex);
+        handle.upsert_participant(human.clone()).await?;
+        handle.upsert_participant(agent.clone()).await?;
+        handle
+            .publish_context(make_context(
+                room_id,
+                agent.id,
+                "The API already exposes a cursor.",
+            ))
+            .await?;
+        let human_message = handle
+            .send_human_message(
+                human.id,
+                "Please compare cursor pagination with the current page contract.".to_owned(),
+                Vec::new(),
+            )
+            .await?;
+
+        let agent_message = complete_first_agent_turn(&handle, room_id, &agent).await?;
+        let mut events = handle.subscribe();
+
+        let decision = handle
+            .create_decision(owner, "就按这个方案".to_owned(), vec![agent_message.id])
+            .await?;
+        assert_eq!(decision.source_message_ids, vec![agent_message.id]);
+        assert_eq!(
+            decision.selected_proposals,
+            vec!["Use next_cursor after the first page and keep total unchanged.".to_owned()]
+        );
+        assert!(decision.discussion_summary.contains(&human_message.content));
+        assert!(
+            decision
+                .agent_conclusions
+                .iter()
+                .any(|line| line.contains("Use next_cursor after the first page"))
+        );
+        assert!(
+            decision
+                .referenced_files
+                .contains(&"api/feed.rs".to_owned())
+        );
+        assert!(
+            decision
+                .referenced_files
+                .contains(&"api/feed.ts".to_owned())
+        );
+
+        let sync = loop {
+            let envelope = events
+                .recv()
+                .await
+                .map_err(|err| ServerError::Internal(format!("missing decision sync: {err}")))?;
+            if let WsEvent::DecisionSync(payload) = envelope.event {
+                break payload;
+            }
+        };
+        assert_eq!(sync.source_message_ids, decision.source_message_ids);
+        assert_eq!(sync.selected_proposals, decision.selected_proposals);
+        assert_eq!(sync.discussion_summary, decision.discussion_summary);
+        assert_eq!(sync.agent_conclusions, decision.agent_conclusions);
+        assert_eq!(sync.referenced_files, decision.referenced_files);
         Ok(())
     }
 

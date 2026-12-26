@@ -201,12 +201,14 @@ pub async fn create_decision(
     state: State<'_, DesktopState>,
     room_id: RoomId,
     content: String,
+    source_message_ids: Vec<veon_protocol::MessageId>,
 ) -> Result<(), String> {
     let client = state.active_client().await?;
     client
         .send_event(WsEvent::DecisionCreate(DecisionCreatePayload {
             room_id,
             content,
+            source_message_ids,
         }))
         .await
         .map_err(|e| e.to_string())
