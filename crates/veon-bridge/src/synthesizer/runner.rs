@@ -691,6 +691,37 @@ cat "$base/result"
     }
 
     #[tokio::test]
+    async fn checkpoint_excerpts_keep_second_lines_and_report_each_clipped_source()
+    -> Result<(), BridgeError> {
+        let room = RoomId::new();
+        let agent = sample_agent(room, UserId::new(), "Lin", "api", AdapterKind::Codex);
+        let mut messages: Vec<_> = (1..=6)
+            .map(|seq| sample_message(room, seq, agent.id, "备选方案\n我不同意", "test.ts"))
+            .collect();
+        messages[0].content = "excluded".into();
+        messages[5].content = "🍎".repeat(161);
+        let ids: Vec<_> = messages[1..].iter().map(|m| m.id).collect();
+        let preview = DeterministicLocalSynthesizer
+            .synthesize_checkpoint_summary(&CheckpointSynthesisInput {
+                kind: CheckpointKind::Blocked,
+                source_checkpoint_id: None,
+                messages,
+                participants: vec![agent],
+            })
+            .await?;
+        assert_eq!(preview.source_message_ids, ids);
+        assert_eq!(preview.ai_provenance.source_message_ids, ids);
+        assert!(!preview.summary.contains("excluded"));
+        assert!(preview.summary.contains("备选方案 我不同意"));
+        assert!(preview.summary.contains(&format!("{}…", "🍎".repeat(160))));
+        assert_eq!(preview.clipped_seqs, [6]);
+        let coverage = &preview.ai_provenance.diff_summary;
+        assert!(coverage.contains("裁剪 #2 之前的 1 条"));
+        assert!(coverage.contains("#6 仅摘录部分内容"));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn deterministic_synthesizer_extracts_decision_and_progressive_roadmap_patch()
     -> Result<(), Box<dyn std::error::Error>> {
         let synth = DeterministicLocalSynthesizer;

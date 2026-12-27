@@ -3,7 +3,7 @@ use std::fmt::Write;
 
 use veon_protocol::{AiProvenance, CheckpointKind, MessageKind, ParticipantSummary, RoomMessage};
 
-use super::{CheckpointSynthesisInput, SynthesizedCheckpoint, deterministic::first_sentence};
+use super::{CheckpointSynthesisInput, SynthesizedCheckpoint};
 use crate::scrubber::scrub_outbound_text;
 
 /// Rendering a preview never seals a round or publishes a checkpoint.
@@ -28,6 +28,7 @@ pub(super) fn summarize(input: &CheckpointSynthesisInput) -> SynthesizedCheckpoi
         .filter(|f| !f.is_empty() && seen.insert(f.clone()))
         .take(12)
         .collect();
+    let mut clipped = Vec::new();
     let summary = if messages.is_empty() {
         "暂无可整理的讨论消息。".to_owned()
     } else if let [message] = messages
@@ -35,7 +36,7 @@ pub(super) fn summarize(input: &CheckpointSynthesisInput) -> SynthesizedCheckpoi
     {
         scrub_outbound_text(note).redacted_text
     } else {
-        render(messages, &input.participants, manual)
+        render(messages, &input.participants, manual, &mut clipped)
     };
     let mut diff_summary = format!("摘录 {} 条讨论消息。", messages.len());
     if let Some(first) = messages.first().filter(|_| total > messages.len()) {
@@ -46,7 +47,15 @@ pub(super) fn summarize(input: &CheckpointSynthesisInput) -> SynthesizedCheckpoi
             total - messages.len()
         );
     }
+    if !clipped.is_empty() {
+        let numbers = clipped
+            .iter()
+            .map(|seq| format!("#{seq}"))
+            .collect::<Vec<_>>();
+        let _ = write!(diff_summary, "{} 仅摘录部分内容。", numbers.join("、"));
+    }
     SynthesizedCheckpoint {
+        clipped_seqs: clipped,
         kind: input.kind,
         title: title(input.kind).to_owned(),
         summary,
@@ -64,7 +73,12 @@ pub(super) fn summarize(input: &CheckpointSynthesisInput) -> SynthesizedCheckpoi
     }
 }
 
-fn render(messages: &[&RoomMessage], participants: &[ParticipantSummary], manual: bool) -> String {
+fn render(
+    messages: &[&RoomMessage],
+    participants: &[ParticipantSummary],
+    manual: bool,
+    clipped: &mut Vec<i64>,
+) -> String {
     let mut points = Vec::new();
     let mut differences = Vec::new();
     let mut questions = Vec::new();
@@ -73,10 +87,12 @@ fn render(messages: &[&RoomMessage], participants: &[ParticipantSummary], manual
             .iter()
             .find(|p| p.room_id == message.room_id && Some(p.id) == message.sender_participant_id)
             .map_or("成员", |p| p.display_name.as_str());
-        let author = excerpt(name, 50);
-        let lead =
-            published_summary(&message.content).map_or(message.content.as_str(), summary_lead);
-        let body = excerpt(lead, 160);
+        let (author, _) = excerpt(name, 50);
+        let note = published_summary(&message.content);
+        let (body, shortened) = excerpt(note.unwrap_or(&message.content), 160);
+        if shortened {
+            clipped.push(message.seq);
+        }
         if !manual {
             points.push(format!("- {author}: {body}"));
             continue;
@@ -146,17 +162,24 @@ pub(super) fn summary_lead(note: &str) -> &str {
     ""
 }
 
-fn excerpt(text: &str, limit: usize) -> String {
+fn excerpt(text: &str, limit: usize) -> (String, bool) {
     // Preserve quoted text as text, even if a sender used image or link syntax.
     let clean = scrub_outbound_text(text).redacted_text;
+    // An objection often follows the proposal on a separate line.
+    let normalized = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = normalized.chars();
     let mut escaped = String::new();
-    for ch in first_sentence(&clean, limit).chars() {
+    for ch in chars.by_ref().take(limit) {
         if "\\*_`[]<>~|".contains(ch) {
             escaped.push('\\');
         }
         escaped.push(ch);
     }
-    escaped
+    let shortened = chars.next().is_some();
+    if shortened {
+        escaped.push('…');
+    }
+    (escaped, shortened)
 }
 
 const fn title(kind: CheckpointKind) -> &'static str {

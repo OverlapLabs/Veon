@@ -4321,6 +4321,28 @@ code {
 .context-detail[open] > summary > span:first-child { white-space: normal; }
 .drawer-content .context-detail[open] { padding-bottom: 12px; }
 
+.checkpoint-form-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  margin-bottom: 8px;
+}
+.checkpoint-controls { display: flex; align-items: center; gap: 8px; }
+.checkpoint-controls .select { flex: 1; min-width: 0; }
+.checkpoint-controls .btn { flex: none; }
+.checkpoint-form-card > .btn { justify-self: start; }
+.summary-sources {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.summary-sources summary { cursor: pointer; }
+.summary-sources summary:hover { color: var(--accent-primary); }
+.summary-sources summary span { color: var(--status-amber-text); }
+.summary-sources[open] summary { margin-bottom: 4px; }
+.summary-sources > div { color: var(--text-muted); }
+
 .agent-runtime-settings {
   margin-top: 12px;
   padding: 12px;

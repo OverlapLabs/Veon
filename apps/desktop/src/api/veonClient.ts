@@ -743,28 +743,7 @@ export const veonClient = {
         input,
       });
     }
-    if (input.kind === 'manual_checkpoint') return discussionSummary(input);
-    const chat = input.messages.filter((m) => m.kind === 'chat' && m.content.trim());
-    const summary =
-      chat
-        .slice(-5)
-        .map((m) => `- ${m.content.split('\n')[0].slice(0, 140)}`)
-        .join('\n') || '手动阶段检查点摘要';
-    return {
-      kind: input.kind,
-      title: '阶段讨论摘要检查点',
-      summary,
-      source_message_ids: chat.map((m) => m.id),
-      ai_provenance: {
-        synthesizer: 'local_runner',
-        source_checkpoint_id: input.source_checkpoint_id,
-        source_message_ids: chat.map((m) => m.id),
-        evidence_refs: [],
-        inferred_fields: ['title'],
-        confidence: 0.7,
-        diff_summary: `压缩 ${chat.length} 条消息为阶段摘要`,
-      },
-    };
+    return discussionSummary(input);
   },
 
   async synthesizeRoadmapPatch(

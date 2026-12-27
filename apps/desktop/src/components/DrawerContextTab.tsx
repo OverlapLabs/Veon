@@ -9,6 +9,7 @@ import {
   Pin,
   RefreshCw,
 } from 'lucide-react';
+import { decisionSource } from '../utils/decisionAgent';
 import { activePin, latestBoundary } from '../utils/round';
 import { veonClient } from '../api/veonClient';
 import type {
@@ -243,7 +244,6 @@ export function DrawerContextTab({
       <div>
         <CheckpointEditor
           snapshot={snapshot}
-          currentUserId={currentUserId}
           onCheckpointSaved={onCheckpointSaved}
           onToast={onToast}
         />
@@ -280,12 +280,13 @@ export function DrawerContextTab({
                     {CHECKPOINT_LABELS[cp.kind]}
                   </span>
                   <span className="workflow-pill neutral">R{cp.round_id} · #{cp.boundary_seq}</span>
-                  {cp.ai_provenance && <span className="workflow-pill neutral">AI 辅助</span>}
+                  {cp.ai_provenance && <span className="workflow-pill neutral">{decisionSource(cp.ai_provenance, participants)}</span>}
                   {cp.kind === 'artifact' && !cp.resolved_at && !isPinned && (
                     <span className="workflow-pill neutral">已随本轮结束</span>
                   )}
                   {cp.resolved_at && <span className="workflow-pill green">已解除</span>}
                 </div>
+                {cp.ai_provenance && <p className="muted">{cp.ai_provenance.diff_summary}</p>}
                 <p style={{ whiteSpace: 'pre-wrap' }}>{cp.summary}</p>
                 {isPinned && !isArchived && (
                   <button

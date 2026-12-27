@@ -258,6 +258,7 @@ export interface CheckpointSynthesisInput {
 }
 
 export interface SynthesizedCheckpoint {
+  clipped_seqs?: number[];
   kind: CheckpointKind;
   title: string;
   summary: string;

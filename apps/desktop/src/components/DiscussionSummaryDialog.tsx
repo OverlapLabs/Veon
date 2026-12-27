@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type { ParticipantSummary, RoomMessage, SynthesizedCheckpoint } from '../types/protocol';
 import { summaryMessages } from '../utils/discussionSummary';
+import { SummarySources } from './SummarySources';
 import { MarkdownMessage } from './MarkdownMessage';
 
 export interface SummarySeed {
@@ -78,7 +79,7 @@ export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onT
           {draft && (
             <>
               <div className="summary-meta">
-                <span>本地整理 · {draft.ai_provenance.diff_summary}</span>
+                <SummarySources draft={draft} messages={seed.messages} participants={seed.participants} />
                 <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={() => setEditing(!editing)}>
                   <PencilLine size={14} />{editing ? '预览' : '编辑'}
                 </button>

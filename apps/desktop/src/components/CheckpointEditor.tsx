@@ -1,50 +1,42 @@
 import { useState } from 'react';
-import { Flag, Plus, Sparkles } from 'lucide-react';
+import { FileText, Flag, Plus } from 'lucide-react';
 import { discussionForDraft } from '../utils/round';
 import { veonClient } from '../api/veonClient';
-import type { AiProvenance, Checkpoint, CheckpointKind, RoomSnapshotPayload } from '../types/protocol';
+import { SummarySources } from './SummarySources';
+import type { Checkpoint, CheckpointKind, RoomMessage, RoomSnapshotPayload, SynthesizedCheckpoint } from '../types/protocol';
 
 interface CheckpointEditorProps {
   snapshot: RoomSnapshotPayload;
-  currentUserId: string;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
 
-export function CheckpointEditor({ snapshot, currentUserId, onCheckpointSaved, onToast }: CheckpointEditorProps) {
+export function CheckpointEditor({ snapshot, onCheckpointSaved, onToast }: CheckpointEditorProps) {
   const { room, participants, checkpoints } = snapshot;
   const isArchived = room.state === 'archived';
   const [cpFormOpen, setCpFormOpen] = useState(false);
   const [cpKind, setCpKind] = useState<CheckpointKind>('manual_checkpoint');
   const [cpTitle, setCpTitle] = useState('');
   const [cpSummary, setCpSummary] = useState('');
-  const [cpSourceIds, setCpSourceIds] = useState<string[]>([]);
-  const [cpProvenance, setCpProvenance] = useState<AiProvenance | null>(null);
+  const [preview, setPreview] = useState<{ draft: SynthesizedCheckpoint; messages: RoomMessage[] }>();
   const [synthesizing, setSynthesizing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const pin = cpKind === 'blocked' || cpKind === 'artifact';
   const discussion = discussionForDraft(snapshot);
   const handleSynthesizeCheckpoint = async () => {
     if (!discussion.messages.length) return;
     setSynthesizing(true);
     try {
-      const localAgent = participants.find(
-        (p) => p.kind === 'agent' && p.status === 'live' && p.owner_user_id === currentUserId,
-      );
-      const synth = await veonClient.synthesizeCheckpointSummary(
-        {
-          kind: cpKind,
-          ...discussion,
-          participants,
-        },
-        room.id,
-        localAgent?.id ?? null,
-      );
+      const synth = await veonClient.synthesizeCheckpointSummary({
+        kind: cpKind,
+        ...discussion,
+        messages: discussion.messages.map((m) => ({ ...m, attachments: [] })),
+        participants,
+      }, room.id);
       setCpTitle(synth.title);
       setCpSummary(synth.summary);
-      setCpSourceIds(synth.source_message_ids);
-      setCpProvenance(synth.ai_provenance);
-      onToast('success', '已由本地 Runner 生成检查点摘要，确认后发布');
+      setPreview({ draft: synth, messages: discussion.messages });
     } catch (err) {
       onToast('error', `生成检查点摘要失败：${String(err)}`);
     } finally {
@@ -63,14 +55,13 @@ export function CheckpointEditor({ snapshot, currentUserId, onCheckpointSaved, o
         kind: cpKind,
         title: cpTitle.trim(),
         summary: cpSummary.trim(),
-        source_message_ids: cpSourceIds,
-        ai_provenance: cpProvenance ?? undefined,
+        source_message_ids: preview?.draft.source_message_ids ?? [],
+        ai_provenance: preview?.draft.ai_provenance,
       });
       onCheckpointSaved(created);
       setCpTitle('');
       setCpSummary('');
-      setCpSourceIds([]);
-      setCpProvenance(null);
+      setPreview(undefined);
       setCpFormOpen(false);
       onToast(
         'success',
@@ -94,7 +85,7 @@ export function CheckpointEditor({ snapshot, currentUserId, onCheckpointSaved, o
             aria-expanded={cpFormOpen}
             onClick={() => setCpFormOpen((v) => !v)}
           >
-            <Plus size={12} />
+            {!cpFormOpen && <Plus size={12} />}
             <span>{cpFormOpen ? '取消' : '新建检查点'}</span>
           </button>
         )}
@@ -102,39 +93,39 @@ export function CheckpointEditor({ snapshot, currentUserId, onCheckpointSaved, o
 
       {cpFormOpen && !isArchived && (
         <div className="drawer-card checkpoint-form-card">
-          <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+          <div className="checkpoint-controls">
             <select
               className="select"
               aria-label="检查点类型" disabled={synthesizing || submitting} value={cpKind}
               onChange={(e) => setCpKind(e.target.value as CheckpointKind)}
             >
-              <option value="manual_checkpoint">阶段摘要（封口）</option>
-              <option value="scope_change">范围变更（封口）</option>
-              <option value="handoff">交接换棒（封口）</option>
-              <option value="blocked">阻塞钉选（不封口）</option>
-              <option value="artifact">关键工件（不封口）</option>
+              <option value="manual_checkpoint">阶段摘要</option>
+              <option value="scope_change">范围变更</option>
+              <option value="handoff">阶段交接</option>
+              <option value="blocked">置顶阻塞</option>
+              <option value="artifact">置顶工件</option>
             </select>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               disabled={synthesizing || submitting || !discussion.messages.length}
               onClick={() => void handleSynthesizeCheckpoint()}
-              title={discussion.messages.length ? '汇总本轮讨论' : '本轮暂无讨论，可手动填写'}
+              title={discussion.messages.length ? '按本地规则摘录本轮文字，不调用 Agent' : '本轮暂无讨论，可手动填写'}
             >
-              <Sparkles size={12} />
-              <span>{synthesizing ? '生成中' : 'AI 摘要'}</span>
+              <FileText size={13} />
+              <span>{synthesizing ? '生成中' : '生成摘要'}</span>
             </button>
           </div>
+          {preview && <SummarySources draft={preview.draft} messages={preview.messages} participants={participants} />}
           <input
             className="input"
-            style={{ marginBottom: 6 }}
             disabled={synthesizing || submitting} value={cpTitle}
             onChange={(e) => setCpTitle(e.target.value)}
             aria-label="检查点标题" placeholder="检查点标题"
           />
           <textarea
             className="textarea"
-            style={{ minHeight: 68, marginBottom: 8 }}
+            rows={4}
             disabled={synthesizing || submitting} value={cpSummary}
             onChange={(e) => setCpSummary(e.target.value)}
             aria-label="检查点摘要" placeholder="记录当前轮次已收敛结论或阻塞说明…"
@@ -146,7 +137,7 @@ export function CheckpointEditor({ snapshot, currentUserId, onCheckpointSaved, o
             onClick={() => void handleCreateCheckpoint()}
           >
             <Flag size={12} />
-            <span>{submitting ? '发布中…' : '发布检查点'}</span>
+            <span>{submitting ? '发布中…' : pin ? '置顶到群聊' : '发布并结束本轮'}</span>
           </button>
         </div>
       )}

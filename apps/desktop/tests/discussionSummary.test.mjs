@@ -24,3 +24,26 @@ test('summary preview discloses omitted messages and only attributes included ex
   assert.match(draft.ai_provenance.diff_summary, /裁剪.*3/);
   assert.doesNotMatch(draft.summary, /#2）/);
 });
+
+test('non-sealing pins and handoffs cite only their five actual sources', () => {
+  const messages = Array.from({ length: 8 }, (_, i) => chat(i + 1, '内容 ' + (i + 1)));
+  messages.push({ ...chat(9, 'partial'), is_interrupted: true }, { ...chat(10, 'system'), kind: 'system' });
+  for (const kind of ['handoff', 'scope_change', 'artifact', 'blocked']) {
+    const draft = discussionSummary({ kind, participants: [], messages, source_checkpoint_id: 'previous' });
+    assert.deepEqual(draft.source_message_ids, ['4','5','6','7','8']);
+    assert.deepEqual(draft.ai_provenance.source_message_ids, draft.source_message_ids);
+    assert.equal(draft.ai_provenance.source_checkpoint_id, 'previous');
+    assert.match(draft.ai_provenance.diff_summary, /裁剪 #4 之前的 3 条/);
+    assert.doesNotMatch(draft.summary, /内容 [123]|system|partial/);
+    assert.notEqual(draft.title, '讨论小结');
+  }
+});
+
+test('multiline objections survive and abbreviated text is disclosed by message number', () => {
+  const draft = summarize([chat(4, '备选方案\n我不同意'), chat(17, '🍎'.repeat(161))]);
+  assert.match(draft.summary, /分歧.*备选方案 我不同意/s);
+  assert.match(draft.summary, /🍎{160}…/u);
+  assert.deepEqual(draft.clipped_seqs, [17]);
+  assert.match(draft.ai_provenance.diff_summary, /#17 仅摘录部分内容/);
+  assert.doesNotMatch(draft.ai_provenance.diff_summary, /#4/);
+});

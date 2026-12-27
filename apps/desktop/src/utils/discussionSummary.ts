@@ -25,34 +25,52 @@ function literal(text: string) {
   return text.replace(/[\\*_`\[\]<>~|]/g, '\\$&');
 }
 
+const summaryTitles: Record<CheckpointSynthesisInput['kind'], string> = {
+  manual_checkpoint: '讨论小结', handoff: '阶段交接检查点', scope_change: '讨论范围调整',
+  artifact: '关键工件钉选', blocked: '外部依赖阻塞', decision: '决策确认检查点',
+};
+
+function excerpt(text: string, max: number) {
+  const chars = Array.from(text.trim().replace(/\s+/g, ' '));
+  const clipped = chars.length > max;
+  return { text: literal(chars.slice(0, max).join('')) + (clipped ? '…' : ''), clipped };
+}
+
 // Match the desktop excerpt policy in the browser without invoking any Agent.
 export function discussionSummary(input: CheckpointSynthesisInput): SynthesizedCheckpoint {
   const chat = summaryMessages(input.messages);
-  const sources = chat.slice(-8);
+  const kind = input.kind ?? 'manual_checkpoint';
+  const manual = kind === 'manual_checkpoint';
+  const sources = chat.slice(manual ? -8 : -5);
   const groups: string[][] = [[], [], []];
   const titles = ['讨论要点', '分歧', '待确认'];
+  const original = sources.length === 1 ? publishedNote(sources[0].content) : undefined;
+  const clipped: number[] = [];
   for (const m of sources) {
     const sender = input.participants.find((p) => p.room_id === m.room_id && p.id === m.sender_participant_id);
-    const name = sender?.display_name.replace(/\s+/g, ' ') || '成员';
-    const note = publishedNote(m.content);
-    const excerpt = note ? noteLead(note) : m.content;
-    const chars = Array.from(excerpt.trim().replace(/\s+/g, ' '));
-    const body = chars.slice(0, 160).join('') + (chars.length > 160 ? '…' : '');
-    const group = /[?？]|待确认|待讨论|尚未确定|未决|待定/.test(body) ? 2
-      : /不同意|不赞成|反对|有分歧|disagree/i.test(body) ? 1 : 0;
-    groups[group].push(`- **${literal(name)}**（#${m.seq}） ${literal(body)}`);
+    const name = excerpt(sender?.display_name || '成员', 50).text;
+    const body = excerpt(publishedNote(m.content) ?? m.content, 160);
+    if (body.clipped && !original) clipped.push(m.seq);
+    if (!manual) {
+      groups[0].push(`- ${name}: ${body.text}`);
+      continue;
+    }
+    const group = /[?？]|待确认|待讨论|尚未确定|未决|待定/.test(body.text) ? 2
+      : /不同意|不赞成|反对|有分歧|disagree/i.test(body.text) ? 1 : 0;
+    groups[group].push(`- **${name}**（#${m.seq}） ${body.text}`);
   }
   const ids = sources.map((m) => m.id);
-  const original = sources.length === 1 ? publishedNote(sources[0].content) : undefined;
-  const summary = original ?? groups.map((lines, i) => lines.length ? `### ${titles[i]}\n${lines.join('\n')}` : '')
-    .filter(Boolean).join('\n\n');
+  const summary = original ?? (manual
+    ? groups.map((lines, i) => lines.length ? `### ${titles[i]}\n${lines.join('\n')}` : '').filter(Boolean).join('\n\n')
+    : groups[0].join('\n'));
   return {
-    kind: input.kind, title: '讨论小结', summary, source_message_ids: ids,
+    kind, title: summaryTitles[kind], summary, clipped_seqs: clipped, source_message_ids: ids,
     ai_provenance: {
       synthesizer: 'local_runner', source_checkpoint_id: input.source_checkpoint_id,
       source_message_ids: ids, evidence_refs: [], inferred_fields: ['title'], confidence: 0.74,
       diff_summary: `摘录 ${ids.length} 条讨论消息。` +
-        (chat.length > ids.length ? `已裁剪更早的 ${chat.length - ids.length} 条消息。` : ''),
+        (chat.length > ids.length ? `已裁剪 #${sources[0].seq} 之前的 ${chat.length - ids.length} 条消息。` : '') +
+        (clipped.length ? `${clipped.map((seq) => `#${seq}`).join('、')} 仅摘录部分内容。` : ''),
     },
   };
 }

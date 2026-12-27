@@ -51,6 +51,8 @@ pub struct CheckpointSynthesisInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SynthesizedCheckpoint {
+    #[serde(default)]
+    pub clipped_seqs: Vec<i64>,
     pub kind: CheckpointKind,
     pub title: String,
     pub summary: String,
