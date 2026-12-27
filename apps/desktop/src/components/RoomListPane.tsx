@@ -9,7 +9,7 @@ import {
   Search,
   UserPlus,
 } from 'lucide-react';
-import type { RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
+import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
 
 interface RoomListPaneProps {
@@ -36,18 +36,6 @@ function stateBadge(state: RoomState): { label: string; cls: string } | null {
     default:
       return null;
   }
-}
-
-function formatLastMessagePreview(lastMsg: RoomMessage): string {
-  const cleanText = lastMsg.content.replace(/\s+/g, ' ').trim();
-  const attCount = lastMsg.attachments?.length ?? 0;
-  if (!cleanText && attCount > 0) {
-    return attCount === 1 ? '[图片]' : `[${attCount} 张图片]`;
-  }
-  if (cleanText && attCount > 0) {
-    return `${cleanText.slice(0, 32)} [图片]`;
-  }
-  return cleanText.slice(0, 38);
 }
 
 export function RoomListPane({
@@ -211,7 +199,6 @@ export function RoomListPane({
 
   const renderRoom = (room: RoomSummary) => {
     const snap = snapshots[room.id];
-    const lastMsg = snap?.messages[snap.messages.length - 1];
     const unread = unreadByRoom[room.id] ?? 0;
     const badge = stateBadge(room.state);
     const linkedProjectName = room.project_id ? projectNameById[room.project_id] ?? null : null;
@@ -222,15 +209,9 @@ export function RoomListPane({
       snap?.participants.filter((p) => p.kind === 'agent' && p.status !== 'detached').length ?? 0;
     const humanCount = snap?.participants.filter((p) => p.kind === 'human').length ?? 0;
 
-    const lastSender = lastMsg?.sender_participant_id
-      ? snap?.participants.find((p) => p.id === lastMsg.sender_participant_id)?.display_name
-      : null;
-
-    const preview = lastMsg
-      ? `${lastSender ? `${lastSender}: ` : ''}${formatLastMessagePreview(lastMsg)}`
-      : snap
-        ? `${humanCount} 人${agentCount > 0 ? ` · ${agentCount} 个 Agent` : ''}`
-        : '点击进入群聊';
+    const memberSummary = snap
+      ? `${humanCount} 人${agentCount > 0 ? ` · ${agentCount} 个 Agent` : ''}`
+      : isArchived ? '已归档' : '群聊';
 
     return (
       <div key={room.id} className={`room-item-wrap${isArchived ? ' archived' : ''}`}>
@@ -263,7 +244,7 @@ export function RoomListPane({
               </span>
             )}
             <span className="room-item-sub">
-              <span className="room-item-preview">{preview}</span>
+              <span className="room-item-meta">{memberSummary}</span>
               {unread > 0 ? (
                 <span className="unread-pill">{unread}</span>
               ) : (

@@ -26,3 +26,10 @@ export function discussionForDraft(
       ? null : boundary?.id ?? null,
   };
 }
+
+/** Apply the same seal after choosing a room or a single Agent's timeline. */
+export function roomHistory(messages: RoomMessage[], boundary?: Checkpoint | null) {
+  if (!boundary) return { count: 0, current: messages };
+  const current = messages.filter((message) => message.seq > boundary.boundary_seq);
+  return { count: messages.length - current.length, current };
+}

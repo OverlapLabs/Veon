@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { discussionForDraft } from '../src/utils/round.ts';
+import { discussionForDraft, roomHistory } from '../src/utils/round.ts';
 
 const old = { id: 'old', kind: 'chat', seq: 1 };
 const last = { id: 'last', boundary_seq: 1, round_id: 2, resets_context: true };
@@ -23,4 +23,14 @@ test('a pin does not cut the round and an explicit historical anchor is isolated
   assert.deepEqual(discussionForDraft(room).messages, [fresh]);
   assert.deepEqual(discussionForDraft(room, old), { messages: [old], source_checkpoint_id: null });
   assert.deepEqual(discussionForDraft(room, { ...old, id: 'missing' }).messages, []);
+});
+
+test('history counts only the selected timeline and hides everything through the seal', () => {
+  const decision = { id: 'next', kind: 'decision', seq: 9 };
+  const middle = { id: 'middle', kind: 'chat', seq: 5 };
+  const seal = { ...last, boundary_seq: 5 };
+  assert.deepEqual(roomHistory([old, middle, decision], seal), { count: 2, current: [decision] });
+  assert.deepEqual(roomHistory([middle], seal), { count: 1, current: [] });
+  assert.deepEqual(roomHistory([decision], seal), { count: 0, current: [decision] });
+  assert.deepEqual(roomHistory([old], null), { count: 0, current: [old] });
 });

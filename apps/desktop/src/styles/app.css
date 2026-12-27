@@ -978,7 +978,7 @@ code {
   gap: 8px;
 }
 
-.room-item-preview {
+.room-item-meta {
   font-size: 12px;
   color: var(--text-muted);
   overflow: hidden;
@@ -5982,35 +5982,41 @@ code {
   color: var(--text-primary);
 }
 
-.round-fold-banner {
+.round-history {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  margin-bottom: 14px;
-  border-radius: var(--radius-md);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
-.round-fold-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.round-fold-info > div {
-  overflow-wrap: anywhere;
-  max-height: 100px;
-  overflow: auto;
-}
-
-.round-fold-info svg {
   flex: none;
+  justify-content: center;
+  padding: 2px 0 6px;
+  overflow-anchor: none;
+}
+
+.round-history-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 4px 11px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.round-history-pill span {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.round-history-pill:hover,
+.round-history-pill:focus-visible {
+  color: var(--accent-primary);
+  background: var(--bg-selected-flat);
+  border-color: var(--border-accent-subtle);
+}
+
+.round-history-pill[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
 }
 
 .checkpoint-divider {

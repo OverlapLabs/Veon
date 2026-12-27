@@ -35,7 +35,7 @@ import type {
   TurnAbortReason,
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
-import { latestBoundary } from '../utils/round';
+import { latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress, HandoffChip } from './DecisionProgress';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
@@ -256,7 +256,7 @@ export function MessageFeed({
     lastMessageId: null,
   });
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
-  const [showHistoricalRounds, setShowHistoricalRounds] = useState(false);
+  const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const [stoppingKeys, setStoppingKeys] = useState<Record<string, boolean>>({});
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
@@ -266,10 +266,6 @@ export function MessageFeed({
 
   const { room, messages, participants, contexts, decisions, checkpoints } = snapshot;
   const isArchived = room.state === 'archived';
-
-  useEffect(() => {
-    setShowHistoricalRounds(false);
-  }, [room.id]);
 
   const latestSealingCheckpoint = useMemo(() => latestBoundary(checkpoints), [checkpoints]);
   const activePinnedCheckpoints = useMemo(
@@ -373,28 +369,16 @@ export function MessageFeed({
     [mountedAgents, selectedAgentId],
   );
 
-  const foldedHistoryCount = useMemo(() => {
-    if (selectedAgent || !latestSealingCheckpoint) return 0;
-    return messages.filter((m) => m.seq <= latestSealingCheckpoint.boundary_seq).length;
-  }, [latestSealingCheckpoint, messages, selectedAgent]);
+  const historyKey = [room.id, selectedAgentId, latestSealingCheckpoint?.id].join('/');
+  const showHistoricalRounds = expandedHistory === historyKey;
+  useEffect(() => setExpandedHistory(null), [historyKey]);
 
-  const visibleMessages = useMemo(() => {
-    if (selectedAgent) {
-      return messages.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions, checkpoints));
-    }
-    if (!showHistoricalRounds && latestSealingCheckpoint && foldedHistoryCount > 0) {
-      return messages.filter((msg) => msg.seq > latestSealingCheckpoint.boundary_seq);
-    }
-    return messages;
-  }, [
-    decisions,
-    checkpoints,
-    foldedHistoryCount,
-    latestSealingCheckpoint,
-    messages,
-    selectedAgent,
-    showHistoricalRounds,
-  ]);
+  const scopedMessages = useMemo(() => selectedAgent
+    ? messages.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions, checkpoints))
+    : messages, [selectedAgent, messages, decisions, checkpoints]);
+  const history = useMemo(() => roomHistory(scopedMessages, latestSealingCheckpoint),
+    [scopedMessages, latestSealingCheckpoint]);
+  const visibleMessages = showHistoricalRounds ? scopedMessages : history.current;
 
   const activeStreamingParticipantIds = useMemo(
     () => new Set(streamingTurns.map((t) => t.participant_id)),
@@ -826,8 +810,8 @@ export function MessageFeed({
   }, []);
 
   const hasWorkingFloat = streamingTurns.length > 0 || allQueuedTurns.length > 0;
-  const lastVisibleMessage =
-    visibleMessages.length > 0 ? visibleMessages[visibleMessages.length - 1] : null;
+  // Revealing a sealed round is a reading action, not a new incoming message.
+  const lastVisibleMessage = history.current.at(-1);
   const lastVisibleMessageId = lastVisibleMessage?.id ?? null;
   const lastVisibleMessageIsMine = Boolean(
     lastVisibleMessage &&
@@ -1426,26 +1410,24 @@ export function MessageFeed({
           </div>
         )}
 
-        {!selectedAgent && latestSealingCheckpoint && foldedHistoryCount > 0 && (
-          <div className="round-fold-banner">
-            <div className="round-fold-info">
-              <History size={14} />
-              <div>
-                <strong>{latestSealingCheckpoint.title}</strong>
-                {!showHistoricalRounds && <div>{latestSealingCheckpoint.summary}</div>}
-              </div>
-            </div>
+        {history.count > 0 && (
+          <div className="round-history">
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setShowHistoricalRounds((v) => !v)}
+              className="round-history-pill"
+              aria-expanded={showHistoricalRounds}
+              aria-label={showHistoricalRounds ? '收起历史消息' : '展开 ' + history.count + ' 条历史消息'}
+              onClick={() => setExpandedHistory(showHistoricalRounds ? null : historyKey)}
             >
-              {showHistoricalRounds ? '收起历史' : `展开 ${foldedHistoryCount} 条历史`}
+              <History size={14} />
+              {showHistoricalRounds ? '收起历史消息' : '历史消息'}
+              <span>{history.count}</span>
+              <ChevronDown size={13} />
             </button>
           </div>
         )}
 
-        {timelineItems.length === 0 && !foldedHistoryCount && (
+        {timelineItems.length === 0 && history.count === 0 && (
           selectedAgent ? (
             <div className="room-welcome-card">
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}>
