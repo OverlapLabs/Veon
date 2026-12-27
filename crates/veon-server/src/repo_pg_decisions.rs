@@ -1,3 +1,6 @@
+mod write;
+pub(crate) use write::{save_decision, save_evidence};
+
 use std::collections::HashMap;
 
 use sqlx::types::Json;
@@ -10,8 +13,8 @@ use veon_protocol::{
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
-    decision_kind_str, decision_status_str, parse_decision_ack_status, parse_decision_kind,
-    parse_decision_status, parse_verification_status, verification_status_str,
+    parse_decision_ack_status, parse_decision_kind, parse_decision_status,
+    parse_verification_status,
 };
 
 const DECISION_SELECT_COLUMNS: &str = "id, room_id, author_user_id, title, content, decision_kind,
@@ -75,114 +78,6 @@ pub(crate) async fn load_decisions_by_ids(
     let rows = sqlx::query(&sql).bind(&raw_ids).fetch_all(pool).await?;
     let acks = load_acks_for_ids(pool, &raw_ids).await?;
     decode_decisions(rows, acks)
-}
-
-pub(crate) async fn save_decision(
-    pool: &PgPool,
-    decision: &DecisionRecord,
-) -> Result<(), ServerError> {
-    let mut tx = pool.begin().await?;
-    upsert_decision_row(&mut tx, decision).await?;
-    for ack in &decision.acks {
-        crate::repo_pg_write::update_decision_ack(&mut *tx, decision.id, ack).await?;
-    }
-    tx.commit().await?;
-    Ok(())
-}
-
-async fn upsert_decision_row(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    d: &DecisionRecord,
-) -> Result<(), ServerError> {
-    let source_ids: Vec<Uuid> = d.source_message_ids.iter().map(|x| x.as_uuid()).collect();
-    let ev_ids: Vec<Uuid> = d.evidence_refs.iter().map(|x| x.as_uuid()).collect();
-    let req_ids: Vec<Uuid> = d
-        .required_approver_user_ids
-        .iter()
-        .map(|x| x.as_uuid())
-        .collect();
-    let app_ids: Vec<Uuid> = d.approved_by_user_ids.iter().map(|x| x.as_uuid()).collect();
-    sqlx::query(
-        "INSERT INTO decisions (
-             id, room_id, author_user_id, title, content, decision_kind, source_message_ids,
-             selected_proposals, discussion_summary, agent_conclusions, referenced_files, version,
-             status, rejected_options, agent_actions, source_checkpoint_id, evidence_refs,
-             evidences, ai_provenance, supersedes_decision_id, required_approver_user_ids,
-             approved_by_user_ids, confirmed_by_user_id, confirmed_at, emergency_override,
-             emergency_reason, verification_status, created_at, draft_revision, discussion_review
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
-         ON CONFLICT (id) DO UPDATE SET
-             title = EXCLUDED.title, content = EXCLUDED.content,
-             decision_kind = EXCLUDED.decision_kind, source_message_ids = EXCLUDED.source_message_ids,
-             selected_proposals = EXCLUDED.selected_proposals, discussion_summary = EXCLUDED.discussion_summary,
-             agent_conclusions = EXCLUDED.agent_conclusions, referenced_files = EXCLUDED.referenced_files,
-             version = EXCLUDED.version, status = EXCLUDED.status,
-             rejected_options = EXCLUDED.rejected_options, agent_actions = EXCLUDED.agent_actions,
-             source_checkpoint_id = EXCLUDED.source_checkpoint_id, evidence_refs = EXCLUDED.evidence_refs,
-             evidences = EXCLUDED.evidences, ai_provenance = EXCLUDED.ai_provenance,
-             supersedes_decision_id = EXCLUDED.supersedes_decision_id,
-             required_approver_user_ids = EXCLUDED.required_approver_user_ids,
-             approved_by_user_ids = EXCLUDED.approved_by_user_ids,
-             confirmed_by_user_id = EXCLUDED.confirmed_by_user_id, confirmed_at = EXCLUDED.confirmed_at,
-             emergency_override = EXCLUDED.emergency_override, emergency_reason = EXCLUDED.emergency_reason,
-             verification_status = EXCLUDED.verification_status, draft_revision = EXCLUDED.draft_revision,
-             discussion_review = EXCLUDED.discussion_review",
-    )
-    .bind(d.id.as_uuid())
-    .bind(d.room_id.as_uuid())
-    .bind(d.author_user_id.as_uuid())
-    .bind(&d.title)
-    .bind(&d.content)
-    .bind(decision_kind_str(d.decision_kind))
-    .bind(source_ids)
-    .bind(Json(&d.selected_proposals))
-    .bind(&d.discussion_summary)
-    .bind(Json(&d.agent_conclusions))
-    .bind(Json(&d.referenced_files))
-    .bind(i32::try_from(d.version.max(1)).unwrap_or(i32::MAX))
-    .bind(decision_status_str(d.status))
-    .bind(Json(&d.rejected_options))
-    .bind(Json(&d.agent_actions))
-    .bind(d.source_checkpoint_id.map(CheckpointId::as_uuid))
-    .bind(ev_ids)
-    .bind(Json(&d.evidences))
-    .bind(d.ai_provenance.as_ref().map(Json))
-    .bind(d.supersedes_decision_id.map(DecisionId::as_uuid))
-    .bind(req_ids)
-    .bind(app_ids)
-    .bind(d.confirmed_by_user_id.map(UserId::as_uuid))
-    .bind(d.confirmed_at)
-    .bind(d.emergency_override)
-    .bind(&d.emergency_reason)
-    .bind(verification_status_str(d.verification_status))
-    .bind(d.created_at)
-    .bind(i64::from(d.draft_revision))
-    .bind(d.discussion_review.as_ref().map(Json))
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
-pub(crate) async fn save_evidence(
-    pool: &PgPool,
-    evidence: &EvidenceRecord,
-) -> Result<(), ServerError> {
-    sqlx::query(
-        "INSERT INTO evidences (id, kind, reference, summary, verification_status, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (id) DO UPDATE SET
-             kind = EXCLUDED.kind, reference = EXCLUDED.reference,
-             summary = EXCLUDED.summary, verification_status = EXCLUDED.verification_status",
-    )
-    .bind(evidence.id.as_uuid())
-    .bind(&evidence.kind)
-    .bind(&evidence.reference)
-    .bind(&evidence.summary)
-    .bind(verification_status_str(evidence.verification_status))
-    .bind(evidence.created_at)
-    .execute(pool)
-    .await?;
-    Ok(())
 }
 
 async fn load_acks_for_room(

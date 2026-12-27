@@ -1,3 +1,5 @@
+mod room_writes;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -137,15 +139,7 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard.get_mut(&checkpoint.room_id).ok_or_else(|| {
             ServerError::NotFound(format!("room {} not found", checkpoint.room_id))
         })?;
-        if let Some(existing) = snap
-            .checkpoints
-            .iter_mut()
-            .find(|item| item.id == checkpoint.id)
-        {
-            *existing = checkpoint.clone();
-        } else {
-            snap.checkpoints.push(checkpoint.clone());
-        }
+        room_writes::checkpoint(snap, checkpoint);
         Ok(())
     }
 
@@ -158,8 +152,7 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard
             .get_mut(&message.room_id)
             .ok_or_else(|| ServerError::NotFound(format!("room {} not found", message.room_id)))?;
-        snap.room.updated_at = message.created_at;
-        snap.messages.push(message.clone());
+        room_writes::message(snap, message);
         Ok(())
     }
 
@@ -168,11 +161,7 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard
             .get_mut(&decision.room_id)
             .ok_or_else(|| ServerError::NotFound(format!("room {} not found", decision.room_id)))?;
-        if let Some(existing) = snap.decisions.iter_mut().find(|d| d.id == decision.id) {
-            *existing = decision.clone();
-        } else {
-            snap.decisions.push(decision.clone());
-        }
+        room_writes::decision(snap, decision);
         Ok(())
     }
 
@@ -194,21 +183,7 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard
             .get_mut(&room_id)
             .ok_or_else(|| ServerError::NotFound(format!("room {room_id} not found")))?;
-        let record = snap
-            .decisions
-            .iter_mut()
-            .find(|d| d.id == decision_id)
-            .ok_or_else(|| ServerError::NotFound(format!("decision {decision_id} not found")))?;
-        if let Some(existing) = record
-            .acks
-            .iter_mut()
-            .find(|a| a.participant_id == ack.participant_id)
-        {
-            *existing = ack.clone();
-        } else {
-            record.acks.push(ack.clone());
-        }
-        Ok(())
+        room_writes::ack(snap, decision_id, ack)
     }
 
     async fn list_decisions_for_project(

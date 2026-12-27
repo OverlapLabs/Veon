@@ -263,7 +263,7 @@ impl RoomRepository for PgRoomRepository {
     }
 
     async fn append_message(&self, message: &RoomMessage) -> Result<(), ServerError> {
-        repo_pg_write::append_message(&self.pool, message).await
+        repo_pg_write::append_message(&mut *self.pool.acquire().await?, message).await
     }
 
     async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError> {

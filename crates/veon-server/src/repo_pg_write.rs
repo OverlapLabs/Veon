@@ -169,7 +169,7 @@ pub(crate) async fn save_turn_run(pool: &PgPool, turn: &TurnRun) -> Result<(), S
 }
 
 pub(crate) async fn save_checkpoint(
-    pool: &PgPool,
+    pool: impl sqlx::PgExecutor<'_>,
     checkpoint: &Checkpoint,
 ) -> Result<(), ServerError> {
     let round_id = i32::try_from(checkpoint.round_id).unwrap_or(i32::MAX);
@@ -210,7 +210,7 @@ pub(crate) async fn save_checkpoint(
 }
 
 pub(crate) async fn append_message(
-    pool: &PgPool,
+    connection: &mut sqlx::PgConnection,
     message: &RoomMessage,
 ) -> Result<(), ServerError> {
     let mentions: Vec<Uuid> = message
@@ -243,13 +243,13 @@ pub(crate) async fn append_message(
     .bind(message.abort_reason.map(abort_reason_str))
     .bind(message.created_at)
     .bind(message.turn_input_seq)
-    .execute(pool)
+    .execute(&mut *connection)
     .await?;
 
     sqlx::query("UPDATE rooms SET updated_at = $2 WHERE id = $1")
         .bind(message.room_id.as_uuid())
         .bind(message.created_at)
-        .execute(pool)
+        .execute(connection)
         .await?;
     Ok(())
 }
