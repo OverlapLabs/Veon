@@ -16,7 +16,9 @@ use crate::actor::RoomInvite;
 use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
-use crate::repo::{DecisionConfirmation, DeviceRecord, RoadmapPatchBackup, RoomRepository};
+use crate::repo::{
+    Assessment, DecisionConfirmation, DeviceRecord, RoadmapPatchBackup, RoomRepository,
+};
 
 #[derive(Clone, Default)]
 pub struct InMemoryRoomRepository {
@@ -171,6 +173,10 @@ impl RoomRepository for InMemoryRoomRepository {
             .get_mut(&change.decision.room_id)
             .ok_or_else(DecisionConfirmation::conflict)?;
         room_writes::confirm(room, change)
+    }
+
+    async fn assess_decision(&self, change: Assessment<'_>) -> Result<(), ServerError> {
+        room_writes::assess_decision(self, change).await
     }
 
     async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError> {

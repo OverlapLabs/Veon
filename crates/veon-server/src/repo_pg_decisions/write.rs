@@ -4,7 +4,7 @@ use uuid::Uuid;
 use veon_protocol::{CheckpointId, DecisionId, DecisionRecord, EvidenceRecord, UserId};
 
 use crate::error::ServerError;
-use crate::repo::DecisionConfirmation;
+use crate::repo::{Assessment, DecisionConfirmation};
 use crate::repo_pg_codec::{decision_kind_str, decision_status_str, verification_status_str};
 use crate::repo_pg_write;
 
@@ -150,8 +150,44 @@ async fn upsert_decision_row(
     Ok(())
 }
 
-pub(crate) async fn save_evidence(
+pub(crate) async fn assess_decision(
     pool: &PgPool,
+    change: Assessment<'_>,
+) -> Result<(), ServerError> {
+    let previous = change.previous;
+    let mut tx = pool.begin().await?;
+    let refs: Vec<_> = previous
+        .evidence_refs
+        .iter()
+        .map(|id| id.as_uuid())
+        .collect();
+    let new: Vec<_> = change.evidence.iter().map(|ev| ev.id.as_uuid()).collect();
+    let result = sqlx::query(
+        "UPDATE decisions
+            SET evidence_refs = evidence_refs || $3::uuid[], evidences = evidences || $4::jsonb,
+                verification_status = $5
+          WHERE room_id = $1 AND id = $2 AND status = 'confirmed' AND evidence_refs = $6",
+    )
+    .bind(previous.room_id.as_uuid())
+    .bind(previous.id.as_uuid())
+    .bind(new)
+    .bind(Json(change.evidence))
+    .bind(verification_status_str(change.status))
+    .bind(refs)
+    .execute(&mut *tx)
+    .await?;
+    if result.rows_affected() != 1 {
+        return Err(Assessment::conflict());
+    }
+    for evidence in change.evidence {
+        save_evidence(&mut *tx, evidence).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(crate) async fn save_evidence(
+    pool: impl sqlx::PgExecutor<'_>,
     evidence: &EvidenceRecord,
 ) -> Result<(), ServerError> {
     sqlx::query(

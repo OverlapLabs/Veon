@@ -117,6 +117,10 @@ pub struct AddEvidenceRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct VerifyDecisionRequest {
+    // Assessments are append-only. Zero means the reviewer saw no previous evidence.
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_evidence_count: Option<u32>,
     pub evidences: Vec<AddEvidenceRequest>,
 }
 

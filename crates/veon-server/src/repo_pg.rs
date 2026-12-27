@@ -14,16 +14,16 @@ use crate::actor::RoomInvite;
 use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
-use crate::repo::{DecisionConfirmation, DeviceRecord, RoadmapPatchBackup, RoomRepository};
+use crate::repo::{
+    Assessment, DecisionConfirmation, DeviceRecord, RoadmapPatchBackup, RoomRepository,
+};
 use crate::repo_pg_codec::{
     auth_mode_str, capability_str, parse_room_mode, parse_room_state, room_mode_str, room_state_str,
 };
-use crate::repo_pg_decisions;
-use crate::repo_pg_projects;
 use crate::repo_pg_read::{
     list_rooms_for_user, load_checkpoints, load_contexts, load_messages, load_participants,
 };
-use crate::repo_pg_write;
+use crate::{repo_pg_decisions, repo_pg_projects, repo_pg_write};
 
 #[derive(Clone)]
 pub struct PgRoomRepository {
@@ -272,6 +272,10 @@ impl RoomRepository for PgRoomRepository {
 
     async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError> {
         repo_pg_decisions::confirm_decision(&self.pool, change).await
+    }
+
+    async fn assess_decision(&self, change: Assessment<'_>) -> Result<(), ServerError> {
+        repo_pg_decisions::assess_decision(&self.pool, change).await
     }
 
     async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError> {

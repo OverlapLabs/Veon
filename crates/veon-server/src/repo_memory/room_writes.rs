@@ -58,6 +58,23 @@ pub(super) fn confirm(
     Ok(())
 }
 
+pub(super) async fn assess_decision(
+    repo: &super::InMemoryRoomRepository,
+    change: crate::repo::Assessment<'_>,
+) -> Result<(), ServerError> {
+    let previous = change.previous;
+    let mut rooms = repo.rooms.write().await;
+    let current = rooms
+        .get_mut(&previous.room_id)
+        .and_then(|s| s.decisions.iter_mut().find(|d| d.id == previous.id))
+        .filter(|d| d.status.is_effective_baseline() && d.evidence_refs == previous.evidence_refs)
+        .ok_or_else(crate::repo::Assessment::conflict)?;
+    let mut evidence = repo.evidences.write().await;
+    evidence.extend(change.evidence.iter().map(|ev| (ev.id, ev.clone())));
+    change.append_to(current);
+    Ok(())
+}
+
 pub(super) fn ack(
     snap: &mut RoomSnapshotPayload,
     decision_id: DecisionId,

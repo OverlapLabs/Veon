@@ -9,6 +9,7 @@ use veon_protocol::{
 
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
+use crate::repo::Assessment;
 
 impl RoomActor {
     pub(super) async fn on_amend_decision(
@@ -84,6 +85,12 @@ impl RoomActor {
                 "only confirmed decisions can be verified".to_owned(),
             ));
         }
+        if req
+            .expected_evidence_count
+            .is_some_and(|count| usize::try_from(count).ok() != Some(updated.evidences.len()))
+        {
+            return Err(Assessment::conflict());
+        }
         let mut created_evidences = Vec::new();
         for ev in req.evidences {
             if ev.kind.trim().is_empty()
@@ -108,7 +115,7 @@ impl RoomActor {
         }
 
         // Each submission is a new assessment. A past success cannot mask a regression.
-        updated.verification_status = if created_evidences
+        let status = if created_evidences
             .iter()
             .any(|ev| ev.verification_status == VerificationStatus::Failed)
         {
@@ -121,12 +128,13 @@ impl RoomActor {
         } else {
             VerificationStatus::Pending
         };
-        for ev in created_evidences {
-            self.repo.save_evidence(&ev).await?;
-            updated.evidence_refs.push(ev.id);
-            updated.evidences.push(ev);
-        }
-        self.repo.save_decision(&updated).await?;
+        let change = Assessment {
+            previous: &self.decisions[index],
+            evidence: &created_evidences,
+            status,
+        };
+        self.repo.assess_decision(change).await?;
+        change.append_to(&mut updated);
         self.decisions[index] = updated.clone();
         if updated.verification_status == VerificationStatus::Verified {
             self.emit(WsEvent::DecisionVerified(DecisionStatusPayload {

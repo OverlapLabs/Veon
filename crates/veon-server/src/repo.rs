@@ -62,6 +62,28 @@ impl DecisionConfirmation<'_> {
     }
 }
 
+/// Append one assessment to a confirmed revision. Never replace its handoff receipts.
+#[derive(Clone, Copy)]
+pub struct Assessment<'a> {
+    pub previous: &'a DecisionRecord,
+    pub evidence: &'a [EvidenceRecord],
+    pub status: veon_protocol::VerificationStatus,
+}
+
+impl Assessment<'_> {
+    pub(crate) fn conflict() -> ServerError {
+        ServerError::Conflict("验收记录已变化，请核对最新结果后再提交。".to_owned())
+    }
+
+    pub(crate) fn append_to(self, record: &mut DecisionRecord) {
+        record.verification_status = self.status;
+        record
+            .evidence_refs
+            .extend(self.evidence.iter().map(|ev| ev.id));
+        record.evidences.extend_from_slice(self.evidence);
+    }
+}
+
 /// Storage abstraction decoupling `RoomActor` orchestration from database persistence.
 #[async_trait]
 pub trait RoomRepository: Send + Sync {
@@ -85,6 +107,7 @@ pub trait RoomRepository: Send + Sync {
     async fn append_message(&self, message: &RoomMessage) -> Result<(), ServerError>;
     async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError>;
     async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError>;
+    async fn assess_decision(&self, change: Assessment<'_>) -> Result<(), ServerError>;
     async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError>;
     async fn update_decision_ack(
         &self,
