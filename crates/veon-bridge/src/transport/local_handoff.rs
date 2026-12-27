@@ -6,14 +6,18 @@ use std::time::Duration;
 
 use rusqlite::{OptionalExtension, params};
 use veon_protocol::{
-    AdapterCapabilityMode, AdapterKind, DeviceId, ParticipantId, ParticipantKind,
-    ParticipantStatus, ParticipantSummary, RoomSnapshotPayload, UserId,
+    AdapterCapabilityMode, AdapterKind, DeviceId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, RoomSnapshotPayload, UserId,
 };
 
 use super::{BridgeClient, BridgeConnectionStatus, LocalParticipantBinding};
 use crate::adapter::LocalHandoffStatus;
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::state::LocalStateStore;
+
+mod preview;
+use preview::PreviewClaim;
+pub use preview::{HandoffPreview, LocalReceipt};
 
 #[cfg(test)]
 mod tests;
@@ -26,11 +30,13 @@ impl BridgeClient {
     pub async fn send_local_handoff(
         &self,
         snapshot: &RoomSnapshotPayload,
-        participant_id: ParticipantId,
-        expected_session_id: &str,
+        preview: &HandoffPreview,
         request_id: &str,
-        text: &str,
+        replaces: Option<LocalReceipt>,
     ) -> LocalHandoffStatus {
+        let participant_id = preview.participant_id;
+        let expected_session_id = preview.expected_session_id.as_str();
+        let text = preview.text.as_str();
         let BridgeConnectionStatus::Connected { ack } = self.connection_status() else {
             return LocalHandoffStatus::Manual;
         };
@@ -45,7 +51,8 @@ impl BridgeClient {
         let Some(binding) = self.binding_for(room_id, participant_id).await else {
             return LocalHandoffStatus::Manual;
         };
-        if self.device_id().ok() != Some(ack.device_id)
+        if preview.room_id != room_id
+            || self.device_id().ok() != Some(ack.device_id)
             || !valid_target(
                 participant,
                 &binding,
@@ -59,7 +66,15 @@ impl BridgeClient {
             return LocalHandoffStatus::Manual;
         }
 
-        let receipt = Receipt::new(&self.state, request_id, participant, text);
+        let Ok(key) = preview.index_key(ack.user_id, ack.device_id) else {
+            return LocalHandoffStatus::Manual;
+        };
+        let mut receipt = Receipt::new(&self.state, request_id, participant, text);
+        receipt.preview = Some(PreviewClaim {
+            key,
+            request_id: request_id.to_ascii_lowercase(),
+            replaces,
+        });
         if let Some(result) = receipt.previous() {
             return result;
         }
@@ -186,6 +201,7 @@ pub(super) struct Receipt<'a> {
     store: &'a LocalStateStore,
     key: String,
     delivered: String,
+    preview: Option<PreviewClaim>,
 }
 
 impl<'a> Receipt<'a> {
@@ -210,6 +226,7 @@ impl<'a> Receipt<'a> {
         Self {
             store,
             key,
+            preview: None,
             delivered: format!("delivered:{:016x}", hash.finish()),
         }
     }
@@ -233,32 +250,50 @@ impl<'a> Receipt<'a> {
     }
 
     fn reserve(&self) -> bool {
-        self.store.connect().is_ok_and(|conn| {
-            matches!(
-                conn.execute(
-                    "INSERT OR IGNORE INTO bridge_meta (key, value) VALUES (?1, 'unconfirmed')",
-                    [&self.key],
-                ),
-                Ok(1)
-            )
-        })
+        let Ok(mut conn) = self.store.connect() else {
+            return false;
+        };
+        let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        else {
+            return false;
+        };
+        if let Some(preview) = &self.preview
+            && !matches!(preview.reserve(&tx), Ok(true))
+        {
+            return false;
+        }
+        matches!(
+            tx.execute(
+                "INSERT OR IGNORE INTO bridge_meta (key, value) VALUES (?1, 'unconfirmed')",
+                [&self.key],
+            ),
+            Ok(1)
+        ) && tx.commit().is_ok()
     }
 
     fn finish(&self, status: LocalHandoffStatus) -> LocalHandoffStatus {
-        let Ok(conn) = self.store.connect() else {
+        let Ok(mut conn) = self.store.connect() else {
+            return LocalHandoffStatus::Unconfirmed;
+        };
+        let Ok(tx) = conn.transaction() else {
             return LocalHandoffStatus::Unconfirmed;
         };
         let updated = match status {
-            LocalHandoffStatus::Delivered => conn.execute(
+            LocalHandoffStatus::Delivered => tx.execute(
                 "UPDATE bridge_meta SET value = ?2 WHERE key = ?1",
                 params![self.key, self.delivered],
             ),
             LocalHandoffStatus::Manual | LocalHandoffStatus::Busy => {
-                conn.execute("DELETE FROM bridge_meta WHERE key = ?1", [&self.key])
+                if let Some(preview) = &self.preview
+                    && !matches!(preview.release(&tx), Ok(true))
+                {
+                    return LocalHandoffStatus::Unconfirmed;
+                }
+                tx.execute("DELETE FROM bridge_meta WHERE key = ?1", [&self.key])
             }
             LocalHandoffStatus::Unconfirmed => return status,
         };
-        if matches!(updated, Ok(1)) {
+        if matches!(updated, Ok(1)) && tx.commit().is_ok() {
             status
         } else {
             LocalHandoffStatus::Unconfirmed

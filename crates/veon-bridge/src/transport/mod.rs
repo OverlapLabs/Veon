@@ -6,6 +6,7 @@ mod local_handoff;
 mod types;
 
 pub use client::BridgeClient;
+pub use local_handoff::{HandoffPreview, LocalReceipt};
 pub use types::{BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding};
 
 #[cfg(test)]

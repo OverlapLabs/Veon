@@ -77,7 +77,7 @@ pub enum SessionDelivery {
 }
 
 /// Private, one-shot delivery result. No session metadata, CLI output or prompt leaves the bridge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalHandoffStatus {
     Delivered,

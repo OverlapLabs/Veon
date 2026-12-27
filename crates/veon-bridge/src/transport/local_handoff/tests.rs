@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use veon_protocol::RoomId;
+use veon_protocol::{ParticipantId, RoomId};
 
 use super::*;
 use crate::{AgentAdapter, CodexAdapter};
@@ -334,4 +334,92 @@ print(json.dumps({'type':'result','subtype':'success','is_error':False,'session_
         );
         Ok(())
     }
+}
+
+#[test]
+fn an_identical_preview_requires_explicit_repeat_even_across_restarts() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("handoff.db");
+    let db = LocalStateStore::open(path.clone())?;
+    let (p, _) = target(
+        dir.path(),
+        Arc::new(CodexAdapter::with_home(dir.path().to_path_buf())),
+    );
+    let owner = p.owner_user_id;
+    let device = p.device_id.ok_or("no device")?;
+    let preview = HandoffPreview {
+        room_id: p.room_id,
+        participant_id: p.id,
+        expected_session_id: "original-secret".into(),
+        source_ids: vec!["private-source".into()],
+        text: "private-text".into(),
+    };
+    let key = preview.index_key(owner, device)?;
+    let attempt = |replaces: Option<LocalReceipt>| {
+        let id = ParticipantId::new().to_string();
+        let mut receipt = Receipt::new(&db, &id, &p, &preview.text);
+        receipt.preview = Some(PreviewClaim {
+            key: key.clone(),
+            request_id: id,
+            replaces,
+        });
+        receipt
+    };
+    assert!(preview.latest(&db, owner, device)?.is_none());
+    let first = attempt(None);
+    assert!(first.reserve());
+    let reopened = LocalStateStore::open(path)?;
+    let last = || preview.latest(&reopened, owner, device);
+    let unknown = last()?.ok_or("missing attempt")?;
+    assert_eq!(unknown.status, LocalHandoffStatus::Unconfirmed);
+    assert!(!attempt(None).reserve());
+    assert_eq!(
+        first.finish(LocalHandoffStatus::Delivered),
+        LocalHandoffStatus::Delivered
+    );
+    assert_eq!(
+        last()?.ok_or("missing result")?.status,
+        LocalHandoffStatus::Delivered
+    );
+    assert!(!attempt(None).reserve());
+    assert!(!attempt(Some(unknown.clone())).reserve());
+    let delivered = last()?.ok_or("missing success")?;
+    let next = attempt(Some(delivered.clone()));
+    assert!(next.reserve());
+    assert!(!attempt(Some(delivered.clone())).reserve());
+    assert_eq!(
+        next.finish(LocalHandoffStatus::Busy),
+        LocalHandoffStatus::Busy
+    );
+    assert_eq!(
+        last()?.ok_or("prior result lost")?.request_id,
+        unknown.request_id
+    );
+    assert!(next.reserve());
+    assert_eq!(
+        next.finish(LocalHandoffStatus::Unconfirmed),
+        LocalHandoffStatus::Unconfirmed
+    );
+    assert_ne!(
+        last()?.ok_or("missing repeat")?.request_id,
+        unknown.request_id
+    );
+    assert!(!attempt(Some(delivered)).reserve());
+
+    assert!(preview.latest(&db, UserId::new(), device)?.is_none());
+    assert!(preview.latest(&db, owner, DeviceId::new())?.is_none());
+    let other = HandoffPreview {
+        expected_session_id: "changed".into(),
+        ..preview
+    };
+    assert!(other.latest(&db, owner, device)?.is_none());
+    let stored: String = db.connect()?.query_row(
+        "SELECT group_concat(key || value) FROM bridge_meta",
+        [],
+        |row| row.get(0),
+    )?;
+    for secret in ["private-source", "original-secret", "private-text"] {
+        assert!(!stored.contains(secret));
+    }
+    Ok(())
 }

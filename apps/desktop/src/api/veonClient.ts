@@ -796,13 +796,22 @@ export const veonClient = {
     sendBrowserEvent({ type: 'room_unsubscribe', payload: { room_id: roomId } });
   },
 
+  async localHandoffReceipt(
+    preview: import('../utils/takeaway').HandoffPreview,
+  ): Promise<import('../utils/takeaway').LocalReceipt | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke('local_handoff_receipt', { preview });
+  },
+
   async sendLocalHandoff(
-    roomId: string, participantId: string, expectedSessionId: string, requestId: string, text: string,
+    preview: import('../utils/takeaway').HandoffPreview,
+    requestId: string,
+    replaces?: import('../utils/takeaway').LocalReceipt,
     decisionGuard?: import('../utils/takeaway').DecisionGuard,
   ): Promise<import('../utils/takeaway').LocalDelivery> {
     // Never route a personal prompt through the browser's HTTP/WebSocket fallback.
     if (!isTauriRuntime()) return 'manual';
-    return invoke('send_local_handoff', { roomId, participantId, expectedSessionId, requestId, text, decisionGuard });
+    return invoke('send_local_handoff', { preview, requestId, replaces, decisionGuard });
   },
 
   async sendMessage(

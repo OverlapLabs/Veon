@@ -6691,6 +6691,18 @@ code {
   color: var(--status-amber-text);
   line-height: 1.55;
 }
+.discussion-dialog .takeaway-receipt {
+  margin: 0;
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.takeaway-receipt .btn { flex-shrink: 0; color: var(--text-secondary); }
+.discussion-dialog .takeaway-receipt[data-state="delivered"] { color: var(--status-green-text); }
+.discussion-dialog .takeaway-receipt[data-state="sending"] { color: var(--text-secondary); }
 .discussion-hint { color: var(--text-secondary); line-height: 1.6; margin: 0 0 18px; }
 .discussion-preview-toggle, .discussion-private {
   display: flex;
@@ -6702,6 +6714,8 @@ code {
 .discussion-preview-toggle:hover { color: var(--accent-primary); }
 .discussion-preview-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .discussion-private { margin: 14px 0 0; color: var(--text-muted); font-size: 12px; }
+.takeaway-dialog .discussion-private { margin: 0 0 12px; }
+.takeaway-dialog .discussion-preview .textarea { min-height: 70px; height: clamp(80px, 100vh - 620px, 155px); }
 .discussion-preview { margin-top: 10px; }
 .discussion-chips { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 10px; }
 .discussion-chips .btn { max-width: 100%; overflow: hidden; }

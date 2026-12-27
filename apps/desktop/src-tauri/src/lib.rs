@@ -39,6 +39,7 @@ pub fn run() {
             commands_bridge::extract_l0_draft,
             commands_bridge::mount_local_session,
             commands_bridge::unmount_local_session,
+            commands_handoff::local_handoff_receipt,
             commands_handoff::send_local_handoff,
             commands_rooms::check_health,
             commands_rooms::list_rooms,

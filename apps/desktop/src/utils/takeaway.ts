@@ -6,6 +6,7 @@ import { decisionAgentName } from './decisionAgent.ts';
 export interface DecisionGuard {
   id: string;
   version: number;
+  draft_revision?: number;
   status: DecisionRecord['status'];
   assigned: boolean;
 }
@@ -15,6 +16,19 @@ export interface TakeawaySource {
   label: string;
   content: string;
   hasAttachments?: boolean;
+}
+
+export interface HandoffPreview {
+  room_id: string;
+  participant_id: string;
+  expected_session_id: string;
+  source_ids: string[];
+  text: string;
+}
+
+export interface LocalReceipt {
+  request_id: string;
+  status: 'delivered' | 'unconfirmed';
 }
 
 export type LocalDelivery = 'delivered' | 'busy' | 'unconfirmed' | 'manual';

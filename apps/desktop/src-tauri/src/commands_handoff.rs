@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use tauri::State;
 use veon_bridge::adapter::LocalHandoffStatus;
+use veon_bridge::transport::{HandoffPreview, LocalReceipt};
 use veon_protocol::{
     DecisionId, DecisionStatus, ParticipantId, ParticipantKind, ParticipantStatus, RoomId,
     RoomSnapshotPayload,
@@ -16,6 +17,7 @@ const DECISION_CHANGED: &str = "veon:decision-changed";
 pub struct DecisionGuard {
     id: DecisionId,
     version: u32,
+    draft_revision: Option<u32>,
     status: DecisionStatus,
     assigned: bool,
 }
@@ -38,6 +40,7 @@ impl DecisionGuard {
                     && d.id == self.id
                     && d.version == self.version
                     && d.status == self.status
+                    && self.draft_revision.is_none_or(|r| r == d.draft_revision)
             })
             .ok_or(DECISION_CHANGED)?;
         if !self.assigned {
@@ -72,17 +75,30 @@ impl DecisionGuard {
     }
 }
 
+/// Read only the on-device receipt. Opening a preview must not dispatch anything.
+#[tauri::command]
+pub async fn local_handoff_receipt(
+    state: State<'_, DesktopState>,
+    preview: HandoffPreview,
+) -> Result<Option<LocalReceipt>, String> {
+    state
+        .active_client()
+        .await?
+        .local_handoff_receipt(&preview)
+        .await
+        .map_err(|_| "暂时无法读取本机回执".to_owned())
+}
+
 /// Only the room id is used by the network request. The preview and delivery stay local.
 #[tauri::command]
 pub async fn send_local_handoff(
     state: State<'_, DesktopState>,
-    room_id: RoomId,
-    participant_id: ParticipantId,
-    expected_session_id: String,
+    preview: HandoffPreview,
     request_id: String,
-    text: String,
+    replaces: Option<LocalReceipt>,
     decision_guard: Option<DecisionGuard>,
 ) -> Result<LocalHandoffStatus, String> {
+    let room_id = preview.room_id;
     let Ok(client) = state.active_client().await else {
         return Ok(LocalHandoffStatus::Manual);
     };
@@ -92,18 +108,12 @@ pub async fn send_local_handoff(
         return Ok(LocalHandoffStatus::Manual);
     };
     if let Some(guard) = decision_guard {
-        guard.validate(&snapshot, room_id, participant_id)?;
+        guard.validate(&snapshot, room_id, preview.participant_id)?;
     } else if snapshot.room.id != room_id {
         return Ok(LocalHandoffStatus::Manual);
     }
     Ok(client
-        .send_local_handoff(
-            &snapshot,
-            participant_id,
-            &expected_session_id,
-            &request_id,
-            &text,
-        )
+        .send_local_handoff(&snapshot, &preview, &request_id, replaces)
         .await)
 }
 
@@ -136,6 +146,24 @@ mod tests {
                 "agent_actions":[{"participant_id":agent,"owner_user_id":owner,"title":"Check","expected_output":"Plan"}]}]
         }))?;
         Ok((guard, snapshot, agent))
+    }
+
+    #[test]
+    fn private_delivery_checks_draft_terms_even_when_the_published_version_is_unchanged()
+    -> serde_json::Result<()> {
+        let (mut guard, mut snapshot, agent) = preview()?;
+        guard.assigned = false;
+        guard.status = DecisionStatus::Draft;
+        snapshot.decisions[0].status = DecisionStatus::Draft;
+        guard.draft_revision = Some(1);
+        snapshot.decisions[0].draft_revision = 2;
+        assert_eq!(
+            guard.validate(&snapshot, snapshot.room.id, agent),
+            Err(DECISION_CHANGED)
+        );
+        guard.draft_revision = Some(2);
+        assert_eq!(guard.validate(&snapshot, snapshot.room.id, agent), Ok(()));
+        Ok(())
     }
 
     #[test]
