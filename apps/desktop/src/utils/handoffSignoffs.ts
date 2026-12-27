@@ -14,7 +14,7 @@ function receiptOwner(decision: DecisionRecord, id: string, participant?: Partic
 }
 
 /** One explicit adoption per owner satisfies this revision. Session receipts stay intact. */
-export function handoffSignoffs(decision: DecisionRecord, participants: ParticipantSummary[]) {
+export function handoffSignoffs(decision: DecisionRecord, participants: ParticipantSummary[], archived = false) {
   const members = new Map(participants.map((p) => [p.id, p]));
   const assigned = handoffTargets(decision.agent_actions, participants, decision.room_id);
   const eligible = new Set(assigned.map((p) => p.id));
@@ -34,11 +34,15 @@ export function handoffSignoffs(decision: DecisionRecord, participants: Particip
   const signed = new Set<string>();
   const unsigned = new Map<string, DecisionAck[]>();
   const active = new Set<DecisionAck>();
-  const open = showHandoffProgress(decision);
+  const open = !archived && showHandoffProgress(decision);
+  const covered = new Set<DecisionAck>();
   for (const [owner, receipts] of byOwner) {
     const adoption = receipts.find((ack) => ack.status === 'adopted');
     if (adoption) {
       signed.add(owner);
+      for (const ack of receipts) {
+        if (ack.status === 'pending') covered.add(ack);
+      }
       if (open) active.add(adoption);
     } else {
       unsigned.set(owner, receipts);
@@ -53,7 +57,7 @@ export function handoffSignoffs(decision: DecisionRecord, participants: Particip
     .filter((a) => ['pending', 'delivered', 'failed'].includes(a.status))
     .map((a) => a.participant_id));
   return {
-    assigned, signed, unsigned, total: byOwner.size,
+    open, assigned, signed, unsigned, covered, total: byOwner.size,
     choices: assigned.filter((p) => pendingIds.has(p.id)),
     visible: decision.acks.filter((ack) => active.has(ack)),
     history: decision.acks.filter((ack) => !active.has(ack)),

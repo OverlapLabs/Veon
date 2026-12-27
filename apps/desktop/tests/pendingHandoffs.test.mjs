@@ -99,6 +99,22 @@ function respond(record, id, status) {
   return { ...record, acks: record.acks.map((ack) => ack.participant_id === id ? { ...ack, status } : ack) };
 }
 
+test('an archived room shows only historical receipts and distinguishes other sessions of a signed owner', () => {
+  const record = respond(shared, sibling.id, 'adopted');
+  const active = handoffSignoffs(record, team);
+  assert.equal(active.open, true);
+  assert.deepEqual([...active.covered], [record.acks[0]]);
+  const archived = handoffSignoffs(record, team, true);
+  assert.equal(archived.open, false);
+  assert.deepEqual([...archived.covered], [record.acks[0]]);
+  assert.deepEqual(archived.visible, []);
+  assert.deepEqual(archived.choices, []);
+  assert.deepEqual(archived.history, record.acks);
+  assert.equal(archived.signed.size, 1);
+  assert.equal(archived.total, 2);
+  assert.equal(handoffSignoffs({ ...record, verification_status: 'verified' }, team).open, false);
+});
+
 test('lost answers reconcile against this invitation, owner and decision version before a retry', () => {
   const request = { participant_id: agent.id, status: 'adopted' };
   const inspect = (updated, changes = {}, answer = request) => inspectHandoffAnswer(

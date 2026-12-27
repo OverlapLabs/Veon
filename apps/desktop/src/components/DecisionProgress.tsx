@@ -1,5 +1,4 @@
 import { CheckCircle2, Clock, FileCheck2, MessageSquare, XCircle } from 'lucide-react';
-import { showHandoffProgress } from '../utils/handoff';
 import type { HandoffSignoffs } from '../utils/handoffSignoffs';
 import type { DecisionAck, DecisionDelivery, DecisionRecord } from '../types/protocol';
 
@@ -47,7 +46,7 @@ function needsAttention(ack: DecisionAck) {
 // The shared project ledger contains no room membership or private receipts.
 export function DecisionProgress({ decision, signoffs }: { decision: DecisionRecord; signoffs?: HandoffSignoffs }) {
   const { status, version, verification_status: result } = decision;
-  const progress = showHandoffProgress(decision) && signoffs?.total ? signoffs : undefined;
+  const progress = signoffs?.open && signoffs.total ? signoffs : undefined;
   const attention = progress ? [...progress.unsigned.values()].filter((acks) => acks.some(needsAttention)).length : 0;
   return (
     <span className="decision-progress">

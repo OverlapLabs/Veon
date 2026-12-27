@@ -291,22 +291,26 @@ export function HandoffReceipts(props: Props) {
       {d.acks.length > 0 && (
         <details className="decision-subblock handoff-history">
           <summary>交接记录 ({d.acks.length})</summary>
-          {!signoffs.visible.length && signoffs.total > 0 && (
-            <div>{signoffs.signed.size}/{signoffs.total} 人已签收</div>
+          {!signoffs.open && signoffs.total > 0 && (
+            <div><span>{signoffs.signed.size}/{signoffs.total} 人已签收</span> · 无需补签</div>
           )}
           {d.acks.map((entry) => {
             const agent = participantById.get(entry.participant_id);
-            const name = agent ? decisionAgentName(agent, participants) : 'Agent';
+            const name = agent ? decisionAgentName(agent, participants, true) : '原会话';
             const delivery = deliveryOf(entry);
             const personal = entry.status === 'rejected' || entry.status === 'adopted';
             const status = handoffReceipt(entry);
+            const historical = !signoffs.visible.includes(entry);
+            const label = entry.status === 'pending'
+              ? signoffs.covered.has(entry) ? '已通过其他会话签收' : '未单独签收'
+              : status.label;
             return (
               <div className="handoff-history-item" key={entry.participant_id}>
-                {entry.status === 'pending' && !signoffs.visible.includes(entry) ? (
-                  <span>{name} · 暂无独立回执</span>
+                {historical ? (
+                  <span>{name} · {label}</span>
                 ) : <HandoffChip name={name} ack={entry} />}
                 {personal && delivery && <div>投递 · {handoffReceipt(delivery).label}</div>}
-                {status.detail && <div>{status.detail}</div>}
+                {status.detail && (!historical || entry.status === 'rejected') && <div>{status.detail}</div>}
               </div>
             );
           })}

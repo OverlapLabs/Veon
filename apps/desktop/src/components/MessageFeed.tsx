@@ -1242,7 +1242,7 @@ export function MessageFeed({
             <div className={`feishu-decision-card ${linkedDecision?.status ?? ''}`}>
               <div className="feishu-decision-head">
                 {linkedDecision ? (
-                  <DecisionProgress decision={linkedDecision} signoffs={handoffSignoffs(linkedDecision, participants)} />
+                  <DecisionProgress decision={linkedDecision} signoffs={handoffSignoffs(linkedDecision, participants, isArchived)} />
                 ) : (
                   <span className="decision-badge"><CheckCircle2 size={14} />群决策</span>
                 )}

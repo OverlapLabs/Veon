@@ -160,7 +160,7 @@ export function DrawerDecisionsTab({
         [...decisions].reverse().map((d) => {
           const isEffective = d.status === 'confirmed';
           const amendment = isEffective && pendingAmendment(d, decisions);
-          const signoffs = handoffSignoffs(d, participants);
+          const signoffs = handoffSignoffs(d, participants, isArchived);
           const mine = isArchived ? [] : personalHandoffs(d, participants, currentUserId, signoffs);
           const expanded = expandedId === d.id;
           const verifying = verifyingIds.includes(d.id);
