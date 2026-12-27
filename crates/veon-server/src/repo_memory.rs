@@ -1,3 +1,4 @@
+mod candidates;
 mod room_writes;
 
 use std::collections::HashMap;
@@ -248,34 +249,10 @@ impl RoomRepository for InMemoryRoomRepository {
         project_id: ProjectId,
         owner: UserId,
     ) -> Result<Vec<ProjectMemberCandidate>, ServerError> {
-        let active = |p: &ParticipantSummary| {
-            p.kind == ParticipantKind::Human
-                && p.status != veon_protocol::ParticipantStatus::Detached
-        };
-        let mut candidates = HashMap::new();
-        for room in self.rooms.read().await.values() {
-            if room.room.project_id != Some(project_id)
-                || !room
-                    .participants
-                    .iter()
-                    .any(|p| active(p) && p.owner_user_id == owner)
-            {
-                continue;
-            }
-            for p in room
-                .participants
-                .iter()
-                .filter(|p| active(p) && p.owner_user_id != owner)
-            {
-                candidates
-                    .entry(p.owner_user_id)
-                    .or_insert_with(|| ProjectMemberCandidate {
-                        user_id: p.owner_user_id,
-                        display_name: p.display_name.clone(),
-                    });
-            }
-        }
-        Ok(candidates.into_values().collect())
+        let rooms = self.rooms.read().await;
+        Ok(candidates::project_member_candidates(
+            &rooms, project_id, owner,
+        ))
     }
 
     async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError> {
