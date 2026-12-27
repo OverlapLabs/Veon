@@ -33,7 +33,8 @@ import type {
 } from '../types/protocol';
 import { progressPercent, workItemProgress, type ProgressCounts } from '../utils/workItemProgress';
 import { RoadmapPatchModal } from './RoadmapPatchModal';
-import { WORK_ITEM_STATUS_LABEL, WorkItemCard } from './WorkItemCard';
+import { WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
+import { WorkItemCard } from './WorkItemCard';
 
 const views = { overview: '概览', roadmap: '路线图', work: '工单', decisions: '决策', rooms: '群聊' };
 type View = keyof typeof views;
