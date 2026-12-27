@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Archive,
   ArrowUpRight,
@@ -7,12 +7,14 @@ import {
   ChevronDown,
   FolderKanban,
   Link2,
+  MoreHorizontal,
   PanelRight,
   RotateCcw,
   Unlink,
   UserPlus,
 } from 'lucide-react';
 import type { Project, RoomSnapshotPayload, StreamingTurnState } from '../types/protocol';
+import { useDisclosure } from '../utils/useDisclosure';
 import { Avatar, GroupAvatar } from './Avatar';
 
 interface RoomHeaderProps {
@@ -32,7 +34,64 @@ interface RoomHeaderProps {
   onUnarchive: () => void;
 }
 
-export function RoomHeader({
+const MENU_ITEMS = '[role="menuitem"]:enabled';
+
+function useHeaderMenu() {
+  const { open, toggle, close, rootRef, triggerRef } = useDisclosure();
+  const id = useId();
+  const startAtEnd = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const items = rootRef.current?.querySelectorAll<HTMLButtonElement>(MENU_ITEMS);
+    items?.[startAtEnd.current ? items.length - 1 : 0]?.focus();
+    startAtEnd.current = false;
+  }, [open, rootRef]);
+
+  const handleKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const { key } = event;
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!open && (key === 'ArrowUp' || key === 'ArrowDown')) {
+      event.preventDefault();
+      startAtEnd.current = key === 'ArrowUp';
+      toggle();
+      return;
+    }
+    if (open && key === 'Tab' && event.shiftKey && event.target !== triggerRef.current) {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (!open || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
+    event.preventDefault();
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(MENU_ITEMS));
+    if (!items.length) return;
+    const index = items.findIndex((item) => item === event.target);
+    const offset = key === 'ArrowDown' ? 1 : -1;
+    const next = key === 'Home' ? 0 : key === 'End' ? items.length - 1 : (index + offset + items.length) % items.length;
+    items[next].focus();
+  };
+
+  const run = (action: () => void) => {
+    close();
+    action();
+  };
+  return {
+    open, close, run, id,
+    root: { ref: rootRef, onKeyDown: handleKey },
+    trigger: {
+      ref: triggerRef, onClick: toggle,
+      'aria-haspopup': 'menu' as const, 'aria-expanded': open, 'aria-controls': open ? id : undefined,
+    },
+  };
+}
+
+export function RoomHeader(props: RoomHeaderProps) {
+  const { id, state } = props.snapshot.room;
+  return <RoomHeaderContent key={`${id}:${state === 'archived'}`} {...props} />;
+}
+
+function RoomHeaderContent({
   snapshot,
   projects,
   streaming,
@@ -55,65 +114,28 @@ export function RoomHeader({
   const isArchived = room.state === 'archived';
   const isCreator = room.created_by === currentUserId;
 
-  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const projectMenu = useHeaderMenu();
+  const actions = useHeaderMenu();
   const [linkingProject, setLinkingProject] = useState(false);
-  const projectMenuRef = useRef<HTMLDivElement | null>(null);
 
   const linkedProject = room.project_id
     ? projects.find((project) => project.id === room.project_id) ?? null
     : null;
 
-  useEffect(() => {
-    setProjectMenuOpen(false);
-  }, [room.id]);
-
-  useEffect(() => {
-    if (!projectMenuOpen) return;
-    const onDocClick = (event: MouseEvent) => {
-      if (projectMenuRef.current && !projectMenuRef.current.contains(event.target as Node)) {
-        setProjectMenuOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setProjectMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [projectMenuOpen]);
-
-  const handleSelectProject = async (projectId: string) => {
+  const changeProject = async (projectId: string | null) => {
     if (linkingProject) return;
-    if (room.project_id === projectId) {
-      setProjectMenuOpen(false);
-      return;
-    }
+    projectMenu.close();
+    if (room.project_id === projectId) return;
     setLinkingProject(true);
     try {
-      await onLinkProject(projectId);
-      setProjectMenuOpen(false);
+      if (projectId) await onLinkProject(projectId);
+      else if (room.project_id) await onUnlinkProject(room.project_id);
     } finally {
       setLinkingProject(false);
     }
   };
 
-  const handleUnlinkProject = async () => {
-    if (!room.project_id || linkingProject) return;
-    setLinkingProject(true);
-    try {
-      await onUnlinkProject(room.project_id);
-      setProjectMenuOpen(false);
-    } finally {
-      setLinkingProject(false);
-    }
-  };
-
-  const visibleRoster = [...humans, ...activeAgents].slice(0, 6);
+  const visibleRoster = [...humans, ...activeAgents].slice(0, 4);
 
   return (
     <header className="room-header" data-tauri-drag-region>
@@ -126,15 +148,14 @@ export function RoomHeader({
 
       <div className="room-header-identity" data-tauri-drag-region>
         <div className="room-header-title" data-tauri-drag-region>
-          <h2 data-tauri-drag-region>{room.title}</h2>
-          <div className="room-project-picker" ref={projectMenuRef}>
+          <h2 data-tauri-drag-region title={room.title}>{room.title}</h2>
+          <div className="room-project-picker" {...projectMenu.root}>
             <button
               type="button"
               className={`room-project-trigger${linkedProject ? ' linked' : ''}`}
-              onClick={() => setProjectMenuOpen((open) => !open)}
-              aria-expanded={projectMenuOpen}
+              {...projectMenu.trigger}
+              disabled={linkingProject}
               aria-label={linkedProject ? `项目：${linkedProject.name}` : '关联项目'}
-              aria-haspopup="menu"
               title={
                 linkedProject
                   ? `已关联项目「${linkedProject.name}」，点击切换或进入项目`
@@ -145,23 +166,21 @@ export function RoomHeader({
               <span>{linkedProject ? linkedProject.name : '关联项目'}</span>
               <ChevronDown size={11} />
             </button>
-            {projectMenuOpen && (
-              <div className="feishu-dropdown room-project-menu" role="menu">
+            {projectMenu.open && (
+              <div className="feishu-dropdown room-project-menu" id={projectMenu.id} role="menu" aria-label="关联项目">
                 {linkedProject && (
                   <>
                     <button
                       type="button"
                       className="feishu-dropdown-item"
-                      role="menuitem"
-                      onClick={() => {
-                        setProjectMenuOpen(false);
-                        onOpenProject(linkedProject.id);
-                      }}
+                      role="menuitem" tabIndex={-1}
+                      onClick={() => projectMenu.run(() => onOpenProject(linkedProject.id))}
+                      title={`前往项目「${linkedProject.name}」`}
                     >
                       <ArrowUpRight size={14} />
-                      <span>前往项目「{linkedProject.name}」</span>
+                      <span className="dropdown-item-text">前往项目「{linkedProject.name}」</span>
                     </button>
-                    <div className="dropdown-divider" />
+                    <div className="dropdown-divider" role="separator" />
                   </>
                 )}
                 <div className="dropdown-section-label">关联已有项目</div>
@@ -169,11 +188,8 @@ export function RoomHeader({
                   <button
                     type="button"
                     className="feishu-dropdown-item"
-                    role="menuitem"
-                    onClick={() => {
-                      setProjectMenuOpen(false);
-                      onOpenProject(null);
-                    }}
+                    role="menuitem" tabIndex={-1}
+                    onClick={() => projectMenu.run(() => onOpenProject(null))}
                   >
                     <FolderKanban size={14} />
                     <span>暂无项目，前往创建</span>
@@ -186,9 +202,10 @@ export function RoomHeader({
                         key={project.id}
                         type="button"
                         className={`feishu-dropdown-item${isCurrent ? ' active' : ''}`}
-                        role="menuitem"
-                        disabled={linkingProject}
-                        onClick={() => void handleSelectProject(project.id)}
+                        role="menuitem" tabIndex={-1}
+                        title={project.name}
+                        aria-current={isCurrent ? 'true' : undefined}
+                        onClick={() => void changeProject(project.id)}
                       >
                         <FolderKanban size={14} />
                         <span className="dropdown-item-text">{project.name}</span>
@@ -199,13 +216,12 @@ export function RoomHeader({
                 )}
                 {room.project_id && (
                   <>
-                    <div className="dropdown-divider" />
+                    <div className="dropdown-divider" role="separator" />
                     <button
                       type="button"
                       className="feishu-dropdown-item danger"
-                      role="menuitem"
-                      disabled={linkingProject}
-                      onClick={() => void handleUnlinkProject()}
+                      role="menuitem" tabIndex={-1}
+                      onClick={() => void changeProject(null)}
                     >
                       <Unlink size={14} />
                       <span>取消关联项目</span>
@@ -217,20 +233,16 @@ export function RoomHeader({
           </div>
         </div>
         <div className="room-header-sub" data-tauri-drag-region>
-          <i
-            className={`status-dot${
-              streaming ? '' : liveAgents.length > 0 ? '' : ' offline'
-            }`}
-          />
-          {streaming ? (
-            <span style={{ color: 'var(--accent-primary)', fontWeight: 500 }} data-tauri-drag-region>
-              发言中 {streaming.round_index}/{streaming.round_limit}
+          <i className={`status-dot${!isArchived && (streaming || liveAgents.length) ? '' : ' offline'}`} />
+          {!isArchived && streaming ? (
+            <span className="room-turn-status" data-tauri-drag-region>
+              发言中 {streaming.round_index}/{streaming.round_limit} · 只读
             </span>
           ) : isArchived ? (
             <span data-tauri-drag-region>已归档</span>
           ) : (
-            <span data-tauri-drag-region>
-              {humans.length} 人{activeAgents.length > 0 ? ` · ${liveAgents.length} 个 Agent` : ''}
+            <span data-tauri-drag-region title={`${activeAgents.length} 个 Agent，${liveAgents.length} 个在线`}>
+              {humans.length} 人{activeAgents.length > 0 ? ` · ${activeAgents.length} 个 Agent` : ''}
             </span>
           )}
         </div>
@@ -270,50 +282,47 @@ export function RoomHeader({
             </button>
           )
         ) : (
-          <>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={onInviteTeammate}
-              title="生成并复制房间邀请码，发给队友输入即可加入"
-              aria-label="复制邀请码"
-            >
-              <UserPlus size={14} />
-              <span>复制邀请码</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={onOpenInviteAgent}
-              title="按 Agent → 项目 → 会话列表接入"
-              aria-label="接入 Agent"
-            >
-              <Bot size={14} />
-              <span>接入 Agent</span>
-            </button>
-            {isCreator && (
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={onArchive}
-                title="归档群聊"
-                aria-label="归档群聊"
-              >
-                <Archive size={16} />
-              </button>
-            )}
-          </>
+          <button type="button" className="btn btn-primary btn-sm"
+            onClick={onOpenInviteAgent} title="接入 Agent" aria-label="接入 Agent">
+            <Bot size={15} />
+            <span>接入 Agent</span>
+          </button>
         )}
         <button
           type="button"
           className={`icon-btn${drawerOpen ? ' active' : ''}`}
           onClick={onToggleDrawer}
           title={drawerOpen ? '收起群信息' : '查看群信息'}
-          aria-label={drawerOpen ? '收起房间信息' : '打开房间信息'}
+          aria-label={drawerOpen ? '收起群信息' : '查看群信息'}
           aria-expanded={drawerOpen}
         >
           <PanelRight size={17} />
         </button>
+        {!isArchived && (
+          <div className="room-actions-menu" {...actions.root}>
+            <button type="button" className={`icon-btn${actions.open ? ' active' : ''}`}
+              {...actions.trigger} title="更多群聊操作" aria-label="更多群聊操作">
+              <MoreHorizontal size={18} />
+            </button>
+            {actions.open && (
+              <div className="feishu-dropdown" id={actions.id} role="menu" aria-label="更多群聊操作">
+                <button type="button" className="feishu-dropdown-item" role="menuitem" tabIndex={-1}
+                  onClick={() => actions.run(onInviteTeammate)} title="生成并复制邀请码">
+                  <UserPlus size={15} /> 复制邀请码
+                </button>
+                {isCreator && (
+                  <>
+                    <div className="dropdown-divider" role="separator" />
+                    <button type="button" className="feishu-dropdown-item" role="menuitem" tabIndex={-1}
+                      onClick={() => actions.run(onArchive)}>
+                      <Archive size={15} /> 归档群聊
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </header>
   );
