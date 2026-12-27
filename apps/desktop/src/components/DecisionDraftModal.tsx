@@ -14,7 +14,7 @@ import { DecisionAssignments } from './DecisionAssignments';
 import { handoffTargets } from '../utils/handoff';
 import { decisionReviewers } from '../utils/decisionReviewers';
 import { draftReview, draftOrigin } from '../utils/draftReview';
-import { draftEditKey } from '../utils/draftEdits';
+import { draftEditKey, draftInputIssue } from '../utils/draftEdits';
 import { DiscardChanges, useDiscardChanges } from './DiscardChanges';
 import { discussionForDraft, discussionPosition, discussionUpdates } from '../utils/round';
 import { DraftUpdates } from './DraftUpdates';
@@ -192,9 +192,8 @@ export function DecisionDraftModal({
   const stale = review.stale || baseChanged;
   const canSign = !stale && review.canSign;
   const canConfirm = isSingleHuman || (isDriOrDelegate && pending.length === 0);
-  const incomplete = agentActions.findIndex((a) => !a.title.trim() && !a.expected_output.trim() &&
-    (a.boundary?.trim() || a.target_modules.some((name) => name.trim())));
-  const disabled = submitting || synthesizing || stale || incomplete >= 0 || !content.trim();
+  const issue = draftInputIssue(agentActions, newFileInput);
+  const disabled = submitting || synthesizing || stale || !!issue || !content.trim();
   const confirmDisabled = disabled || updates.pending || answering || replacePrompt;
   const inferredSet = useMemo(
     () => new Set(aiProvenance?.inferred_fields ?? []),
@@ -521,7 +520,10 @@ export function DecisionDraftModal({
           </details>
 
           <details className="draft-section">
-            <summary>{DECISION_KIND_LABELS[decisionKind]} · {selectedFiles.length} 个文件{!isSingleHuman && ' · 会签设置'}</summary>
+            <summary>
+              {DECISION_KIND_LABELS[decisionKind]} · {selectedFiles.length} 个文件{!isSingleHuman && ' · 会签设置'}
+              {newFileInput.trim() && <span className="inferred-dot">路径待添加</span>}
+            </summary>
             <div className="field">
               <label htmlFor="decKind">
                 决策类型
@@ -664,7 +666,7 @@ export function DecisionDraftModal({
 
         {close.confirming ? <DiscardChanges onResume={close.resume} onDiscard={onClose} /> : (
           <div className="modal-footer draft-footer">
-            {canConfirm && !stale && !answering && !updates.pending && (
+            {canConfirm && !stale && !issue && !answering && !updates.pending && (
               <div className="draft-impact">
                 确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
                 {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
@@ -672,8 +674,8 @@ export function DecisionDraftModal({
             )}
             {stale ? (
               <span role="alert">{baseChanged ? '原版本已失效，请从最新结论发起修订。' : '草案已更新，请关闭后重新审阅。'}</span>
-            ) : incomplete >= 0 ? (
-              <span role="alert">请补充分工 {incomplete + 1} 的任务或预期产出。</span>
+            ) : issue ? (
+              <span role="alert">{issue}</span>
             ) : answering && (canConfirm || canEmergencyOverride) ? (
               <span role="status">Agent 仍在回答，可先保存草案。</span>
             ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (

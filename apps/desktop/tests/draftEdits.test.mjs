@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftEditKey } from '../src/utils/draftEdits.ts';
+import { draftEditKey, draftInputIssue } from '../src/utils/draftEdits.ts';
 
 const empty = {
   title: '', content: '', decision_kind: 'implementation', referenced_files: [],
   rejected_options: [], agent_actions: [],
 };
 const row = { owner_user_id: null, participant_id: null, title: '', expected_output: '', boundary: null, target_modules: [] };
+
+test('blank rows can be skipped but named owners and pending paths cannot silently disappear', () => {
+  assert.equal(draftInputIssue([], ''), undefined);
+  assert.equal(draftInputIssue([row, { ...row, title: 'query' }, { ...row, expected_output: 'token' }], '  '), undefined);
+  for (const field of [{ owner_user_id: 'u' }, { participant_id: 'p' }, { boundary: 'api' }, { target_modules: ['server'] }]) {
+    assert.match(draftInputIssue([row, { ...row, ...field }], ''), /分工 2/);
+  }
+  assert.match(draftInputIssue([], './api.rs'), /文件路径/);
+});
 
 test('empty add rows and incoming changes do not count as local edits', () => {
   assert.equal(draftEditKey(empty), draftEditKey({
