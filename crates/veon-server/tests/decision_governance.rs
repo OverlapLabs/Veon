@@ -575,6 +575,7 @@ async fn late_objections_require_review_without_revoking_unchanged_signatures() 
         kind: veon_protocol::CheckpointKind::ManualCheckpoint,
         title: "Switch scope".into(),
         summary: "Review compatibility".into(),
+        discussion_review: None,
         source_message_ids: vec![],
         ai_provenance: None,
     })

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use veon_protocol::{
     AiProvenance, Checkpoint, CheckpointId, CheckpointKind, DecisionRecord, MessageId,
@@ -35,7 +37,7 @@ impl RoomActor {
                 "invalid discussion summary".to_owned(),
             ));
         }
-        let ids: std::collections::HashSet<_> = request.source_message_ids.into_iter().collect();
+        let ids: HashSet<_> = request.source_message_ids.into_iter().collect();
         let refs: Vec<_> = self
             .messages
             .iter()
@@ -97,16 +99,52 @@ impl RoomActor {
         }
     }
 
-    pub(super) async fn create_checkpoint_with_provenance(
+    pub(super) async fn on_create_checkpoint(
         &mut self,
-        kind: CheckpointKind,
-        title: String,
-        summary: String,
-        source_message_ids: Vec<MessageId>,
-        ai_provenance: Option<AiProvenance>,
+        request: veon_protocol::CreateCheckpointRequest,
     ) -> Result<Checkpoint, ServerError> {
-        let checkpoint =
-            self.prepare_checkpoint(kind, &title, &summary, source_message_ids, ai_provenance)?;
+        if request.kind == CheckpointKind::Decision {
+            return Err(ServerError::InvalidPayload(
+                "请通过确认决策创建决策检查点。".to_owned(),
+            ));
+        }
+        let review = request.discussion_review.as_ref();
+        if request.kind.resets_context() {
+            self.check_discussion_review(review)?;
+            self.require_finished_turns()?;
+        } else if review.is_some_and(|r| r.round_id != self.current_round_id()) {
+            // New messages do not invalidate a pin, but a new round changes where it lands.
+            return Err(ServerError::Conflict(
+                "讨论已换轮，请核对后再置顶。".to_owned(),
+            ));
+        }
+        let mut missing: HashSet<_> = request.source_message_ids.iter().copied().collect();
+        for message in self.messages.iter().rev() {
+            if missing.is_empty() {
+                break;
+            }
+            if message.kind == veon_protocol::MessageKind::Chat && !message.is_interrupted {
+                missing.remove(&message.id);
+            }
+        }
+        let inconsistent = request.ai_provenance.as_ref().is_some_and(|source| {
+            source.source_message_ids != request.source_message_ids
+                || source
+                    .source_checkpoint_id
+                    .is_some_and(|id| !self.checkpoints.iter().any(|cp| cp.id == id))
+        });
+        if !missing.is_empty() || inconsistent {
+            return Err(ServerError::InvalidPayload(
+                "请核对检查点的消息来源。".to_owned(),
+            ));
+        }
+        let checkpoint = self.prepare_checkpoint(
+            request.kind,
+            &request.title,
+            &request.summary,
+            request.source_message_ids,
+            request.ai_provenance,
+        )?;
         self.persist_checkpoint(checkpoint).await
     }
 
@@ -131,14 +169,7 @@ impl RoomActor {
 
         let current_round = self.current_round_id();
         let round_id = current_round.saturating_add(u32::from(kind.resets_context()));
-        let max_room_seq = self.messages.last().map_or(0, |message| message.seq);
-        let source_max_seq = source_message_ids
-            .iter()
-            .filter_map(|id| self.messages.iter().find(|message| message.id == *id))
-            .map(|message| message.seq)
-            .max()
-            .unwrap_or(0);
-        let boundary_seq = max_room_seq.max(source_max_seq);
+        let boundary_seq = self.messages.last().map_or(0, |message| message.seq);
 
         Ok(Checkpoint {
             id: CheckpointId::new(),

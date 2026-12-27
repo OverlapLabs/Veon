@@ -119,16 +119,7 @@ impl RoomActor {
                 let _ = reply.send(self.refresh_upstream().await);
             }
             RoomCommand::CreateCheckpoint { request, reply } => {
-                let res = self
-                    .create_checkpoint_with_provenance(
-                        request.kind,
-                        request.title,
-                        request.summary,
-                        request.source_message_ids,
-                        request.ai_provenance,
-                    )
-                    .await;
-                let _ = reply.send(res);
+                let _ = reply.send(self.on_create_checkpoint(request).await);
             }
             RoomCommand::ResolveCheckpoint {
                 checkpoint_id,

@@ -14,6 +14,9 @@ pub struct CreateCheckpointRequest {
     pub title: String,
     pub summary: String,
     #[serde(default)]
+    #[ts(optional)]
+    pub discussion_review: Option<crate::DiscussionReview>,
+    #[serde(default)]
     pub source_message_ids: Vec<MessageId>,
     #[serde(default)]
     #[ts(optional)]
