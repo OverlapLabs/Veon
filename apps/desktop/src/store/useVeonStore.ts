@@ -1,4 +1,4 @@
-import { useWorkspaceConnection } from './useWorkspaceConnection';
+import type { WorkspaceConnection } from './useWorkspaceConnection';
 import type { MentionDraft } from '../utils/draftMentions';
 import { submitDiscussion, type CreationRetry, type RoomOpenState } from '../utils/roomEntry';
 import { mergeRoomDecisions } from '../utils/draftReview';
@@ -116,8 +116,9 @@ function mergeMessages(existing: RoomMessage[], incoming: RoomMessage[]): RoomMe
   return Array.from(byId.values()).sort((a, b) => a.seq - b.seq);
 }
 
-export function useVeonStore() {
-  const { connection, connect, disconnect: leaveWorkspace, activation } = useWorkspaceConnection();
+export function useVeonStore({ connection, connect, disconnect, activation, subscriber }: WorkspaceConnection) {
+  const listening = useRef(false);
+  const transport = useRef(0);
   const [rooms, setRoomRows] = useState<RoomSummary[]>([]);
   const [roomListState, setRoomListState] = useState<RoomListState>('loading');
   const roomRows = useRef<RoomSummary[]>([]);
@@ -138,7 +139,7 @@ export function useVeonStore() {
   const openRequest = useRef(0);
   const [unreadByRoom, setUnreadByRoom] = useState<UnreadByRoom>({});
   const viewer = useRef<string | undefined>(undefined);
-  viewer.current = connection?.status.state === 'connected' ? connection.status.ack.user_id : undefined;
+  viewer.current = subscriber;
   const markRead = useCallback((id: string, messages: RoomMessage[]) => {
     setUnreadByRoom((prev) => readMessages(prev, id, messages));
   }, []);
@@ -667,6 +668,7 @@ export function useVeonStore() {
 
   const openRoom = useCallback(
     async (roomId: string, initial?: RoomSnapshotPayload) => {
+      if (!listening.current) return;
       const request = ++openRequest.current;
       activeRoomRef.current = roomId;
       setActiveRoomId(roomId);
@@ -690,6 +692,7 @@ export function useVeonStore() {
   );
 
   const refreshRooms = useCallback(async () => {
+    if (!listening.current) return [];
     const request = ++roomListRequest.current;
     const before = roomRows.current;
     setRoomListState('loading');
@@ -700,8 +703,11 @@ export function useVeonStore() {
       setRooms(() => rows);
       setRoomListState('ready');
       // Opening, creating or joining a room while this GET was in flight takes precedence.
-      if (!activeRoomRef.current && rows.length) {
+      const active = activeRoomRef.current;
+      if (!active && rows.length) {
         void openRoom((rows.find((room) => room.state !== 'archived') ?? rows[0]).id);
+      } else if (active && !subscriptions.current.has(active) && rows.some((room) => room.id === active)) {
+        void openRoom(active);
       }
       for (const room of rows) {
         if (activeRoomRef.current !== room.id) void subscribe(room.id);
@@ -1109,53 +1115,38 @@ export function useVeonStore() {
   );
 
   useEffect(() => {
+    if (!subscriber) return;
     let disposed = false;
-    let unlistenWs: (() => void) | null = null;
-    void veonClient.listenWsEvents(handleWsEnvelope).then((fn) => {
+    let unlistenWs: (() => void) | undefined;
+    listening.current = true;
+    if (transport.current !== activation) {
+      // A new client has no subscriptions. The same native Bridge restores its own on reconnect.
+      subscriptions.current = new Map();
+      transport.current = activation;
+    }
+    void veonClient.listenWsEvents((event) => {
+      if (!disposed) handleWsEnvelope(event);
+    }).then((stop) => {
       if (disposed) {
-        fn();
-      } else {
-        unlistenWs = fn;
+        stop();
+        return;
       }
+      unlistenWs = stop;
+      loadWorkspace();
+    }, () => {
+      if (disposed) return;
+      loadWorkspace();
+      showToast('error', '无法接收实时消息，请重新连接工作区。');
     });
     return () => {
       disposed = true;
+      listening.current = false;
       unlistenWs?.();
+      roomListRequest.current++;
+      listRequest.current++;
+      openRequest.current++;
     };
-  }, [handleWsEnvelope]);
-
-  useEffect(() => {
-    if (activation) loadWorkspace();
-  }, [activation, loadWorkspace]);
-
-  const disconnect = useCallback(async () => {
-    await leaveWorkspace();
-    pendingMessagesByRoomRef.current = {};
-    snapshotsRef.current = {};
-    rulesByRoom.current = {};
-    streamingByRoomRef.current = {};
-    preservedTurnsRef.current = {};
-    roomListRequest.current++;
-    subscriptions.current = new Map();
-    setRooms(() => []);
-    setRoomListState('loading');
-    listRequest.current++;
-    projectRows.current = [];
-    setProjects([]);
-    setProjectsLoading(false);
-    setProjectsLoaded(false);
-    setSnapshots({});
-    openRequest.current += 1;
-    setRoomOpenState('ready');
-    activeRoomRef.current = null;
-    setActiveRoomId(null);
-    setUnreadByRoom({});
-    setDraftsByRoom({});
-    setStreamingByRoom({});
-    setPreservedTurnsByRoom({});
-    setStalenessByRoom({});
-    setToast(null);
-  }, [leaveWorkspace, setRooms]);
+  }, [subscriber, activation, handleWsEnvelope, loadWorkspace, showToast]);
 
   const createRoom = useCallback(
     async (request: CreateRoomRequest, retry?: CreationRetry) => {

@@ -169,6 +169,7 @@ export const veonClient = {
       let settled = false;
 
       ws.onopen = () => {
+        if (browserState.ws !== ws) return;
         sendBrowserEvent({
           type: 'hello',
           payload: {
@@ -182,6 +183,7 @@ export const veonClient = {
       };
 
       ws.onmessage = (ev) => {
+        if (browserState.ws !== ws) return;
         try {
           const envelope = JSON.parse(String(ev.data)) as WsEnvelope;
           if (envelope.type === 'hello_ack') {
@@ -210,12 +212,16 @@ export const veonClient = {
       ws.onerror = () => {
         if (!settled) {
           settled = true;
-          emitBrowserStatus({ state: 'disconnected' });
+          if (browserState.ws === ws) emitBrowserStatus({ state: 'disconnected' });
           reject(new Error('无法连接到 Veon Server WebSocket'));
         }
       };
 
       ws.onclose = () => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('连接已中断，请重新连接'));
+        }
         if (browserState.ws === ws) {
           emitBrowserStatus({ state: 'disconnected' });
         }
@@ -231,6 +237,8 @@ export const veonClient = {
       browserState.ws.close();
       browserState.ws = null;
     }
+    browserState.token = '';
+    browserState.serverUrl = '';
     emitBrowserStatus({ state: 'disconnected' });
   },
 

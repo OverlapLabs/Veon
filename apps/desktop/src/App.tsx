@@ -29,6 +29,7 @@ import { decisionSourceText, messageSources } from './utils/takeaway';
 import { localSessionBindings, sessionKey } from './utils/sessionTree';
 import { SettingsView } from './components/SettingsView';
 import { useVeonStore } from './store/useVeonStore';
+import { useWorkspaceConnection, type WorkspaceConnection } from './store/useWorkspaceConnection';
 import type {
   ContextPacket,
   DecisionRecord,
@@ -41,7 +42,14 @@ import type {
 } from './types/protocol';
 
 export function App() {
-  const store = useVeonStore();
+  const session = useWorkspaceConnection();
+  return <RoomRuleEdits key={session.scope}>
+    <WorkItemEdits><Workspace session={session} /></WorkItemEdits>
+  </RoomRuleEdits>;
+}
+
+function Workspace({ session }: { session: WorkspaceConnection }) {
+  const store = useVeonStore(session);
   const [section, setSection] = useState<NavSection>('chats');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   // The room feed is the primary work surface. Context stays closed until the user asks for it.
@@ -241,7 +249,7 @@ export function App() {
     }
   };
 
-  const workspace = (
+  return (
     <div className="workspace-shell">
       <div className="window-drag-strip" data-tauri-drag-region />
 
@@ -527,11 +535,8 @@ export function App() {
           onConfigureCliPath={store.configureAdapterCliPath}
           onChangeTheme={store.setTheme}
           onChangeAttachMode={store.setDefaultAttachMode}
-          onDisconnect={() => void store.disconnect().then(() => {
-            setSection('chats');
-            setSelectedProjectId(null);
-            setDrawerOpen(false);
-          })}
+          onDisconnect={() => void store.disconnect().catch(() =>
+            store.showToast('error', '切换账号失败，请重试。'))}
         />
       )}
 
@@ -700,7 +705,4 @@ export function App() {
       )}
     </div>
   );
-  return <RoomRuleEdits key={JSON.stringify([store.connection.server_url, currentUser.user_id])}>
-    <WorkItemEdits>{workspace}</WorkItemEdits>
-  </RoomRuleEdits>;
 }
