@@ -8,6 +8,24 @@ const draft = {
   rejected_options: [], agent_actions: [{ title: 'Add token', boundary: 'API only' }],
 };
 
+test('confirmation reuses an unchanged draft with fresh signatures and never reuses stale terms', () => {
+  const signed = { ...draft, draft_revision: 2, approved_by_user_ids: ['zhou'] };
+  const original = { ...signed, approved_by_user_ids: [], ai_provenance: null };
+  const latestRead = { ...signed, discussion_review: { round_id: 0, through_seq: 18 } };
+  const review = draftReview(original, signed, latestRead, 'lin');
+  assert.equal(review.ready, signed);
+  assert.equal(review.needsSave, false);
+  assert.deepEqual(review.pending, []);
+  assert.equal(draftReview(original, { ...signed, status: 'confirmed' }, latestRead, 'lin').ready, undefined);
+  assert.equal(draftReview(original, { ...signed, draft_revision: 3 }, latestRead, 'lin').ready, undefined);
+  assert.equal(draftReview(undefined, undefined, signed, 'lin').needsSave, true);
+  for (const edit of [{ title: 'Changed' }, { required_approver_user_ids: [] }, { ai_provenance: { source_message_ids: ['new'] } }]) {
+    const changed = draftReview(original, signed, { ...latestRead, ...edit }, 'lin');
+    assert.equal(changed.needsSave, true);
+    assert.equal(changed.ready, undefined);
+  }
+});
+
 test('signatures apply to the reviewed terms, including agent boundaries', () => {
   const signed = { ...draft, discussion_summary: 'More chat', approved_by_user_ids: ['zhou'] };
   assert.deepEqual(draftReview(draft, signed, draft, 'lin').pending, []);

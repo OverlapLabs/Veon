@@ -191,7 +191,7 @@ export function DecisionDraftModal({
   const invited = targets.filter((p) => invitations.includes(p.id)).map((p) => p.id);
   const liveDraft = snapshot.decisions.find((decision) => decision.id === decisionId);
   const review = draftReview(savedDraft, liveDraft, request, currentUserId);
-  const { signed, edited, pending } = review;
+  const { signed, edited, pending, needsSave } = review;
   const archived = room.state === 'archived';
   const stale = review.stale || baseChanged || archived;
   const close = useDiscardChanges(dialog, changed, submitting, onClose,
@@ -199,6 +199,7 @@ export function DecisionDraftModal({
   const canSign = !stale && review.canSign;
   const canConfirm = isSingleHuman || (isDriOrDelegate && pending.length === 0);
   const issue = draftInputIssue(agentActions, newFileInput);
+  const done = !canSign && !canConfirm && !needsSave && !issue && !replacePrompt && !changed;
   const unavailable = unavailableAssignee(agentActions, participants);
   const recovery = useDraftRecovery({
     roomId: room.id, userId: currentUserId, onRefresh, onClose, onToast,
@@ -322,6 +323,7 @@ export function DecisionDraftModal({
   };
 
   const handleSaveDraftOnly = async () => {
+    if (!needsSave || disabled || replacePrompt) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -366,7 +368,7 @@ export function DecisionDraftModal({
     setSubmitting(true);
     setError(null);
     try {
-      const draft = await saveDraft(true);
+      const draft = review.ready ?? await saveDraft(true);
       if (!draft) return;
       if (!override && !isSingleHuman && draft.required_approver_user_ids.some(
         (id) => id !== currentUserId && !draft.approved_by_user_ids.includes(id),
@@ -725,39 +727,44 @@ export function DecisionDraftModal({
           </div>
         ) : (
           <div className="modal-footer draft-footer">
-            {notice && !stale && !error && <span role="status">{notice}</span>}
-            {canConfirm && !stale && !issue && unavailable < 0 && !answering && !updates.pending && (
-              <div className="draft-impact">
-                确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
-                {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
-              </div>
+            <div className="draft-impact">
+              {notice && !stale && !error && <div role="status">{notice}</div>}
+              {canConfirm && !stale && !issue && unavailable < 0 && !answering && !updates.pending && (
+                <div>
+                  确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
+                  {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
+                </div>
+              )}
+              {stale ? null : issue ? (
+                <span role="alert">{issue}</span>
+              ) : unavailable >= 0 ? (
+                <span role="alert">分工 {unavailable + 1} 的负责人不可用，{needsSave ? '可先保存草案。' : '请重新指定。'}</span>
+              ) : answering && (canConfirm || canEmergencyOverride) ? (
+                <span role="status">Agent 仍在回答，{needsSave ? '可先保存草案。' : '结束后可确认。'}</span>
+              ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
+                <span role="status">内容已改动，保存后需重新会签。</span>
+              ) : !isSingleHuman && pending.length > 0 ? (
+                <span role="status" title={pending.map(nameForUser).join('、')}>
+                  待 {pending.length === 1 ? nameForUser(pending[0]) : pending.length + ' 人'} 会签
+                </span>
+              ) : !notice && done && requiredApprovers.includes(currentUserId) && signed.includes(currentUserId) ? (
+                <span role="status">你已会签。</span>
+              ) : null}
+            </div>
+            <button type="button" className={done ? 'btn btn-primary' : 'btn btn-secondary'}
+              disabled={submitting} onClick={close.requestClose}>
+              {done ? '完成' : '取消'}
+            </button>
+            {needsSave && (
+              <button
+                type="button"
+                className={canConfirm || canSign ? 'btn btn-secondary' : 'btn btn-primary'}
+                disabled={disabled || replacePrompt}
+                onClick={() => void handleSaveDraftOnly()}
+              >
+                保存草案
+              </button>
             )}
-            {stale ? (
-              <span role="alert">{baseChanged ? '原版本已失效，请从最新结论发起修订。' : '草案已更新，请关闭后重新审阅。'}</span>
-            ) : issue ? (
-              <span role="alert">{issue}</span>
-            ) : unavailable >= 0 ? (
-              <span role="alert">分工 {unavailable + 1} 的负责人不可用，可先保存草案。</span>
-            ) : answering && (canConfirm || canEmergencyOverride) ? (
-              <span role="status">Agent 仍在回答，可先保存草案。</span>
-            ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
-              <span role="status">内容已改动，保存后需重新会签。</span>
-            ) : !isSingleHuman && pending.length > 0 ? (
-              <span role="status" title={pending.map(nameForUser).join('、')}>
-                待 {pending.length === 1 ? nameForUser(pending[0]) : pending.length + ' 人'} 会签
-              </span>
-            ) : null}
-            <button type="button" className="btn btn-secondary" disabled={submitting} onClick={close.requestClose}>
-              取消
-            </button>
-            <button
-              type="button"
-              className={canConfirm || canSign ? 'btn btn-secondary' : 'btn btn-primary'}
-              disabled={disabled || replacePrompt}
-              onClick={() => void handleSaveDraftOnly()}
-            >
-              保存草案
-            </button>
             {canSign && (
               <button
                 type="button"

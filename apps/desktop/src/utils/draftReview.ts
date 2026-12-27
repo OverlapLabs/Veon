@@ -83,10 +83,15 @@ export function draftReview(
   const stale = Boolean(live && (live.status !== 'draft' ||
     live.draft_revision !== saved?.draft_revision || reviewTerms(live) !== baseline));
   const edited = Boolean(saved && reviewTerms(input) !== baseline);
+  // The confirmation endpoint can use the existing revision with the reader's
+  // latest discussion position. It also rechecks the server's current signatures.
+  const needsSave = !saved || edited ||
+    JSON.stringify(input.ai_provenance ?? null) !== JSON.stringify(saved.ai_provenance ?? null);
+  const ready = !stale && !needsSave ? live ?? saved : undefined;
   const received = (live ?? saved)?.approved_by_user_ids ?? [];
   const signed = edited || stale ? [] : received;
   const pending = input.required_approver_user_ids.filter((id) => id !== userId && !signed.includes(id));
   const canSign = Boolean(saved && !stale && !edited &&
     input.required_approver_user_ids.includes(userId) && !signed.includes(userId));
-  return { stale, edited, signed, pending, canSign };
+  return { stale, edited, signed, pending, canSign, needsSave, ready };
 }
