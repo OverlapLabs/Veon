@@ -323,6 +323,40 @@ impl LocalStateStore {
             })?;
         Ok(())
     }
+
+    /// Saves whether a trusted room automatically writes local decision projections upon confirm.
+    pub fn set_room_auto_writeback(
+        &self,
+        room_id: RoomId,
+        enabled: bool,
+    ) -> Result<(), BridgeError> {
+        let conn = self.connect()?;
+        let key = format!("room_auto_writeback:{room_id}");
+        conn.execute(
+            "INSERT OR REPLACE INTO bridge_meta (key, value) VALUES (?1, ?2)",
+            params![key, if enabled { "true" } else { "false" }],
+        )
+        .map_err(|err| {
+            BridgeError::Internal(format!("save room auto writeback preference failed: {err}"))
+        })?;
+        Ok(())
+    }
+
+    pub fn get_room_auto_writeback(&self, room_id: RoomId) -> Result<Option<bool>, BridgeError> {
+        let conn = self.connect()?;
+        let key = format!("room_auto_writeback:{room_id}");
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM bridge_meta WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| {
+                BridgeError::Internal(format!("read room auto writeback preference failed: {err}"))
+            })?;
+        Ok(raw.map(|v| v.trim() == "true"))
+    }
 }
 
 const fn adapter_kind_str(kind: AdapterKind) -> &'static str {

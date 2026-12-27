@@ -1,6 +1,4 @@
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::LazyLock;
 
 use chrono::Utc;
@@ -11,6 +9,10 @@ use veon_protocol::{ContextPacket, ContextPacketId, ParticipantId, RoomId};
 
 use crate::discovery::{parse_file_uri, truncate_preview};
 use crate::error::BridgeError;
+use crate::git_state::detect_git_branch;
+pub use crate::git_state::{
+    ContextStalenessReport, GitCodeState, capture_workspace_git_state, inspect_context_staleness,
+};
 use crate::sandbox::ReadOnlySandboxPolicy;
 use crate::scrubber::{SecretFinding, scrub_outbound_text};
 use crate::session::DiscoveredSession;
@@ -92,13 +94,6 @@ struct RawAntigravitySession {
     recent_agent_chunks: Vec<String>,
 }
 
-#[derive(Default)]
-struct GitCodeState {
-    repo_identifier: Option<String>,
-    head_commit: Option<String>,
-    dirty_files: Vec<String>,
-}
-
 /// Builds a scrubbed editable L0 draft from discovered session metadata (used by Codex / Claude).
 pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPacketDraft {
     let mut redactions = Vec::new();
@@ -146,7 +141,7 @@ pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPack
     let git_state = session
         .workspace_path
         .as_deref()
-        .map(capture_git_state)
+        .map(capture_workspace_git_state)
         .unwrap_or_default();
     ContextPacketDraft {
         session_id: session.session_id.clone(),
@@ -157,7 +152,7 @@ pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPack
         assumptions: Vec::new(),
         files,
         tool_name,
-        branch_name,
+        branch_name: branch_name.or(git_state.branch_name),
         repo_identifier: git_state.repo_identifier,
         head_commit: git_state.head_commit,
         dirty_files: git_state.dirty_files,
@@ -168,17 +163,7 @@ pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPack
 
 /// Compares the approved L0 code state with the attached workspace without reading source files.
 pub fn context_packet_is_stale(packet: &ContextPacket, workspace: &Path) -> bool {
-    let current = capture_git_state(workspace);
-    let head_changed = packet
-        .head_commit
-        .as_deref()
-        .zip(current.head_commit.as_deref())
-        .is_some_and(|(captured, now)| captured != now);
-    let mut captured_dirty = packet.dirty_files.clone();
-    captured_dirty.sort_unstable();
-    let mut current_dirty = current.dirty_files;
-    current_dirty.sort_unstable();
-    head_changed || captured_dirty != current_dirty
+    inspect_context_staleness(packet, workspace).is_stale
 }
 
 /// Extracts a concise, scrubbed L0 context draft from an Antigravity GUI or CLI conversation.
@@ -341,7 +326,7 @@ fn build_l0_draft(session_id: &str, raw: &RawAntigravitySession) -> ContextPacke
     let git_state = raw
         .workspace_path
         .as_deref()
-        .map(capture_git_state)
+        .map(capture_workspace_git_state)
         .unwrap_or_default();
     ContextPacketDraft {
         session_id: session_id.to_owned(),
@@ -352,7 +337,7 @@ fn build_l0_draft(session_id: &str, raw: &RawAntigravitySession) -> ContextPacke
         assumptions,
         files,
         tool_name: "antigravity".to_owned(),
-        branch_name,
+        branch_name: branch_name.or(git_state.branch_name),
         repo_identifier: git_state.repo_identifier,
         head_commit: git_state.head_commit,
         dirty_files: git_state.dirty_files,
@@ -483,96 +468,10 @@ fn extract_workspace_from_uris(raw: &str) -> Option<PathBuf> {
     None
 }
 
-fn detect_git_branch(workspace: &Path) -> Option<String> {
-    let head = fs::read_to_string(workspace.join(".git").join("HEAD")).ok()?;
-    let trimmed = head.trim();
-    if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
-        return Some(branch.to_owned());
-    }
-    if trimmed.len() >= 7 {
-        return Some(trimmed[..7].to_owned());
-    }
-    None
-}
-
-fn capture_git_state(workspace: &Path) -> GitCodeState {
-    let head_file = workspace.join(".git").join("HEAD");
-    let head = fs::read_to_string(&head_file).ok();
-    let head_commit = head.as_deref().and_then(|raw| {
-        let trimmed = raw.trim();
-        let ref_name = trimmed.strip_prefix("ref: ")?;
-        fs::read_to_string(workspace.join(".git").join(ref_name))
-            .ok()
-            .map(|value| value.trim().chars().take(12).collect())
-    });
-    let dirty_files = Command::new("git")
-        .args(["status", "--porcelain=v1", "--untracked-files=all"])
-        .current_dir(workspace)
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| {
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .filter_map(|line| line.get(3..))
-                .map(str::trim)
-                .filter(|path| !is_sensitive_path(path))
-                .take(128)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    GitCodeState {
-        repo_identifier: detect_repo_identifier(workspace),
-        head_commit,
-        dirty_files,
-    }
-}
-
-fn detect_repo_identifier(workspace: &Path) -> Option<String> {
-    let config = fs::read_to_string(workspace.join(".git").join("config")).ok()?;
-    let remote = config
-        .lines()
-        .skip_while(|line| !line.trim().eq("[remote \"origin\"]"))
-        .skip(1)
-        .find_map(|line| line.trim().strip_prefix("url = "))
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(sanitize_remote_identifier);
-    remote.or_else(|| {
-        workspace
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(ToOwned::to_owned)
-    })
-}
-
-fn sanitize_remote_identifier(remote: &str) -> String {
-    let without_credentials = remote.rsplit_once('@').map_or(remote, |(_, suffix)| suffix);
-    without_credentials
-        .trim_end_matches('/')
-        .trim_end_matches(".git")
-        .to_owned()
-}
-
-fn is_sensitive_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    let extension_is = |extension: &str| {
-        Path::new(path)
-            .extension()
-            .and_then(|value| value.to_str())
-            .is_some_and(|value| value.eq_ignore_ascii_case(extension))
-    };
-    lower.contains(".env")
-        || lower.contains(".ssh/")
-        || extension_is("pem")
-        || extension_is("key")
-        || extension_is("p12")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn extracts_scrubbed_l0_draft_filtering_sensitive_files_and_detecting_branch()

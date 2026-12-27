@@ -123,6 +123,22 @@ pub(super) async fn handle_decision_sync(
         return;
     };
 
+    // Respect per-room manual sign-off preference when auto-writeback is explicitly disabled.
+    if client
+        .state
+        .get_room_auto_writeback(payload.room_id)
+        .ok()
+        .flatten()
+        == Some(false)
+    {
+        debug!(
+            room_id = %payload.room_id,
+            decision_id = %payload.decision_id,
+            "skipping automatic projection writeback; awaiting local owner sign-off"
+        );
+        return;
+    }
+
     let mut writeback_payload = payload.clone();
     if writeback_payload.runtime_session_ref.is_none() {
         writeback_payload.runtime_session_ref = client

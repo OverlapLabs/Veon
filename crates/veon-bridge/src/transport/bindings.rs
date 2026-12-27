@@ -105,6 +105,39 @@ impl BridgeClient {
         }
     }
 
+    pub async fn binding_for(
+        &self,
+        room_id: RoomId,
+        participant_id: ParticipantId,
+    ) -> Option<LocalParticipantBinding> {
+        self.bindings
+            .read()
+            .await
+            .get(&(room_id, participant_id))
+            .cloned()
+    }
+
+    pub async fn workspace_root_for(
+        &self,
+        room_id: RoomId,
+        participant_id: ParticipantId,
+    ) -> Option<std::path::PathBuf> {
+        self.bindings
+            .read()
+            .await
+            .get(&(room_id, participant_id))
+            .map(|b| b.workspace_root.clone())
+    }
+
+    /// Clears a saved forked/runtime thread ref so the next turn starts a clean forked session.
+    pub fn reset_runtime_session(
+        &self,
+        room_id: RoomId,
+        participant_id: ParticipantId,
+    ) -> Result<(), BridgeError> {
+        self.state.clear_runtime_session_id(room_id, participant_id)
+    }
+
     pub(super) async fn is_owned_participant(
         &self,
         room_id: RoomId,

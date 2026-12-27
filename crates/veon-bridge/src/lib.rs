@@ -2,6 +2,7 @@ pub mod adapter;
 pub mod discovery;
 pub mod error;
 pub mod extractor;
+pub mod git_state;
 pub mod registry;
 pub mod runners;
 pub mod sandbox;
@@ -16,7 +17,10 @@ pub use adapter::{
 };
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;
-pub use extractor::{ContextPacketDraft, draft_from_discovered_session, extract_antigravity_l0};
+pub use extractor::{
+    ContextPacketDraft, ContextStalenessReport, GitCodeState, capture_workspace_git_state,
+    draft_from_discovered_session, extract_antigravity_l0, inspect_context_staleness,
+};
 pub use registry::AdapterRegistry;
 pub use runners::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
@@ -29,4 +33,4 @@ pub use state::{LocalStateStore, PersistedParticipantBinding};
 pub use transport::{
     BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding,
 };
-pub use writeback::write_decision_file;
+pub use writeback::{rebuild_room_projections, write_decision_file};

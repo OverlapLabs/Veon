@@ -119,18 +119,40 @@ fn render_turn_prompt(req: &TurnStartPayload, image_paths: &[PathBuf]) -> String
 }
 
 fn render_decision_baseline(out: &mut String, req: &TurnStartPayload) {
-    if req.baseline_decisions.is_empty() {
+    if req.baseline_decisions.is_empty() && req.upstream_evidences.is_empty() {
         return;
     }
     out.push_str("## Active Decision Baseline\n");
     for decision in &req.baseline_decisions {
+        let heading = if decision.title.trim().is_empty() {
+            decision.content.trim()
+        } else {
+            decision.title.trim()
+        };
         let _ = writeln!(
             out,
             "- [{} v{}] {}",
             decision.status_label(),
             decision.version.max(1),
-            decision.content.trim()
+            heading
         );
+        if !decision.title.trim().is_empty() && decision.content.trim() != decision.title.trim() {
+            let _ = writeln!(out, "  Contract: {}", decision.content.trim());
+        }
+        if !decision.rejected_options.is_empty() {
+            let rejected: Vec<_> = decision
+                .rejected_options
+                .iter()
+                .map(|opt| format!("{} ({})", opt.option, opt.reason))
+                .collect();
+            let _ = writeln!(out, "  Rejected (do NOT revisit): {}", rejected.join("; "));
+        }
+    }
+    if !req.upstream_evidences.is_empty() {
+        out.push_str("### Upstream Verification Evidences\n");
+        for ev in &req.upstream_evidences {
+            let _ = writeln!(out, "- [{}] {}: {}", ev.kind, ev.reference, ev.summary);
+        }
     }
     out.push('\n');
 }
