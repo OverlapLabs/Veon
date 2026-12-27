@@ -282,6 +282,10 @@ pub struct RoomMessage {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub reply_to_seq: Option<i64>,
+    /// Server-side cursor recovery only. The triggering message can predate the turn input.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub turn_input_seq: Option<i64>,
     // The exact confirmed revision. Legacy decision messages have no link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

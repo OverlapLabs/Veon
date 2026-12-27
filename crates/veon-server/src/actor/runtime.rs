@@ -315,6 +315,7 @@ impl RoomActor {
                 mentions: resolved_mentions.clone(),
                 turn_run_id: None,
                 reply_to_seq: None,
+                turn_input_seq: None,
                 decision_id: None,
             })
             .await?;

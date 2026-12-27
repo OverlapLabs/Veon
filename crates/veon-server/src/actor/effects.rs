@@ -167,6 +167,7 @@ impl RoomActor {
             mentions: Vec::new(),
             turn_run_id: None,
             reply_to_seq: None,
+            turn_input_seq: None,
             decision_id: None,
         })
         .await?;
@@ -190,6 +191,7 @@ impl RoomActor {
             mentions: input.mentions,
             turn_run_id: input.turn_run_id,
             reply_to_seq: input.reply_to_seq,
+            turn_input_seq: input.turn_input_seq,
             decision_id: input.decision_id,
             is_interrupted: false,
             abort_reason: None,
@@ -218,6 +220,7 @@ impl RoomActor {
             mentions: Vec::new(),
             turn_run_id: Some(turn_run_id),
             reply_to_seq,
+            turn_input_seq: None,
             decision_id: None,
             is_interrupted: true,
             abort_reason: Some(reason),

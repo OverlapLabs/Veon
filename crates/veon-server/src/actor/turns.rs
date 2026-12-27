@@ -20,8 +20,17 @@ pub(crate) struct ActiveTurnRuntime {
     pub activity_log: Vec<TurnActivityEntry>,
     pub partial_content: String,
     pub trigger_seq: Option<i64>,
+    input_seq: i64,
     pub lease_deadline: Instant,
     pub hard_deadline: Instant,
+}
+
+/// A reply can advance its author's cursor only if there is no unread gap.
+pub(super) fn consumed_sequence(reply: &RoomMessage) -> i64 {
+    match reply.turn_input_seq {
+        Some(input) if input < reply.seq.saturating_sub(1) => input,
+        _ => reply.seq,
+    }
 }
 
 impl RoomActor {
@@ -86,9 +95,11 @@ impl RoomActor {
                 mentions: resolved_mentions.clone(),
                 turn_run_id: Some(payload.turn_run_id),
                 reply_to_seq: completed.trigger_seq,
+                turn_input_seq: Some(completed.input_seq),
                 decision_id: None,
             })
             .await?;
+        let consumed = consumed_sequence(&message);
         let default_cursor = self.initial_context_cursor();
         self.context_cursor_by_agent
             .entry(payload.participant_id)
@@ -98,12 +109,12 @@ impl RoomActor {
                 cursor.last_seen_seq = cursor
                     .last_seen_seq
                     .max(default_cursor.last_seen_seq)
-                    .max(message.seq);
+                    .max(consumed);
             })
             .or_insert(veon_protocol::RoundContextCursor {
                 checkpoint_id: default_cursor.checkpoint_id,
                 round_id: default_cursor.round_id,
-                last_seen_seq: default_cursor.last_seen_seq.max(message.seq),
+                last_seen_seq: default_cursor.last_seen_seq.max(consumed),
             });
         self.last_trigger_seq = Some(message.seq);
         for &mentioned_id in &resolved_mentions {
@@ -231,6 +242,7 @@ impl RoomActor {
                 activity_log: Vec::new(),
                 partial_content: String::new(),
                 trigger_seq,
+                input_seq: self.messages.last().map_or(0, |message| message.seq),
                 lease_deadline: now + self.turn_lease,
                 hard_deadline: now + self.turn_lease.saturating_mul(3),
             },
@@ -255,6 +267,9 @@ impl RoomActor {
             .messages
             .iter()
             .filter(|m| m.seq > cursor.last_seen_seq)
+            // With a mid-turn follow-up, the previous reply sits after the unread input.
+            // Its author already has it. Other agents still need to receive it.
+            .filter(|m| m.sender_participant_id != Some(participant_id) || m.turn_run_id.is_none())
             .cloned()
             .collect();
         let participant = self.participants.iter().find(|p| p.id == participant_id);

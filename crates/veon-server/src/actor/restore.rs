@@ -111,6 +111,7 @@ impl RoomActor {
                 mentions: Vec::new(),
                 turn_run_id: None,
                 reply_to_seq: None,
+                turn_input_seq: None,
                 decision_id: None,
             })
             .await
@@ -284,17 +285,19 @@ fn build_context_cursors(
     for msg in &snapshot.messages {
         if let Some(sender) = msg.sender_participant_id
             && agent_ids.contains(&sender)
+            && msg.turn_run_id.is_some()
             && !msg.is_interrupted
         {
+            let consumed = super::turns::consumed_sequence(msg);
             cursors
                 .entry(sender)
                 .and_modify(|cursor: &mut veon_protocol::RoundContextCursor| {
-                    cursor.last_seen_seq = cursor.last_seen_seq.max(msg.seq);
+                    cursor.last_seen_seq = cursor.last_seen_seq.max(consumed);
                 })
                 .or_insert(veon_protocol::RoundContextCursor {
                     checkpoint_id,
                     round_id,
-                    last_seen_seq: checkpoint_seq.max(msg.seq),
+                    last_seen_seq: checkpoint_seq.max(consumed),
                 });
         }
     }

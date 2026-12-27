@@ -516,6 +516,13 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
 
     // Server instance #2 (cold start, zero in-memory room state)
     let repo_2: Arc<dyn RoomRepository> = Arc::new(PgRoomRepository::new(pool.clone()));
+    let stored = repo_2.load_room(room_id).await?.context("missing room")?;
+    let reply = stored
+        .messages
+        .iter()
+        .find(|message| message.turn_run_id.is_some() && !message.is_interrupted)
+        .context("missing completed turn")?;
+    assert_eq!(reply.turn_input_seq, Some(reply.seq - 1));
     let server_2 = ManagedServer::start(repo_2, Some(pool.clone())).await?;
 
     // Invite survives restart and allows a new human to join the restored room.
@@ -543,6 +550,7 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
             && p.has_approved_context
     }));
     assert_eq!(joined.messages.len(), usize::try_from(max_seq_before)?);
+    assert!(joined.messages.iter().all(|m| m.turn_input_seq.is_none()));
 
     // Context republish increments version to 2 without colliding on UNIQUE (participant_id, version).
     let ctx_v2: ContextPacket = server_2

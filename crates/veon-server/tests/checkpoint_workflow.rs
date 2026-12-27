@@ -345,3 +345,77 @@ async fn reviewed_summary_keeps_the_round_open_without_triggering_mentions() -> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn followups_during_an_answer_survive_the_reply_and_restart() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let created: RoomSnapshotPayload = Client::new()
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({ "title": "Mid-turn follow-ups" }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let room_id = created.room.id;
+    let human = &created.participants[0];
+    let agent = make_late_agent(room_id, human.owner_user_id);
+    let room = state
+        .rooms
+        .get_room(room_id)
+        .await?
+        .context("missing room")?;
+    room.upsert_participant(agent.clone()).await?;
+    let mut events = room.subscribe();
+    let initial = room
+        .send_human_message(human.id, "first".into(), vec![agent.id], vec![])
+        .await?;
+    let first = next_turn_start(&mut events).await?;
+    let mut followups = Vec::new();
+    for text in ["keep old clients working", "include tests"] {
+        followups.push(
+            room.send_human_message(human.id, text.into(), vec![agent.id], vec![])
+                .await?,
+        );
+    }
+    let answer = |t: &TurnStartPayload| veon_protocol::TurnDonePayload {
+        turn_run_id: t.turn_run_id,
+        room_id,
+        participant_id: agent.id,
+        content: "my reply".to_owned(),
+        referenced_files: vec![],
+        mentions: vec![],
+    };
+    let reply = room.complete_turn(answer(&first)).await?;
+    assert_eq!(reply.reply_to_seq, Some(initial.seq));
+    assert_eq!(reply.turn_input_seq, Some(initial.seq));
+    assert!(
+        serde_json::to_value(&reply)?
+            .get("turn_input_seq")
+            .is_none()
+    );
+    let second = next_turn_start(&mut events).await?;
+    assert_eq!(second.trigger_seq, Some(followups[1].seq));
+    assert_eq!(second.discussion_messages, followups);
+    // The second turn had the floor, but did not complete. Its inputs must still be available.
+    room.manual_stop().await?;
+    let restored_registry = RoomRegistry::with_repository(Arc::clone(state.rooms.repository()));
+    let restored = restored_registry
+        .get_room(room_id)
+        .await?
+        .context("restore")?;
+    let mut events = restored.subscribe();
+    restored.continue_alignment(Some(1)).await?;
+    let resumed = next_turn_start(&mut events).await?;
+    assert_eq!(resumed.discussion_messages, followups);
+    restored.complete_turn(answer(&resumed)).await?;
+    let next = restored
+        .send_human_message(human.id, "next".into(), vec![agent.id], vec![])
+        .await?;
+    assert_eq!(
+        next_turn_start(&mut events).await?.discussion_messages,
+        vec![next]
+    );
+    Ok(())
+}
