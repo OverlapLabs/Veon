@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -133,15 +133,12 @@ export function DecisionDraftModal({
   const [emergencyReason, setEmergencyReason] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing) {
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
 
   const isSingleHuman = humans.length <= 1;
   const driUserId = room.dri_user_id ?? room.created_by;
@@ -324,16 +321,21 @@ export function DecisionDraftModal({
     humans.find((h) => h.owner_user_id === uid)?.display_name ?? uid.slice(0, 8);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card modal-card-wide"
-        role="dialog"
-        aria-modal="true"
-        aria-label="审阅决策"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <dialog
+      ref={dialog}
+      className="draft-dialog"
+      aria-labelledby="draft-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!submitting) onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !submitting) onClose();
+      }}
+    >
+      <div className="modal-card modal-card-wide">
         <div className="modal-head">
-          <h3>{decisionId ? '审阅决策' : '起草决策'}</h3>
+          <h3 id="draft-title">{decisionId ? '审阅决策' : '起草决策'}</h3>
           <div className="draft-tools">
             <button
               type="button"
@@ -350,6 +352,7 @@ export function DecisionDraftModal({
               type="button"
               className="icon-btn"
               onClick={onClose}
+              disabled={submitting}
               aria-label="关闭"
               title="关闭 (Esc)"
             >
@@ -607,7 +610,7 @@ export function DecisionDraftModal({
           ) : !isSingleHuman && pending.length > 0 ? (
             <span role="status" title={pending.map(nameForUser).join('、')}>待 {pending.length} 人会签</span>
           ) : null}
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <button type="button" className="btn btn-secondary" disabled={submitting} onClick={onClose}>
             取消
           </button>
           <button
@@ -643,6 +646,6 @@ export function DecisionDraftModal({
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

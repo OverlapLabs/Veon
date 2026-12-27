@@ -4469,19 +4469,22 @@ code {
 }
 
 /* ==================== Modals & Dual-Pane Invite Agent Picker (Semi Modal Rhythm) ==================== */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
+.modal-backdrop, .draft-dialog::backdrop {
   background: rgba(15, 20, 30, 0.46);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
   display: grid;
   place-items: center;
   padding: 24px;
   z-index: 50;
 }
 
-[data-theme='dark'] .modal-backdrop {
+[data-theme='dark'] .modal-backdrop, [data-theme='dark'] .draft-dialog::backdrop {
   background: rgba(6, 8, 12, 0.64);
 }
 
@@ -5748,7 +5751,6 @@ code {
 .draft-invites label:has(:checked) { color: var(--accent-primary); background: var(--accent-primary-soft); }
 .draft-invites input { accent-color: var(--accent-primary); }
 @media (max-width: 620px) {
-  .modal-backdrop:has(.draft-fields) { padding: 10px; }
   .modal-card-wide:has(.draft-fields) .modal-head, .draft-fields, .draft-footer { padding-inline: 14px; }
   .draft-impact { flex-basis: 100%; }
   .draft-target { display: none; }
@@ -6651,16 +6653,17 @@ code {
   .message-selection .icon-btn { width: 25px; }
 }
 
-.discussion-dialog {
+.discussion-dialog, .draft-dialog {
   margin: auto;
   padding: 0;
   border: none;
-  width: min(490px, calc(100vw - 32px));
   border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-primary);
   overflow: visible;
 }
+.draft-dialog { width: min(740px, 94vw); max-width: none; }
+.discussion-dialog { width: min(490px, calc(100vw - 32px)); }
 .discussion-dialog::backdrop { background: rgba(15, 20, 30, 0.36); }
 .discussion-dialog .modal-body { font-size: 13px; }
 .discussion-dialog .modal-footer { flex-wrap: wrap; }
