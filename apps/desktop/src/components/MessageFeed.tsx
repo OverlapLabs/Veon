@@ -39,6 +39,7 @@ import type {
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
 import { findDecisionForMessage, latestRevision } from '../utils/decisionMessage';
 import { pendingHandoffs } from '../utils/pendingHandoffs';
+import { handoffSignoffs } from '../utils/handoffSignoffs';
 import { draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
 import { MessageActions, SelectionBar } from './MessageActions';
@@ -1238,7 +1239,9 @@ export function MessageFeed({
           {msg.kind === 'decision' ? (
             <div className={`feishu-decision-card ${linkedDecision?.status ?? ''}`}>
               <div className="feishu-decision-head">
-                {linkedDecision ? <DecisionProgress decision={linkedDecision} /> : (
+                {linkedDecision ? (
+                  <DecisionProgress decision={linkedDecision} signoffs={handoffSignoffs(linkedDecision, participants)} />
+                ) : (
                   <span className="decision-badge"><CheckCircle2 size={14} />群决策</span>
                 )}
                 {successor && (

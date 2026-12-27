@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { handoffSignoffs } from '../src/utils/handoffSignoffs.ts';
 import { pendingHandoffs } from '../src/utils/pendingHandoffs.ts';
 
 const room = { id: 'r', state: 'idle' };
@@ -84,4 +85,80 @@ test('reassessment follows the latest verdict, and a verified successor still re
   }
   const successor = { ...decision, id: 'new', supersedes_decision_id: decision.id, verification_status: 'verified' };
   assert.deepEqual(pendingHandoffs(room, [decision, successor], [agent], 'me'), []);
+});
+
+const sibling = { ...agent, id: 'second', display_name: 'Claude', status: 'offline' };
+const peer = { ...agent, id: 'peer', owner_user_id: 'other' };
+const team = [agent, sibling, peer];
+const shared = {
+  ...decision,
+  agent_actions: team.map(({ id, owner_user_id }) => ({ participant_id: id, owner_user_id })),
+  acks: team.map(({ id }) => ({ participant_id: id, status: 'pending' })),
+};
+function respond(record, id, status) {
+  return { ...record, acks: record.acks.map((ack) => ack.participant_id === id ? { ...ack, status } : ack) };
+}
+
+test('one adoption covers only that owner and decision version, including offline sessions', () => {
+  const accepted = respond(shared, sibling.id, 'adopted');
+  assert.deepEqual(pendingHandoffs(room, [accepted], team, 'me'), []);
+  assert.equal(pendingHandoffs(room, [accepted], team, 'other')[0].count, 1);
+  assert.equal(pendingHandoffs(room, [respond(shared, peer.id, 'adopted')], team, 'me')[0].count, 2);
+  const revision = { ...shared, id: 'v3', version: 3, supersedes_decision_id: accepted.id };
+  const next = pendingHandoffs(room, [accepted, revision], team, 'me');
+  assert.deepEqual(next.map((item) => item.decisionId), ['v3']);
+  for (const status of ['failed', 'delivered']) {
+    assert.deepEqual(pendingHandoffs(room, [respond(accepted, agent.id, status)], team, 'me'), []);
+  }
+});
+
+test('leaving or sleeping after adoption does not make the owner sign again', () => {
+  const accepted = respond(shared, sibling.id, 'adopted');
+  for (const former of [[], [{ ...sibling, status: 'dormant' }], [{ ...sibling, status: 'detached' }]]) {
+    assert.deepEqual(pendingHandoffs(room, [accepted], [agent, peer, ...former], 'me'), []);
+  }
+});
+
+test('delivery, failure and refusal do not sign for the owner or block another choice', () => {
+  for (const status of ['delivered', 'failed', 'rejected']) {
+    const [row] = pendingHandoffs(room, [respond(shared, sibling.id, status)], team, 'me');
+    assert.equal(row.count, status === 'rejected' ? 1 : 2);
+    assert.match(row.agents[0], /^Codex/);
+  }
+});
+
+test('signoff progress counts owners once and preserves the other sessions as history', () => {
+  const record = respond(respond(shared, agent.id, 'failed'), sibling.id, 'adopted');
+  const before = structuredClone(record);
+  const progress = handoffSignoffs(record, team);
+  assert.equal(progress.total, 2);
+  assert.deepEqual([...progress.signed], ['me']);
+  assert.deepEqual([...progress.unsigned.keys()], ['other']);
+  assert.deepEqual(progress.choices, [peer]);
+  assert.deepEqual(progress.visible, [record.acks[1], record.acks[2]]);
+  assert.deepEqual(progress.history, [record.acks[0]]);
+  assert.deepEqual(record, before);
+  const allSigned = respond(respond(record, agent.id, 'adopted'), peer.id, 'adopted');
+  const final = handoffSignoffs(allSigned, team);
+  assert.equal(final.signed.size, 2);
+  assert.equal(final.visible.length, 2);
+  assert.deepEqual(final.choices, []);
+  const verified = handoffSignoffs({ ...allSigned, verification_status: 'verified' }, team);
+  assert.deepEqual(verified.visible, []);
+  assert.deepEqual(verified.history, allSigned.acks);
+});
+
+test('a conflicting, duplicate or unrelated adoption cannot clear my other invitation', () => {
+  const accepted = respond(shared, sibling.id, 'adopted');
+  const collisions = [
+    { ...sibling, room_id: 'other' }, { ...sibling, kind: 'human' }, { ...sibling, owner_user_id: 'other' },
+  ];
+  for (const source of collisions) {
+    assert.equal(pendingHandoffs(room, [accepted], [agent, source, peer], 'me')[0].count, 1);
+  }
+  const duplicate = { ...accepted, acks: [...accepted.acks, shared.acks[1]] };
+  assert.equal(pendingHandoffs(room, [duplicate], team, 'me')[0].count, 1);
+  const legacy = { ...accepted, agent_actions: [action] };
+  assert.deepEqual(pendingHandoffs(room, [legacy], team, 'me'), []);
+  assert.equal(pendingHandoffs(room, [legacy], [agent], 'me')[0].count, 1);
 });

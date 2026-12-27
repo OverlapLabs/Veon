@@ -65,7 +65,7 @@ function HandoffList({ items, onSelect }: {
   return (
     <>
       <header>
-        <strong>待接收的分工</strong>
+        <strong>待签收的决策</strong>
         <span>查看决策详情</span>
       </header>
       <ul className="activity-handoffs">
@@ -76,7 +76,7 @@ function HandoffList({ items, onSelect }: {
                 <strong title={item.title}>{item.title}</strong>
                 <span title={item.agents.join('、')}>v{item.version} · {item.agents.join('、')}</span>
               </span>
-              <small>{item.count} 项</small>
+              <small>{item.count} 项分工</small>
               <ArrowUpRight size={15} aria-hidden="true" />
             </button>
           </li>
@@ -100,7 +100,7 @@ export function TurnActivity({
   const rowRef = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const turns: Turn[] = [...streaming, ...queued];
-  const count = handoffs.reduce((total, h) => total + h.count, 0);
+  const count = handoffs.length;
   const both = turns.length > 0 && count > 0;
   // The room list, open drawer and return-to-bottom button all affect the usable width.
   useLayoutEffect(() => {
@@ -142,9 +142,9 @@ export function TurnActivity({
     <div ref={rowRef} className="activity-row">
       {turns.length > 0 && (
         <ActivityPill
-          title={merged ? '讨论进度与待接收分工' : 'Agent 进度'}
+          title={merged ? '讨论进度与待签收决策' : 'Agent 进度'}
           icon={streaming.length ? <LoaderCircle className="spin" size={15} /> : <Clock size={14} />}
-          summary={merged ? `${turns.length} 个回合 · ${count} 项待接收` : progress}
+          summary={merged ? `${turns.length} 个回合 · ${count} 条待签收` : progress}
         >
           {(close) => <>
             <header>
@@ -214,9 +214,9 @@ export function TurnActivity({
       )}
       {count > 0 && !merged && (
         <ActivityPill
-          title="待接收的分工"
+          title="待签收的决策"
           icon={<Inbox className="activity-inbox" size={15} />}
-          summary={`${count} 项分工待你接收`}
+          summary={`${count} 条决策待你签收`}
         >
           {handoffList}
         </ActivityPill>

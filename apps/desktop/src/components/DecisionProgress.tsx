@@ -1,5 +1,6 @@
 import { CheckCircle2, Clock, FileCheck2, MessageSquare, XCircle } from 'lucide-react';
 import { showHandoffProgress } from '../utils/handoff';
+import type { HandoffSignoffs } from '../utils/handoffSignoffs';
 import type { DecisionAck, DecisionRecord } from '../types/protocol';
 
 const consensus = { draft: '草案', confirmed: '已确认', superseded: '已替代' };
@@ -38,14 +39,16 @@ export const verification = {
   unknown: '未验收', pending: '待验收', verified: '验收通过', failed: '验收失败',
 };
 
-export function DecisionProgress({ decision }: { decision: DecisionRecord }) {
+function needsAttention(ack: DecisionAck) {
+  const receipt = handoffReceipt(ack);
+  return ack.status === 'failed' || ack.status === 'rejected' || ('manual' in receipt && receipt.manual);
+}
+
+// The shared project ledger contains no room membership or private receipts.
+export function DecisionProgress({ decision, signoffs }: { decision: DecisionRecord; signoffs?: HandoffSignoffs }) {
   const { status, version, verification_status: result } = decision;
-  const acks = showHandoffProgress(decision) ? decision.acks : [];
-  const adopted = acks.filter((ack) => ack.status === 'adopted').length;
-  const attention = acks.filter((ack) => {
-    const receipt = handoffReceipt(ack);
-    return ack.status === 'failed' || ack.status === 'rejected' || ('manual' in receipt && receipt.manual);
-  }).length;
+  const progress = showHandoffProgress(decision) && signoffs?.total ? signoffs : undefined;
+  const attention = progress ? [...progress.unsigned.values()].filter((acks) => acks.some(needsAttention)).length : 0;
   return (
     <span className="decision-progress">
       <span className={`workflow-pill ${status === 'confirmed' ? 'blue' : status === 'draft' ? 'amber' : 'neutral'}`}>
@@ -53,8 +56,8 @@ export function DecisionProgress({ decision }: { decision: DecisionRecord }) {
       </span>
       {status === 'confirmed' && (
         <>
-          {acks.length > 0 && <span>{adopted}/{acks.length} 已采纳</span>}
-          {attention > 0 && <span className="handoff-attention">{attention} 项需关注</span>}
+          {progress && <span>{progress.signed.size}/{progress.total} 人已签收</span>}
+          {attention > 0 && <span className="handoff-attention">{attention} 人需关注</span>}
           {result !== 'unknown' && <span className={`verification-result ${result}`}>{verification[result]}</span>}
         </>
       )}

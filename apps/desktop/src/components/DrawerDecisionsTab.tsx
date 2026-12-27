@@ -15,7 +15,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { decisionAgentName, decisionSource } from '../utils/decisionAgent';
-import { handoffInstruction, handoffTargets, showHandoffProgress } from '../utils/handoff';
+import { handoffInstruction } from '../utils/handoff';
+import { handoffSignoffs } from '../utils/handoffSignoffs';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   DecisionAck,
@@ -305,10 +306,11 @@ export function DrawerDecisionsTab({
       ) : (
         [...decisions].reverse().map((d) => {
           const isEffective = d.status === 'confirmed';
-          const showReceipts = showHandoffProgress(d);
+          const signoffs = handoffSignoffs(d, participants);
+          const myChoices = signoffs.choices.filter((p) => p.owner_user_id === currentUserId);
           const expanded = expandedId === d.id;
           const overdue = isDraftOverdue(d);
-          const assigned = handoffTargets(d.agent_actions, participants, room.id);
+          const { assigned } = signoffs;
           const assigneeName = (pid: string | null, owner: string | null) => {
             if (pid) {
               const agent = assigned.find((p) => p.id === pid);
@@ -334,7 +336,7 @@ export function DrawerDecisionsTab({
                 <span className="msg-time">{formatShortTime(d.created_at)}</span>
               </button>
               <div className="governance-summary-pills">
-                <DecisionProgress decision={d} />
+                <DecisionProgress decision={d} signoffs={signoffs} />
                 {d.emergency_override && (
                   <span className="workflow-pill red" title={d.emergency_reason ?? ''}>
                     紧急覆盖
@@ -491,30 +493,12 @@ export function DrawerDecisionsTab({
                   </div>
                 )}
 
-                {d.acks.length > 0 && !showReceipts && (
-                  <details className="decision-subblock handoff-history">
-                    <summary>交接记录 ({d.acks.length})</summary>
-                    <div>{d.acks.filter((ack) => ack.status === 'adopted').length}/{d.acks.length} 已采纳</div>
-                    <ul>
-                      {d.acks.map((ack) => {
-                        const agent = participantById.get(ack.participant_id);
-                        const name = agent ? decisionAgentName(agent, participants) : 'Agent';
-                        const receipt = handoffReceipt(ack);
-                        return (
-                          <li key={ack.participant_id}>
-                            {name} · {ack.status === 'pending' ? '未签收' : receipt.label}
-                            {(ack.status === 'rejected' || ack.status === 'adopted') && receipt.detail && (
-                              <div>{receipt.detail}</div>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </details>
-                )}
-                {showReceipts && (
+                {signoffs.visible.length > 0 && (
                   <div className="decision-receipts" role="group" aria-label="Agent 交接回执">
-                    {d.acks.map((ack) => {
+                    {!isArchived && myChoices.length > 1 && (
+                      <div className="handoff-receipt-note">选择你的任一会话签收即可。</div>
+                    )}
+                    {signoffs.visible.map((ack) => {
                       const target = participantById.get(ack.participant_id);
                       const ackAgentName = target ? decisionAgentName(target, participants) : 'Agent';
                       const isOwnedByMe = target?.owner_user_id === currentUserId && ack.status !== 'rejected' &&
@@ -522,7 +506,7 @@ export function DrawerDecisionsTab({
                       const ackKey = `${d.id}::${ack.participant_id}`;
                       const detailExpanded = expandedAck === ackKey;
                       const receipt = handoffReceipt(ack);
-                      const canSignOff = isOwnedByMe && !isArchived && ack.status !== 'adopted';
+                      const canSignOff = !isArchived && myChoices.some((p) => p.id === ack.participant_id);
                       return (
                         <div key={ack.participant_id} className="handoff-ack-row">
                           <div className="handoff-ack-head">
@@ -629,6 +613,29 @@ export function DrawerDecisionsTab({
                       );
                     })}
                   </div>
+                )}
+                {signoffs.history.length > 0 && (
+                  <details className="decision-subblock handoff-history">
+                    <summary>{signoffs.visible.length ? '其他会话记录' : '交接记录'} ({signoffs.history.length})</summary>
+                    {!signoffs.visible.length && signoffs.total > 0 && (
+                      <div>{signoffs.signed.size}/{signoffs.total} 人已签收</div>
+                    )}
+                    <ul>
+                      {signoffs.history.map((ack) => {
+                        const agent = participantById.get(ack.participant_id);
+                        const name = agent ? decisionAgentName(agent, participants) : 'Agent';
+                        const receipt = handoffReceipt(ack);
+                        return (
+                          <li key={ack.participant_id}>
+                            {name} · {ack.status === 'pending' ? '未单独签收' : receipt.label}
+                            {(ack.status === 'rejected' || ack.status === 'adopted') && receipt.detail && (
+                              <div>{receipt.detail}</div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </details>
                 )}
               </div>
             </div>
