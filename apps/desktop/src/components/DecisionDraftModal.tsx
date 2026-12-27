@@ -26,6 +26,7 @@ export interface DecisionDraftModalSeed {
   anchorMessage?: RoomMessage;
   roomId: string;
   autoSynthesize?: boolean;
+  text?: string;
   supersedesDecisionId?: string;
 }
 
@@ -70,6 +71,7 @@ export function DecisionDraftModal({
   const initialContent =
     seed.existingDecision?.content ??
     seed.anchorMessage?.content ??
+    seed.text ??
     '';
   const initialKind: DecisionKind =
     seed.existingDecision?.decision_kind ??

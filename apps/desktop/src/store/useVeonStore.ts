@@ -33,24 +33,14 @@ const THEME_STORAGE_KEY = 'veon_theme_mode';
 const ATTACH_MODE_STORAGE_KEY = 'veon_default_attach_mode';
 const MAX_ACTIVITY_LOG_ENTRIES = 24;
 
-export interface DecisionSourceDraft {
-  messageId: string;
-  authorName: string;
-  content: string;
-}
-
 export interface RoomDraft {
   text: string;
-  decisionMode: boolean;
-  decisionSource: DecisionSourceDraft | null;
   explicitMentions: Record<string, string>;
   attachments: MessageAttachment[];
 }
 
 export const EMPTY_ROOM_DRAFT: RoomDraft = {
   text: '',
-  decisionMode: false,
-  decisionSource: null,
   explicitMentions: {},
   attachments: [],
 };
@@ -58,8 +48,6 @@ export const EMPTY_ROOM_DRAFT: RoomDraft = {
 function isRoomDraftEmpty(draft: RoomDraft): boolean {
   return (
     !draft.text &&
-    !draft.decisionMode &&
-    draft.decisionSource === null &&
     Object.keys(draft.explicitMentions).length === 0 &&
     draft.attachments.length === 0
   );
@@ -443,9 +431,10 @@ export function useVeonStore() {
     [],
   );
 
-  const clearRoomDraft = useCallback((roomId: string) => {
+  const clearRoomDraft = useCallback((roomId: string, sent: RoomDraft) => {
     setDraftsByRoom((prev) => {
-      if (!(roomId in prev)) return prev;
+      // The user may have started a new draft while the send was awaiting a response.
+      if (prev[roomId] !== sent) return prev;
       const copy = { ...prev };
       delete copy[roomId];
       return copy;

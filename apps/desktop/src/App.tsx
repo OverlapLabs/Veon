@@ -188,8 +188,8 @@ export function App() {
     }
   };
 
-  const openStructuredDraftFromRound = (autoSynthesize: boolean) => {
-    if (activeSnapshot) setDraftModalSeed({ roomId: activeSnapshot.room.id, autoSynthesize });
+  const openStructuredDraftFromRound = (autoSynthesize: boolean, text?: string) => {
+    if (activeSnapshot) setDraftModalSeed({ roomId: activeSnapshot.room.id, autoSynthesize, text });
   };
 
   const selectDecisionSource = (message: RoomMessage) => {
@@ -350,37 +350,16 @@ export function App() {
                     veonClient.sendMessage(activeSnapshot.room.id, content, mentions, attachments)
                   }
                   onNotifyError={(message) => store.showToast('error', message)}
-                  onCreateDecision={async (content, sourceMessageIds) => {
-                    await veonClient.createDecision(
-                      activeSnapshot.room.id,
-                      content,
-                      sourceMessageIds,
-                    );
-                    store.showToast('success', '已确认决策并同步给相关 Agent');
-                  }}
                   onStartAlignment={() => veonClient.startAlignment(activeSnapshot.room.id)}
                   onContinueAlignment={(extra) =>
                     veonClient.continueAlignment(activeSnapshot.room.id, extra)
                   }
-                  onStopTurn={async () => {
-                    try {
-                      await veonClient.stopTurn(
-                        activeSnapshot.room.id,
-                        store.activeStreaming
-                          ? {
-                              participantId: store.activeStreaming.participant_id,
-                              turnRunId: store.activeStreaming.turn_run_id,
-                            }
-                          : undefined,
-                      );
-                    } catch (err) {
-                      store.showToast('error', `停止回合失败：${String(err)}`);
-                    }
-                  }}
                   onOpenInviteModal={openInviteAgentModal}
-                  onOpenStructuredDraft={(autoSynthesize) =>
-                    void openStructuredDraftFromRound(autoSynthesize)
-                  }
+                  onOpenStructuredDraft={openStructuredDraftFromRound}
+                  onOpenDecisions={() => {
+                    setDrawerTab('decisions');
+                    setDrawerOpen(true);
+                  }}
                   onOpenCheckpoints={() => {
                     setDrawerTab('context');
                     setDrawerOpen(true);

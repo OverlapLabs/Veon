@@ -133,6 +133,7 @@ export function RoomHeader({
               className={`room-project-trigger${linkedProject ? ' linked' : ''}`}
               onClick={() => setProjectMenuOpen((open) => !open)}
               aria-expanded={projectMenuOpen}
+              aria-label={linkedProject ? `项目：${linkedProject.name}` : '关联项目'}
               aria-haspopup="menu"
               title={
                 linkedProject
