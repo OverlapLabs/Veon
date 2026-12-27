@@ -1,7 +1,7 @@
 import { decisionAgentFor } from './utils/decisionAgent';
 import { projectAccess } from './utils/projectAccess';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquarePlus } from 'lucide-react';
+import { CircleAlert, CircleCheck, Info, MessageSquarePlus } from 'lucide-react';
 import { isTauriRuntime, veonClient } from './api/veonClient';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
@@ -655,7 +655,13 @@ export function App() {
         />
       )}
 
-      {store.toast && <div className={`toast ${store.toast.kind}`}>{store.toast.message}</div>}
+      {store.toast && (
+        <div className={`toast ${store.toast.kind}`} role={store.toast.kind === 'error' ? 'alert' : 'status'}>
+          {store.toast.kind === 'error' ? <CircleAlert size={16} aria-hidden />
+            : store.toast.kind === 'success' ? <CircleCheck size={16} aria-hidden /> : <Info size={16} aria-hidden />}
+          <span>{store.toast.message}</span>
+        </div>
+      )}
     </div>
   );
 }

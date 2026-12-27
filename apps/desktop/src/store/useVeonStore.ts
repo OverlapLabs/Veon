@@ -395,7 +395,8 @@ export function useVeonStore() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 4200);
+    const duration = toast.kind === 'error' || toast.message.length > 28 ? 5200 : 2400;
+    const timer = window.setTimeout(() => setToast(null), duration);
     return () => window.clearTimeout(timer);
   }, [toast]);
 

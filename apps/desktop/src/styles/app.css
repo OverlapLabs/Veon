@@ -5712,11 +5712,18 @@ code {
 
 .toast {
   position: fixed;
-  right: 24px;
-  bottom: 24px;
+  top: 14px;
+  inset-inline: 16px;
+  margin-inline: auto;
+  width: fit-content;
+  pointer-events: none;
   z-index: 80;
-  max-width: 440px;
-  padding: 12px 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: min(440px, 100vw - 32px);
+  overflow-wrap: anywhere;
+  padding: 9px 14px;
   border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 550;
@@ -5727,14 +5734,16 @@ code {
   color: var(--text-primary);
 }
 
+.toast svg { flex: none; margin-top: 1px; }
+
 .toast.error {
-  background: color-mix(in srgb, var(--status-red-bg) 82%, var(--bg-elevated));
+  background: linear-gradient(var(--status-red-bg) 0 100%), var(--bg-elevated);
   border-color: var(--status-red-border);
   color: var(--status-red);
 }
 
 .toast.success {
-  background: color-mix(in srgb, var(--status-green-bg) 82%, var(--bg-elevated));
+  background: linear-gradient(var(--status-green-bg) 0 100%), var(--bg-elevated);
   border-color: var(--status-green-border);
   color: var(--status-green-text);
 }
