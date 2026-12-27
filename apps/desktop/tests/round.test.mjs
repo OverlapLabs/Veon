@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { discussionForDraft, draftHistory, roomHistory } from '../src/utils/round.ts';
 
-const old = { id: 'old', kind: 'chat', seq: 1 };
+const old = { id: 'old', kind: 'chat', content: 'text', seq: 1 };
 const last = { id: 'last', boundary_seq: 1, round_id: 2, resets_context: true };
 const checkpoints = [
   last,
@@ -18,7 +18,7 @@ test('an empty round never falls back to sealed history or decision messages', (
 });
 
 test('a pin does not cut the round and an explicit historical anchor is isolated', () => {
-  const fresh = { id: 'fresh', kind: 'chat', seq: 3 };
+  const fresh = { id: 'fresh', kind: 'chat', content: 'text', seq: 3 };
   const room = { checkpoints, messages: [old, fresh] };
   assert.deepEqual(discussionForDraft(room).messages, [fresh]);
   assert.deepEqual(discussionForDraft(room, old), { messages: [old], source_checkpoint_id: null });
@@ -27,7 +27,7 @@ test('a pin does not cut the round and an explicit historical anchor is isolated
 
 test('history counts only the selected timeline and hides everything through the seal', () => {
   const decision = { id: 'next', kind: 'decision', seq: 9 };
-  const middle = { id: 'middle', kind: 'chat', seq: 5 };
+  const middle = { id: 'middle', kind: 'chat', content: 'text', seq: 5 };
   const seal = { ...last, boundary_seq: 5 };
   assert.deepEqual(roomHistory([old, middle, decision], seal), { count: 2, current: [decision] });
   assert.deepEqual(roomHistory([middle], seal), { count: 1, current: [] });
@@ -45,8 +45,8 @@ test('interrupted drafts at a seal stay hidden unless created after the seal', (
 });
 
 test('a multi-message draft cannot include adjacent history, duplicate anchors or new arrivals', () => {
-  const later = { id: 'later', seq: 4, kind: 'chat' };
-  const messages = [old, { id: 'between', seq: 3, kind: 'chat' }, later, { id: 'new', seq: 5, kind: 'chat' }];
+  const later = { id: 'later', seq: 4, kind: 'chat', content: 'text' };
+  const messages = [old, { id: 'between', seq: 3, kind: 'chat', content: 'text' }, later, { id: 'new', seq: 5, kind: 'chat', content: 'text' }];
   const room = { messages, checkpoints };
   assert.deepEqual(discussionForDraft(room, [later, old, later]), {
     messages: [old, later], source_checkpoint_id: null,
@@ -55,4 +55,11 @@ test('a multi-message draft cannot include adjacent history, duplicate anchors o
     messages: [later], source_checkpoint_id: 'last',
   });
   assert.deepEqual(discussionForDraft(room, []).messages, []);
+});
+
+test('interrupted turns and image-only messages do not qualify as draft text', () => {
+  const messages = [{ ...old, is_interrupted: true }, { ...old, id: 'media', content: '  ' }];
+  for (const anchors of [undefined, messages]) {
+    assert.deepEqual(discussionForDraft({ messages, checkpoints: [] }, anchors).messages, []);
+  }
 });

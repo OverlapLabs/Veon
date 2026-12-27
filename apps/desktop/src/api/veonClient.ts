@@ -1,3 +1,4 @@
+import { browserDecisionDraft } from '../utils/browserDecisionDraft';
 import { discussionSummary } from '../utils/discussionSummary';
 import { browserRoadmapPatch } from '../utils/roadmapPatch';
 import { invoke } from '@tauri-apps/api/core';
@@ -721,39 +722,7 @@ export const veonClient = {
         input,
       });
     }
-    const relevant =
-      input.anchor_message_ids && input.anchor_message_ids.length > 0
-        ? input.messages.filter((m) => input.anchor_message_ids?.includes(m.id))
-        : input.messages.filter((m) => m.kind === 'chat' && m.content.trim());
-    const last = relevant[relevant.length - 1];
-    const files = Array.from(
-      new Set([
-        ...relevant.flatMap((m) => m.referenced_files ?? []),
-      ]),
-    ).slice(0, 24);
-    const title = (last?.content.split('\n')[0] ?? `${input.room_title} 决策结论`).slice(0, 64);
-    const content =
-      relevant
-        .map((m) => m.content.trim())
-        .join('\n') || '待补充核心结论';
-    return {
-      title,
-      content,
-      decision_kind: 'implementation',
-      source_message_ids: relevant.map((m) => m.id),
-      referenced_files: files,
-      rejected_options: [],
-      agent_actions: [],
-      ai_provenance: {
-        synthesizer: 'local_runner',
-        source_checkpoint_id: input.source_checkpoint_id,
-        source_message_ids: relevant.map((m) => m.id),
-        evidence_refs: files.slice(0, 8),
-        inferred_fields: ['decision_kind', 'rejected_options'],
-        confidence: 0.72,
-        diff_summary: `从 ${relevant.length} 条消息提炼决策草案`,
-      },
-    };
+    return browserDecisionDraft(input);
   },
 
   async synthesizeCheckpointSummary(

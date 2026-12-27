@@ -5,6 +5,10 @@ export function summaryMessages(messages: RoomMessage[]) {
     .sort((a, b) => a.seq - b.seq);
 }
 
+function literal(text: string) {
+  return text.replace(/[\\*_`\[\]<>~|]/g, '\\$&');
+}
+
 // Match the desktop excerpt policy in the browser without invoking any Agent.
 export function discussionSummary(input: CheckpointSynthesisInput): SynthesizedCheckpoint {
   const chat = summaryMessages(input.messages);
@@ -18,7 +22,7 @@ export function discussionSummary(input: CheckpointSynthesisInput): SynthesizedC
     const body = chars.slice(0, 160).join('') + (chars.length > 160 ? '…' : '');
     const group = /[?？]|待确认|待讨论|尚未确定|未决|待定/.test(body) ? 2
       : /不同意|不赞成|反对|有分歧|disagree/i.test(body) ? 1 : 0;
-    groups[group].push(`- **${name}**（#${m.seq}） ${body}`);
+    groups[group].push(`- **${literal(name)}**（#${m.seq}） ${literal(body)}`);
   }
   const ids = sources.map((m) => m.id);
   const summary = groups.map((lines, i) => lines.length ? `### ${titles[i]}\n${lines.join('\n')}` : '')

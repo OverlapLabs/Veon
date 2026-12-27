@@ -367,6 +367,7 @@ export function DecisionDraftModal({
               <summary>
                 {decisionSource(aiProvenance, participants)} · 引用 {aiProvenance.source_message_ids.length} 条消息
                 {fallbackNote && ` · ${fallbackNote}`}
+                {/裁剪|不可用/.test(aiProvenance.diff_summary) && <span className="inferred-dot">部分摘录</span>}
               </summary>
               {aiProvenance.diff_summary && <p>{aiProvenance.diff_summary}</p>}
               {aiProvenance.synthesizer !== 'local_runner' && (

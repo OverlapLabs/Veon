@@ -18,7 +18,7 @@ export function discussionForDraft(
   const anchors = anchor ? (Array.isArray(anchor) ? anchor : [anchor]) : null;
   const ids = anchors && new Set(anchors.map((message) => message.id));
   const messages = snapshot.messages.filter((message) =>
-    message.kind === 'chat' && (ids
+    message.kind === 'chat' && !message.is_interrupted && message.content.trim() && (ids
       ? ids.has(message.id)
       : message.seq > (boundary?.boundary_seq ?? 0)),
   );
