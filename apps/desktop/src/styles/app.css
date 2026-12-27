@@ -3142,7 +3142,10 @@ code {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 8px;
+}
+
+.feed-floating-controls:has(.feed-scroll-bottom-btn) {
+  padding-inline: 44px;
 }
 
 .turn-activity {
@@ -3171,7 +3174,10 @@ code {
 }
 
 .feed-scroll-bottom-btn {
-  flex: 0 0 36px;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 36px;
 }
 
 .turn-activity-pill {

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type WheelEvent } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ArrowDown,
+  ArrowDownToLine,
   ArrowLeft,
   AtSign,
   BookmarkCheck,
@@ -424,6 +426,9 @@ export function MessageFeed({
     [scopedDrafts, latestSealingCheckpoint]);
   const visiblePreservedTurns = showHistoricalRounds ? scopedDrafts : foldedDrafts.current;
   const historyCount = history.count + foldedDrafts.count;
+  const canCollapseHistory = showHistoricalRounds && historyCount > 0;
+  const showReturnButton = canCollapseHistory || showScrollToBottom;
+  const returnLabel = canCollapseHistory ? '收起历史消息并回到底部' : '回到底部';
 
   // Build anchored timeline so replies, preserved turns, working turns, and queued turns
   // stay directly beneath their triggering message across multi-hop causal chains with zero jump.
@@ -741,6 +746,17 @@ export function MessageFeed({
 
   const cancelAutoScrollOnUserInput = () => {
     autoScrollingUntilRef.current = 0;
+  };
+
+  const toggleHistory = () => {
+    // Measure the updated feed even when adding or removing rows fires no scroll event.
+    flushSync(() => setExpandedHistory(showHistoricalRounds ? null : historyKey));
+    if (showHistoricalRounds) {
+      jumpToBottom('auto');
+    } else {
+      if (feedRef.current) feedRef.current.scrollTop = 0;
+      handleFeedScroll();
+    }
   };
 
   // Preserve reading position (or stay glued to bottom) when RightDrawer opens/closes or window resizes.
@@ -1410,7 +1426,7 @@ export function MessageFeed({
               className="round-history-pill"
               aria-expanded={showHistoricalRounds}
               aria-label={showHistoricalRounds ? '收起历史消息' : '展开 ' + historyCount + ' 条历史消息'}
-              onClick={() => setExpandedHistory(showHistoricalRounds ? null : historyKey)}
+              onClick={toggleHistory}
             >
               <History size={14} />
               {showHistoricalRounds ? '收起历史消息' : '历史消息'}
@@ -1539,7 +1555,7 @@ export function MessageFeed({
         <div ref={bottomRef} className="feed-bottom-anchor" />
       </div>
 
-      {(hasWorkingFloat || showScrollToBottom) && (
+      {(hasWorkingFloat || showReturnButton) && (
         <div className="feed-floating-controls">
           {hasWorkingFloat && (
             <TurnActivity
@@ -1553,15 +1569,15 @@ export function MessageFeed({
               onStop={stopTurn}
             />
           )}
-          {showScrollToBottom && (
+          {showReturnButton && (
             <button
               type="button"
               className="feed-scroll-bottom-btn"
-              onClick={() => jumpToBottom('smooth')}
-              title="回到底部查看最新消息"
-              aria-label="回到底部"
+              onClick={canCollapseHistory ? toggleHistory : () => jumpToBottom('smooth')}
+              title={returnLabel}
+              aria-label={returnLabel}
             >
-              <ArrowDown size={16} />
+              {canCollapseHistory ? <ArrowDownToLine size={16} /> : <ArrowDown size={16} />}
             </button>
           )}
         </div>
