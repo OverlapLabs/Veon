@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { ArrowUpRight, ChevronDown, ChevronRight, Copy } from 'lucide-react';
+import { ArrowUpRight, MoreHorizontal, Copy } from 'lucide-react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { DecisionAck, DecisionRecord, HandoffStrategy, RoomSnapshotPayload } from '../types/protocol';
 import { decisionAgentName } from '../utils/decisionAgent';
-import { handoffInstruction } from '../utils/handoff';
-import type { HandoffSignoffs } from '../utils/handoffSignoffs';
+import { deliveryOf, handoffInstruction } from '../utils/handoff';
+import type { HandoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
 import { HandoffChip, handoffReceipt } from './DecisionProgress';
 
 type Signoff = HandoffStrategy | 'ack_only';
@@ -13,6 +13,7 @@ interface Props {
   snapshot: RoomSnapshotPayload;
   decision: DecisionRecord;
   signoffs: HandoffSignoffs;
+  mine: ReturnType<typeof personalHandoffs>;
   currentUserId: string;
   busyKey: string | null;
   setBusyKey: (key: string | null) => void;
@@ -22,11 +23,11 @@ interface Props {
 }
 
 export function HandoffReceipts({
-  snapshot, decision: d, signoffs, currentUserId, busyKey, setBusyKey, onTakeDecision, onDecisionSaved, onToast,
+  snapshot, decision: d, signoffs, mine, currentUserId, busyKey, setBusyKey, onTakeDecision, onDecisionSaved, onToast,
 }: Props) {
   const { room, participants } = snapshot;
-  const { assigned } = signoffs;
-  const isArchived = room.state === 'archived';
+  const [selectedId, setSelectedId] = useState('');
+  const selected = mine.find((choice) => choice.id === selectedId) ?? mine[0];
   const desktop = isTauriRuntime();
   const participantById = new Map(participants.map((p) => [p.id, p]));
   const [manualCopy, setManualCopy] = useState<{ key: string; text: string } | null>(null);
@@ -34,7 +35,13 @@ export function HandoffReceipts({
   const [rejectingKey, setRejectingKey] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [expandedAck, setExpandedAck] = useState<string | null>(null);
-  const myChoices = signoffs.choices.filter((p) => p.owner_user_id === currentUserId);
+  const canSign = selected?.canSign;
+  const ack = selected?.ack;
+  const key = selected ? d.id + '::' + selected.id : '';
+  const advanced = Boolean(key && expandedAck === key);
+  const busy = Boolean(busyKey);
+  const receipt = selected?.delivery && handoffReceipt(selected.delivery);
+  const signed = signoffs.signed.has(currentUserId);
 
   const copyInstruction = async (key: string, text: string) => {
     try {
@@ -47,14 +54,15 @@ export function HandoffReceipts({
     }
   };
 
-  const strategyFor = (key: string): Signoff => strategyByKey[key] ?? 'ack_only';
+  const strategy: Signoff = advanced ? strategyByKey[key] ?? 'ack_only' : 'ack_only';
 
   const handleAdoptHandoff = async (decision: DecisionRecord, ack: DecisionAck, copyOnly = false) => {
     const participantId = ack.participant_id;
     const key = `${decision.id}::${participantId}`;
-    const strategy = strategyFor(key);
+    if (busy || (!copyOnly && !canSign)) return;
     const agent = participantById.get(participantId);
     if (!agent || agent.status === 'detached' || agent.owner_user_id !== currentUserId) return;
+    setSelectedId(participantId);
     setBusyKey(`adopt:${key}`);
     try {
       let detail: string;
@@ -101,6 +109,7 @@ export function HandoffReceipts({
   };
 
   const handleRejectHandoff = async (decision: DecisionRecord, participantId: string) => {
+    if (busy || !canSign) return;
     if (!rejectReason.trim()) {
       onToast('error', '请填写拒绝交接原因，以便团队在群内协调');
       return;
@@ -124,150 +133,144 @@ export function HandoffReceipts({
     }
   };
 
+  const toggleAdvanced = () => {
+    setExpandedAck(advanced ? null : key);
+    setRejectingKey(null);
+    setRejectReason('');
+  };
+
   return (
     <>
-      {signoffs.visible.length > 0 && (
-        <div className="decision-receipts" role="group" aria-label="Agent 交接回执">
-          {!isArchived && myChoices.length > 1 && (
-            <div className="handoff-receipt-note">选择你的任一会话签收即可。</div>
+      {selected && (
+        <section className="my-handoff" aria-label="我的分工">
+          <div className="my-handoff-title">
+            <strong>我的分工</strong>
+            {signed && <span className="workflow-pill green">已签收</span>}
+          </div>
+          {mine.length > 1 ? (
+            <select className="select" aria-label="选择我的分工" title={selected.label} value={selected.id} disabled={busy}
+              onChange={(event) => {
+                setSelectedId(event.target.value);
+                setExpandedAck(null);
+                setRejectingKey(null);
+                setRejectReason('');
+              }}>
+              {mine.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {choice.label}{choice.canSign && mine.some((c) => !c.canSign) && ' · 可签收'}
+                  {choice.needsHelp && choice.delivery ? ' · ' + handoffReceipt(choice.delivery).label : ''}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="handoff-owner">{selected.label}</span>
           )}
-          {signoffs.visible.map((ack) => {
-            const target = participantById.get(ack.participant_id);
-            const ackAgentName = target ? decisionAgentName(target, participants) : 'Agent';
-            const isOwnedByMe = target?.owner_user_id === currentUserId && ack.status !== 'rejected' &&
-              assigned.some((p) => p.id === target.id);
-            const ackKey = `${d.id}::${ack.participant_id}`;
-            const detailExpanded = expandedAck === ackKey;
-            const receipt = handoffReceipt(ack);
-            const canSignOff = !isArchived && myChoices.some((p) => p.id === ack.participant_id);
-            return (
-              <div key={ack.participant_id} className="handoff-ack-row">
-                <div className="handoff-ack-head">
-                  <HandoffChip name={ackAgentName} ack={ack} />
-                  {isOwnedByMe && (
-                    <button type="button" className="icon-btn handoff-copy"
-                      title={`复制 ${ackAgentName} 的交接指令`}
-                      aria-label={`复制 ${ackAgentName} 的交接指令`}
-                      disabled={Boolean(busyKey)}
-                      onClick={() => void handleAdoptHandoff(d, ack, true)}>
-                      <Copy size={13} />
-                    </button>
-                  )}
-                  {(receipt.detail || canSignOff) && (
-                    <button type="button" className="drawer-inline-toggle"
-                      aria-expanded={detailExpanded}
-                      aria-label={`${detailExpanded ? '收起' : canSignOff ? '签收' : '查看'} ${ackAgentName} 的交接详情`}
-                      onClick={() => {
-                        setExpandedAck(detailExpanded ? null : ackKey);
-                        setRejectingKey(null);
-                        setRejectReason('');
-                      }}>
-                      {detailExpanded ? '收起' : canSignOff ? '签收' : '详情'}
-                      {detailExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                    </button>
-                  )}
-                </div>
-                {detailExpanded && receipt.detail && (
-                  <div className="handoff-receipt-note">{receipt.detail}</div>
-                )}
-                {manualCopy?.key === ackKey && (
-                  <textarea className="input handoff-instruction" readOnly
-                    aria-label={`${ackAgentName} 的交接指令`} value={manualCopy.text}
-                    onFocus={(e) => e.currentTarget.select()} />
-                )}
-                {detailExpanded && canSignOff && (
-                  <div className="handoff-signoff-bar handoff-choices">
-                    <button type="button" className="btn btn-secondary btn-sm"
-                      disabled={Boolean(busyKey)} onClick={() => onTakeDecision(d, ack.participant_id)}>
-                      <ArrowUpRight size={13} />带回分工
-                    </button>
-                    <select
-                      className="select"
-                      aria-label={`${ackAgentName} 的交接方式`}
-                      disabled={Boolean(busyKey)}
-                      value={strategyFor(ackKey)}
-                      onChange={(e) =>
-                        setStrategyByKey((prev) => ({
-                          ...prev,
-                          [ackKey]: e.target.value as Signoff,
-                        }))
-                      }
-                    >
-                      <option value="ack_only">仅采纳</option>
-                      <option value="gui_handoff_only">采纳并复制指令</option>
-                      {desktop && <>
-                        <option value="continue_in_place">写入文件 · 沿用会话</option>
-                        <option value="fork_new_session">写入文件 · 分叉会话</option>
-                      </>}
-                    </select>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={Boolean(busyKey)}
-                      onClick={() => void handleAdoptHandoff(d, ack)}
-                    >
-                      {busyKey === `adopt:${ackKey}` ? '签收中…'
-                        : strategyFor(ackKey) === 'gui_handoff_only' ? '采纳并复制'
-                          : strategyFor(ackKey) === 'ack_only' ? '采纳' : '采纳并写入'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger-soft btn-sm"
-                      aria-expanded={rejectingKey === ackKey}
-                      disabled={Boolean(busyKey)}
-                      onClick={() => {
-                        setRejectReason('');
-                        setRejectingKey(rejectingKey === ackKey ? null : ackKey);
-                      }}
-                    >
-                      拒绝
-                    </button>
-                  </div>
-                )}
-                {detailExpanded && canSignOff && rejectingKey === ackKey && (
-                  <div className="handoff-signoff-bar">
-                    <input
-                      className="input"
-                      value={rejectReason}
-                      onChange={(e) => setRejectReason(e.target.value)}
-                      aria-label="拒绝交接原因" placeholder="填写拒绝交接原因…"
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      disabled={Boolean(busyKey) || !rejectReason.trim()}
-                      onClick={() => void handleRejectHandoff(d, ack.participant_id)}
-                    >
-                      提交
-                    </button>
-                  </div>
-                )}
+          {selected.actions.map((task, i) => (
+            <div key={i} className="handoff-task">
+              <b>{task.title || task.expected_output}</b>
+              {!!task.target_modules.length && <div>{task.target_modules.join('、')}</div>}
+              {task.title && task.expected_output && <div>交付 · {task.expected_output}</div>}
+              {task.boundary && <div>边界 · {task.boundary}</div>}
+            </div>
+          ))}
+          {receipt && (
+            <div className={selected.needsHelp ? 'handoff-attention' : 'handoff-owner'} title={receipt.detail}>
+              {receipt.label}{selected.needsHelp && ' · ' + receipt.detail}
+            </div>
+          )}
+          {canSign && (
+            <span className="handoff-owner">
+              {mine.filter((choice) => choice.canSign).length > 1 ? '任选一个会话签收即可。' : ''}
+              {strategy === 'ack_only' ? '采纳后不会自动发送。' : '不会直接向原会话发消息。'}
+            </span>
+          )}
+          <div className="handoff-actions">
+            {canSign && ack && (
+              <button type="button" className="btn btn-primary btn-sm" disabled={busy}
+                onClick={() => void handleAdoptHandoff(d, ack)}>
+                {busyKey === 'adopt:' + key ? '签收中…' : strategy === 'ack_only' ? '采纳'
+                  : strategy === 'gui_handoff_only' ? '采纳并复制' : '采纳并写入'}
+              </button>
+            )}
+            <button type="button" className="btn btn-secondary btn-sm"
+              title="预览结论、本人分工与其他成员的边界。仅自己可见"
+              disabled={busy} onClick={() => onTakeDecision(d, selected.id)}>
+              <ArrowUpRight size={13} />带回分工
+            </button>
+            {canSign && (
+              <button type="button" className="icon-btn" title="更多签收方式" aria-label="更多签收方式"
+                aria-expanded={advanced} disabled={busy} onClick={toggleAdvanced}>
+                <MoreHorizontal size={15} />
+              </button>
+            )}
+            {!canSign && ack && (
+              <button type="button" className="icon-btn" title="复制交接指令" aria-label="复制交接指令"
+                disabled={busy} onClick={() => void handleAdoptHandoff(d, ack, true)}>
+                <Copy size={14} />
+              </button>
+            )}
+          </div>
+          {canSign && advanced && ack && (
+            <>
+              <select className="select" aria-label="交接方式" value={strategy} disabled={busy}
+                onChange={(e) => setStrategyByKey({ [key]: e.target.value as Signoff })}>
+                <option value="ack_only">仅采纳</option>
+                <option value="gui_handoff_only">采纳并复制指令</option>
+                {desktop && <>
+                  <option value="continue_in_place">写入文件 · 沿用会话</option>
+                  <option value="fork_new_session">写入文件 · 分叉会话</option>
+                </>}
+              </select>
+              <div className="handoff-actions">
+                <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+                  onClick={() => void handleAdoptHandoff(d, ack, true)}>
+                  <Copy size={13} />只复制指令
+                </button>
+                <button type="button" className="btn btn-danger-soft btn-sm" disabled={busy}
+                  aria-expanded={rejectingKey === key} onClick={() => {
+                    setRejectReason('');
+                    setRejectingKey(rejectingKey === key ? null : key);
+                  }}>拒绝</button>
               </div>
-            );
-          })}
-        </div>
+              {rejectingKey === key && (
+                <div className="handoff-signoff-bar">
+                  <input className="input" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)}
+                    aria-label="拒绝交接原因" placeholder="原因将发到群聊" />
+                  <button type="button" className="btn btn-danger btn-sm" disabled={busy || !rejectReason.trim()}
+                    onClick={() => void handleRejectHandoff(d, ack.participant_id)}>提交</button>
+                </div>
+              )}
+            </>
+          )}
+          {manualCopy?.key === key && (
+            <textarea className="input handoff-instruction" readOnly aria-label="完整交接指令"
+              value={manualCopy.text} onFocus={(e) => e.currentTarget.select()} />
+          )}
+        </section>
       )}
-      {signoffs.history.length > 0 && (
+
+      {d.acks.length > 0 && (
         <details className="decision-subblock handoff-history">
-          <summary>{signoffs.visible.length ? '其他会话记录' : '交接记录'} ({signoffs.history.length})</summary>
+          <summary>交接记录 ({d.acks.length})</summary>
           {!signoffs.visible.length && signoffs.total > 0 && (
             <div>{signoffs.signed.size}/{signoffs.total} 人已签收</div>
           )}
-          <ul>
-            {signoffs.history.map((ack) => {
-              const agent = participantById.get(ack.participant_id);
-              const name = agent ? decisionAgentName(agent, participants) : 'Agent';
-              const receipt = handoffReceipt(ack);
-              return (
-                <li key={ack.participant_id}>
-                  {name} · {ack.status === 'pending' ? '未单独签收' : receipt.label}
-                  {(ack.status === 'rejected' || ack.status === 'adopted') && receipt.detail && (
-                    <div>{receipt.detail}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          {d.acks.map((entry) => {
+            const agent = participantById.get(entry.participant_id);
+            const name = agent ? decisionAgentName(agent, participants) : 'Agent';
+            const delivery = deliveryOf(entry);
+            const personal = entry.status === 'rejected' || entry.status === 'adopted';
+            const status = handoffReceipt(entry);
+            return (
+              <div className="handoff-history-item" key={entry.participant_id}>
+                {entry.status === 'pending' && !signoffs.visible.includes(entry) ? (
+                  <span>{name} · 暂无独立回执</span>
+                ) : <HandoffChip name={name} ack={entry} />}
+                {personal && delivery && <div>投递 · {handoffReceipt(delivery).label}</div>}
+                {status.detail && <div>{status.detail}</div>}
+              </div>
+            );
+          })}
         </details>
       )}
     </>

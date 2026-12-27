@@ -1,5 +1,6 @@
 import type { DecisionAck, DecisionRecord, ParticipantSummary } from '../types/protocol';
-import { handoffTargets, showHandoffProgress } from './handoff.ts';
+import { assignmentChoices } from './takeaway.ts';
+import { deliveryOf, handoffTargets, showHandoffProgress } from './handoff.ts';
 
 // Receipt ownership survives a session leaving the room. Never infer it from a
 // display name or trust conflicting membership and assignment information.
@@ -58,3 +59,20 @@ export function handoffSignoffs(decision: DecisionRecord, participants: Particip
 }
 
 export type HandoffSignoffs = ReturnType<typeof handoffSignoffs>;
+
+/** A signed owner can still take each session's tasks home. This is not a new invitation. */
+export function personalHandoffs(
+  decision: DecisionRecord, participants: ParticipantSummary[], userId: string, signoffs: HandoffSignoffs,
+) {
+  if (decision.verification_status === 'verified') return [];
+  const waiting = new Set(signoffs.choices.map((p) => p.id));
+  return assignmentChoices(decision, participants, userId).flatMap((choice) => {
+    const receipts = decision.acks.filter((a) => a.participant_id === choice.targetId);
+    const ack = receipts[0];
+    if (receipts.length > 1 || ack?.status === 'rejected') return [];
+    const delivery = ack && deliveryOf(ack);
+    const needsHelp = Boolean(delivery && (delivery.status === 'failed' ||
+      !['veon:original', 'veon:runtime', 'veon:new'].includes(delivery.detail ?? '')));
+    return [{ ...choice, ack, canSign: waiting.has(choice.id), delivery, needsHelp }];
+  }).sort((a, b) => Number(b.canSign) - Number(a.canSign) || Number(b.needsHelp) - Number(a.needsHelp));
+}

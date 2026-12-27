@@ -16,7 +16,7 @@ import {
 import { decisionAgentName, decisionSource } from '../utils/decisionAgent';
 import { pendingAmendment } from '../utils/draftReview';
 import { HandoffReceipts } from './HandoffReceipts';
-import { handoffSignoffs } from '../utils/handoffSignoffs';
+import { handoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   DecisionRecord,
@@ -60,6 +60,7 @@ export function DrawerDecisionsTab({
     if (focus) setExpandedId(focus.id);
   }, [focus]);
 
+  const [moreId, setMoreId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [autoWriteback, setAutoWriteback] = useState<boolean | null>(null);
   const [settingsError, setSettingsError] = useState(false);
@@ -195,6 +196,7 @@ export function DrawerDecisionsTab({
           const isEffective = d.status === 'confirmed';
           const amendment = isEffective && pendingAmendment(d, decisions);
           const signoffs = handoffSignoffs(d, participants);
+          const mine = isArchived ? [] : personalHandoffs(d, participants, currentUserId, signoffs);
           const expanded = expandedId === d.id;
           const overdue = isDraftOverdue(d);
           const { assigned } = signoffs;
@@ -246,9 +248,13 @@ export function DrawerDecisionsTab({
               <div className="decision-body" hidden={!expanded}>
                 <p>{d.content}</p>
 
+                <HandoffReceipts decision={d} mine={mine} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
+                  busyKey={busyKey} setBusyKey={setBusyKey} onTakeDecision={onTakeDecision}
+                  onDecisionSaved={onDecisionSaved} onToast={onToast} />
+
                 {d.rejected_options.length > 0 && (
-                  <div className="decision-subblock">
-                    <strong>已否决方案</strong>
+                  <details className="decision-subblock">
+                    <summary>已否决方案 ({d.rejected_options.length})</summary>
                     <ul>
                       {d.rejected_options.map((o, idx) => (
                         <li key={idx}>
@@ -256,12 +262,12 @@ export function DrawerDecisionsTab({
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </details>
                 )}
 
-                {d.agent_actions.length > 0 && (
-                  <div className="decision-subblock">
-                    <strong>分工 ({d.agent_actions.length})</strong>
+                {d.agent_actions.length > 0 && !(mine.length === 1 && mine[0].actions.length === d.agent_actions.length) && (
+                  <details className="decision-subblock">
+                    <summary>全部分工 ({d.agent_actions.length})</summary>
                     <ul>
                       {d.agent_actions.map((act, idx) => (
                         <li key={idx}>
@@ -272,12 +278,12 @@ export function DrawerDecisionsTab({
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </details>
                 )}
 
                 {d.evidences.length > 0 && (
-                  <div className="decision-subblock">
-                    <strong>验收证据 ({d.evidences.length})</strong>
+                  <details className="decision-subblock">
+                    <summary>验收证据 ({d.evidences.length})</summary>
                     <ul>
                       {d.evidences.map((ev) => (
                         <li key={ev.id}>
@@ -287,12 +293,12 @@ export function DrawerDecisionsTab({
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </details>
                 )}
 
                 <div className="decision-action-row">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => onTakeDecision(d)}>
-                    <ArrowUpRight size={13} />带回我的 Agent
+                    <ArrowUpRight size={13} />{mine.length ? '只带回结论' : '带回我的 Agent'}
                   </button>
                   {d.status === 'draft' && !isArchived && (
                     <button
@@ -305,43 +311,51 @@ export function DrawerDecisionsTab({
                     </button>
                   )}
                   {isEffective && !isArchived && (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={Boolean(busyKey)}
-                        onClick={() => onOpenDraftModal(amendment || d)}
-                      >
-                        <GitBranchPlus size={12} />
-                        <span>{amendment ? '继续修订' : '修订'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => {
-                          setEvKind('human_signoff');
-                          setEvRef('');
-                          setEvSummary('');
-                          setPassed(true);
-                          setVerifyingId(verifyingId === d.id ? null : d.id);
-                        }}
-                      >
-                        <ShieldCheck size={12} />
-                        <span>验收</span>
-                      </button>
-                      {room.project_id && onGenerateRoadmapPatch && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => onGenerateRoadmapPatch(d)}
-                        >
-                          <FolderGit2 size={12} />
-                          <span>更新路线图</span>
-                        </button>
-                      )}
-                    </>
+                    <button type="button" className="drawer-inline-toggle" aria-expanded={moreId === d.id}
+                      onClick={() => setMoreId(moreId === d.id ? null : d.id)}>
+                      更多 {moreId === d.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    </button>
                   )}
                 </div>
+
+                {isEffective && !isArchived && moreId === d.id && (
+                  <div className="decision-more" role="group" aria-label="更多决策操作">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => onOpenDraftModal(amendment || d)}
+                    >
+                      <GitBranchPlus size={12} />
+                      <span>{amendment ? '继续修订' : '修订'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setMoreId(null);
+                        setEvKind('human_signoff');
+                        setEvRef('');
+                        setEvSummary('');
+                        setPassed(true);
+                        setVerifyingId(verifyingId === d.id ? null : d.id);
+                      }}
+                    >
+                      <ShieldCheck size={12} />
+                      <span>验收</span>
+                    </button>
+                    {room.project_id && onGenerateRoadmapPatch && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => onGenerateRoadmapPatch(d)}
+                      >
+                        <FolderGit2 size={12} />
+                        <span>更新路线图</span>
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {verifyingId === d.id && isEffective && !isArchived && (
                   <div className="inline-verify-box">
@@ -369,20 +383,20 @@ export function DrawerDecisionsTab({
                       aria-label="验收说明"
                       placeholder={passed ? '说明通过了哪些验收标准' : '记录未通过的原因'}
                     />
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={Boolean(busyKey) || !evSummary.trim() || (evKind !== 'human_signoff' && !evRef.trim())}
-                      onClick={() => void handleVerify(d.id)}
-                    >
-                      记录验收结果
-                    </button>
+                    <div className="decision-action-row">
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(busyKey)}
+                        onClick={() => setVerifyingId(null)}>取消</button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={Boolean(busyKey) || !evSummary.trim() || (evKind !== 'human_signoff' && !evRef.trim())}
+                        onClick={() => void handleVerify(d.id)}
+                      >
+                        记录验收结果
+                      </button>
+                    </div>
                   </div>
                 )}
-
-                <HandoffReceipts decision={d} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
-                  busyKey={busyKey} setBusyKey={setBusyKey} onTakeDecision={onTakeDecision}
-                  onDecisionSaved={onDecisionSaved} onToast={onToast} />
               </div>
             </div>
           );

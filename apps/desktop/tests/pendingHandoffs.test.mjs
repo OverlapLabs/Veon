@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { handoffSignoffs } from '../src/utils/handoffSignoffs.ts';
+import { handoffSignoffs, personalHandoffs } from '../src/utils/handoffSignoffs.ts';
 import { pendingHandoffs } from '../src/utils/pendingHandoffs.ts';
 
 const room = { id: 'r', state: 'idle' };
@@ -98,6 +98,26 @@ const shared = {
 function respond(record, id, status) {
   return { ...record, acks: record.acks.map((ack) => ack.participant_id === id ? { ...ack, status } : ack) };
 }
+
+test('my own delivery failures remain actionable without asking for another signature', () => {
+  const assigned = { ...shared, agent_actions: shared.agent_actions.map((a) => ({
+    ...a, title: a.participant_id, target_modules: [],
+  })) };
+  const mine = (record) => personalHandoffs(record, team, 'me', handoffSignoffs(record, team));
+  const accepted = respond(respond(assigned, agent.id, 'adopted'), sibling.id, 'failed');
+  const before = structuredClone(accepted);
+  const choices = mine(accepted);
+  assert.deepEqual(choices.map((c) => [c.id, c.needsHelp, c.canSign]),
+    [[sibling.id, true, false], [agent.id, false, false]]);
+  assert.deepEqual(choices[0].actions.map((a) => a.title), [sibling.id]);
+  assert.deepEqual(mine({ ...accepted, verification_status: 'verified' }), []);
+  assert.deepEqual(mine({ ...accepted, status: 'superseded' }), []);
+  assert.deepEqual(mine(respond(accepted, sibling.id, 'rejected')).map((c) => c.id), [agent.id]);
+  assert.deepEqual(accepted, before);
+  const noInvite = mine({ ...assigned, acks: [] });
+  assert.equal(noInvite.length, 2);
+  assert.ok(noInvite.every((choice) => !choice.canSign && !choice.needsHelp));
+});
 
 test('one adoption covers only that owner and decision version, including offline sessions', () => {
   const accepted = respond(shared, sibling.id, 'adopted');
