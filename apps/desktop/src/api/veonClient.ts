@@ -1,4 +1,5 @@
 import { browserDecisionDraft } from '../utils/browserDecisionDraft';
+import { httpErrorMessage } from './httpErrorMessage';
 import { discussionSummary } from '../utils/discussionSummary';
 import { browserRoadmapPatch } from '../utils/roadmapPatch';
 import { invoke } from '@tauri-apps/api/core';
@@ -122,14 +123,7 @@ async function browserFetch<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const text = await res.text();
-  if (!res.ok) {
-    try {
-      const parsed = JSON.parse(text) as { message?: string };
-      throw new Error(parsed.message ?? `HTTP ${res.status}`);
-    } catch {
-      throw new Error(text || `HTTP ${res.status}`);
-    }
-  }
+  if (!res.ok) throw new Error(httpErrorMessage(res.status, text));
   return JSON.parse(text) as T;
 }
 
