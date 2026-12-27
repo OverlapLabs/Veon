@@ -189,6 +189,7 @@ mod tests {
                 capability_mode: AdapterCapabilityMode::Passive,
                 surface: SessionSurface::Gui,
                 session_id: "custom-1".to_owned(),
+                name: None,
                 title: "Custom tool thread".to_owned(),
                 preview: "Preview".to_owned(),
                 workspace_path: None,

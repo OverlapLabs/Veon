@@ -100,6 +100,16 @@ pub(crate) fn timestamp_from_epoch(raw: i64) -> Option<DateTime<Utc>> {
     }
 }
 
+/// A local client name may become the default public mention label.
+pub(crate) fn session_name(raw: &str, id: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case(id) {
+        return None;
+    }
+    let clean = crate::scrubber::scrub_outbound_text(raw).redacted_text;
+    Some(clean.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 pub(crate) fn truncate_preview(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = collapsed.chars();

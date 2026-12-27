@@ -109,6 +109,7 @@ export interface DiscoveredSession {
   capability_mode: AdapterCapabilityMode;
   surface: SessionSurface;
   session_id: string;
+  name?: string | null;
   title: string;
   preview: string;
   workspace_path: string | null;
