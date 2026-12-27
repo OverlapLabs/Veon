@@ -12,7 +12,9 @@ pub(super) fn summarize(input: &CheckpointSynthesisInput) -> SynthesizedCheckpoi
     let mut chat: Vec<_> = input
         .messages
         .iter()
-        .filter(|m| m.kind == MessageKind::Chat && !m.content.trim().is_empty())
+        .filter(|m| {
+            m.kind == MessageKind::Chat && !m.is_interrupted && !m.content.trim().is_empty()
+        })
         .collect();
     chat.sort_by_key(|m| m.seq);
     let total = chat.len();
@@ -28,6 +30,10 @@ pub(super) fn summarize(input: &CheckpointSynthesisInput) -> SynthesizedCheckpoi
         .collect();
     let summary = if messages.is_empty() {
         "暂无可整理的讨论消息。".to_owned()
+    } else if let [message] = messages
+        && let Some(note) = published_summary(&message.content)
+    {
+        scrub_outbound_text(note).redacted_text
     } else {
         render(messages, &input.participants, manual)
     };
@@ -68,7 +74,9 @@ fn render(messages: &[&RoomMessage], participants: &[ParticipantSummary], manual
             .find(|p| p.room_id == message.room_id && Some(p.id) == message.sender_participant_id)
             .map_or("成员", |p| p.display_name.as_str());
         let author = excerpt(name, 50);
-        let body = excerpt(&message.content, 160);
+        let lead =
+            published_summary(&message.content).map_or(message.content.as_str(), summary_lead);
+        let body = excerpt(lead, 160);
         if !manual {
             points.push(format!("- {author}: {body}"));
             continue;
@@ -99,6 +107,43 @@ fn render(messages: &[&RoomMessage], participants: &[ParticipantSummary], manual
         .map(|(heading, lines)| format!("### {heading}\n{}", lines.join("\n")))
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// Match the full envelope written by `RoomActor::on_publish_summary`. A heading
+/// or source line on its own is ordinary user text and must survive unchanged.
+pub(super) fn published_summary(content: &str) -> Option<&str> {
+    let (note, refs) = content
+        .strip_prefix("**讨论小结**\n\n")?
+        .rsplit_once("\n\n来源消息 · ")?;
+    (!note.trim().is_empty() && refs.split('、').all(is_message_number)).then_some(note)
+}
+
+fn is_message_number(value: &str) -> bool {
+    value
+        .strip_prefix('#')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Only skip our known section names and the generated Markdown attribution.
+pub(super) fn summary_lead(note: &str) -> &str {
+    for line in note.lines().map(str::trim) {
+        if matches!(line, "" | "### 讨论要点" | "### 分歧" | "### 待确认")
+            || line.starts_with("```")
+        {
+            continue;
+        }
+        let mut lead = line;
+        if let Some((_, tail)) = line.strip_prefix("- **").and_then(|s| s.split_once("**（"))
+            && let Some((number, body)) = tail.split_once("） ")
+            && is_message_number(number)
+        {
+            lead = body.trim();
+        }
+        if !lead.is_empty() {
+            return lead;
+        }
+    }
+    ""
 }
 
 fn excerpt(text: &str, limit: usize) -> String {

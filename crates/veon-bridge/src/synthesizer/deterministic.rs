@@ -6,6 +6,7 @@ use veon_protocol::{
     RejectedOption,
 };
 
+use super::checkpoint::summary_lead;
 use super::sources::{Member, Message, Sources, scrub};
 use crate::error::BridgeError;
 use crate::synthesizer::roadmap::synthesize_roadmap_patch_deterministic;
@@ -78,11 +79,6 @@ pub(super) fn draft(input: &Sources) -> SynthesizedDecisionDraft {
         inferred_fields.push("agent_actions".to_owned());
     }
 
-    let mut diff_summary = input.coverage.clone();
-    if relevant.len() > 3 {
-        diff_summary.push_str("正文摘录最近 3 条。");
-    }
-
     SynthesizedDecisionDraft {
         title: scrub(&title),
         content: scrub(&content),
@@ -99,14 +95,19 @@ pub(super) fn draft(input: &Sources) -> SynthesizedDecisionDraft {
             evidence_refs,
             inferred_fields,
             confidence: if relevant.is_empty() { 0.45 } else { 0.78 },
-            diff_summary,
+            diff_summary: input.coverage.clone(),
         },
     }
 }
 
 fn derive_title(room_title: &str, messages: &[Message]) -> String {
-    if let Some(last) = messages.last() {
-        let sentence = first_sentence(&last.content, 64);
+    for message in messages {
+        let lead = if message.is_summary {
+            summary_lead(&message.content)
+        } else {
+            &message.content
+        };
+        let sentence = first_sentence(lead, 64);
         if !sentence.is_empty() {
             return sentence;
         }
@@ -118,17 +119,13 @@ fn derive_conclusion(messages: &[Message]) -> String {
     if messages.is_empty() {
         return "待补充核心结论与接口契约。".to_owned();
     }
-    if messages.len() == 1 {
-        return messages[0].content.trim().to_owned();
-    }
+    // Sources already enforces the message and character budgets. Preserve
+    // complete statements and their order, including objections and questions.
     messages
         .iter()
-        .rev()
-        .take(3)
-        .rev()
-        .map(|m| first_sentence(&m.content, 240))
+        .map(|m| m.content.as_str())
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n\n")
 }
 
 fn extract_rejected_options(messages: &[Message]) -> Vec<RejectedOption> {
@@ -142,10 +139,7 @@ fn extract_rejected_options(messages: &[Message]) -> Vec<RejectedOption> {
         "do not use",
     ];
     let mut out = Vec::new();
-    for msg in messages
-        .iter()
-        .filter(|m| !m.is_interrupted && !m.truncated)
-    {
+    for msg in messages.iter().filter(|m| !m.is_summary && !m.truncated) {
         for line in msg.content.lines() {
             let trimmed = line.trim().trim_start_matches(['-', '*', '•']).trim();
             let lower = trimmed.to_ascii_lowercase();
@@ -168,10 +162,7 @@ fn extract_rejected_options(messages: &[Message]) -> Vec<RejectedOption> {
 
 fn extract_agent_actions(messages: &[Message], participants: &[Member]) -> Vec<AgentActionItem> {
     let mut actions = Vec::new();
-    for message in messages
-        .iter()
-        .filter(|m| !m.is_interrupted && !m.truncated)
-    {
+    for message in messages.iter().filter(|m| !m.is_summary && !m.truncated) {
         for line in message.content.lines() {
             let line = line.trim().trim_start_matches(['-', '*', '•']).trim();
             if line.contains(['?', '？']) {
@@ -252,7 +243,13 @@ pub(super) fn first_sentence(text: &str, max_chars: usize) -> String {
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with("```"))
         .unwrap_or("");
-    let cleaned = line.trim_start_matches(['#', '-', '*', '>', ' ']).trim();
+    let cleaned = line.trim_start_matches(['#', '-', '>', ' ']).trim();
+    let cleaned = cleaned.strip_prefix("* ").unwrap_or(cleaned);
+    let cleaned = cleaned
+        .strip_prefix("**")
+        .and_then(|s| s.strip_suffix("**"))
+        .unwrap_or(cleaned)
+        .trim();
     let mut chars = cleaned.chars();
     let head: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {

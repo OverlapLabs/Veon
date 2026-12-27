@@ -6,7 +6,7 @@ use veon_protocol::{
     ParticipantId, ParticipantKind, ParticipantStatus, RoomId, UserId,
 };
 
-use super::DecisionSynthesisInput;
+use super::{DecisionSynthesisInput, checkpoint::published_summary};
 use crate::{BridgeError, scrub_outbound_text};
 
 const MAX_MESSAGES: usize = 96;
@@ -33,7 +33,7 @@ pub(super) struct Message {
     pub mentions: Vec<ParticipantId>,
     pub content: String,
     pub referenced_files: Vec<String>,
-    pub is_interrupted: bool,
+    pub is_summary: bool,
     pub truncated: bool,
 }
 
@@ -66,6 +66,7 @@ impl Sources {
             .iter()
             .filter(|m| {
                 m.kind == MessageKind::Chat
+                    && !m.is_interrupted
                     && !m.content.trim().is_empty()
                     && (anchors.is_empty() || anchors.contains(&m.id))
             })
@@ -88,7 +89,8 @@ impl Sources {
             if remaining == 0 {
                 break;
             }
-            let mut content = scrub(&m.content);
+            let summary = published_summary(&m.content);
+            let mut content = scrub(summary.unwrap_or(&m.content));
             let mut truncated = false;
             if let Some((end, _)) = content.char_indices().nth(remaining) {
                 content.truncate(end);
@@ -101,7 +103,7 @@ impl Sources {
                 sender_participant_id: m.sender_participant_id,
                 mentions: m.mentions.clone(),
                 content,
-                is_interrupted: m.is_interrupted,
+                is_summary: summary.is_some(),
                 truncated,
                 referenced_files: m
                     .referenced_files

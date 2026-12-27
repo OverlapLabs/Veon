@@ -364,6 +364,116 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn fallback_keeps_every_selected_message_in_order_and_preserves_line_breaks()
+    -> Result<(), BridgeError> {
+        let mut input = sample_input();
+        let agent = &input.participants[0];
+        let texts = [
+            "先做原型。\n仍有风险。",
+            "不建议提前上线。",
+            "第二个想法",
+            "工期未确定",
+            "最后一条",
+        ];
+        let mut messages: Vec<_> = (3..)
+            .zip(texts)
+            .map(|(seq, text)| sample_message(agent.room_id, seq, agent.id, text, ""))
+            .collect();
+        let ids: Vec<_> = messages.iter().map(|m| m.id).collect();
+        messages.reverse();
+        input.anchor_message_ids = messages.iter().map(|m| m.id).collect();
+        input.messages.extend(messages);
+        let draft = LocalRunnerSynthesizer::new(None, None)
+            .synthesize_decision_draft(&input)
+            .await?;
+        assert_eq!(draft.content, texts.join("\n\n"));
+        assert_eq!(draft.title, "先做原型。");
+        assert_eq!(draft.source_message_ids, ids);
+        assert_eq!(draft.ai_provenance.source_message_ids, ids);
+        assert!(!draft.ai_provenance.diff_summary.contains("最近 3 条"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn published_note_keeps_objections_but_drops_only_the_generated_wrapper()
+    -> Result<(), BridgeError> {
+        let mut input = sample_input();
+        let note = "### 讨论要点\n- **Alex**（#1） 建议先做原型。\n\n### 分歧\n- **Lin**（#2） 不同意第一版。\n\n### 待确认\n- 下周可以吗？";
+        let mut published = input.messages[1].clone();
+        published.content = format!("**讨论小结**\n\n{note}\n\n来源消息 · #1、#2");
+        input.anchor_message_ids = vec![published.id];
+        input.messages = vec![published];
+        let draft = DeterministicLocalSynthesizer
+            .synthesize_decision_draft(&input)
+            .await?;
+        assert_eq!(draft.content, note);
+        assert_eq!(draft.title, "建议先做原型。");
+        assert_eq!(draft.source_message_ids, input.anchor_message_ids);
+        assert_eq!(draft.agent_actions.len(), 0);
+        assert_eq!(draft.rejected_options.len(), 0);
+        let summary = DeterministicLocalSynthesizer
+            .synthesize_checkpoint_summary(&CheckpointSynthesisInput {
+                kind: CheckpointKind::ManualCheckpoint,
+                source_checkpoint_id: None,
+                messages: input.messages,
+                participants: input.participants,
+            })
+            .await?;
+        assert_eq!(summary.summary, note);
+        Ok(())
+    }
+
+    #[test]
+    fn prose_resembling_a_note_keeps_user_authored_headings_and_sources() -> Result<(), BridgeError>
+    {
+        let mut input = sample_input();
+        input.anchor_message_ids = vec![input.messages[0].id];
+        for text in [
+            "**讨论小结**\n\n只是一个标题",
+            "**讨论小结**\n\n参考说明\n\n来源消息 · #2 不是引用",
+            "普通消息\n\n来源消息 · #2、#3",
+            "**讨论小结**\n\n保留格式\n\n来源消息 · #2、#3\n附注",
+        ] {
+            text.clone_into(&mut input.messages[0].content);
+            let draft = deterministic::draft(&Sources::scoped(&input)?);
+            assert_eq!(draft.content, text);
+            assert_ne!(draft.title, "讨论小结**");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn interrupted_replies_never_supply_text_ids_files_or_context() -> Result<(), BridgeError>
+    {
+        let mut input = sample_input();
+        input.messages[1].is_interrupted = true;
+        let sources = Sources::scoped(&input)?;
+        let prompt = serde_json::to_string(&sources)?;
+        for excluded in ["分页", "page.rs", "approved pagination context"] {
+            assert!(!prompt.contains(excluded));
+        }
+        let first = input.messages[0].id;
+        let draft = deterministic::draft(&sources);
+        assert_eq!(draft.source_message_ids, [first]);
+        assert_eq!(draft.referenced_files, ["earlier.rs"]);
+        input.anchor_message_ids = vec![input.messages[1].id];
+        assert_eq!(Sources::scoped(&input)?.messages.len(), 0);
+        let summary = DeterministicLocalSynthesizer
+            .synthesize_checkpoint_summary(&CheckpointSynthesisInput {
+                kind: CheckpointKind::ManualCheckpoint,
+                source_checkpoint_id: None,
+                messages: input.messages,
+                participants: input.participants,
+            })
+            .await?;
+        assert!(!summary.summary.contains("分页"));
+        assert_eq!(summary.source_message_ids, [first]);
+        assert_eq!(summary.ai_provenance.source_message_ids, [first]);
+        assert_eq!(summary.ai_provenance.evidence_refs, ["earlier.rs"]);
+        Ok(())
+    }
+
     #[test]
     fn only_explicit_unambiguous_responsibilities_become_actions() -> Result<(), BridgeError> {
         let mut input = sample_input();
