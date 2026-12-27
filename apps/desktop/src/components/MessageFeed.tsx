@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type WheelEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type WheelEvent } from 'react';
 import { flushSync } from 'react-dom';
 import {
   ArrowDown,
@@ -54,7 +54,8 @@ import {
 import { MarkdownMessage } from './MarkdownMessage';
 import { TurnActivity, turnKey } from './TurnActivity';
 import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
-import { NEAR_BOTTOM_THRESHOLD_PX, useFeedRead } from './useFeedRead';
+import { feedPosition, followBehavior } from '../utils/feedScroll';
+import { useFeedRead } from './useFeedRead';
 
 export interface StopTurnTarget {
   participantId?: string;
@@ -84,7 +85,6 @@ interface MessageFeedProps {
   onDismissPreservedTurn: (turnRunId: string) => void;
 }
 
-const SCROLL_TO_BOTTOM_SHOW_PX = 120;
 const DECISION_BOUNDARY_LABEL = '本轮讨论结束';
 const LIGHTBOX_MIN_ZOOM = 0.5;
 const LIGHTBOX_MAX_ZOOM = 3;
@@ -228,7 +228,7 @@ export function MessageFeed({
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const [stoppingKeys, setStoppingKeys] = useState<Record<string, boolean>>({});
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [position, setPosition] = useState<ReturnType<typeof feedPosition>>('bottom');
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [lightboxZoom, setLightboxZoom] = useState(1);
   const [lightboxDownloaded, setLightboxDownloaded] = useState(false);
@@ -663,7 +663,9 @@ export function MessageFeed({
     scrollAnchorRef.current = null;
   };
 
-  const scrollFeedToBottom = (behavior: ScrollBehavior) => {
+  const scrollFeedToBottom = (requested: ScrollBehavior) => {
+    const behavior = followBehavior(requested, performance.now() < autoScrollingUntilRef.current,
+      requested === 'smooth' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     const feed = feedRef.current;
     if (feed) {
       if (behavior === 'auto') {
@@ -681,7 +683,7 @@ export function MessageFeed({
   const jumpToBottom = (behavior: ScrollBehavior) => {
     isNearBottomRef.current = true;
     scrollAnchorRef.current = null;
-    setShowScrollToBottom(false);
+    setPosition('bottom');
     scrollFeedToBottom(behavior);
     const feed = feedRef.current;
     if (feed) {
@@ -706,11 +708,12 @@ export function MessageFeed({
     }
 
     const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-    if (distanceToBottom <= NEAR_BOTTOM_THRESHOLD_PX) {
-      autoScrollingUntilRef.current = 0;
+    const nextPosition = feedPosition(distanceToBottom);
+    if (nextPosition === 'bottom') {
+      if (distanceToBottom <= 1) autoScrollingUntilRef.current = 0;
       isNearBottomRef.current = true;
       scrollAnchorRef.current = null;
-      setShowScrollToBottom(false);
+      setPosition('bottom');
       scrollMemoryRef.current.set(activeContextKeyRef.current, {
         scrollTop: feed.scrollTop,
         isNearBottom: true,
@@ -721,7 +724,7 @@ export function MessageFeed({
       return;
     }
     isNearBottomRef.current = false;
-    setShowScrollToBottom(distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX);
+    setPosition(nextPosition);
     captureScrollAnchor();
     scrollMemoryRef.current.set(activeContextKeyRef.current, {
       scrollTop: feed.scrollTop,
@@ -734,6 +737,7 @@ export function MessageFeed({
   };
 
   const toggleHistory = () => {
+    cancelAutoScrollOnUserInput();
     // Measure the updated feed even when adding or removing rows fires no scroll event.
     flushSync(() => {
       if (showHistoricalRounds) setSelectedIds(null);
@@ -779,7 +783,7 @@ export function MessageFeed({
       if (isNearBottomRef.current) {
         autoScrollingUntilRef.current = 0;
         currentFeed.scrollTop = currentFeed.scrollHeight;
-        setShowScrollToBottom(false);
+        setPosition('bottom');
         scrollMemoryRef.current.set(activeContextKeyRef.current, {
           scrollTop: currentFeed.scrollTop,
           isNearBottom: true,
@@ -804,9 +808,7 @@ export function MessageFeed({
 
       const distanceToBottom =
         currentFeed.scrollHeight - currentFeed.scrollTop - currentFeed.clientHeight;
-      setShowScrollToBottom(
-        !isNearBottomRef.current && distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX,
-      );
+      setPosition(feedPosition(distanceToBottom));
       scrollMemoryRef.current.set(activeContextKeyRef.current, {
         scrollTop: currentFeed.scrollTop,
         isNearBottom: isNearBottomRef.current,
@@ -844,8 +846,8 @@ export function MessageFeed({
     [visibleStreamingTurns],
   );
 
-  // Restore saved scroll position or jump to bottom on room/view switch; follow new messages while pinned near bottom.
-  useEffect(() => {
+  // Decide before the previous animation's scroll event sees the newly appended rows.
+  useLayoutEffect(() => {
     const viewKey = selectedAgentId ?? '__all__';
     const nextContextKey = `${room.id}::${viewKey}`;
     const prev = scrollTrackRef.current;
@@ -860,6 +862,7 @@ export function MessageFeed({
     };
 
     if (switchedContext) {
+      autoScrollingUntilRef.current = 0;
       if (restoreRafRef.current !== null) {
         window.cancelAnimationFrame(restoreRafRef.current);
         restoreRafRef.current = null;
@@ -878,9 +881,7 @@ export function MessageFeed({
             feed.scrollTop = Math.min(saved.scrollTop, maxScrollTop);
             isNearBottomRef.current = saved.isNearBottom;
             const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-            setShowScrollToBottom(
-              !isNearBottomRef.current && distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX,
-            );
+            setPosition(feedPosition(distanceToBottom));
             captureScrollAnchor();
             scrollMemoryRef.current.set(nextContextKey, {
               scrollTop: feed.scrollTop,
@@ -907,7 +908,7 @@ export function MessageFeed({
       const feed = feedRef.current;
       if (feed) {
         const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-        setShowScrollToBottom(distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX);
+        setPosition(feedPosition(distanceToBottom));
       }
     }
   }, [room.id, selectedAgentId, lastVisibleMessageId, lastVisibleMessageIsMine]);
@@ -919,7 +920,7 @@ export function MessageFeed({
       const feed = feedRef.current;
       if (feed) {
         const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-        setShowScrollToBottom(distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX);
+        setPosition(feedPosition(distanceToBottom));
       }
       return;
     }
@@ -932,7 +933,7 @@ export function MessageFeed({
   ]);
 
   const { inFeed, hidden } = useFeedRead(feedRef, room.id, scopedMessages, unread, onRead);
-  const showReturnButton = canCollapseHistory || showScrollToBottom || (inFeed > 0 && !isNearBottomRef.current);
+  const showReturnButton = canCollapseHistory || position === 'away' || (inFeed > 0 && position === 'near');
   const returnTitle = inFeed ? `${inFeed} 条新消息，${returnLabel}` : returnLabel;
 
   const toggleCard = (id: string) => {
@@ -1404,6 +1405,11 @@ export function MessageFeed({
         onScroll={handleFeedScroll}
         onWheel={(e) => {
           if (e.deltaY < 0) cancelAutoScrollOnUserInput();
+        }}
+        onKeyDown={(e) => {
+          if (['PageUp', 'Home', 'ArrowUp'].includes(e.key) || (e.shiftKey && e.key === ' ')) {
+            cancelAutoScrollOnUserInput();
+          }
         }}
         onTouchStart={cancelAutoScrollOnUserInput}
         onPointerDown={cancelAutoScrollOnUserInput}

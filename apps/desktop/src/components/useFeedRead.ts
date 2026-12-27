@@ -1,7 +1,6 @@
 import { useEffect, useMemo, type RefObject } from 'react';
 import type { RoomMessage } from '../types/protocol';
-
-export const NEAR_BOTTOM_THRESHOLD_PX = 64;
+import { NEAR_BOTTOM_THRESHOLD_PX } from '../utils/feedScroll';
 
 export function useFeedRead(
   feedRef: RefObject<HTMLDivElement | null>,
