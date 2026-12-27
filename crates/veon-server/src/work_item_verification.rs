@@ -87,7 +87,7 @@ pub(crate) fn manual_signoff(
     Ok(EvidenceRecord {
         id: EvidenceId::new(),
         kind: HUMAN_SIGNOFF.to_owned(),
-        reference: format!("{} ({})", user.display_name, user.user_id),
+        reference: user.signoff_reference(),
         summary: note.trim().to_owned(),
         verification_status: VerificationStatus::Verified,
         created_at: Utc::now(),

@@ -13,6 +13,7 @@ use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
 use crate::http_projects::save_updated_snapshot;
 use crate::http_rooms::{require_human_member, require_room, validate_agent_owner};
+use crate::work_item_verification::HUMAN_SIGNOFF;
 
 pub(crate) async fn upsert_decision_draft(
     State(state): State<Arc<AppState>>,
@@ -106,13 +107,20 @@ pub(crate) async fn verify_decision(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
-    Json(req): Json<VerifyDecisionRequest>,
+    Json(mut req): Json<VerifyDecisionRequest>,
 ) -> Result<Json<DecisionRecord>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
     let snapshot = handle.snapshot(None).await?;
     require_human_member(&snapshot.participants, user.user_id)?;
 
+    // Older clients send a user reference. Only the authenticated reviewer can sign.
+    for ev in &mut req.evidences {
+        if ev.kind.trim().eq_ignore_ascii_case(HUMAN_SIGNOFF) {
+            HUMAN_SIGNOFF.clone_into(&mut ev.kind);
+            ev.reference = user.signoff_reference();
+        }
+    }
     let submitted = req.evidences.len();
     let verified = handle.verify_decision(decision_id, req).await?;
 

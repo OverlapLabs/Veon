@@ -16,6 +16,12 @@ pub struct AuthenticatedUser {
     pub display_name: String,
 }
 
+impl AuthenticatedUser {
+    pub(crate) fn signoff_reference(&self) -> String {
+        format!("{} ({})", self.display_name, self.user_id)
+    }
+}
+
 #[async_trait]
 pub trait AuthProvider: Send + Sync {
     fn mode(&self) -> AuthMode;

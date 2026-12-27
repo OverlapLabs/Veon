@@ -253,7 +253,7 @@ async fn structured_decision_governance_handoff_and_verification() -> Result<()>
     assert_eq!(verified.status, DecisionStatus::Confirmed);
     assert_eq!(verified.verification_status, VerificationStatus::Verified);
     assert_eq!(verified.acks, adopted.acks);
-    verify_regression(&client, &base, &verified).await?;
+    verify_regression(&client, &base, &verified, zhou_id).await?;
     Ok(())
 }
 
@@ -376,7 +376,12 @@ async fn amend_and_emergency_override_supersede_old_decision_from_baseline() -> 
     Ok(())
 }
 
-async fn verify_regression(client: &Client, base: &str, decision: &DecisionRecord) -> Result<()> {
+async fn verify_regression(
+    client: &Client,
+    base: &str,
+    decision: &DecisionRecord,
+    reviewer: UserId,
+) -> Result<()> {
     let url = format!(
         "{base}/api/v1/rooms/{}/decisions/{}",
         decision.room_id, decision.id
@@ -417,9 +422,9 @@ async fn verify_regression(client: &Client, base: &str, decision: &DecisionRecor
     );
     let failed: DecisionRecord = client
         .post(format!("{url}/verify"))
-        .bearer_auth("dev:lin:Lin")
+        .bearer_auth("dev:zhou:Zhou")
         .json(&json!({"evidences": [{
-            "kind": "human_signoff", "reference": "pagination review",
+            "kind": " Human_Signoff ", "reference": format!("user:{}", decision.author_user_id),
             "summary": "Cursor repeats a row.", "verification_status": "failed"
         }]}))
         .send()
@@ -431,6 +436,9 @@ async fn verify_regression(client: &Client, base: &str, decision: &DecisionRecor
     assert_eq!(failed.verification_status, VerificationStatus::Failed);
     assert_eq!(failed.acks, late.acks);
     assert_eq!(failed.evidences.len(), 2);
+    assert_eq!(failed.evidences[0].reference, "cargo test pagination");
+    assert_eq!(failed.evidences[1].kind, "human_signoff");
+    assert_eq!(failed.evidences[1].reference, format!("Zhou ({reviewer})"));
     Ok(())
 }
 
