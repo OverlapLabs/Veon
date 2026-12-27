@@ -21,6 +21,7 @@ use crate::synthesizer::{
     RoadmapSynthesisInput, SynthesizedCheckpoint, SynthesizedDecisionDraft,
     SynthesizedRoadmapPatch, Synthesizer,
 };
+use crate::transport::LocalParticipantBinding;
 
 const SYNTHESIS_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -31,6 +32,7 @@ const SYNTHESIS_TIMEOUT: Duration = Duration::from_secs(45);
 pub struct LocalRunnerSynthesizer {
     adapter: Option<Arc<dyn AgentAdapter>>,
     workspace_root: Option<PathBuf>,
+    participant_id: Option<ParticipantId>,
     fallback: DeterministicLocalSynthesizer,
 }
 
@@ -39,7 +41,15 @@ impl LocalRunnerSynthesizer {
         Self {
             adapter,
             workspace_root,
+            participant_id: None,
             fallback: DeterministicLocalSynthesizer,
+        }
+    }
+
+    pub fn from_binding(binding: LocalParticipantBinding) -> Self {
+        Self {
+            participant_id: Some(binding.participant_id),
+            ..Self::new(Some(binding.adapter), Some(binding.workspace_root))
         }
     }
 
@@ -156,6 +166,7 @@ impl Synthesizer for LocalRunnerSynthesizer {
                 },
                 ai_provenance: AiProvenance {
                     synthesizer: "local_agent".to_owned(),
+                    synthesizer_participant_id: self.participant_id,
                     source_checkpoint_id: input.source_checkpoint_id,
                     source_message_ids: base.source_message_ids,
                     evidence_refs: base.ai_provenance.evidence_refs,
@@ -203,6 +214,8 @@ fn parse_embedded_json<T: serde::de::DeserializeOwned>(raw: &str) -> Option<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use chrono::Utc;
     use veon_protocol::{
         AdapterCapabilityMode, AdapterKind, CheckpointKind, DecisionId, DecisionRecord,
@@ -212,6 +225,108 @@ mod tests {
     };
 
     use super::*;
+    use crate::{AdapterCliStatus, DiscoveredSession, WriteBackOutcome};
+
+    struct DraftAdapter(&'static str);
+
+    #[async_trait]
+    impl AgentAdapter for DraftAdapter {
+        fn kind(&self) -> AdapterKind {
+            AdapterKind::Custom
+        }
+
+        fn capability_mode(&self) -> AdapterCapabilityMode {
+            AdapterCapabilityMode::Active
+        }
+
+        fn cli_status(&self) -> AdapterCliStatus {
+            AdapterCliStatus {
+                adapter_kind: self.kind(),
+                cli_name: "test".to_owned(),
+                available: true,
+                resolved_path: None,
+                configured_path: None,
+                install_hint: None,
+            }
+        }
+
+        async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError> {
+            Ok(Vec::new())
+        }
+
+        async fn run_read_only_turn(
+            &self,
+            request: &TurnStartPayload,
+            _workspace_root: &Path,
+            tx: mpsc::Sender<LocalTurnEvent>,
+            _cancel: CancellationToken,
+        ) -> Result<(), BridgeError> {
+            assert!(request.read_only);
+            tx.send(LocalTurnEvent::Done {
+                content: self.0.to_owned(),
+                referenced_files: Vec::new(),
+                session_id: Some("private-session".to_owned()),
+            })
+            .await
+            .map_err(|err| BridgeError::Internal(err.to_string()))
+        }
+
+        async fn write_back_decision(
+            &self,
+            _workspace_root: &Path,
+            _payload: &veon_protocol::DecisionSyncPayload,
+        ) -> Result<WriteBackOutcome, BridgeError> {
+            Err(BridgeError::Internal("unexpected write-back".to_owned()))
+        }
+    }
+
+    #[tokio::test]
+    async fn only_successful_agent_drafts_name_the_bound_participant() -> Result<(), BridgeError> {
+        let room_id = RoomId::new();
+        let participant_id = ParticipantId::new();
+        let input = DecisionSynthesisInput {
+            room_title: "Example".to_owned(),
+            source_checkpoint_id: None,
+            messages: Vec::new(),
+            participants: Vec::new(),
+            contexts: Vec::new(),
+            anchor_message_ids: Vec::new(),
+        };
+        let bound = |reply| {
+            LocalRunnerSynthesizer::from_binding(LocalParticipantBinding {
+                room_id,
+                participant_id,
+                workspace_root: PathBuf::from("/private-workspace"),
+                adapter: Arc::new(DraftAdapter(reply)),
+            })
+        };
+        let success =
+            bound(r#"{"title":"A","content":"B","synthesizer_participant_id":"ignored"}"#)
+                .synthesize_decision_draft(&input)
+                .await?;
+        let mut wire = serde_json::to_value(&success.ai_provenance)?;
+        assert_eq!(wire["synthesizer"], "local_agent");
+        assert_eq!(
+            wire["synthesizer_participant_id"],
+            participant_id.to_string()
+        );
+        assert!(!wire.to_string().contains("private-"));
+
+        // An older saved agent draft has no participant id. Keep that absence on re-save.
+        if let Some(fields) = wire.as_object_mut() {
+            fields.remove("synthesizer_participant_id");
+        }
+        let historical: AiProvenance = serde_json::from_value(wire.clone())?;
+        assert_eq!(serde_json::to_value(historical)?, wire);
+
+        let fallback = bound("invalid JSON")
+            .synthesize_decision_draft(&input)
+            .await?;
+        let wire = serde_json::to_value(&fallback.ai_provenance)?;
+        assert_eq!(wire["synthesizer"], "local_runner");
+        assert!(wire.get("synthesizer_participant_id").is_none());
+        Ok(())
+    }
 
     fn sample_agent(
         room_id: RoomId,
@@ -303,6 +418,7 @@ mod tests {
         assert_eq!(draft.rejected_options.len(), 1);
         assert_eq!(draft.agent_actions.len(), 2);
         assert_eq!(draft.ai_provenance.synthesizer, "local_runner");
+        assert_eq!(draft.ai_provenance.synthesizer_participant_id, None);
         assert_ne!(draft.ai_provenance.inferred_fields.len(), 0);
 
         let decision = DecisionRecord {
@@ -344,6 +460,7 @@ mod tests {
         let patch = synth.synthesize_roadmap_patch(&input).await?;
 
         assert_eq!(patch.operations.len(), 3);
+        assert_eq!(patch.ai_provenance.synthesizer_participant_id, None);
         assert_ne!(patch.ai_provenance.inferred_fields.len(), 0);
 
         check_roadmap_replay(&synth, &mut input).await?;
@@ -357,6 +474,7 @@ mod tests {
             })
             .await?;
         assert_eq!(cp.kind, CheckpointKind::ManualCheckpoint);
+        assert_eq!(cp.ai_provenance.synthesizer_participant_id, None);
         Ok(())
     }
 

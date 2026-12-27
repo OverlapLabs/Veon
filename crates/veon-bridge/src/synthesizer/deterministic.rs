@@ -61,6 +61,7 @@ impl Synthesizer for DeterministicLocalSynthesizer {
             agent_actions,
             ai_provenance: AiProvenance {
                 synthesizer: "local_runner".to_owned(),
+                synthesizer_participant_id: None,
                 source_checkpoint_id: input.source_checkpoint_id,
                 source_message_ids,
                 evidence_refs,
@@ -122,6 +123,7 @@ impl Synthesizer for DeterministicLocalSynthesizer {
             source_message_ids: source_message_ids.clone(),
             ai_provenance: AiProvenance {
                 synthesizer: "local_runner".to_owned(),
+                synthesizer_participant_id: None,
                 source_checkpoint_id: input.source_checkpoint_id,
                 source_message_ids,
                 evidence_refs,

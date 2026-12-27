@@ -52,6 +52,7 @@ pub(super) fn synthesize_roadmap_patch_deterministic(
         operations,
         ai_provenance: AiProvenance {
             synthesizer: "local_runner".to_owned(),
+            synthesizer_participant_id: None,
             source_checkpoint_id: decision.source_checkpoint_id,
             source_message_ids: decision.source_message_ids.clone(),
             evidence_refs: decision.referenced_files.clone(),

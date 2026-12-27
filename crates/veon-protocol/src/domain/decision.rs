@@ -88,6 +88,10 @@ pub struct AgentActionItem {
 #[ts(export)]
 pub struct AiProvenance {
     pub synthesizer: String,
+    // The room participant whose bound adapter produced this decision draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub synthesizer_participant_id: Option<ParticipantId>,
     #[serde(default)]
     pub source_checkpoint_id: Option<CheckpointId>,
     #[serde(default)]

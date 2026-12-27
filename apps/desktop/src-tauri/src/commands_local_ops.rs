@@ -213,10 +213,7 @@ async fn resolve_synthesizer(
         && let Ok(client) = state.active_client().await
         && let Some(binding) = client.binding_for(rid, pid).await
     {
-        return Arc::new(LocalRunnerSynthesizer::new(
-            Some(binding.adapter),
-            Some(binding.workspace_root),
-        ));
+        return Arc::new(LocalRunnerSynthesizer::from_binding(binding));
     }
     Arc::new(DeterministicLocalSynthesizer)
 }
