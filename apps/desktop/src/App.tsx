@@ -26,6 +26,7 @@ import type {
 export function App() {
   const store = useVeonStore();
   const [section, setSection] = useState<NavSection>('chats');
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   // The room feed is the primary work surface. Context stays closed until the user asks for it.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
@@ -50,6 +51,14 @@ export function App() {
     () => Object.values(store.unreadByRoom).reduce((sum, n) => sum + n, 0),
     [store.unreadByRoom],
   );
+
+  const projectNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const project of store.projects) {
+      map[project.id] = project.name;
+    }
+    return map;
+  }, [store.projects]);
 
   const activeParticipants = store.activeSnapshot?.participants;
 
@@ -178,6 +187,7 @@ export function App() {
           <RoomListPane
             rooms={store.rooms}
             snapshots={store.snapshots}
+            projectNameById={projectNameById}
             activeRoomId={store.activeRoomId}
             currentUserId={currentUser.user_id}
             unreadByRoom={store.unreadByRoom}
@@ -196,6 +206,7 @@ export function App() {
               <>
                 <RoomHeader
                   snapshot={activeSnapshot}
+                  projects={store.projects}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
                   drawerOpen={drawerOpen}
@@ -203,6 +214,27 @@ export function App() {
                   onOpenMembersDrawer={() => {
                     setDrawerTab('members');
                     setDrawerOpen(true);
+                  }}
+                  onLinkProject={async (projectId) => {
+                    try {
+                      await store.linkRoomToProject(projectId, activeSnapshot.room.id);
+                      const name = projectNameById[projectId] ?? '项目';
+                      store.showToast('success', `已将当前群聊关联到「${name}」`);
+                    } catch (err) {
+                      store.showToast('error', `关联项目失败：${String(err)}`);
+                    }
+                  }}
+                  onUnlinkProject={async (projectId) => {
+                    try {
+                      await store.unlinkRoomFromProject(projectId, activeSnapshot.room.id);
+                      store.showToast('info', '已取消当前群聊的项目关联');
+                    } catch (err) {
+                      store.showToast('error', `取消项目关联失败：${String(err)}`);
+                    }
+                  }}
+                  onOpenProject={(projectId) => {
+                    setSelectedProjectId(projectId);
+                    setSection('projects');
                   }}
                   onInviteTeammate={() => void handleInviteTeammate()}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
@@ -375,6 +407,18 @@ export function App() {
 
       {section === 'projects' && (
         <ProjectsView
+          projects={store.projects}
+          projectsLoading={store.projectsLoading}
+          projectsLoaded={store.projectsLoaded}
+          rooms={store.rooms}
+          selectedProjectId={selectedProjectId}
+          onSelectProjectId={setSelectedProjectId}
+          onRefreshProjects={store.refreshProjects}
+          onProjectCreated={store.upsertProject}
+          onRoomSnapshot={store.applyRoomSnapshot}
+          onRefreshRooms={store.refreshRooms}
+          onLinkProjectRoom={store.linkRoomToProject}
+          onUnlinkProjectRoom={store.unlinkRoomFromProject}
           onToast={store.showToast}
           onOpenRoom={(roomId) => {
             setSection('chats');

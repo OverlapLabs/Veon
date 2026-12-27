@@ -46,6 +46,23 @@ pub async fn post_json<Req: Serialize + Sync, Res: DeserializeOwned>(
     decode_response(resp).await
 }
 
+pub async fn patch_json<Req: Serialize + Sync, Res: DeserializeOwned>(
+    state: &DesktopState,
+    path: &str,
+    body: &Req,
+) -> Result<Res, String> {
+    let (base, token) = state.active_credentials().await?;
+    let resp = state
+        .http
+        .patch(format!("{base}{path}"))
+        .bearer_auth(&token)
+        .json(body)
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
+    decode_response(resp).await
+}
+
 pub async fn post_empty<Res: DeserializeOwned>(
     state: &DesktopState,
     path: &str,

@@ -41,22 +41,13 @@ pub(crate) async fn save_snapshot(
     .bind(snapshot.project.updated_at)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM milestones WHERE project_id = $1")
-        .bind(snapshot.project.id.as_uuid())
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM work_items WHERE project_id = $1")
-        .bind(snapshot.project.id.as_uuid())
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM roadmap_patches WHERE project_id = $1")
-        .bind(snapshot.project.id.as_uuid())
-        .execute(&mut *tx)
-        .await?;
     for milestone in &snapshot.milestones {
         sqlx::query(
             "INSERT INTO milestones (id, project_id, title, target_outcome, created_at)
-             VALUES ($1, $2, $3, $4, $5)",
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (id) DO UPDATE SET
+                 title = EXCLUDED.title,
+                 target_outcome = EXCLUDED.target_outcome",
         )
         .bind(milestone.id.as_uuid())
         .bind(milestone.project_id.as_uuid())
@@ -66,8 +57,18 @@ pub(crate) async fn save_snapshot(
         .execute(&mut *tx)
         .await?;
     }
+    let work_item_ids: Vec<Uuid> = snapshot.work_items.iter().map(|i| i.id.as_uuid()).collect();
+    sqlx::query(
+        "DELETE FROM work_item_dependencies
+         WHERE work_item_id IN (SELECT id FROM work_items WHERE project_id = $1)",
+    )
+    .bind(snapshot.project.id.as_uuid())
+    .execute(&mut *tx)
+    .await?;
     for item in &snapshot.work_items {
-        insert_work_item(&mut tx, item).await?;
+        upsert_work_item(&mut tx, item).await?;
+    }
+    for item in &snapshot.work_items {
         for dependency in &item.depends_on_work_item_ids {
             sqlx::query(
                 "INSERT INTO work_item_dependencies (work_item_id, depends_on_work_item_id)
@@ -79,11 +80,23 @@ pub(crate) async fn save_snapshot(
             .await?;
         }
     }
+    sqlx::query("DELETE FROM work_items WHERE project_id = $1 AND NOT (id = ANY($2))")
+        .bind(snapshot.project.id.as_uuid())
+        .bind(&work_item_ids)
+        .execute(&mut *tx)
+        .await?;
+    let milestone_ids: Vec<Uuid> = snapshot.milestones.iter().map(|m| m.id.as_uuid()).collect();
+    sqlx::query("DELETE FROM milestones WHERE project_id = $1 AND NOT (id = ANY($2))")
+        .bind(snapshot.project.id.as_uuid())
+        .bind(&milestone_ids)
+        .execute(&mut *tx)
+        .await?;
     for patch in &snapshot.patches {
         sqlx::query(
             "INSERT INTO roadmap_patches
              (id, project_id, source_decision_id, operations, ai_provenance, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (id) DO NOTHING",
         )
         .bind(patch.id.as_uuid())
         .bind(patch.project_id.as_uuid())
@@ -166,7 +179,7 @@ pub(crate) async fn load_snapshot(
     }))
 }
 
-async fn insert_work_item(
+async fn upsert_work_item(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     item: &WorkItem,
 ) -> Result<(), ServerError> {
@@ -175,7 +188,15 @@ async fn insert_work_item(
          (id, project_id, milestone_id, title, target_outcome, acceptance_criteria, status,
           owner_user_id, linked_decision_ids, task_room_id, deliverables, effort_estimate,
           uncertainty, verification_evidences)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         ON CONFLICT (id) DO UPDATE SET
+          milestone_id = EXCLUDED.milestone_id, title = EXCLUDED.title,
+          target_outcome = EXCLUDED.target_outcome, acceptance_criteria = EXCLUDED.acceptance_criteria,
+          status = EXCLUDED.status, owner_user_id = EXCLUDED.owner_user_id,
+          linked_decision_ids = EXCLUDED.linked_decision_ids, task_room_id = EXCLUDED.task_room_id,
+          deliverables = EXCLUDED.deliverables, effort_estimate = EXCLUDED.effort_estimate,
+          uncertainty = EXCLUDED.uncertainty, verification_evidences = EXCLUDED.verification_evidences,
+          updated_at = NOW()",
     )
     .bind(item.id.as_uuid())
     .bind(item.project_id.as_uuid())

@@ -4,7 +4,7 @@ use sqlx::{PgPool, Row};
 use veon_protocol::{
     Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
     ParticipantSummary, Project, ProjectId, ProjectSnapshot, RoomId, RoomMessage,
-    RoomSnapshotPayload, RoomState, RoomSummary, TurnRun, UserId,
+    RoomSnapshotPayload, RoomState, RoomSummary, TurnRun, UserId, WorkItemId,
 };
 
 use crate::actor::RoomInvite;
@@ -91,14 +91,16 @@ impl RoomRepository for PgRoomRepository {
         sqlx::query(
             "INSERT INTO rooms (
                  id, title, mode, state, default_turn_limit, created_by,
-                 created_at, updated_at, archived_at
+                 project_id, work_item_id, created_at, updated_at, archived_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              ON CONFLICT (id) DO UPDATE SET
                  title = EXCLUDED.title,
                  mode = EXCLUDED.mode,
                  state = EXCLUDED.state,
                  default_turn_limit = EXCLUDED.default_turn_limit,
+                 project_id = EXCLUDED.project_id,
+                 work_item_id = EXCLUDED.work_item_id,
                  updated_at = EXCLUDED.updated_at,
                  archived_at = EXCLUDED.archived_at",
         )
@@ -108,6 +110,8 @@ impl RoomRepository for PgRoomRepository {
         .bind(room_state_str(room.state))
         .bind(i16::from(room.default_turn_limit.clamp(1, 20)))
         .bind(room.created_by.as_uuid())
+        .bind(room.project_id.map(ProjectId::as_uuid))
+        .bind(room.work_item_id.map(WorkItemId::as_uuid))
         .bind(room.created_at)
         .bind(room.updated_at)
         .bind(archived_at)
@@ -118,7 +122,8 @@ impl RoomRepository for PgRoomRepository {
 
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {
         let maybe_room = sqlx::query(
-            "SELECT id, title, mode, state, default_turn_limit, created_by, created_at, updated_at
+            "SELECT id, title, mode, state, default_turn_limit, created_by,
+                    project_id, work_item_id, created_at, updated_at
              FROM rooms
              WHERE id = $1",
         )
@@ -138,6 +143,12 @@ impl RoomRepository for PgRoomRepository {
             state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
             default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
             created_by: UserId::from_uuid(row.try_get("created_by")?),
+            project_id: row
+                .try_get::<Option<uuid::Uuid>, _>("project_id")?
+                .map(ProjectId::from_uuid),
+            work_item_id: row
+                .try_get::<Option<uuid::Uuid>, _>("work_item_id")?
+                .map(WorkItemId::from_uuid),
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
         };

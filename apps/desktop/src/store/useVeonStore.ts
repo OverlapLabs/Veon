@@ -13,6 +13,7 @@ import type {
   MountSessionArgs,
   ParticipantSummary,
   PreservedTurn,
+  Project,
   RoomMessage,
   RoomMode,
   RoomSnapshotPayload,
@@ -120,6 +121,9 @@ function mergeMessages(existing: RoomMessage[], incoming: RoomMessage[]): RoomMe
 export function useVeonStore() {
   const [connection, setConnection] = useState<ConnectionInfo | null>(null);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [snapshots, setSnapshots] = useState<Record<string, RoomSnapshotPayload>>({});
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
@@ -493,6 +497,51 @@ export function useVeonStore() {
     setRooms(res.rooms);
     return res.rooms;
   }, []);
+
+  const refreshProjects = useCallback(async () => {
+    setProjectsLoading(true);
+    try {
+      const res = await veonClient.listProjects();
+      setProjects(res.projects);
+      return res.projects;
+    } finally {
+      setProjectsLoaded(true);
+      setProjectsLoading(false);
+    }
+  }, []);
+
+  const upsertProject = useCallback((project: Project) => {
+    setProjects((prev) => [project, ...prev.filter((p) => p.id !== project.id)]);
+    setProjectsLoaded(true);
+  }, []);
+
+  const applyRoomSnapshot = useCallback(
+    (snap: RoomSnapshotPayload) => {
+      storeRoomSnapshot(snap);
+      setRooms((prev) =>
+        upsertById(prev, snap.room).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+      );
+    },
+    [storeRoomSnapshot],
+  );
+
+  const linkRoomToProject = useCallback(
+    async (projectId: string, roomId: string) => {
+      const snap = await veonClient.linkProjectRoom(projectId, { room_id: roomId });
+      applyRoomSnapshot(snap);
+      return snap;
+    },
+    [applyRoomSnapshot],
+  );
+
+  const unlinkRoomFromProject = useCallback(
+    async (projectId: string, roomId: string) => {
+      const snap = await veonClient.unlinkProjectRoom(projectId, roomId);
+      applyRoomSnapshot(snap);
+      return snap;
+    },
+    [applyRoomSnapshot],
+  );
 
   const openRoom = useCallback(
     async (roomId: string) => {
@@ -901,6 +950,7 @@ export function useVeonStore() {
         setConnection(info);
         if (info.connected) {
           void refreshRooms();
+          void refreshProjects().catch(() => {});
           void refreshLocalSessions();
         }
       })
@@ -911,7 +961,7 @@ export function useVeonStore() {
       unlistenWs?.();
       unlistenStatus?.();
     };
-  }, [handleWsEnvelope, refreshLocalSessions, refreshRooms]);
+  }, [handleWsEnvelope, refreshLocalSessions, refreshProjects, refreshRooms]);
 
   const connect = useCallback(
     async (serverUrl: string, token: string) => {
@@ -925,6 +975,7 @@ export function useVeonStore() {
         throw new Error(errText);
       }
       const list = await refreshRooms();
+      void refreshProjects().catch(() => {});
       void refreshLocalSessions();
       for (const room of list) {
         void veonClient.subscribeRoom(room.id, null).catch(() => {});
@@ -933,7 +984,7 @@ export function useVeonStore() {
         await openRoom(list[0].id);
       }
     },
-    [openRoom, refreshLocalSessions, refreshRooms],
+    [openRoom, refreshLocalSessions, refreshProjects, refreshRooms],
   );
 
   const disconnect = useCallback(async () => {
@@ -948,6 +999,9 @@ export function useVeonStore() {
     streamingByRoomRef.current = {};
     preservedTurnsRef.current = {};
     setRooms([]);
+    setProjects([]);
+    setProjectsLoading(false);
+    setProjectsLoaded(false);
     setSnapshots({});
     setActiveRoomId(null);
     setUnreadByRoom({});
@@ -1130,6 +1184,9 @@ export function useVeonStore() {
     connection,
     currentUser,
     rooms,
+    projects,
+    projectsLoading,
+    projectsLoaded,
     snapshots,
     activeRoomId,
     activeSnapshot,
@@ -1156,6 +1213,11 @@ export function useVeonStore() {
     connect,
     disconnect,
     refreshRooms,
+    refreshProjects,
+    upsertProject,
+    applyRoomSnapshot,
+    linkRoomToProject,
+    unlinkRoomFromProject,
     refreshLocalSessions,
     refreshCliStatuses,
     configureAdapterCliPath,

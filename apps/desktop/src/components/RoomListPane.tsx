@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import {
   Archive,
   ChevronDown,
+  FolderKanban,
   MessageSquarePlus,
   Plus,
   RotateCcw,
@@ -14,6 +15,7 @@ import { GroupAvatar, formatShortTime } from './Avatar';
 interface RoomListPaneProps {
   rooms: RoomSummary[];
   snapshots: Record<string, RoomSnapshotPayload>;
+  projectNameById: Record<string, string>;
   activeRoomId: string | null;
   currentUserId: string;
   unreadByRoom: Record<string, number>;
@@ -51,6 +53,7 @@ function formatLastMessagePreview(lastMsg: RoomMessage): string {
 export function RoomListPane({
   rooms,
   snapshots,
+  projectNameById,
   activeRoomId,
   currentUserId,
   unreadByRoom,
@@ -86,13 +89,16 @@ export function RoomListPane({
     };
   }, [menuOpen]);
 
-  const filtered = useMemo(() => {
+    const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rooms.filter((room) => {
       if (!q) return true;
-      return room.title.toLowerCase().includes(q);
+      const projectName = room.project_id ? projectNameById[room.project_id] ?? '' : '';
+      return (
+        room.title.toLowerCase().includes(q) || projectName.toLowerCase().includes(q)
+      );
     });
-  }, [rooms, query]);
+  }, [projectNameById, rooms, query]);
 
   const activeRooms = useMemo(
     () => filtered.filter((room) => room.state !== 'archived'),
@@ -178,6 +184,7 @@ export function RoomListPane({
     const lastMsg = snap?.messages[snap.messages.length - 1];
     const unread = unreadByRoom[room.id] ?? 0;
     const badge = stateBadge(room.state);
+    const linkedProjectName = room.project_id ? projectNameById[room.project_id] ?? null : null;
     const isArchived = room.state === 'archived';
     const canRestore = isArchived && room.created_by === currentUserId;
     const isHighlighted = highlightedRoom?.id === room.id;
@@ -217,6 +224,14 @@ export function RoomListPane({
               <span className="room-item-title">{room.title}</span>
               <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
             </span>
+            {linkedProjectName && (
+              <span className="room-item-project-row">
+                <span className="room-project-tag" title={`已关联项目：${linkedProjectName}`}>
+                  <FolderKanban size={10} />
+                  <span>{linkedProjectName}</span>
+                </span>
+              </span>
+            )}
             <span className="room-item-sub">
               <span className="room-item-preview">{preview}</span>
               {unread > 0 ? (

@@ -103,6 +103,10 @@ pub struct RoomSummary {
     pub state: RoomState,
     pub default_turn_limit: u8,
     pub created_by: UserId,
+    #[serde(default)]
+    pub project_id: Option<ProjectId>,
+    #[serde(default)]
+    pub work_item_id: Option<WorkItemId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

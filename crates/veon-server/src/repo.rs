@@ -288,6 +288,8 @@ mod tests {
             state: RoomState::Idle,
             default_turn_limit: DEFAULT_TURN_LIMIT,
             created_by: UserId::new(),
+            project_id: None,
+            work_item_id: None,
             created_at: now,
             updated_at: now,
         };

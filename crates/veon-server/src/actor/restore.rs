@@ -7,8 +7,9 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 use tracing::{Instrument, info_span, warn};
 use veon_protocol::{
-    EngineInput, EngineParticipant, MessageKind, ParticipantKind, ParticipantSummary, RoomEngine,
-    RoomSnapshotPayload, RoomState, RoomStateChangedPayload, RoomSummary, TurnRunId, WsEvent,
+    EngineInput, EngineParticipant, MessageKind, ParticipantKind, ParticipantSummary, ProjectId,
+    RoomEngine, RoomSnapshotPayload, RoomState, RoomStateChangedPayload, RoomSummary, TurnRunId,
+    WorkItemId, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -112,6 +113,21 @@ impl RoomActor {
             warn!(error = %err, "failed to append unarchive system message");
         }
 
+        Ok(self.summary.clone())
+    }
+
+    pub(super) async fn on_link_project(
+        &mut self,
+        project_id: Option<ProjectId>,
+        work_item_id: Option<WorkItemId>,
+    ) -> Result<RoomSummary, ServerError> {
+        let mut updated_summary = self.summary.clone();
+        updated_summary.project_id = project_id;
+        updated_summary.work_item_id = work_item_id;
+        updated_summary.updated_at = Utc::now();
+        self.repo.save_room(&updated_summary).await?;
+        self.summary = updated_summary;
+        self.emit(WsEvent::RoomSnapshot(self.build_snapshot(None)));
         Ok(self.summary.clone())
     }
 

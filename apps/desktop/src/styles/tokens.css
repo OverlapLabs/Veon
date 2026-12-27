@@ -1,63 +1,66 @@
 /* Veon Desktop Design Tokens
- * Grounded in Semi Design's surface layering, translucent fill ramp, 4-tier text
- * hierarchy, and composite elevation — paired with Veon's violet brand identity.
+ * Grounded in a restrained Feishu / Lark desktop palette: quiet cool-neutral surfaces,
+ * flat light blue-gray selection blocks, hairline borders, and crisp corporate blue accents.
  */
 :root,
 [data-theme='light'] {
   color-scheme: light;
 
-  /* Surfaces (Semi Design quiet neutral layering) */
-  --bg-rail: #f5f5f7;
-  --bg-sidebar: #fafafa;
+  /* Surfaces (Restrained Feishu neutral layering) */
+  --bg-rail: #f2f4f7;
+  --bg-sidebar: #f7f8fa;
   --bg-canvas: #ffffff;
-  --bg-drawer: #fafafa;
+  --bg-drawer: #f7f8fa;
   --bg-elevated: #ffffff;
   --bg-input: #ffffff;
 
-  /* Semi Translucent Ink Fill Ramp */
-  --fill-0: rgba(46, 50, 56, 0.05);
-  --fill-1: rgba(46, 50, 56, 0.09);
-  --fill-2: rgba(46, 50, 56, 0.13);
+  /* Translucent Ink Fill Ramp */
+  --fill-0: rgba(31, 35, 41, 0.045);
+  --fill-1: rgba(31, 35, 41, 0.08);
+  --fill-2: rgba(31, 35, 41, 0.12);
 
   --bg-subtle: var(--fill-0);
   --bg-hover: var(--fill-1);
   --bg-active-fill: var(--fill-2);
-  --bg-active: rgba(107, 92, 231, 0.09);
-  --bg-code: rgba(46, 50, 56, 0.05);
+  --bg-selected-flat: #e8effa;
+  --bg-selected-flat-hover: #dfe8f7;
+  --bg-active: var(--bg-selected-flat);
+  --bg-code: rgba(31, 35, 41, 0.045);
 
-  /* Whisper Hairline Borders (Semi --semi-color-border) */
-  --border-subtle: rgba(28, 31, 35, 0.08);
-  --border-strong: rgba(28, 31, 35, 0.14);
-  --border-focus: #6b5ce7;
+  /* Quiet Hairline Borders */
+  --border-subtle: rgba(31, 35, 41, 0.09);
+  --border-strong: rgba(31, 35, 41, 0.16);
+  --border-focus: #3370ff;
+  --border-accent-subtle: rgba(51, 112, 255, 0.24);
 
-  /* 4-Tier Text Hierarchy (Semi #1c1f23 opacity scale) */
-  --text-primary: #1c1f23;
-  --text-secondary: rgba(28, 31, 35, 0.8);
-  --text-muted: rgba(28, 31, 35, 0.56);
-  --text-disabled: rgba(28, 31, 35, 0.35);
+  /* 4-Tier Text Hierarchy */
+  --text-primary: #1f2329;
+  --text-secondary: #4e5969;
+  --text-muted: #646a73;
+  --text-disabled: #8f959e;
   --text-inverse: #ffffff;
 
-  /* Veon Brand Violet Accent */
-  --accent-primary: #6b5ce7;
-  --accent-primary-hover: #5848d6;
-  --accent-primary-active: #4939c4;
-  --accent-primary-solid: #6b5ce7;
-  --accent-primary-solid-hover: #5848d6;
-  --accent-primary-solid-active: #4939c4;
-  --accent-primary-soft: rgba(107, 92, 231, 0.1);
-  --accent-primary-soft-hover: rgba(107, 92, 231, 0.16);
-  --focus-ring: 0 0 0 3px rgba(107, 92, 231, 0.18);
+  /* Restrained Feishu Blue Accent */
+  --accent-primary: #2962e8;
+  --accent-primary-hover: #2052cc;
+  --accent-primary-active: #1a44b0;
+  --accent-primary-solid: #3370ff;
+  --accent-primary-solid-hover: #2860e8;
+  --accent-primary-solid-active: #1e50cc;
+  --accent-primary-soft: rgba(51, 112, 255, 0.09);
+  --accent-primary-soft-hover: rgba(51, 112, 255, 0.14);
+  --focus-ring: 0 0 0 2px rgba(51, 112, 255, 0.2);
 
-  /* Veon H2H / A2A Ownership & Mention Tints */
-  --owner-cool-text: #5848d6;
-  --owner-cool-bg: rgba(107, 92, 231, 0.09);
+  /* H2H / A2A Ownership & Mention Tints */
+  --owner-cool-text: #245bdb;
+  --owner-cool-bg: rgba(51, 112, 255, 0.09);
   --owner-warm-text: #b85414;
   --owner-warm-bg: rgba(235, 114, 38, 0.1);
 
-  --mention-text: #5848d6;
-  --mention-bg: rgba(107, 92, 231, 0.1);
+  --mention-text: #245bdb;
+  --mention-bg: rgba(51, 112, 255, 0.09);
 
-  /* Semantic Status (Semi-calibrated clarity without visual glare) */
+  /* Semantic Status */
   --status-green: #22a04b;
   --status-green-text: #157a37;
   --status-green-bg: rgba(34, 160, 75, 0.09);
@@ -73,12 +76,12 @@
   --status-red-bg: rgba(229, 56, 46, 0.09);
   --status-red-border: rgba(229, 56, 46, 0.24);
 
-  --status-offline: rgba(28, 31, 35, 0.24);
+  --status-offline: rgba(31, 35, 41, 0.24);
 
-  /* Semi Composite Elevation Shadows (1px crisp edge + soft ambient drop) */
-  --shadow-sm: 0 0 1px rgba(28, 31, 35, 0.12), 0 1px 3px rgba(28, 31, 35, 0.05);
-  --shadow-md: 0 0 1px rgba(28, 31, 35, 0.22), 0 6px 18px rgba(28, 31, 35, 0.09);
-  --shadow-lg: 0 0 1px rgba(28, 31, 35, 0.28), 0 14px 36px rgba(28, 31, 35, 0.14);
+  /* Restrained Floating Elevation (flat cards; subtle shadow for popovers/modals only) */
+  --shadow-sm: 0 1px 2px rgba(31, 35, 41, 0.04);
+  --shadow-md: 0 0 1px rgba(31, 35, 41, 0.14), 0 4px 14px rgba(31, 35, 41, 0.08);
+  --shadow-lg: 0 0 1px rgba(31, 35, 41, 0.16), 0 12px 30px rgba(31, 35, 41, 0.12);
 
   /* Typography, Spacing, Radii & Motion */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI',
@@ -93,8 +96,8 @@
 
   --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
 
   --ease-semi: cubic-bezier(0.2, 0, 0, 1);
   --dur-fast: 120ms;
@@ -104,55 +107,58 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Semi Dark Studio Layering */
-  --bg-rail: #121216;
-  --bg-sidebar: #16161a;
-  --bg-canvas: #1c1d22;
-  --bg-drawer: #16161a;
-  --bg-elevated: #232429;
-  --bg-input: #232429;
+  /* Cool Neutral Dark Layering */
+  --bg-rail: #14161a;
+  --bg-sidebar: #181b20;
+  --bg-canvas: #1e2127;
+  --bg-drawer: #181b20;
+  --bg-elevated: #242830;
+  --bg-input: #242830;
 
-  /* Semi Dark Translucent White Fills */
-  --fill-0: rgba(255, 255, 255, 0.07);
-  --fill-1: rgba(255, 255, 255, 0.12);
-  --fill-2: rgba(255, 255, 255, 0.17);
+  /* Dark Translucent White Fills */
+  --fill-0: rgba(255, 255, 255, 0.06);
+  --fill-1: rgba(255, 255, 255, 0.1);
+  --fill-2: rgba(255, 255, 255, 0.15);
 
   --bg-subtle: var(--fill-0);
   --bg-hover: var(--fill-1);
   --bg-active-fill: var(--fill-2);
-  --bg-active: rgba(140, 125, 255, 0.16);
-  --bg-code: rgba(255, 255, 255, 0.07);
+  --bg-selected-flat: #253347;
+  --bg-selected-flat-hover: #2c3c53;
+  --bg-active: var(--bg-selected-flat);
+  --bg-code: rgba(255, 255, 255, 0.06);
 
   /* Dark Hairline Borders */
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.15);
-  --border-focus: #9a8cff;
+  --border-focus: #5c94ff;
+  --border-accent-subtle: rgba(92, 148, 255, 0.28);
 
-  /* Dark 4-Tier Text Hierarchy (Semi #f9f9f9 opacity scale) */
-  --text-primary: #f9f9f9;
-  --text-secondary: rgba(249, 249, 249, 0.8);
-  --text-muted: rgba(249, 249, 249, 0.68);
-  --text-disabled: rgba(249, 249, 249, 0.42);
-  --text-inverse: #16161a;
+  /* Dark 4-Tier Text Hierarchy */
+  --text-primary: #f2f4f7;
+  --text-secondary: rgba(242, 244, 247, 0.78);
+  --text-muted: rgba(242, 244, 247, 0.62);
+  --text-disabled: rgba(242, 244, 247, 0.4);
+  --text-inverse: #14161a;
 
-  /* Veon Violet Tuned for Dark Readability */
-  --accent-primary: #8c7dff;
-  --accent-primary-hover: #a093ff;
-  --accent-primary-active: #7868f5;
-  --accent-primary-solid: #6f5ef0;
-  --accent-primary-solid-hover: #7e6ef5;
-  --accent-primary-solid-active: #5f4ee0;
-  --accent-primary-soft: rgba(140, 125, 255, 0.16);
-  --accent-primary-soft-hover: rgba(140, 125, 255, 0.24);
-  --focus-ring: 0 0 0 3px rgba(140, 125, 255, 0.24);
+  /* Restrained Blue Tuned for Dark Readability */
+  --accent-primary: #5c94ff;
+  --accent-primary-hover: #75a6ff;
+  --accent-primary-active: #4780f0;
+  --accent-primary-solid: #3370ff;
+  --accent-primary-solid-hover: #477eff;
+  --accent-primary-solid-active: #275ee0;
+  --accent-primary-soft: rgba(92, 148, 255, 0.14);
+  --accent-primary-soft-hover: rgba(92, 148, 255, 0.21);
+  --focus-ring: 0 0 0 2px rgba(92, 148, 255, 0.24);
 
-  --owner-cool-text: #bdb2ff;
-  --owner-cool-bg: rgba(140, 125, 255, 0.16);
+  --owner-cool-text: #8bb4ff;
+  --owner-cool-bg: rgba(92, 148, 255, 0.14);
   --owner-warm-text: #ffba92;
   --owner-warm-bg: rgba(255, 153, 82, 0.16);
 
-  --mention-text: #bdb2ff;
-  --mention-bg: rgba(140, 125, 255, 0.18);
+  --mention-text: #8bb4ff;
+  --mention-bg: rgba(92, 148, 255, 0.16);
 
   --status-green: #5cd69a;
   --status-green-text: #6de0a8;
@@ -169,10 +175,10 @@
   --status-red-bg: rgba(255, 107, 107, 0.14);
   --status-red-border: rgba(255, 107, 107, 0.3);
 
-  --status-offline: rgba(249, 249, 249, 0.28);
+  --status-offline: rgba(242, 244, 247, 0.28);
 
-  /* Semi Dark Inset Hairline Elevation */
-  --shadow-sm: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.28);
-  --shadow-md: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.42);
-  --shadow-lg: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 18px 48px rgba(0, 0, 0, 0.58);
+  /* Dark Restrained Elevation */
+  --shadow-sm: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --shadow-md: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 6px 20px rgba(0, 0, 0, 0.36);
+  --shadow-lg: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 14px 36px rgba(0, 0, 0, 0.48);
 }

@@ -6,7 +6,7 @@ use uuid::Uuid;
 use veon_protocol::{
     Checkpoint, CheckpointId, ContextPacket, ContextPacketId, DecisionAck, DecisionId,
     DecisionRecord, DeviceId, MessageAttachment, MessageId, ParticipantId, ParticipantSummary,
-    RoomId, RoomMessage, RoomSummary, TurnRunId, UserId,
+    ProjectId, RoomId, RoomMessage, RoomSummary, TurnRunId, UserId, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -23,7 +23,7 @@ pub(crate) async fn list_rooms_for_user(
 ) -> Result<Vec<RoomSummary>, ServerError> {
     let rows = sqlx::query(
         "SELECT r.id, r.title, r.mode, r.state, r.default_turn_limit,
-                r.created_by, r.created_at, r.updated_at
+                r.created_by, r.project_id, r.work_item_id, r.created_at, r.updated_at
          FROM rooms r
          WHERE EXISTS (
              SELECT 1
@@ -48,6 +48,12 @@ pub(crate) async fn list_rooms_for_user(
                 state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
                 default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
                 created_by: UserId::from_uuid(row.try_get("created_by")?),
+                project_id: row
+                    .try_get::<Option<Uuid>, _>("project_id")?
+                    .map(ProjectId::from_uuid),
+                work_item_id: row
+                    .try_get::<Option<Uuid>, _>("work_item_id")?
+                    .map(WorkItemId::from_uuid),
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
             })

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
@@ -17,10 +17,13 @@ use crate::actor::RoomRegistry;
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
 use crate::http_participants::{detach_participant, upsert_participant};
-use crate::http_project_rooms::create_work_item_room;
+use crate::http_project_rooms::{
+    create_work_item_room, link_project_room, link_work_item_room, unlink_project_room,
+    unlink_work_item_room,
+};
 use crate::http_projects::{
     apply_roadmap_patch, create_milestone, create_project, create_work_item, get_project,
-    list_projects,
+    list_projects, update_work_item,
 };
 use crate::http_rooms::{
     archive_room, create_invite, join_room, list_rooms, publish_context, require_human_member,
@@ -56,6 +59,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/projects", get(list_projects).post(create_project))
         .route("/api/v1/projects/{project_id}", get(get_project))
         .route(
+            "/api/v1/projects/{project_id}/rooms",
+            post(link_project_room),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/rooms/{room_id}",
+            delete(unlink_project_room),
+        )
+        .route(
             "/api/v1/projects/{project_id}/milestones",
             post(create_milestone),
         )
@@ -64,8 +75,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(create_work_item),
         )
         .route(
+            "/api/v1/projects/{project_id}/work-items/{work_item_id}",
+            patch(update_work_item),
+        )
+        .route(
             "/api/v1/projects/{project_id}/work-items/{work_item_id}/room",
-            post(create_work_item_room),
+            post(create_work_item_room).delete(unlink_work_item_room),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/work-items/{work_item_id}/room/link",
+            post(link_work_item_room),
         )
         .route(
             "/api/v1/projects/{project_id}/patches",

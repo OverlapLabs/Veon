@@ -1,10 +1,11 @@
 use tauri::State;
 use veon_protocol::{
     ApplyRoadmapPatchRequest, CreateMilestoneRequest, CreateProjectRequest, CreateWorkItemRequest,
-    ProjectId, ProjectListResponse, ProjectResponse, RoomSnapshotPayload, WorkItemId,
+    LinkProjectRoomRequest, LinkWorkItemRoomRequest, ProjectId, ProjectListResponse,
+    ProjectResponse, RoomId, RoomSnapshotPayload, UpdateWorkItemRequest, WorkItemId,
 };
 
-use crate::http_proxy::{get_json, post_empty, post_json};
+use crate::http_proxy::{delete_json, get_json, patch_json, post_empty, post_json};
 use crate::state::DesktopState;
 
 #[tauri::command]
@@ -57,12 +58,82 @@ pub async fn create_work_item(
 }
 
 #[tauri::command]
+pub async fn update_work_item(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    work_item_id: WorkItemId,
+    request: UpdateWorkItemRequest,
+) -> Result<ProjectResponse, String> {
+    patch_json(
+        &state,
+        &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}"),
+        &request,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn create_work_item_room(
     state: State<'_, DesktopState>,
     project_id: ProjectId,
     work_item_id: WorkItemId,
 ) -> Result<RoomSnapshotPayload, String> {
     post_empty(
+        &state,
+        &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/room"),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn link_project_room(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    request: LinkProjectRoomRequest,
+) -> Result<RoomSnapshotPayload, String> {
+    post_json(
+        &state,
+        &format!("/api/v1/projects/{project_id}/rooms"),
+        &request,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn unlink_project_room(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    room_id: RoomId,
+) -> Result<RoomSnapshotPayload, String> {
+    delete_json(
+        &state,
+        &format!("/api/v1/projects/{project_id}/rooms/{room_id}"),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn link_work_item_room(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    work_item_id: WorkItemId,
+    request: LinkWorkItemRoomRequest,
+) -> Result<RoomSnapshotPayload, String> {
+    post_json(
+        &state,
+        &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/room/link"),
+        &request,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn unlink_work_item_room(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    work_item_id: WorkItemId,
+) -> Result<ProjectResponse, String> {
+    delete_json(
         &state,
         &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/room"),
     )

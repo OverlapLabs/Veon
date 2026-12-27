@@ -7,7 +7,8 @@ use chrono::Utc;
 use veon_protocol::{
     ApplyRoadmapPatchRequest, CreateMilestoneRequest, CreateProjectRequest, CreateWorkItemRequest,
     Milestone, MilestoneId, Project, ProjectId, ProjectResponse, ProjectSnapshot, RoadmapPatch,
-    RoadmapPatchId, RoadmapPatchOp, UncertaintyLevel, WorkItem, WorkItemId, WorkItemStatus,
+    RoadmapPatchId, RoadmapPatchOp, UncertaintyLevel, UpdateWorkItemRequest, WorkItem, WorkItemId,
+    WorkItemStatus,
 };
 
 use crate::error::ServerError;
@@ -112,6 +113,7 @@ pub(crate) async fn create_work_item(
             "work item title and target_outcome cannot be empty".to_owned(),
         ));
     }
+    validate_milestone(&snapshot, req.milestone_id)?;
     validate_dependencies(&snapshot, None, &req.depends_on_work_item_ids)?;
     snapshot.work_items.push(WorkItem {
         id: WorkItemId::new(),
@@ -130,6 +132,44 @@ pub(crate) async fn create_work_item(
         effort_estimate: req.effort_estimate,
         uncertainty: req.uncertainty.unwrap_or(UncertaintyLevel::Medium),
     });
+    save_updated_snapshot(&state, &mut snapshot).await?;
+    Ok(Json(snapshot.into()))
+}
+
+pub(crate) async fn update_work_item(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((project_id, work_item_id)): Path<(ProjectId, WorkItemId)>,
+    Json(req): Json<UpdateWorkItemRequest>,
+) -> Result<Json<ProjectResponse>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let mut snapshot = load_owned_project(&state, project_id, user.user_id).await?;
+    if req.clear_milestone != Some(true) {
+        validate_milestone(&snapshot, req.milestone_id)?;
+    }
+    let item = find_work_item(&mut snapshot, work_item_id)?;
+    if let Some(title) = req.title {
+        let trimmed = title.trim().to_owned();
+        if trimmed.is_empty() {
+            return Err(invalid_patch("work item title cannot be empty"));
+        }
+        item.title = trimmed;
+    }
+    if let Some(outcome) = req.target_outcome {
+        let trimmed = outcome.trim().to_owned();
+        if trimmed.is_empty() {
+            return Err(invalid_patch("work item target_outcome cannot be empty"));
+        }
+        item.target_outcome = trimmed;
+    }
+    if req.clear_milestone == Some(true) {
+        item.milestone_id = None;
+    } else if let Some(milestone_id) = req.milestone_id {
+        item.milestone_id = Some(milestone_id);
+    }
+    if let Some(status) = req.status {
+        item.status = status;
+    }
     save_updated_snapshot(&state, &mut snapshot).await?;
     Ok(Json(snapshot.into()))
 }
@@ -270,6 +310,18 @@ fn find_work_item(
         .iter_mut()
         .find(|item| item.id == id)
         .ok_or_else(|| invalid_patch(format!("work item {id} not found")))
+}
+
+fn validate_milestone(
+    snapshot: &ProjectSnapshot,
+    milestone_id: Option<MilestoneId>,
+) -> Result<(), ServerError> {
+    if let Some(id) = milestone_id
+        && !snapshot.milestones.iter().any(|item| item.id == id)
+    {
+        return Err(invalid_patch(format!("milestone {id} not found")));
+    }
+    Ok(())
 }
 
 fn validate_dependencies(

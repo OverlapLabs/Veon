@@ -17,8 +17,11 @@ export type { ErrorPayload } from '../../../../crates/veon-protocol/bindings/Err
 export type { HealthResponse } from '../../../../crates/veon-protocol/bindings/HealthResponse';
 export type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/HelloAckPayload';
 export type { JoinRoomRequest } from '../../../../crates/veon-protocol/bindings/JoinRoomRequest';
+export type { LinkProjectRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkProjectRoomRequest';
+export type { LinkWorkItemRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkWorkItemRoomRequest';
 export type { MessageAttachment } from '../../../../crates/veon-protocol/bindings/MessageAttachment';
 export type { MessageKind } from '../../../../crates/veon-protocol/bindings/MessageKind';
+export type { Milestone } from '../../../../crates/veon-protocol/bindings/Milestone';
 export type { ParticipantKind } from '../../../../crates/veon-protocol/bindings/ParticipantKind';
 export type { ParticipantStatus } from '../../../../crates/veon-protocol/bindings/ParticipantStatus';
 export type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
@@ -43,7 +46,10 @@ export type { TurnActivityEntry } from '../../../../crates/veon-protocol/binding
 export type { TurnRun } from '../../../../crates/veon-protocol/bindings/TurnRun';
 export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/TurnRunStatus';
 export type { TurnStopPayload } from '../../../../crates/veon-protocol/bindings/TurnStopPayload';
+export type { UpdateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/UpdateWorkItemRequest';
 export type { UpsertParticipantRequest } from '../../../../crates/veon-protocol/bindings/UpsertParticipantRequest';
+export type { WorkItem } from '../../../../crates/veon-protocol/bindings/WorkItem';
+export type { WorkItemStatus } from '../../../../crates/veon-protocol/bindings/WorkItemStatus';
 export type { WsEnvelope } from '../../../../crates/veon-protocol/bindings/WsEnvelope';
 export type { WsEvent } from '../../../../crates/veon-protocol/bindings/WsEvent';
 

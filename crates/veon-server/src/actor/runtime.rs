@@ -91,6 +91,13 @@ impl RoomActor {
             RoomCommand::UnarchiveRoom { reply } => {
                 let _ = reply.send(self.on_unarchive_room().await);
             }
+            RoomCommand::LinkProject {
+                project_id,
+                work_item_id,
+                reply,
+            } => {
+                let _ = reply.send(self.on_link_project(project_id, work_item_id).await);
+            }
             RoomCommand::RelayTurnStatus { payload, reply } => {
                 let _ = reply.send(self.on_relay_turn_status(payload));
             }

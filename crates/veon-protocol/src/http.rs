@@ -194,6 +194,38 @@ pub struct CreateWorkItemRequest {
     pub depends_on_work_item_ids: Vec<WorkItemId>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateWorkItemRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub target_outcome: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub milestone_id: Option<MilestoneId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub clear_milestone: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub status: Option<crate::domain::WorkItemStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LinkProjectRoomRequest {
+    pub room_id: RoomId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LinkWorkItemRoomRequest {
+    pub room_id: RoomId,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ProjectResponse {

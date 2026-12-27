@@ -19,6 +19,8 @@ import type {
   CreateMilestoneRequest,
   CreateProjectRequest,
   CreateWorkItemRequest,
+  LinkProjectRoomRequest,
+  LinkWorkItemRoomRequest,
   ProjectListResponse,
   ProjectResponse,
   PublishContextRequest,
@@ -26,6 +28,7 @@ import type {
   RoomListResponse,
   RoomSnapshotPayload,
   RoomSummary,
+  UpdateWorkItemRequest,
   UpsertParticipantRequest,
   WsEnvelope,
   WsEvent,
@@ -358,6 +361,23 @@ export const veonClient = {
     });
   },
 
+  async updateWorkItem(
+    projectId: string,
+    workItemId: string,
+    request: UpdateWorkItemRequest,
+  ): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('update_work_item', { projectId, workItemId, request });
+    }
+    return browserFetch<ProjectResponse>(
+      `/api/v1/projects/${projectId}/work-items/${workItemId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(request),
+      },
+    );
+  },
+
   async createWorkItemRoom(projectId: string, workItemId: string): Promise<RoomSnapshotPayload> {
     if (isTauriRuntime()) {
       return invoke<RoomSnapshotPayload>('create_work_item_room', { projectId, workItemId });
@@ -365,6 +385,59 @@ export const veonClient = {
     return browserFetch<RoomSnapshotPayload>(
       `/api/v1/projects/${projectId}/work-items/${workItemId}/room`,
       { method: 'POST' },
+    );
+  },
+
+  async linkProjectRoom(
+    projectId: string,
+    request: LinkProjectRoomRequest,
+  ): Promise<RoomSnapshotPayload> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSnapshotPayload>('link_project_room', { projectId, request });
+    }
+    return browserFetch<RoomSnapshotPayload>(`/api/v1/projects/${projectId}/rooms`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async unlinkProjectRoom(projectId: string, roomId: string): Promise<RoomSnapshotPayload> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSnapshotPayload>('unlink_project_room', { projectId, roomId });
+    }
+    return browserFetch<RoomSnapshotPayload>(`/api/v1/projects/${projectId}/rooms/${roomId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async linkWorkItemRoom(
+    projectId: string,
+    workItemId: string,
+    request: LinkWorkItemRoomRequest,
+  ): Promise<RoomSnapshotPayload> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSnapshotPayload>('link_work_item_room', {
+        projectId,
+        workItemId,
+        request,
+      });
+    }
+    return browserFetch<RoomSnapshotPayload>(
+      `/api/v1/projects/${projectId}/work-items/${workItemId}/room/link`,
+      {
+        method: 'POST',
+        body: JSON.stringify(request),
+      },
+    );
+  },
+
+  async unlinkWorkItemRoom(projectId: string, workItemId: string): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('unlink_work_item_room', { projectId, workItemId });
+    }
+    return browserFetch<ProjectResponse>(
+      `/api/v1/projects/${projectId}/work-items/${workItemId}/room`,
+      { method: 'DELETE' },
     );
   },
 

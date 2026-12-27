@@ -1,14 +1,31 @@
-import { Archive, Bot, PanelRight, RotateCcw, UserPlus } from 'lucide-react';
-import type { RoomSnapshotPayload, StreamingTurnState } from '../types/protocol';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Archive,
+  ArrowUpRight,
+  Bot,
+  Check,
+  ChevronDown,
+  FolderKanban,
+  Link2,
+  PanelRight,
+  RotateCcw,
+  Unlink,
+  UserPlus,
+} from 'lucide-react';
+import type { Project, RoomSnapshotPayload, StreamingTurnState } from '../types/protocol';
 import { Avatar, GroupAvatar } from './Avatar';
 
 interface RoomHeaderProps {
   snapshot: RoomSnapshotPayload;
+  projects: Project[];
   streaming: StreamingTurnState | null;
   currentUserId: string;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onOpenMembersDrawer: () => void;
+  onLinkProject: (projectId: string) => Promise<void>;
+  onUnlinkProject: (projectId: string) => Promise<void>;
+  onOpenProject: (projectId: string | null) => void;
   onInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onArchive: () => void;
@@ -17,11 +34,15 @@ interface RoomHeaderProps {
 
 export function RoomHeader({
   snapshot,
+  projects,
   streaming,
   currentUserId,
   drawerOpen,
   onToggleDrawer,
   onOpenMembersDrawer,
+  onLinkProject,
+  onUnlinkProject,
+  onOpenProject,
   onInviteTeammate,
   onOpenInviteAgent,
   onArchive,
@@ -33,6 +54,64 @@ export function RoomHeader({
   const liveAgents = activeAgents.filter((p) => p.status === 'live');
   const isArchived = room.state === 'archived';
   const isCreator = room.created_by === currentUserId;
+
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [linkingProject, setLinkingProject] = useState(false);
+  const projectMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const linkedProject = room.project_id
+    ? projects.find((project) => project.id === room.project_id) ?? null
+    : null;
+
+  useEffect(() => {
+    setProjectMenuOpen(false);
+  }, [room.id]);
+
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (projectMenuRef.current && !projectMenuRef.current.contains(event.target as Node)) {
+        setProjectMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setProjectMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [projectMenuOpen]);
+
+  const handleSelectProject = async (projectId: string) => {
+    if (linkingProject) return;
+    if (room.project_id === projectId) {
+      setProjectMenuOpen(false);
+      return;
+    }
+    setLinkingProject(true);
+    try {
+      await onLinkProject(projectId);
+      setProjectMenuOpen(false);
+    } finally {
+      setLinkingProject(false);
+    }
+  };
+
+  const handleUnlinkProject = async () => {
+    if (!room.project_id || linkingProject) return;
+    setLinkingProject(true);
+    try {
+      await onUnlinkProject(room.project_id);
+      setProjectMenuOpen(false);
+    } finally {
+      setLinkingProject(false);
+    }
+  };
 
   const visibleRoster = [...humans, ...activeAgents].slice(0, 6);
 
@@ -48,6 +127,93 @@ export function RoomHeader({
       <div className="room-header-identity" data-tauri-drag-region>
         <div className="room-header-title" data-tauri-drag-region>
           <h2 data-tauri-drag-region>{room.title}</h2>
+          <div className="room-project-picker" ref={projectMenuRef}>
+            <button
+              type="button"
+              className={`room-project-trigger${linkedProject ? ' linked' : ''}`}
+              onClick={() => setProjectMenuOpen((open) => !open)}
+              aria-expanded={projectMenuOpen}
+              aria-haspopup="menu"
+              title={
+                linkedProject
+                  ? `已关联项目「${linkedProject.name}」，点击切换或进入项目`
+                  : '将当前群聊关联到已有项目'
+              }
+            >
+              {linkedProject ? <FolderKanban size={12} /> : <Link2 size={12} />}
+              <span>{linkedProject ? linkedProject.name : '关联项目'}</span>
+              <ChevronDown size={11} />
+            </button>
+            {projectMenuOpen && (
+              <div className="feishu-dropdown room-project-menu" role="menu">
+                {linkedProject && (
+                  <>
+                    <button
+                      type="button"
+                      className="feishu-dropdown-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setProjectMenuOpen(false);
+                        onOpenProject(linkedProject.id);
+                      }}
+                    >
+                      <ArrowUpRight size={14} />
+                      <span>前往项目「{linkedProject.name}」</span>
+                    </button>
+                    <div className="dropdown-divider" />
+                  </>
+                )}
+                <div className="dropdown-section-label">关联已有项目</div>
+                {projects.length === 0 ? (
+                  <button
+                    type="button"
+                    className="feishu-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setProjectMenuOpen(false);
+                      onOpenProject(null);
+                    }}
+                  >
+                    <FolderKanban size={14} />
+                    <span>暂无项目，前往创建</span>
+                  </button>
+                ) : (
+                  projects.map((project) => {
+                    const isCurrent = room.project_id === project.id;
+                    return (
+                      <button
+                        key={project.id}
+                        type="button"
+                        className={`feishu-dropdown-item${isCurrent ? ' active' : ''}`}
+                        role="menuitem"
+                        disabled={linkingProject}
+                        onClick={() => void handleSelectProject(project.id)}
+                      >
+                        <FolderKanban size={14} />
+                        <span className="dropdown-item-text">{project.name}</span>
+                        {isCurrent && <Check size={13} className="dropdown-check" />}
+                      </button>
+                    );
+                  })
+                )}
+                {room.project_id && (
+                  <>
+                    <div className="dropdown-divider" />
+                    <button
+                      type="button"
+                      className="feishu-dropdown-item danger"
+                      role="menuitem"
+                      disabled={linkingProject}
+                      onClick={() => void handleUnlinkProject()}
+                    >
+                      <Unlink size={14} />
+                      <span>取消关联项目</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
         <div className="room-header-sub" data-tauri-drag-region>
           <i

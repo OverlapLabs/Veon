@@ -72,6 +72,8 @@ impl RoomRegistry {
             state: RoomState::Idle,
             default_turn_limit: default_turn_limit.clamp(1, 20),
             created_by,
+            project_id: None,
+            work_item_id: None,
             created_at: now,
             updated_at: now,
         };
