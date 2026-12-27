@@ -15,6 +15,16 @@ use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
 impl RoomActor {
+    pub(super) fn require_finished_turns(&self) -> Result<(), ServerError> {
+        if !self.active_turns.is_empty() {
+            return Err(ServerError::Conflict(
+                "Agent 仍在回答，请等发言结束或先保存草案。".to_owned(),
+            ));
+        }
+
+        Ok(())
+    }
+
     pub(super) async fn on_confirm_decision(
         &mut self,
         actor_user_id: UserId,
@@ -34,6 +44,13 @@ impl RoomActor {
             actor_user_id,
             &req,
         )?;
+
+        self.check_discussion_review(
+            req.discussion_review
+                .as_ref()
+                .or(confirmed.discussion_review.as_ref()),
+        )?;
+        self.require_finished_turns()?;
 
         // Reject the entire request before changing a baseline or sealing a round.
         let requested = req.handoff_participant_ids.as_deref().unwrap_or_default();
@@ -68,6 +85,7 @@ impl RoomActor {
             .collect();
 
         confirmed.status = DecisionStatus::Confirmed;
+        confirmed.discussion_review = None;
         confirmed.source_checkpoint_id = Some(checkpoint.id);
         confirmed.confirmed_by_user_id = Some(actor_user_id);
         confirmed.confirmed_at = Some(now);

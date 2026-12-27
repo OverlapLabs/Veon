@@ -494,3 +494,77 @@ async fn cosignatures_survive_resave_but_not_changed_agent_boundaries() -> Resul
     assert_eq!(signed.draft_revision, edited.draft_revision);
     Ok(())
 }
+
+#[tokio::test]
+async fn late_objections_require_review_without_revoking_unchanged_signatures() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let (joined, reviewer, agent) = setup_governed_room_with_agent(&client, &base).await?;
+    let room_id = joined.room.id;
+    let room = state
+        .rooms
+        .get_room(room_id)
+        .await?
+        .context("room missing")?;
+    let draft = create_protocol_draft(&client, &base, room_id, &agent).await?;
+    let path = format!("{base}/api/v1/rooms/{room_id}/decisions/{}", draft.id);
+    let human = joined
+        .participants
+        .iter()
+        .find(|p| p.owner_user_id == reviewer)
+        .context("reviewer")?;
+    let objection = room
+        .send_human_message(human.id, "Check old clients".into(), vec![], vec![])
+        .await?;
+    let approve = |review: &serde_json::Value| {
+        client
+            .post(format!("{path}/approve"))
+            .bearer_auth("dev:zhou:Zhou")
+            .json(review)
+    };
+    let confirm = |review: &serde_json::Value| {
+        client
+            .post(format!("{path}/confirm"))
+            .bearer_auth("dev:lin:Lin")
+            .json(review)
+    };
+    let old = json!({"discussion_review":draft.discussion_review});
+    assert_eq!(approve(&old).send().await?.status(), StatusCode::CONFLICT);
+    let first_check = json!({"discussion_review":{"round_id":0, "through_seq":objection.seq}});
+    approve(&first_check).send().await?.error_for_status()?;
+    let later = room
+        .send_human_message(human.id, "Include UI tests".into(), vec![], vec![])
+        .await?;
+    assert_eq!(
+        confirm(&first_check).send().await?.status(),
+        StatusCode::CONFLICT
+    );
+    let before = room.snapshot(None).await?;
+    assert_eq!(before.checkpoints.len(), 0);
+    assert!(before.decisions[0].approved_by_user_ids.contains(&reviewer));
+    assert_eq!(before.decisions[0].acks.len(), 0);
+    assert_eq!(before.messages.last(), Some(&later));
+
+    let mut last = json!({"discussion_review":{"round_id":0, "through_seq":later.seq}});
+    room.create_checkpoint(veon_protocol::CreateCheckpointRequest {
+        kind: veon_protocol::CheckpointKind::ManualCheckpoint,
+        title: "Switch scope".into(),
+        summary: "Review compatibility".into(),
+        source_message_ids: vec![],
+        ai_provenance: None,
+    })
+    .await?;
+    assert_eq!(confirm(&last).send().await?.status(), StatusCode::CONFLICT);
+    last["discussion_review"]["round_id"] = json!(1);
+    let confirmed: DecisionRecord = confirm(&last)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(confirmed.status, DecisionStatus::Confirmed);
+    assert!(confirmed.approved_by_user_ids.contains(&reviewer));
+    assert!(confirmed.discussion_review.is_none());
+    assert_eq!(room.snapshot(None).await?.checkpoints.len(), 2);
+    Ok(())
+}

@@ -15,6 +15,7 @@ impl RoomActor {
         content: &str,
         source_message_ids: &[MessageId],
     ) -> Result<DecisionRecord, ServerError> {
+        self.require_finished_turns()?;
         let draft = self
             .on_upsert_decision_draft(
                 author_user_id,
@@ -44,6 +45,7 @@ impl RoomActor {
             ));
         }
 
+        let discussion_review = self.draft_discussion_review(req.discussion_review)?;
         let handoff = self.build_decision_handoff_context(&req.source_message_ids)?;
         let decision_kind = req.decision_kind.unwrap_or_default();
         let referenced_files = req.referenced_files.unwrap_or(handoff.referenced_files);
@@ -62,6 +64,7 @@ impl RoomActor {
         let record = if let Some(existing_id) = req.decision_id {
             let existing = self.reviewed_draft(existing_id, req.expected_revision)?;
             let mut next = existing.clone();
+            next.discussion_review = Some(discussion_review);
             next.title = title;
             next.content = req.content;
             next.decision_kind = decision_kind;
@@ -98,6 +101,7 @@ impl RoomActor {
                 referenced_files,
                 version,
                 draft_revision: 1,
+                discussion_review: Some(discussion_review),
                 status: DecisionStatus::Draft,
                 rejected_options: req.rejected_options,
                 agent_actions: req.agent_actions,
@@ -118,6 +122,49 @@ impl RoomActor {
             }
         };
         self.save_draft(record).await
+    }
+
+    fn draft_discussion_review(
+        &self,
+        review: Option<veon_protocol::DiscussionReview>,
+    ) -> Result<veon_protocol::DiscussionReview, ServerError> {
+        let current = veon_protocol::DiscussionReview {
+            round_id: self.current_round_id(),
+            through_seq: self.messages.last().map_or(0, |m| m.seq),
+        };
+        let Some(review) = review else {
+            return Ok(current);
+        };
+        if !(0..=current.through_seq).contains(&review.through_seq)
+            || review.round_id > current.round_id
+        {
+            return Err(ServerError::InvalidPayload(
+                "无效的讨论范围，请刷新群聊。".to_owned(),
+            ));
+        }
+        Ok(review)
+    }
+
+    pub(super) fn check_discussion_review(
+        &self,
+        review: Option<&veon_protocol::DiscussionReview>,
+    ) -> Result<(), ServerError> {
+        let Some(review) = review else { return Ok(()) };
+        if review.round_id != self.current_round_id()
+            || review.through_seq < 0
+            || review.through_seq > self.messages.last().map_or(0, |m| m.seq)
+            || self
+                .messages
+                .iter()
+                .rev()
+                .take_while(|m| m.seq > review.through_seq)
+                .any(|m| !m.is_interrupted && m.kind != veon_protocol::MessageKind::System)
+        {
+            return Err(ServerError::Conflict(
+                "群里有新内容，请核对后再提交。".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn reviewed_draft(
@@ -166,6 +213,12 @@ impl RoomActor {
         let mut record = self
             .reviewed_draft(decision_id, request.expected_revision)?
             .clone();
+        self.check_discussion_review(
+            request
+                .discussion_review
+                .as_ref()
+                .or(record.discussion_review.as_ref()),
+        )?;
         if !record.approved_by_user_ids.contains(&approver_user_id) {
             record.approved_by_user_ids.push(approver_user_id);
         }

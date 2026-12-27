@@ -745,6 +745,7 @@ cat "$base/result"
             agent_conclusions: Vec::new(),
             referenced_files: draft.referenced_files.clone(),
             version: 1,
+            discussion_review: None,
             draft_revision: 1,
             status: DecisionStatus::Confirmed,
             rejected_options: draft.rejected_options.clone(),

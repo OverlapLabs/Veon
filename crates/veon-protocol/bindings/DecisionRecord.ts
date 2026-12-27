@@ -6,6 +6,7 @@ import type { DecisionAck } from "./DecisionAck";
 import type { DecisionId } from "./DecisionId";
 import type { DecisionKind } from "./DecisionKind";
 import type { DecisionStatus } from "./DecisionStatus";
+import type { DiscussionReview } from "./DiscussionReview";
 import type { EvidenceId } from "./EvidenceId";
 import type { EvidenceRecord } from "./EvidenceRecord";
 import type { MessageId } from "./MessageId";
@@ -34,4 +35,4 @@ agent_conclusions: Array<string>,
 /**
  * Deduplicated files cited by the selected messages and approved L0 packets.
  */
-referenced_files: Array<string>, version: number, draft_revision: number, status: DecisionStatus, rejected_options: Array<RejectedOption>, agent_actions: Array<AgentActionItem>, source_checkpoint_id: CheckpointId | null, evidence_refs: Array<EvidenceId>, evidences: Array<EvidenceRecord>, ai_provenance: AiProvenance | null, supersedes_decision_id: DecisionId | null, required_approver_user_ids: Array<UserId>, approved_by_user_ids: Array<UserId>, confirmed_by_user_id: UserId | null, confirmed_at: string | null, emergency_override: boolean, emergency_reason: string | null, verification_status: VerificationStatus, created_at: string, acks: Array<DecisionAck>, };
+referenced_files: Array<string>, version: number, draft_revision: number, discussion_review?: DiscussionReview, status: DecisionStatus, rejected_options: Array<RejectedOption>, agent_actions: Array<AgentActionItem>, source_checkpoint_id: CheckpointId | null, evidence_refs: Array<EvidenceId>, evidences: Array<EvidenceRecord>, ai_provenance: AiProvenance | null, supersedes_decision_id: DecisionId | null, required_approver_user_ids: Array<UserId>, approved_by_user_ids: Array<UserId>, confirmed_by_user_id: UserId | null, confirmed_at: string | null, emergency_override: boolean, emergency_reason: string | null, verification_status: VerificationStatus, created_at: string, acks: Array<DecisionAck>, };

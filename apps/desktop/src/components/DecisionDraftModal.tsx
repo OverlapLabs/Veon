@@ -13,7 +13,8 @@ import { decisionSource, type DecisionAgent } from '../utils/decisionAgent';
 import { DecisionAssignments } from './DecisionAssignments';
 import { handoffTargets } from '../utils/handoff';
 import { draftReview, draftOrigin } from '../utils/draftReview';
-import { discussionForDraft } from '../utils/round';
+import { discussionForDraft, discussionPosition, discussionUpdates } from '../utils/round';
+import { DraftUpdates } from './DraftUpdates';
 import { veonClient } from '../api/veonClient';
 import type {
   AgentActionItem,
@@ -39,6 +40,7 @@ interface DecisionDraftModalProps {
   currentUserId: string;
   decisionAgent: DecisionAgent;
   seed: DecisionDraftModalSeed;
+  onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
   onClose: () => void;
@@ -60,6 +62,7 @@ export function DecisionDraftModal({
   currentUserId,
   decisionAgent,
   seed,
+  onRefresh,
   onDecisionSaved,
   onToast,
   onClose,
@@ -74,6 +77,11 @@ export function DecisionDraftModal({
   const canSynthesize = discussion.messages.length > 0;
 
   const { saved, baseId } = draftOrigin(seed.existingDecision);
+  const [reviewed, setReviewed] = useState(() => saved?.discussion_review ?? discussionPosition(snapshot));
+  const updates = useMemo(() => discussionUpdates(snapshot, reviewed),
+    [snapshot.messages, snapshot.checkpoints, reviewed]);
+  const answering = room.state === 'agent_speaking' || snapshot.active_turns.length > 0 || Boolean(snapshot.active_turn);
+  const [replacePrompt, setReplacePrompt] = useState(false);
   const base = baseId ? snapshot.decisions.find((d) => d.id === baseId) : undefined;
   const baseChanged = Boolean(baseId && base?.status !== 'confirmed');
   const initialTitle =
@@ -151,6 +159,7 @@ export function DecisionDraftModal({
   const request: UpsertDecisionDraftRequest = {
     decision_id: decisionId,
     expected_revision: savedDraft?.draft_revision,
+    discussion_review: reviewed,
     title: title.trim() || content.trim().split('\n')[0].slice(0, 64),
     content: content.trim(),
     decision_kind: decisionKind,
@@ -175,6 +184,7 @@ export function DecisionDraftModal({
   const incomplete = agentActions.findIndex((a) => !a.title.trim() && !a.expected_output.trim() &&
     (a.boundary?.trim() || a.target_modules.some((name) => name.trim())));
   const disabled = submitting || synthesizing || stale || incomplete >= 0 || !content.trim();
+  const confirmDisabled = disabled || updates.pending || answering || replacePrompt;
   const inferredSet = useMemo(
     () => new Set(aiProvenance?.inferred_fields ?? []),
     [aiProvenance],
@@ -194,6 +204,8 @@ export function DecisionDraftModal({
 
   const handleSynthesize = async () => {
     if (!canSynthesize) return;
+    const position = discussionPosition(snapshot);
+    setReplacePrompt(false);
     setProgressText(progress);
     setError(null);
     try {
@@ -209,6 +221,12 @@ export function DecisionDraftModal({
         room.id,
         localId,
       );
+      // A selected excerpt never silently expands to include new room messages.
+      const covered = !updates.changed && updates.messages.every((m) =>
+        !m.attachments.length && discussion.messages.some((included) => included.id === m.id));
+      if (!seed.anchors && covered && !/裁剪|不可用/.test(synth.ai_provenance.diff_summary)) {
+        setReviewed(position);
+      }
       setTitle(synth.title);
       setContent(synth.content);
       setDecisionKind(synth.decision_kind);
@@ -243,6 +261,18 @@ export function DecisionDraftModal({
     setNewFileInput('');
   };
 
+  const refreshReview = async () => {
+    setSubmitting(true);
+    try {
+      onRefresh(await veonClient.getRoomSnapshot(room.id));
+      setError(null);
+    } catch {
+      setError('刷新失败，当前草案已保留。请检查连接后重试。');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const saveDraft = async (): Promise<DecisionRecord> => {
     if (!content.trim()) {
       throw new Error('决策核心结论不能为空');
@@ -269,12 +299,13 @@ export function DecisionDraftModal({
   };
 
   const handleApprove = async () => {
-    if (!decisionId || !canSign) return;
+    if (!decisionId || !canSign || updates.pending || disabled) return;
     setSubmitting(true);
     setError(null);
     try {
       const updated = await veonClient.approveDecisionDraft(room.id, decisionId, {
         expected_revision: savedDraft?.draft_revision,
+        discussion_review: reviewed,
       });
       setSavedDraft(updated);
       onDecisionSaved(updated);
@@ -287,6 +318,7 @@ export function DecisionDraftModal({
   };
 
   const handleConfirm = async (override = false) => {
+    if (confirmDisabled) return;
     if (override && !emergencyReason.trim()) {
       setError('紧急变更覆盖必须填写审计原因');
       return;
@@ -308,6 +340,7 @@ export function DecisionDraftModal({
       }
       const confirmed = await veonClient.confirmDecision(room.id, draft.id, {
         expected_revision: draft.draft_revision,
+        discussion_review: reviewed,
         handoff_participant_ids: invited,
         emergency_override: override,
         emergency_reason: override ? emergencyReason.trim() : undefined,
@@ -335,7 +368,8 @@ export function DecisionDraftModal({
       aria-labelledby="draft-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (!submitting) onClose();
+        if (replacePrompt) setReplacePrompt(false);
+        else if (!submitting) onClose();
       }}
       onClick={(event) => {
         if (event.target === event.currentTarget && !submitting) onClose();
@@ -349,8 +383,14 @@ export function DecisionDraftModal({
               type="button"
               className="btn btn-secondary btn-sm"
               title={reason ? `${reason}，使用本地规则` : `使用 ${target} 只读提炼，可在群信息的成员页更换`}
-              disabled={synthesizing || submitting || stale || !canSynthesize}
-              onClick={() => void handleSynthesize()}
+              disabled={synthesizing || submitting || stale || replacePrompt || !canSynthesize}
+              onClick={() => {
+                if (title.trim() || content.trim() || agentActions.length || rejectedOptions.length || decisionId) {
+                  setReplacePrompt(true);
+                } else {
+                  void handleSynthesize();
+                }
+              }}
             >
               <Sparkles size={13} />
               {canSynthesize && !synthesizing && <span className="draft-target">{target}</span>}
@@ -369,8 +409,27 @@ export function DecisionDraftModal({
           </div>
         </div>
 
-        {error && <div className="connect-error" role="alert">{error}</div>}
-        <fieldset className="modal-body modal-body-scroll draft-fields" disabled={synthesizing || submitting || stale}>
+        {error && (
+          <div className="connect-error" role="alert">
+            {error}
+            <button type="button" className="btn btn-ghost btn-sm" disabled={submitting}
+              onClick={() => void refreshReview()}>刷新群聊</button>
+          </div>
+        )}
+        {replacePrompt && !stale && (
+          <div className="draft-replace" role="group" aria-label="重新提炼">
+            <span>将替换当前结论、分工与来源，清空邀请选择。</span>
+            <button type="button" className="btn btn-secondary btn-sm"
+              onClick={() => setReplacePrompt(false)}>保留当前内容</button>
+            <button type="button" className="btn btn-primary btn-sm" disabled={submitting || !canSynthesize}
+              onClick={() => void handleSynthesize()}>替换并重新提炼</button>
+          </div>
+        )}
+        {updates.pending && !stale && !replacePrompt && (
+          <DraftUpdates updates={updates} snapshot={snapshot} disabled={synthesizing || submitting}
+            onReviewed={() => { setReviewed(discussionPosition(snapshot)); setError(null); }} />
+        )}
+        <fieldset className="modal-body modal-body-scroll draft-fields" disabled={synthesizing || submitting || stale || replacePrompt}>
           {synthesizing && <p role="status">{progressText}</p>}
           {base && !baseChanged && (
             <p className="draft-empty">v{base.version} 仍生效，确认后由 v{base.version + 1} 替代。</p>
@@ -588,7 +647,7 @@ export function DecisionDraftModal({
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
-                      disabled={disabled || !emergencyReason.trim()}
+                      disabled={confirmDisabled || !emergencyReason.trim()}
                       onClick={() => void handleConfirm(true)}
                     >
                       <AlertTriangle size={13} />
@@ -606,7 +665,7 @@ export function DecisionDraftModal({
         </fieldset>
 
         <div className="modal-footer draft-footer">
-          {canConfirm && !stale && (
+          {canConfirm && !stale && !answering && !updates.pending && (
             <div className="draft-impact">
               确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
               {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
@@ -616,6 +675,8 @@ export function DecisionDraftModal({
             <span role="alert">{baseChanged ? '原版本已失效，请从最新结论发起修订。' : '草案已更新，请关闭后重新审阅。'}</span>
           ) : incomplete >= 0 ? (
             <span role="alert">请补充分工 {incomplete + 1} 的任务或预期产出。</span>
+          ) : answering && (canConfirm || canEmergencyOverride) ? (
+            <span role="status">Agent 仍在回答，可先保存草案。</span>
           ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
             <span role="status">内容已改动，保存后需重新会签。</span>
           ) : !isSingleHuman && pending.length > 0 ? (
@@ -627,7 +688,7 @@ export function DecisionDraftModal({
           <button
             type="button"
             className={canConfirm || canSign ? 'btn btn-secondary' : 'btn btn-primary'}
-            disabled={disabled}
+            disabled={disabled || replacePrompt}
             onClick={() => void handleSaveDraftOnly()}
           >
             保存草案
@@ -636,7 +697,7 @@ export function DecisionDraftModal({
             <button
               type="button"
               className={canConfirm ? 'btn btn-secondary' : 'btn btn-primary'}
-              disabled={disabled}
+              disabled={disabled || updates.pending || replacePrompt}
               onClick={() => void handleApprove()}
             >
               <CheckCircle2 size={14} />
@@ -647,7 +708,7 @@ export function DecisionDraftModal({
             <button
               type="button"
               className="btn btn-decision"
-              disabled={disabled}
+              disabled={confirmDisabled}
               title="确认结论，开启新一轮讨论"
               onClick={() => void handleConfirm(false)}
             >

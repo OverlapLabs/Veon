@@ -128,6 +128,14 @@ pub struct EvidenceRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct DiscussionReview {
+    pub round_id: u32,
+    #[ts(type = "number")]
+    pub through_seq: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct DecisionRecord {
     pub id: DecisionId,
     pub room_id: RoomId,
@@ -157,6 +165,10 @@ pub struct DecisionRecord {
     // Increments on changes to reviewable terms, independently of the published version.
     #[serde(default)]
     pub draft_revision: u32,
+    // Group-local message range last reviewed with this draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub discussion_review: Option<DiscussionReview>,
     #[serde(default)]
     pub status: DecisionStatus,
     #[serde(default)]

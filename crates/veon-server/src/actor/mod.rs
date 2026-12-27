@@ -848,9 +848,12 @@ mod tests {
         assert!(saw_message_created);
         assert!(saw_turn_start);
 
-        let decision = handle
-            .create_decision(lin, "Fix the layout bug".to_owned(), vec![created.id])
-            .await?;
+        let confirm =
+            || handle.create_decision(lin, "Fix the layout bug".to_owned(), vec![created.id]);
+        assert!(matches!(confirm().await, Err(ServerError::Conflict(_))));
+        assert_eq!(handle.snapshot(None).await?.decisions.len(), 0);
+        handle.manual_stop().await?;
+        let decision = confirm().await?;
         assert_eq!(
             decision.selected_proposals,
             vec!["[附带 1 张图片]".to_owned()]

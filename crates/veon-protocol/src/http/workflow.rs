@@ -42,6 +42,9 @@ pub struct UpsertDecisionDraftRequest {
     #[ts(optional)]
     pub expected_revision: Option<u32>,
     #[serde(default)]
+    #[ts(optional)]
+    pub discussion_review: Option<crate::DiscussionReview>,
+    #[serde(default)]
     pub rejected_options: Vec<RejectedOption>,
     #[serde(default)]
     pub agent_actions: Vec<AgentActionItem>,
@@ -61,6 +64,9 @@ pub struct ApproveDecisionDraftRequest {
     #[serde(default)]
     #[ts(optional)]
     pub expected_revision: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub discussion_review: Option<crate::DiscussionReview>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -69,6 +75,9 @@ pub struct ConfirmDecisionRequest {
     #[serde(default)]
     #[ts(optional)]
     pub expected_revision: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub discussion_review: Option<crate::DiscussionReview>,
     // Only these explicitly assigned room agents receive a handoff on confirmation.
     #[serde(default)]
     #[ts(optional)]

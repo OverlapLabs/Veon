@@ -34,13 +34,14 @@ struct ManagedServer {
     addr: SocketAddr,
     client: Client,
     task: JoinHandle<()>,
+    repo: Arc<dyn RoomRepository>,
 }
 
 impl ManagedServer {
     async fn start(repo: Arc<dyn RoomRepository>, db: Option<PgPool>) -> Result<Self> {
         let state = Arc::new(AppState {
             auth: Arc::new(DevTokenAuthProvider),
-            rooms: RoomRegistry::with_repository(repo),
+            rooms: RoomRegistry::with_repository(Arc::clone(&repo)),
             db,
         });
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -52,6 +53,7 @@ impl ManagedServer {
         Ok(Self {
             addr,
             client: Client::new(),
+            repo,
             task,
         })
     }
@@ -331,6 +333,16 @@ async fn run_ws_turn_and_decision(
             }),
         )
         .await?;
+    let saved = server
+        .repo
+        .load_room(room_id)
+        .await?
+        .context("missing room")?;
+    assert!(draft.discussion_review.is_some());
+    assert_eq!(
+        saved.decisions[0].discussion_review,
+        draft.discussion_review
+    );
     let confirmed: DecisionRecord = server
         .post_json(
             &format!("{decisions}/{}/confirm", draft.id),
@@ -339,6 +351,7 @@ async fn run_ws_turn_and_decision(
         )
         .await?;
     assert_eq!(confirmed.acks.len(), 1);
+    assert!(confirmed.discussion_review.is_none());
     let sync = wait_for_event(&mut ws, |ev| match ev {
         WsEvent::DecisionSync(s) => Some(s),
         _ => None,

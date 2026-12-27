@@ -23,6 +23,7 @@ export type { CreateWorkItemRequest } from '../../../../crates/veon-protocol/bin
 export type { DecisionAck } from '../../../../crates/veon-protocol/bindings/DecisionAck';
 export type { DecisionAckStatus } from '../../../../crates/veon-protocol/bindings/DecisionAckStatus';
 export type { DecisionKind } from '../../../../crates/veon-protocol/bindings/DecisionKind';
+export type { DiscussionReview } from '../../../../crates/veon-protocol/bindings/DiscussionReview';
 export type { DecisionRecord } from '../../../../crates/veon-protocol/bindings/DecisionRecord';
 export type { DecisionStatus } from '../../../../crates/veon-protocol/bindings/DecisionStatus';
 export type { DecisionTypeRule } from '../../../../crates/veon-protocol/bindings/DecisionTypeRule';

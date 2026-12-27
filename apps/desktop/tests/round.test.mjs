@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canResumeDiscussion, discussionForDraft, draftHistory, roomHistory, unreadMentionsMe } from '../src/utils/round.ts';
+import { canResumeDiscussion, discussionForDraft, discussionPosition, discussionUpdates, draftHistory, roomHistory, unreadMentionsMe } from '../src/utils/round.ts';
 
 const old = { id: 'old', kind: 'chat', content: 'text', seq: 1 };
 const last = { id: 'last', boundary_seq: 1, round_id: 2, resets_context: true };
@@ -15,6 +15,28 @@ const paused = {
   participants: [{ id: 'me', kind: 'human', owner_user_id: 'u', room_id: 'r', status: 'live' }],
   messages: [{ ...old, sender_participant_id: 'agent', mentions: ['me'], turn_run_id: 'turn' }],
 };
+
+test('draft review notices messages after the captured input without widening a selection', () => {
+  const position = discussionPosition(paused);
+  assert.deepEqual(position, { round_id: 0, through_seq: 1 });
+  const image = { ...old, seq: 2, id: 'img', content: '', attachments: [{}] };
+  const objection = { ...old, seq: 3, id: 'objection' };
+  const changed = { ...paused, messages: [old, image, objection,
+    { ...old, seq: 4, kind: 'system' }, { ...old, seq: 5, is_interrupted: true }] };
+  assert.deepEqual(discussionUpdates(changed, position).messages, [image, objection]);
+  assert.deepEqual(discussionForDraft(changed, [old]).messages, [old]);
+  assert.equal(discussionUpdates(changed, discussionPosition(changed)).pending, false);
+  assert.equal(discussionUpdates(changed, { round_id: 0, through_seq: 3 }).pending, false);
+});
+
+test('a new round with the same last message requires review and keeps sealed history hidden', () => {
+  const position = discussionPosition(paused);
+  const changed = discussionUpdates({ ...paused, checkpoints }, position);
+  assert.equal(changed.changed, true);
+  assert.equal(changed.pending, true);
+  assert.deepEqual(changed.messages, []);
+  assert.equal(changed.boundary, last);
+});
 
 test('only unread, unsealed mentions of the current person deserve an @ badge', () => {
   assert.equal(unreadMentionsMe(paused, 1, 'u'), true);

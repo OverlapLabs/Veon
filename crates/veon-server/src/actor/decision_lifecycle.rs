@@ -47,6 +47,7 @@ impl RoomActor {
             author_user_id,
             UpsertDecisionDraftRequest {
                 expected_revision: None,
+                discussion_review: None,
                 decision_id: None,
                 title,
                 content: old.content,

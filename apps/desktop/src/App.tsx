@@ -626,6 +626,7 @@ export function App() {
           currentUserId={currentUser.user_id}
           decisionAgent={decisionAgent}
           seed={draftModalSeed}
+          onRefresh={store.applyRoomSnapshot}
           onDecisionSaved={store.upsertDecisionInRoom}
           onToast={store.showToast}
           onClose={() => setDraftModalSeed(null)}

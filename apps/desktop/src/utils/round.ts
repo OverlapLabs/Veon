@@ -1,4 +1,4 @@
-import type { Checkpoint, PreservedTurn, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
+import type { Checkpoint, DiscussionReview, PreservedTurn, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
 
 export function latestBoundary(checkpoints: Checkpoint[]) {
   return checkpoints.reduce<Checkpoint | null>((latest, cp) => {
@@ -7,6 +7,24 @@ export function latestBoundary(checkpoints: Checkpoint[]) {
         (cp.boundary_seq === latest.boundary_seq && cp.round_id > latest.round_id)) return cp;
     return latest;
   }, null);
+}
+
+type Timeline = Pick<RoomSnapshotPayload, 'checkpoints' | 'messages'>;
+
+export function discussionPosition(snapshot: Timeline): DiscussionReview {
+  return {
+    round_id: latestBoundary(snapshot.checkpoints)?.round_id ?? 0,
+    through_seq: snapshot.messages.at(-1)?.seq ?? 0,
+  };
+}
+
+/** Late messages deserve attention even if they have no text or were outside a selected excerpt. */
+export function discussionUpdates(snapshot: Timeline, reviewed: DiscussionReview) {
+  const boundary = latestBoundary(snapshot.checkpoints);
+  const changed = reviewed.round_id !== (boundary?.round_id ?? 0);
+  const after = Math.max(reviewed.through_seq, boundary?.boundary_seq ?? 0);
+  const messages = snapshot.messages.filter((m) => m.seq > after && !m.is_interrupted && m.kind !== 'system');
+  return { changed, messages, boundary, pending: changed || messages.length > 0 };
 }
 
 /** A paused room is not a request for this particular person. */
