@@ -1,7 +1,8 @@
+import { decisionAgentFor } from './utils/decisionAgent';
 import { projectAccess } from './utils/projectAccess';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
-import { veonClient } from './api/veonClient';
+import { isTauriRuntime, veonClient } from './api/veonClient';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import { CreateJoinRoomModal } from './components/CreateJoinRoomModal';
@@ -103,6 +104,9 @@ export function App() {
 
   const currentUser = store.currentUser;
   const activeSnapshot = store.activeSnapshot;
+  const decisionAgent = activeSnapshot && decisionAgentFor(
+    activeSnapshot, currentUser.user_id, isTauriRuntime() ? store.connection.device_id : null,
+  );
   const managedProjects = store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage);
   const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
 
@@ -259,7 +263,7 @@ export function App() {
           />
 
           <main className="chat-main">
-            {activeSnapshot ? (
+            {activeSnapshot && decisionAgent ? (
               <>
                 <RoomHeader
                   snapshot={activeSnapshot}
@@ -353,6 +357,7 @@ export function App() {
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
                   localSessions={store.localSessions}
+                  decisionTarget={decisionAgent.target}
                   draft={store.activeDraft}
                   pendingMention={pendingMention}
                   onUpdateDraft={store.updateRoomDraft}
@@ -405,11 +410,12 @@ export function App() {
             )}
           </main>
 
-          {drawerOpen && activeSnapshot && (
+          {drawerOpen && activeSnapshot && decisionAgent && (
             <RightDrawer
               key={activeSnapshot.room.id}
               snapshot={activeSnapshot}
               currentUserId={currentUser.user_id}
+              decisionAgent={decisionAgent}
               tab={drawerTab}
               decisionFocus={decisionFocus}
               selectedAgentId={selectedAgentId}
@@ -554,11 +560,12 @@ export function App() {
         />
       )}
 
-      {draftModalSeed && activeSnapshot && draftModalSeed.roomId === activeSnapshot.room.id && (
+      {draftModalSeed && activeSnapshot && decisionAgent && draftModalSeed.roomId === activeSnapshot.room.id && (
         <DecisionDraftModal
           key={draftModalSeed.roomId}
           snapshot={activeSnapshot}
           currentUserId={currentUser.user_id}
+          decisionAgent={decisionAgent}
           seed={draftModalSeed}
           onDecisionSaved={store.upsertDecisionInRoom}
           onToast={store.showToast}

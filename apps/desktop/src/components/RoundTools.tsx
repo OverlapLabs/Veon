@@ -7,13 +7,16 @@ import { useDisclosure } from '../utils/useDisclosure';
 interface RoundToolsProps {
   snapshot: RoomSnapshotPayload;
   text: string;
+  decisionTarget: string;
   onDraft: (auto: boolean, text?: string) => void;
   onDecisions: () => void;
   onCheckpoints: () => void;
   onOpen: () => void;
 }
 
-export function RoundTools({ snapshot, text, onDraft, onDecisions, onCheckpoints, onOpen }: RoundToolsProps) {
+export function RoundTools({
+  snapshot, text, decisionTarget, onDraft, onDecisions, onCheckpoints, onOpen,
+}: RoundToolsProps) {
   const { open, rootRef, triggerRef, toggle, close } = useDisclosure();
   const panelId = useId();
   const { messages } = useMemo(() => discussionForDraft(snapshot), [snapshot.messages, snapshot.checkpoints]);
@@ -41,8 +44,8 @@ export function RoundTools({ snapshot, text, onDraft, onDecisions, onCheckpoints
       </button>
       {open && (
         <div id={panelId} className="feishu-dropdown" role="group" aria-label="决策与检查点">
-          <div className="dropdown-section-label">
-            {messages.length ? `本轮 ${messages.length} 条讨论 · 本地提炼` : '本轮暂无讨论'}
+          <div className="dropdown-section-label" title={messages.length ? `提炼方式 · ${decisionTarget}` : undefined}>
+            {messages.length ? `本轮 ${messages.length} 条讨论 · ${decisionTarget}` : '本轮暂无讨论'}
           </div>
           <button type="button" className="feishu-dropdown-item" disabled={!messages.length}
             onClick={() => { close(); onDraft(true); }}>

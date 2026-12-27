@@ -29,6 +29,8 @@ import {
   ownerNameForParticipant,
   stableOwnerTone,
 } from './Avatar';
+import type { DecisionAgent } from '../utils/decisionAgent';
+import { DecisionAgentSetting } from './DecisionAgentSetting';
 import { DrawerContextTab } from './DrawerContextTab';
 import { DrawerDecisionsTab } from './DrawerDecisionsTab';
 import { DrawerGovernancePanel } from './DrawerGovernancePanel';
@@ -36,6 +38,7 @@ import { DrawerGovernancePanel } from './DrawerGovernancePanel';
 interface RightDrawerProps {
   snapshot: RoomSnapshotPayload;
   currentUserId: string;
+  decisionAgent: DecisionAgent;
   tab: DrawerTab;
   decisionFocus: { id: string } | null;
   selectedAgentId: string | null;
@@ -66,6 +69,7 @@ interface RightDrawerProps {
 export function RightDrawer({
   snapshot,
   currentUserId,
+  decisionAgent,
   tab,
   decisionFocus,
   selectedAgentId,
@@ -90,7 +94,7 @@ export function RightDrawer({
 }: RightDrawerProps) {
   const { room, participants, contexts, decisions, checkpoints } = snapshot;
   const humans = participants.filter((p) => p.kind === 'human');
-  const agents = participants.filter((p) => p.kind === 'agent' && p.status !== 'detached');
+  const { agents } = decisionAgent;
   const isArchived = room.state === 'archived';
   const driUserId = room.dri_user_id ?? room.created_by;
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -267,12 +271,15 @@ export function RightDrawer({
                   </button>
                 )}
               </div>
-              {agents.length === 0 ? (
-                <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                  <p style={{ margin: 0 }}>暂无 Agent 会话</p>
-                </div>
-              ) : (
-                agents.map((a) => {
+              <DecisionAgentSetting
+                snapshot={snapshot}
+                choice={decisionAgent}
+                currentUserId={currentUserId}
+                onRoomUpdated={onRoomGovernanceUpdated}
+                onToast={onToast}
+              />
+              {agents.map(
+                (a) => {
                   const isMine = a.owner_user_id === currentUserId;
                   const isDormant = a.status === 'dormant';
                   const canConfigure = isMine && !isArchived;
@@ -438,7 +445,7 @@ export function RightDrawer({
                       </div>
                     </div>
                   );
-                })
+                },
               )}
             </div>
             <DrawerGovernancePanel key={room.id}

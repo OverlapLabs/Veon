@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { decisionSource, type DecisionAgent } from '../utils/decisionAgent';
 import { draftReview } from '../utils/draftReview';
 import { discussionForDraft } from '../utils/round';
 import { veonClient } from '../api/veonClient';
@@ -35,6 +36,7 @@ export interface DecisionDraftModalSeed {
 interface DecisionDraftModalProps {
   snapshot: RoomSnapshotPayload;
   currentUserId: string;
+  decisionAgent: DecisionAgent;
   seed: DecisionDraftModalSeed;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
@@ -47,9 +49,15 @@ const DECISION_KIND_LABELS: Record<DecisionKind, string> = {
   architecture_migration: '架构 / 迁移 (Architecture)',
 };
 
+const FIELD_LABELS: Record<string, string> = {
+  title: '标题', content: '核心结论', decision_kind: '决策类型',
+  rejected_options: '否决方案', agent_actions: '行动项', referenced_files: '关联文件',
+};
+
 export function DecisionDraftModal({
   snapshot,
   currentUserId,
+  decisionAgent,
   seed,
   onDecisionSaved,
   onToast,
@@ -57,10 +65,7 @@ export function DecisionDraftModal({
 }: DecisionDraftModalProps) {
   const { room, participants, contexts } = snapshot;
   const humans = useMemo(() => participants.filter((p) => p.kind === 'human'), [participants]);
-  const activeAgents = useMemo(
-    () => participants.filter((p) => p.kind === 'agent' && p.status !== 'detached'),
-    [participants],
-  );
+  const { agents: activeAgents, target, localId, reason } = decisionAgent;
   const discussion = useMemo(
     () => discussionForDraft(snapshot, seed.anchorMessage),
     [snapshot.messages, snapshot.checkpoints, seed.anchorMessage],
@@ -116,7 +121,10 @@ export function DecisionDraftModal({
   const [aiProvenance, setAiProvenance] = useState<AiProvenance | null>(
     seed.existingDecision?.ai_provenance ?? null,
   );
-  const [synthesizing, setSynthesizing] = useState(Boolean(seed.autoSynthesize && canSynthesize));
+  const progress = `正在用 ${target} 提炼 ${discussion.messages.length} 条消息…`;
+  const [progressText, setProgressText] = useState(seed.autoSynthesize && canSynthesize ? progress : '');
+  const synthesizing = Boolean(progressText);
+  const [fallbackNote, setFallbackNote] = useState('');
   const autoStarted = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [emergencyOpen, setEmergencyOpen] = useState(false);
@@ -176,11 +184,9 @@ export function DecisionDraftModal({
 
   const handleSynthesize = async () => {
     if (!canSynthesize) return;
-    setSynthesizing(true);
+    setProgressText(progress);
     setError(null);
     try {
-      const localAgent = activeAgents.find((a) =>
-        a.status === 'live' && a.owner_user_id === currentUserId);
       const synth = await veonClient.synthesizeDecisionDraft(
         {
           room_title: room.title,
@@ -190,7 +196,7 @@ export function DecisionDraftModal({
           anchor_message_ids: seed.anchorMessage ? [seed.anchorMessage.id] : [],
         },
         room.id,
-        localAgent?.id ?? null,
+        localId,
       );
       setTitle(synth.title);
       setContent(synth.content);
@@ -201,10 +207,12 @@ export function DecisionDraftModal({
       setRejectedOptions(synth.rejected_options);
       setAgentActions(synth.agent_actions);
       setAiProvenance(synth.ai_provenance);
+      setFallbackNote(synth.ai_provenance.synthesizer === 'local_runner'
+        ? reason || `${target} 未返回可用草案` : '');
     } catch (err) {
       setError(`提炼失败，可重试或手动填写。${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setSynthesizing(false);
+      setProgressText('');
     }
   };
 
@@ -318,11 +326,13 @@ export function DecisionDraftModal({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              title={reason ? `${reason}，使用本地规则` : `使用 ${target} 只读提炼，可在群信息的成员页更换`}
               disabled={synthesizing || submitting || stale || !canSynthesize}
               onClick={() => void handleSynthesize()}
             >
               <Sparkles size={13} />
-              <span>{synthesizing ? '本地提炼中…' : seed.anchorMessage ? '提炼所选消息' : '提炼本轮'}</span>
+              {canSynthesize && !synthesizing && <span className="draft-target">{target}</span>}
+              <span>{synthesizing ? '提炼中…' : seed.anchorMessage ? '提炼所选消息' : '提炼本轮'}</span>
             </button>
             <button
               type="button"
@@ -338,33 +348,36 @@ export function DecisionDraftModal({
 
         {error && <div className="connect-error" role="alert">{error}</div>}
         <fieldset className="modal-body modal-body-scroll draft-fields" disabled={synthesizing || submitting || stale}>
-          {synthesizing && <p role="status">正在本地提炼 {discussion.messages.length} 条消息…</p>}
+          {synthesizing && <p role="status">{progressText}</p>}
           {!canSynthesize && !decisionId && (
             <p className="draft-empty">本轮暂无讨论，可直接填写决策。</p>
           )}
-          {aiProvenance && (
+          {!synthesizing && aiProvenance && (
             <div className="ai-provenance-box">
               <div className="ai-provenance-head">
                 <span className="ai-provenance-badge">
                   <Sparkles size={12} />
-                  来源：{aiProvenance.synthesizer}
+                  来源：{decisionSource(aiProvenance, participants)}
                 </span>
-                <span className="workflow-pill neutral">
-                  置信度 {Math.round(aiProvenance.confidence * 100)}%
-                </span>
+                {aiProvenance.synthesizer !== 'local_runner' && (
+                  <span className="workflow-pill neutral">
+                    置信度 {Math.round(aiProvenance.confidence * 100)}%
+                  </span>
+                )}
                 <span className="workflow-pill neutral">
                   引用 {aiProvenance.source_message_ids.length} 条消息
                 </span>
               </div>
+              {fallbackNote && <p className="ai-provenance-summary" role="status">{fallbackNote}，已使用本地规则。</p>}
               {aiProvenance.diff_summary && (
                 <p className="ai-provenance-summary">{aiProvenance.diff_summary}</p>
               )}
               {aiProvenance.inferred_fields.length > 0 && (
                 <div className="ai-inferred-row">
-                  <span>AI 推断字段（请重点核对）：</span>
+                  <span>请核对推断字段</span>
                   {aiProvenance.inferred_fields.map((field) => (
                     <span key={field} className="workflow-pill amber">
-                      {field}
+                      {FIELD_LABELS[field] ?? field}
                     </span>
                   ))}
                 </div>
@@ -387,8 +400,8 @@ export function DecisionDraftModal({
               <label htmlFor="decKind">
                 决策类型
                 {inferredSet.has('decision_kind') && (
-                  <span className="inferred-dot" title="AI 推断">
-                    AI 推断
+                  <span className="inferred-dot" title="提炼时推断的字段">
+                    推断
                   </span>
                 )}
               </label>
@@ -424,7 +437,7 @@ export function DecisionDraftModal({
               <label>
                 2. 明确否决方案（防止后续 Agent 走回头路）
                 {inferredSet.has('rejected_options') && (
-                  <span className="inferred-dot">AI 推断</span>
+                  <span className="inferred-dot">推断</span>
                 )}
               </label>
               <button
@@ -476,7 +489,7 @@ export function DecisionDraftModal({
             <div className="workflow-section-head">
               <label>
                 3. 分 Agent 定向行动与改动边界
-                {inferredSet.has('agent_actions') && <span className="inferred-dot">AI 推断</span>}
+                {inferredSet.has('agent_actions') && <span className="inferred-dot">推断</span>}
               </label>
               <button
                 type="button"

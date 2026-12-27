@@ -51,6 +51,7 @@ interface ComposerProps {
   snapshot: RoomSnapshotPayload;
   streaming: StreamingTurnState | null;
   currentUserId: string;
+  decisionTarget: string;
   localSessions: DiscoveredSession[];
   draft: RoomDraft;
   pendingMention: PendingMention | null;
@@ -155,6 +156,7 @@ export function Composer({
   snapshot,
   streaming,
   currentUserId,
+  decisionTarget,
   localSessions,
   draft,
   pendingMention,
@@ -1064,6 +1066,7 @@ export function Composer({
               snapshot={snapshot}
               text={text}
               onOpen={() => setPopoverOpen(false)}
+              decisionTarget={decisionTarget}
               onDraft={onOpenStructuredDraft}
               onDecisions={onOpenDecisions}
               onCheckpoints={onOpenCheckpoints}

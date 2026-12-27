@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
+import { decisionSource } from '../utils/decisionAgent';
 import { handoffInstruction } from '../utils/handoff';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
@@ -329,10 +330,10 @@ export function DrawerDecisionsTab({
                     会签已超时
                   </span>
                 )}
-                {d.ai_provenance && (
-                  <span className="workflow-pill neutral">
+                {expanded && d.ai_provenance && (
+                  <span className="workflow-pill neutral decision-source">
                     <Sparkles size={10} />
-                    {Math.round(d.ai_provenance.confidence * 100)}%
+                    <span>提炼 · {decisionSource(d.ai_provenance, participants)}</span>
                   </span>
                 )}
               </div>

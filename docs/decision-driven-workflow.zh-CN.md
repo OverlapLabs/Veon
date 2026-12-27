@@ -199,8 +199,16 @@ L1 包含当前轮次中该 Agent 尚未处理的消息。需要跨轮次保留�
 | `source_message_ids` | `Vec<MessageId>` | 支撑该决策的原始讨论消息溯源 |
 | `referenced_files` | `Vec<String>` | 去重后的关联代码文件（草案审阅时支持人工勾选剔除无关文件） |
 | `evidence_refs` | `Vec<EvidenceId>` | 关联的工件、日志或测试证据 |
-| `ai_provenance` | `Option<AiProvenance>` | 若由 AI 起草，记录推断字段、置信度与变更差异 |
+| `ai_provenance` | `Option<AiProvenance>` | 记录提炼方式、实际提炼的 Agent 成员 ID（若有）、推断字段和变更摘要 |
 | `supersedes_decision_id` | `Option<DecisionId>` | 记录被替代版本的 ID |
+
+#### 决策 Agent
+
+「群信息 → 成员 → 决策 Agent」默认按入群顺序选择仍在群内的第一个 Agent。群主或 DRI 可以指定其他会话或恢复自动。指定值随群治理策略同步，修改审批规则不覆盖该值。移出指定会话后恢复自动，离线或休眠期间保留设置。
+
+- 本轮起草、单条消息提炼和重新提炼共用同一选择。它只影响草案提炼，不改变拍板人、发言顺序、任务分配或交接范围。
+- 只有拥有者在绑定该会话的桌面设备上才能调用对应的本地适配器。提炼在该工作区新开只读会话，不续接私聊历史。其他设备、浏览器、离线或休眠、找不到绑定、提炼超时或未返回有效草案时，使用本地规则，不自动改用其他 Agent。
+- 成功调用时，`ai_provenance.synthesizer_participant_id` 记录实际绑定的成员 ID。更换人选不会改写已有来源。旧草案没有成员 ID 时仅显示「本地 Agent」，规则结果显示「本地规则」。
 
 #### 起草与修订
 
