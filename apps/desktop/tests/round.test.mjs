@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { discussionForDraft, roomHistory } from '../src/utils/round.ts';
+import { discussionForDraft, draftHistory, roomHistory } from '../src/utils/round.ts';
 
 const old = { id: 'old', kind: 'chat', seq: 1 };
 const last = { id: 'last', boundary_seq: 1, round_id: 2, resets_context: true };
@@ -33,4 +33,13 @@ test('history counts only the selected timeline and hides everything through the
   assert.deepEqual(roomHistory([middle], seal), { count: 1, current: [] });
   assert.deepEqual(roomHistory([decision], seal), { count: 0, current: [decision] });
   assert.deepEqual(roomHistory([old], null), { count: 0, current: [old] });
+});
+
+test('interrupted drafts at a seal stay hidden unless created after the seal', () => {
+  const seal = { boundary_seq: 3, created_at: '2026-04-30T10:00:00Z' };
+  const old = { after_seq: 3, created_at: '2026-04-30T09:59:59Z' };
+  const fresh = { after_seq: 3, created_at: '2026-04-30T10:00:01Z' };
+  assert.deepEqual(draftHistory([old, fresh, { ...old, after_seq: 2 }], seal),
+    { count: 2, current: [fresh] });
+  assert.deepEqual(draftHistory([old], null), { count: 0, current: [old] });
 });

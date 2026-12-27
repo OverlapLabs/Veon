@@ -2906,22 +2906,13 @@ code {
   background: var(--fill-0);
 }
 
-.agent-reply-title,
-.agent-reply-preview {
+.agent-reply-title {
+  font-weight: 600;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
-}
-
-.agent-reply-title {
-  font-weight: 600;
-}
-
-.agent-reply-preview {
-  grid-column: 2 / -1;
-  color: var(--text-secondary);
 }
 
 .agent-reply-toggle svg,

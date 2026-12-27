@@ -35,7 +35,7 @@ import type {
   TurnAbortReason,
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
-import { latestBoundary, roomHistory } from '../utils/round';
+import { draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
@@ -411,7 +411,7 @@ export function MessageFeed({
     [allQueuedTurns, selectedAgent, visibleMessages],
   );
 
-  const visiblePreservedTurns = useMemo(() => {
+  const scopedDrafts = useMemo(() => {
     const filtered = selectedAgent
       ? preservedTurns.filter((t) => t.participant_id === selectedAgent.id)
       : preservedTurns;
@@ -420,6 +420,10 @@ export function MessageFeed({
       return a.created_at.localeCompare(b.created_at);
     });
   }, [preservedTurns, selectedAgent]);
+  const foldedDrafts = useMemo(() => draftHistory(scopedDrafts, latestSealingCheckpoint),
+    [scopedDrafts, latestSealingCheckpoint]);
+  const visiblePreservedTurns = showHistoricalRounds ? scopedDrafts : foldedDrafts.current;
+  const historyCount = history.count + foldedDrafts.count;
 
   // Build anchored timeline so replies, preserved turns, working turns, and queued turns
   // stay directly beneath their triggering message across multi-hop causal chains with zero jump.
@@ -913,8 +917,8 @@ export function MessageFeed({
   }, [
     hasWorkingFloat,
     streamingFollowSignature,
-    visibleQueuedTurns.length,
-    visiblePreservedTurns.length,
+    allQueuedTurns.length,
+    scopedDrafts.length,
   ]);
 
   const toggleCard = (id: string) => {
@@ -1168,7 +1172,7 @@ export function MessageFeed({
               {isAgent && ownerName && (
                 <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>
               )}
-              {isAgent && sender?.adapter_kind && (
+              {isAgent && sender?.adapter_kind && adapterLabel(sender.adapter_kind) !== senderName && (
                 <span className="role-tag">{adapterLabel(sender.adapter_kind)}</span>
               )}
               {sender?.role_tag && <span className="role-tag">{sender.role_tag}</span>}
@@ -1399,24 +1403,24 @@ export function MessageFeed({
           </div>
         )}
 
-        {history.count > 0 && (
+        {historyCount > 0 && (
           <div className="round-history">
             <button
               type="button"
               className="round-history-pill"
               aria-expanded={showHistoricalRounds}
-              aria-label={showHistoricalRounds ? '收起历史消息' : '展开 ' + history.count + ' 条历史消息'}
+              aria-label={showHistoricalRounds ? '收起历史消息' : '展开 ' + historyCount + ' 条历史消息'}
               onClick={() => setExpandedHistory(showHistoricalRounds ? null : historyKey)}
             >
               <History size={14} />
               {showHistoricalRounds ? '收起历史消息' : '历史消息'}
-              <span>{history.count}</span>
+              <span>{historyCount}</span>
               <ChevronDown size={13} />
             </button>
           </div>
         )}
 
-        {timelineItems.length === 0 && history.count === 0 && (
+        {timelineItems.length === 0 && historyCount === 0 && (
           selectedAgent ? (
             <div className="room-welcome-card">
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}>

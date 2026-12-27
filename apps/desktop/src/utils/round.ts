@@ -1,4 +1,4 @@
-import type { Checkpoint, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
+import type { Checkpoint, PreservedTurn, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
 
 export function latestBoundary(checkpoints: Checkpoint[]) {
   return checkpoints.reduce<Checkpoint | null>((latest, cp) => {
@@ -32,4 +32,12 @@ export function roomHistory(messages: RoomMessage[], boundary?: Checkpoint | nul
   if (!boundary) return { count: 0, current: messages };
   const current = messages.filter((message) => message.seq > boundary.boundary_seq);
   return { count: messages.length - current.length, current };
+}
+
+/** An interrupted local turn has an anchor instead of a server message sequence. */
+export function draftHistory(turns: PreservedTurn[], seal?: Checkpoint | null) {
+  if (!seal) return { count: 0, current: turns };
+  const current = turns.filter((turn) => turn.after_seq > seal.boundary_seq ||
+    (turn.after_seq === seal.boundary_seq && Date.parse(turn.created_at) > Date.parse(seal.created_at)));
+  return { count: turns.length - current.length, current };
 }

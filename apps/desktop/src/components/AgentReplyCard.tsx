@@ -7,7 +7,6 @@ export const LONG_REPLY_CHAR_THRESHOLD = 220;
 export const LONG_REPLY_LINE_THRESHOLD = 5;
 
 const MAX_TITLE_CHARS = 56;
-const MAX_PREVIEW_CHARS = 160;
 
 export function isLongAgentReply(content: string): boolean {
   const trimmed = content.trim();
@@ -71,16 +70,9 @@ function stripMarkdownFormatting(rawLine: string, isHeading: boolean): string {
     .trim();
 }
 
-interface ReplySummary {
-  title: string;
-  preview: string;
-}
-
-function extractReplySummary(content: string): ReplySummary {
+function replyTitle(content: string): string {
   const trimmed = content.trim();
   const rawLines = trimmed ? trimmed.split(/\r?\n/) : [];
-  const proseLines: string[] = [];
-  const codeFallbackLines: string[] = [];
   let inCodeFence = false;
 
   for (const rawLine of rawLines) {
@@ -89,25 +81,14 @@ function extractReplySummary(content: string): ReplySummary {
       continue;
     }
 
-    if (inCodeFence) {
-      const cleanedCode = rawLine.replace(/\s+/g, ' ').trim();
-      if (cleanedCode) codeFallbackLines.push(cleanedCode);
-      continue;
-    }
-
+    if (inCodeFence) continue;
     if (isStructuralNoiseLine(rawLine)) continue;
 
     const isHeading = /^\s*#{1,6}\s+/.test(rawLine);
     const cleaned = stripMarkdownFormatting(rawLine, isHeading);
-    if (cleaned) proseLines.push(cleaned);
+    if (cleaned) return truncateText(cleaned, MAX_TITLE_CHARS);
   }
-
-  const lines = proseLines.length ? proseLines : codeFallbackLines;
-  const [first, ...rest] = lines;
-  return {
-    title: truncateText(first ?? '长回复详情', MAX_TITLE_CHARS),
-    preview: truncateText(rest.join(' '), MAX_PREVIEW_CHARS),
-  };
+  return '长回复详情';
 }
 
 export function AgentReplyCard({
@@ -120,8 +101,8 @@ export function AgentReplyCard({
   onReplyToAgent,
 }: AgentReplyCardProps) {
   const shouldCollapseCard = !forceExpanded && isLongAgentReply(message.content);
-  const summary = useMemo(
-    () => (shouldCollapseCard ? extractReplySummary(message.content) : null),
+  const title = useMemo(
+    () => (shouldCollapseCard ? replyTitle(message.content) : null),
     [shouldCollapseCard, message.content],
   );
 
@@ -134,22 +115,19 @@ export function AgentReplyCard({
 
   return (
     <>
-      {summary ? (
+      {title ? (
         <div className="agent-reply-card">
           <button
             type="button"
             className="agent-reply-toggle"
             onClick={onToggleExpand}
             aria-expanded={expanded}
-            aria-label={`${expanded ? '收起' : '展开全文'}，${summary.title}`}
+            aria-label={`${expanded ? '收起' : '展开全文'}，${title}`}
             title={expanded ? '收起回复' : '展开全文'}
           >
             {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-            <span className="agent-reply-title">{summary.title}</span>
+            <span className="agent-reply-title">{title}</span>
             <span className="agent-reply-hint">{expanded ? '收起' : '展开'}</span>
-            {!expanded && summary.preview && (
-              <span className="agent-reply-preview">{summary.preview}</span>
-            )}
           </button>
           {expanded && body}
         </div>
