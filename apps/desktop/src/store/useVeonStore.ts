@@ -1,3 +1,4 @@
+import type { MentionDraft } from '../utils/draftMentions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type {
@@ -33,22 +34,20 @@ const THEME_STORAGE_KEY = 'veon_theme_mode';
 const ATTACH_MODE_STORAGE_KEY = 'veon_default_attach_mode';
 const MAX_ACTIVITY_LOG_ENTRIES = 24;
 
-export interface RoomDraft {
-  text: string;
-  explicitMentions: Record<string, string>;
+export interface RoomDraft extends MentionDraft {
   attachments: MessageAttachment[];
 }
 
 export const EMPTY_ROOM_DRAFT: RoomDraft = {
   text: '',
-  explicitMentions: {},
+  explicitMentions: [],
   attachments: [],
 };
 
 function isRoomDraftEmpty(draft: RoomDraft): boolean {
   return (
     !draft.text &&
-    Object.keys(draft.explicitMentions).length === 0 &&
+    draft.explicitMentions.length === 0 &&
     draft.attachments.length === 0
   );
 }

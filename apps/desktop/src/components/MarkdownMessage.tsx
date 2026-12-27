@@ -1,3 +1,4 @@
+import { mentionPattern } from '../utils/draftMentions';
 import {
   Children,
   cloneElement,
@@ -15,17 +16,8 @@ interface MarkdownMessageProps {
 }
 
 function renderMentionText(text: string, participantNames: string[]): ReactNode {
-  const names = participantNames
-    .filter((name) => name.trim().length > 0)
-    .sort((a, b) => b.length - a.length)
-    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-
-  if (names.length === 0) return text;
-
-  const pattern = new RegExp(
-    `(?<![A-Za-z0-9_])(@(?:${names.join('|')}))(?=$|[^A-Za-z0-9_-])`,
-    'gi',
-  );
+  const pattern = mentionPattern(participantNames);
+  if (!pattern) return text;
   const parts: ReactNode[] = [];
   let cursor = 0;
 
