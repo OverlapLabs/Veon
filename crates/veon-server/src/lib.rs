@@ -11,6 +11,7 @@ pub mod http_project_patches;
 pub mod http_project_rooms;
 pub mod http_projects;
 pub mod http_rooms;
+mod project_contracts;
 pub mod repo;
 mod repo_memory;
 pub mod repo_pg;

@@ -3,8 +3,8 @@ use tokio::sync::oneshot;
 use veon_protocol::{
     AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
     CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
-    EvidenceRecord, MessageAttachment, MessageId, MessageKind, ParticipantId, ParticipantSummary,
-    ProjectId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnActivityEntry, TurnDeltaPayload,
+    MessageAttachment, MessageId, MessageKind, ParticipantId, ParticipantSummary, ProjectId,
+    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnActivityEntry, TurnDeltaPayload,
     TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest,
     UpsertDecisionDraftRequest, UserId, VerifyDecisionRequest, WorkItemId,
 };
@@ -56,9 +56,7 @@ pub enum RoomCommand {
         work_item_id: Option<WorkItemId>,
         reply: Reply<RoomSummary>,
     },
-    SetUpstreamContext {
-        inherited_decisions: Vec<DecisionRecord>,
-        upstream_evidences: Vec<EvidenceRecord>,
+    RefreshUpstream {
         reply: Reply<()>,
     },
     CreateCheckpoint {

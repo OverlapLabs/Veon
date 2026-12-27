@@ -213,7 +213,7 @@ pub(crate) async fn load_owned_project(
     project_id: ProjectId,
     user_id: veon_protocol::UserId,
 ) -> Result<ProjectSnapshot, ServerError> {
-    let snapshot = state
+    let mut snapshot = state
         .rooms
         .repository()
         .load_project_snapshot(project_id)
@@ -224,6 +224,8 @@ pub(crate) async fn load_owned_project(
             "user does not own this project".to_owned(),
         ));
     }
+    crate::project_contracts::publish_ledger(state.rooms.repository().as_ref(), &mut snapshot)
+        .await?;
     Ok(snapshot)
 }
 

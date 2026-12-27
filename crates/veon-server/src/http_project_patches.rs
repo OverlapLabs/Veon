@@ -68,6 +68,7 @@ pub(crate) async fn apply_roadmap_patch(
         ));
     }
 
+    crate::project_contracts::validate_patch_sources(&snapshot, &req)?;
     let backup = (snapshot.milestones.clone(), snapshot.work_items.clone());
     let mut staged = snapshot;
     for operation in &req.operations {

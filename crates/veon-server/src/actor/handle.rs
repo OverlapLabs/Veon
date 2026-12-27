@@ -2,10 +2,10 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
     AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
     CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
-    EvidenceRecord, MessageAttachment, ParticipantId, ParticipantSummary, ProjectId, RoomId,
-    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload,
-    TurnFailedPayload, TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest,
-    UpsertDecisionDraftRequest, UserId, VerifyDecisionRequest, WorkItemId, WsEnvelope,
+    MessageAttachment, ParticipantId, ParticipantSummary, ProjectId, RoomId, RoomMessage,
+    RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
+    TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId,
+    VerifyDecisionRequest, WorkItemId, WsEnvelope,
 };
 
 use crate::actor::command::{Reply, RoomCommand};
@@ -143,17 +143,9 @@ impl RoomActorHandle {
         .await
     }
 
-    pub async fn set_upstream_context(
-        &self,
-        inherited_decisions: Vec<DecisionRecord>,
-        upstream_evidences: Vec<EvidenceRecord>,
-    ) -> Result<(), ServerError> {
-        self.call(|reply| RoomCommand::SetUpstreamContext {
-            inherited_decisions,
-            upstream_evidences,
-            reply,
-        })
-        .await
+    pub(crate) async fn refresh_upstream(&self) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::RefreshUpstream { reply })
+            .await
     }
 
     pub async fn create_checkpoint(

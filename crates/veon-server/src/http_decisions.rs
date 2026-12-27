@@ -65,6 +65,13 @@ pub(crate) async fn confirm_decision(
     let confirmed = handle
         .confirm_decision(user.user_id, decision_id, req)
         .await?;
+    if let (Some(project_id), Some(old_id)) =
+        (snapshot.room.project_id, confirmed.supersedes_decision_id)
+        && let Err(err) =
+            crate::http_project_rooms::refresh_dependents(&state, project_id, room_id, old_id).await
+    {
+        tracing::warn!(%project_id, error = %err, "failed to notify affected work items");
+    }
     Ok(Json(confirmed))
 }
 
@@ -102,6 +109,7 @@ pub(crate) async fn verify_decision(
     let snapshot = handle.snapshot(None).await?;
     require_human_member(&snapshot.participants, user.user_id)?;
 
+    let submitted = req.evidences.len();
     let verified = handle.verify_decision(decision_id, req).await?;
 
     // Sync verification evidences onto the linked work item when this room belongs to one.
@@ -112,12 +120,20 @@ pub(crate) async fn verify_decision(
             .repository()
             .load_project_snapshot(project_id)
             .await?
-        && let Some(item) = project.work_items.iter_mut().find(|w| w.id == work_item_id)
+        && let Some(item) = project
+            .work_items
+            .iter_mut()
+            .find(|w| w.id == work_item_id && w.task_room_id == Some(room_id))
     {
-        for ev in &verified.evidences {
+        // Earlier assessments may predate the current work item's scope or room link.
+        for ev in verified.evidences.iter().rev().take(submitted).rev() {
             if !item.verification_evidences.iter().any(|e| e.id == ev.id) {
-                item.verification_evidences.push(ev.clone());
+                item.verification_evidences
+                    .push(crate::project_contracts::verification_receipt(ev));
             }
+        }
+        if verified.verification_status != veon_protocol::VerificationStatus::Verified {
+            crate::work_item_verification::require_review(item);
         }
         if !item.linked_decision_ids.contains(&verified.id) {
             item.linked_decision_ids.push(verified.id);

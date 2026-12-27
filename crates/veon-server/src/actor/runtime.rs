@@ -108,15 +108,8 @@ impl RoomActor {
             } => {
                 let _ = reply.send(self.on_link_project(project_id, work_item_id).await);
             }
-            RoomCommand::SetUpstreamContext {
-                inherited_decisions,
-                upstream_evidences,
-                reply,
-            } => {
-                self.inherited_decisions = inherited_decisions;
-                self.upstream_evidences = upstream_evidences;
-                self.emit(WsEvent::RoomSnapshot(self.build_snapshot(None)));
-                let _ = reply.send(Ok(()));
+            RoomCommand::RefreshUpstream { reply } => {
+                let _ = reply.send(self.refresh_upstream().await);
             }
             RoomCommand::CreateCheckpoint { request, reply } => {
                 let res = self

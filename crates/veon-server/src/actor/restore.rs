@@ -136,7 +136,7 @@ impl RoomActor {
         updated_summary.updated_at = Utc::now();
         self.repo.save_room(&updated_summary).await?;
         self.summary = updated_summary;
-        self.emit(WsEvent::RoomSnapshot(self.build_snapshot(None)));
+        self.refresh_upstream().await?;
         Ok(self.summary.clone())
     }
 
@@ -204,8 +204,8 @@ impl RoomActor {
             queued_trigger_seqs: HashMap::new(),
             decisions: snapshot.decisions,
             checkpoints: snapshot.checkpoints,
-            inherited_decisions: snapshot.inherited_decisions,
-            upstream_evidences: snapshot.upstream_evidences,
+            inherited_decisions: Vec::new(),
+            upstream_evidences: Vec::new(),
             context_cursor_by_agent,
             events_tx: events_tx.clone(),
             repo,
@@ -217,6 +217,11 @@ impl RoomActor {
             async move {
                 if recovered_speaking && let Err(err) = actor.repo.save_room(&actor.summary).await {
                     warn!(error = %err, "failed to persist recovered room state");
+                }
+                if actor.summary.work_item_id.is_some()
+                    && let Err(err) = actor.refresh_upstream().await
+                {
+                    warn!(error = %err, "failed to restore upstream contracts");
                 }
                 loop {
                     let next_expiry = actor.next_turn_lease_deadline();

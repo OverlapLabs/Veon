@@ -463,7 +463,11 @@ async fn create_confirmed_upstream_decision(
             owner,
             json!({
                 "title": "Use cursor pagination",
-                "content": "Expose next_cursor on feed API."
+                "content": "Expose next_cursor on feed API.",
+                "referenced_files":["private path"],
+                "rejected_options":[{"option":"offset","reason":"unstable order"}],
+                "agent_actions":[{"title":"private task","expected_output":"private report"}],
+                "ai_provenance":{"synthesizer":"local_agent","confidence":0.8,"diff_summary":"private trace"}
             }),
         )
         .await?;
@@ -477,6 +481,169 @@ async fn create_confirmed_upstream_decision(
             json!({}),
         )
         .await
+}
+
+async fn assert_source_room_access(
+    server: &TestServer,
+    source_room: veon_protocol::RoomId,
+    guest: &str,
+    owner: &str,
+) -> Result<()> {
+    let source_url = server.url(&format!("/api/v1/rooms/{source_room}"));
+    let denied = server
+        .client
+        .get(&source_url)
+        .bearer_auth(guest)
+        .send()
+        .await?;
+    assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
+    let full = server
+        .client
+        .get(source_url)
+        .bearer_auth(owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    assert!(full.contains("private test command") && full.contains("private path"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn room_contracts_hide_private_fields_and_require_review_after_replacement() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let guest = "dev:chen:Chen";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Feed"}))
+        .await?;
+    let project_id = created.snapshot.project.id;
+    let source = create_confirmed_upstream_decision(&server, owner, project_id).await?;
+    let private = format!("/api/v1/rooms/{}/decisions", source.room_id);
+    let draft: veon_protocol::DecisionRecord = server
+        .post(
+            &format!("{private}/draft"),
+            owner,
+            json!({"content":"private preliminary draft"}),
+        )
+        .await?;
+    let _: veon_protocol::DecisionRecord = server
+        .post(
+            &format!("{private}/{}/verify", source.id),
+            owner,
+            json!({"evidences": [{
+                "kind": "test_pass",
+                "reference": "private test command",
+                "summary": "private suite"
+            }]}),
+        )
+        .await?;
+
+    let item_id = WorkItemId::new();
+    let project: ProjectResponse = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/patches"),
+            owner,
+            json!({
+                "source_decision_id": source.id,
+                "operations":[build_work_item_op(item_id, project_id,"Feed","Render feed",&[])]
+            }),
+        )
+        .await?;
+    assert_eq!(project.snapshot.decisions.len(), 1);
+    let published = &project.snapshot.decisions[0];
+    assert_eq!(published.id, source.id);
+    assert_ne!(published.id, draft.id);
+    assert_eq!(published.content, source.content);
+    assert_eq!(published.rejected_options, source.rejected_options);
+    assert_eq!(published.source_checkpoint_id, source.source_checkpoint_id);
+    assert!(published.evidences.is_empty() && published.evidence_refs.is_empty());
+    assert!(!serde_json::to_string(&project)?.contains("private"));
+
+    let room_path = format!("/api/v1/projects/{project_id}/work-items/{item_id}/room");
+    let target: RoomSnapshotPayload = server.post(&room_path, owner, json!({})).await?;
+    let target_path = format!("/api/v1/rooms/{}", target.room.id);
+    let invite: veon_protocol::RoomInvite = server
+        .post(&format!("{target_path}/invites"), owner, json!({}))
+        .await?;
+    let joined: RoomSnapshotPayload = server
+        .post(
+            "/api/v1/rooms/join",
+            guest,
+            json!({"invite_token":invite.invite_token}),
+        )
+        .await?;
+    assert_eq!(joined.inherited_decisions, project.snapshot.decisions);
+    assert!(!serde_json::to_string(&joined)?.contains("private"));
+    assert_source_room_access(&server, source.room_id, guest, owner).await?;
+
+    let amendment: veon_protocol::DecisionRecord = server
+        .post(&format!("{private}/{}/amend", source.id), owner, json!({}))
+        .await?;
+    let _: veon_protocol::DecisionRecord = server
+        .post(
+            &format!("{private}/{}/confirm", amendment.id),
+            owner,
+            json!({}),
+        )
+        .await?;
+    let updated: RoomSnapshotPayload = server.get(&target_path, guest).await?;
+    assert_eq!(updated.inherited_decisions.len(), 0);
+    let review = updated
+        .checkpoints
+        .iter()
+        .find(|cp| cp.kind == veon_protocol::CheckpointKind::Blocked)
+        .ok_or_else(|| anyhow::anyhow!("missing review after upstream replacement"))?;
+    assert!(review.summary.contains(&source.id.to_string()));
+    let reopened: RoomSnapshotPayload = server.post(&room_path, owner, json!({})).await?;
+    assert_eq!(reopened.checkpoints, updated.checkpoints);
+    assert_eq!(reopened.inherited_decisions.len(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn roadmap_contracts_require_project_membership_and_authorized_room_links() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let other = "dev:zhou:Zhou";
+    let project: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Feed"}))
+        .await?;
+    let id = project.snapshot.project.id;
+    let private: ProjectResponse = server
+        .post("/api/v1/projects", other, json!({"name":"Private"}))
+        .await?;
+    let foreign =
+        create_confirmed_upstream_decision(&server, other, private.snapshot.project.id).await?;
+    let source = create_confirmed_upstream_decision(&server, owner, id).await?;
+    let unauthorized = server
+        .client
+        .post(server.url("/api/v1/rooms"))
+        .bearer_auth(other)
+        .json(&json!({"title":"Room","project_id":id}))
+        .send()
+        .await?;
+    assert_eq!(unauthorized.status(), reqwest::StatusCode::FORBIDDEN);
+    let item = build_work_item_op(WorkItemId::new(), id, "Feed", "Render feed", &[]);
+    let mut linked = item.clone();
+    linked["CreateWorkItem"]["linked_decision_ids"] = json!([foreign.id]);
+    let mut room = item.clone();
+    room["CreateWorkItem"]["task_room_id"] = json!(foreign.room_id);
+    for (source_id, op) in [(foreign.id, item), (source.id, linked), (source.id, room)] {
+        let response = server
+            .client
+            .post(server.url(&format!("/api/v1/projects/{id}/patches")))
+            .bearer_auth(owner)
+            .json(&json!({"source_decision_id":source_id,"operations":[op]}))
+            .send()
+            .await?;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+    let unchanged: ProjectResponse = server.get(&format!("/api/v1/projects/{id}"), owner).await?;
+    assert_eq!(unchanged.snapshot.work_items.len(), 0);
+    Ok(())
 }
 
 #[tokio::test]
@@ -560,6 +727,8 @@ async fn roadmap_patch_rollback_cycle_guard_and_upstream_inheritance() -> Result
             .any(|d| d.id == confirmed.id)
     );
     assert_eq!(downstream_room.upstream_evidences.len(), 1);
+    assert_eq!(downstream_room.upstream_evidences[0].reference, "");
+    assert!(!serde_json::to_string(&downstream_room)?.contains("Backend cursor API merged"));
     assert_eq!(downstream_room.messages.len(), 0);
     assert_eq!(downstream_room.checkpoints.len(), 1);
 

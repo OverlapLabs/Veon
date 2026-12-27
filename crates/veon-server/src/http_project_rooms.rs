@@ -4,10 +4,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use veon_protocol::{
-    CheckpointKind, CreateCheckpointRequest, DEFAULT_TURN_LIMIT, DecisionId, DecisionRecord,
-    EvidenceRecord, LinkProjectRoomRequest, LinkWorkItemRoomRequest, ParticipantId,
-    ParticipantKind, ParticipantStatus, ParticipantSummary, ProjectId, ProjectResponse,
-    ProjectSnapshot, RoomId, RoomMode, RoomSnapshotPayload, UserId, WorkItemId,
+    CheckpointKind, CreateCheckpointRequest, DEFAULT_TURN_LIMIT, LinkProjectRoomRequest,
+    LinkWorkItemRoomRequest, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary,
+    ProjectId, ProjectResponse, RoomId, RoomMode, RoomSnapshotPayload, UserId, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -29,9 +28,6 @@ pub(crate) async fn create_work_item_room(
         .cloned()
         .ok_or_else(|| invalid_patch(format!("work item {work_item_id} not found")))?;
 
-    let (inherited_decisions, upstream_evidences) =
-        collect_upstream_context(&state, &project, work_item_id).await?;
-
     if let Some(room_id) = item.task_room_id {
         let handle = require_room(&state, room_id).await?;
         let snap = handle.snapshot(None).await?;
@@ -41,10 +37,9 @@ pub(crate) async fn create_work_item_room(
             handle
                 .link_project(Some(project_id), Some(work_item_id))
                 .await?;
+        } else {
+            handle.refresh_upstream().await?;
         }
-        handle
-            .set_upstream_context(inherited_decisions, upstream_evidences)
-            .await?;
         return Ok(Json(handle.snapshot(None).await?));
     }
 
@@ -83,15 +78,13 @@ pub(crate) async fn create_work_item_room(
         .link_project(Some(project_id), Some(work_item_id))
         .await?;
 
-    if !inherited_decisions.is_empty() || !upstream_evidences.is_empty() {
+    let snap = handle.snapshot(None).await?;
+    if !snap.inherited_decisions.is_empty() || !snap.upstream_evidences.is_empty() {
         let summary = format!(
-            "预载 {} 条上游生效决策与 {} 条前置验收证据（不复制上游原始聊天记录）。",
-            inherited_decisions.len(),
-            upstream_evidences.len()
+            "已载入 {} 条上游决策与 {} 条验收状态。",
+            snap.inherited_decisions.len(),
+            snap.upstream_evidences.len()
         );
-        handle
-            .set_upstream_context(inherited_decisions, upstream_evidences)
-            .await?;
         let _ = handle
             .create_checkpoint(CreateCheckpointRequest {
                 kind: CheckpointKind::Artifact,
@@ -200,13 +193,8 @@ pub(crate) async fn link_work_item_room(
         }
     }
 
-    let (inherited_decisions, upstream_evidences) =
-        collect_upstream_context(&state, &project, work_item_id).await?;
     handle
         .link_project(Some(project_id), Some(work_item_id))
-        .await?;
-    handle
-        .set_upstream_context(inherited_decisions, upstream_evidences)
         .await?;
     Ok(Json(handle.snapshot(None).await?))
 }
@@ -232,62 +220,48 @@ pub(crate) async fn unlink_work_item_room(
         let snap = handle.snapshot(None).await?;
         if snap.room.work_item_id == Some(work_item_id) {
             handle.link_project(snap.room.project_id, None).await?;
-            handle.set_upstream_context(Vec::new(), Vec::new()).await?;
         }
     }
     Ok(Json(project.into()))
 }
 
-async fn collect_upstream_context(
+/// Only actors using the withdrawn decision need immediate notification.
+/// Dormant rooms also rebuild their contracts on actor restore.
+pub(crate) async fn refresh_dependents(
     state: &AppState,
-    project: &ProjectSnapshot,
-    work_item_id: WorkItemId,
-) -> Result<(Vec<DecisionRecord>, Vec<EvidenceRecord>), ServerError> {
-    let Some(item) = project.work_items.iter().find(|w| w.id == work_item_id) else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-    let mut decision_ids: Vec<DecisionId> = item.linked_decision_ids.clone();
-    let mut evidences = Vec::new();
-    let mut dep_room_ids = Vec::new();
-
-    for dep_id in &item.depends_on_work_item_ids {
-        if let Some(dep) = project.work_items.iter().find(|w| w.id == *dep_id) {
-            for &did in &dep.linked_decision_ids {
-                if !decision_ids.contains(&did) {
-                    decision_ids.push(did);
-                }
-            }
-            for ev in &dep.verification_evidences {
-                if !evidences.iter().any(|e: &EvidenceRecord| e.id == ev.id) {
-                    evidences.push(ev.clone());
-                }
-            }
-            if let Some(dep_room) = dep.task_room_id {
-                dep_room_ids.push(dep_room);
-            }
-        }
-    }
-
-    let mut inherited: Vec<DecisionRecord> = state
+    project_id: ProjectId,
+    source_room: RoomId,
+    old_id: veon_protocol::DecisionId,
+) -> Result<(), ServerError> {
+    let Some(project) = state
         .rooms
         .repository()
-        .load_decisions_by_ids(&decision_ids)
+        .load_project_snapshot(project_id)
         .await?
-        .into_iter()
-        .filter(|d| d.status.is_effective_baseline())
-        .collect();
-
-    for dep_room_id in dep_room_ids {
-        if let Some(dep_handle) = state.rooms.get_room(dep_room_id).await? {
-            let dep_snap = dep_handle.snapshot(None).await?;
-            for d in dep_snap.decisions {
-                if d.status.is_effective_baseline() && !inherited.iter().any(|x| x.id == d.id) {
-                    inherited.push(d);
-                }
-            }
+    else {
+        return Ok(());
+    };
+    for item in &project.work_items {
+        let Some(room_id) = item.task_room_id else {
+            continue;
+        };
+        if room_id == source_room {
+            continue;
+        }
+        let affected = item.linked_decision_ids.contains(&old_id)
+            || project.work_items.iter().any(|dep| {
+                item.depends_on_work_item_ids.contains(&dep.id)
+                    && (dep.task_room_id == Some(source_room)
+                        || dep.linked_decision_ids.contains(&old_id))
+            });
+        if affected
+            && let Some(handle) = state.rooms.get_room(room_id).await?
+            && let Err(err) = handle.refresh_upstream().await
+        {
+            tracing::warn!(%room_id, error = %err, "failed to refresh downstream room");
         }
     }
-    Ok((inherited, evidences))
+    Ok(())
 }
 
 async fn detach_room_from_project(

@@ -188,6 +188,21 @@ async fn create_room(
         ));
     }
 
+    if let Some(project_id) = req.project_id {
+        let project =
+            crate::http_projects::load_owned_project(&state, project_id, user.user_id).await?;
+        if let Some(item_id) = req.work_item_id
+            && !project.work_items.iter().any(|item| item.id == item_id)
+        {
+            return Err(ServerError::InvalidPayload(
+                "work item does not belong to this project".to_owned(),
+            ));
+        }
+    } else if req.work_item_id.is_some() {
+        return Err(ServerError::InvalidPayload(
+            "work item requires a project".to_owned(),
+        ));
+    }
     let mode = if req.work_item_id.is_some() {
         veon_protocol::RoomMode::WorkItem
     } else {

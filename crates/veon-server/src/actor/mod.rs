@@ -11,6 +11,7 @@ mod registry;
 mod restore;
 mod runtime;
 mod turns;
+mod upstream;
 
 pub use command::RoomCommand;
 pub use handle::RoomActorHandle;
