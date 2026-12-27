@@ -114,6 +114,9 @@ async fn projection_source(
     if snapshot.room.id != room_id {
         return Err("群聊信息已变更，请刷新后重试".to_owned());
     }
+    if snapshot.room.state == veon_protocol::RoomState::Archived {
+        return Err("群聊已归档，无法写入交接。".to_owned());
+    }
     let participant = snapshot
         .participants
         .into_iter()

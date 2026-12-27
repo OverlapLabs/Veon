@@ -279,6 +279,12 @@ async fn restored_binding_never_writes_when_disabled_or_starts_a_session() -> Te
         .await;
     assert!(!root.join(".veon").exists());
     client.state.set_room_auto_writeback(agent.room_id, true)?;
+    let mut archived = snapshot.clone();
+    archived.room.state = veon_protocol::RoomState::Archived;
+    client
+        .handle_incoming_event(WsEvent::RoomSnapshot(archived), &tx)
+        .await;
+    assert!(!root.join(".veon").exists());
     client
         .handle_incoming_event(WsEvent::RoomSnapshot(snapshot.clone()), &tx)
         .await;
@@ -299,5 +305,66 @@ async fn restored_binding_never_writes_when_disabled_or_starts_a_session() -> Te
         .await;
     assert_eq!(std::fs::read_to_string(current)?, "do not change");
     assert_eq!(std::fs::read_to_string(handoff)?, "do not replace");
+    Ok(())
+}
+
+#[test]
+fn a_verified_archived_or_rebound_invitation_cannot_start_a_late_delivery() -> TestResult {
+    use veon_protocol::{
+        DecisionStatusPayload, RoomState, RoomStateChangedPayload, VerificationStatus,
+    };
+    let dir = tempfile::tempdir()?;
+    let (client, agent, payload) = connected(dir.path())?;
+    client.state.set_room_auto_writeback(agent.room_id, true)?;
+    let status = client.connection_status();
+    let mut verified = payload.active_decisions[0].clone();
+    verified.verification_status = VerificationStatus::Verified;
+    let mut offline = agent.clone();
+    offline.status = ParticipantStatus::Offline;
+    let mut passive = agent.clone();
+    passive.capability_mode = None;
+    let archive = WsEvent::RoomStateChanged(RoomStateChangedPayload {
+        room_id: agent.room_id,
+        state: RoomState::Archived,
+    });
+    for event in [
+        WsEvent::DecisionVerified(DecisionStatusPayload {
+            decision_id: verified.id,
+            status: verified.status,
+        }),
+        WsEvent::DecisionUpdated(verified.clone()),
+        WsEvent::ParticipantUpdated(offline),
+        WsEvent::ParticipantUpdated(passive),
+        archive.clone(),
+    ] {
+        {
+            let Ok(mut live) = client.invitations.lock() else {
+                return Err("poisoned invitations".into());
+            };
+            *live = LiveInvitations::default();
+            live.observe(&WsEvent::ParticipantUpdated(agent.clone()), &status);
+            live.observe(&created(&payload), &status);
+            assert!(live.claim(&payload).is_some());
+        }
+        assert!(client.still_invited(&payload));
+        let Ok(mut live) = client.invitations.lock() else {
+            return Err("poisoned invitations".into());
+        };
+        live.observe(&event, &status);
+        drop(live);
+        assert!(!client.still_invited(&payload));
+    }
+
+    let mut check = LiveInvitations::default();
+    check.observe(&WsEvent::ParticipantUpdated(agent.clone()), &status);
+    check.observe(&created(&payload), &status);
+    let mut stale = payload.clone();
+    stale.active_decisions = vec![verified];
+    assert!(check.claim(&stale).is_none());
+    let mut archived = LiveInvitations::default();
+    archived.observe(&archive, &status);
+    archived.observe(&WsEvent::ParticipantUpdated(agent), &status);
+    archived.observe(&created(&payload), &status);
+    assert!(archived.claim(&payload).is_none());
     Ok(())
 }

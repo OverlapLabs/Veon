@@ -143,7 +143,9 @@ impl BridgeClient {
     /// CLI follow-up or changing an owner's adoption/rejection state.
     pub(super) async fn restore_trusted_projections(&self, snapshot: RoomSnapshotPayload) {
         let room_id = snapshot.room.id;
-        if !matches!(self.state.get_room_auto_writeback(room_id), Ok(Some(true))) {
+        if snapshot.room.state == veon_protocol::RoomState::Archived
+            || !matches!(self.state.get_room_auto_writeback(room_id), Ok(Some(true)))
+        {
             return;
         }
         let mut targets = Vec::new();

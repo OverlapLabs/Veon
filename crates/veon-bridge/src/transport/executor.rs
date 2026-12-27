@@ -119,6 +119,7 @@ pub(super) async fn handle_decision_sync(
         if client
             .is_owned_participant(payload.room_id, payload.participant_id)
             .await
+            && client.still_invited(&payload)
         {
             let _ = out_tx
                 .send(WsEnvelope::new(WsEvent::DecisionAck(DecisionAckPayload {
@@ -144,6 +145,7 @@ pub(super) async fn handle_decision_sync(
             status: DecisionAckStatus::Delivered,
             detail: Some(delivery.receipt().to_owned()),
         },
+        Err(_) if !client.still_invited(&payload) => return,
         Err(err) => {
             // Keep absolute workspace paths, local session refs and CLI output on this device.
             warn!(%err, decision_id = %payload.decision_id, "decision delivery failed");

@@ -381,6 +381,13 @@ async fn verify_regression(client: &Client, base: &str, decision: &DecisionRecor
         "{base}/api/v1/rooms/{}/decisions/{}",
         decision.room_id, decision.id
     );
+    let stale = client
+        .post(format!("{url}/handoff-ack"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({"participant_id": decision.acks[0].participant_id, "status":"rejected"}))
+        .send()
+        .await?;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
     let late: DecisionRecord = client
         .post(format!("{url}/handoff-ack"))
         .bearer_auth("dev:lin:Lin")

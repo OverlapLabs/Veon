@@ -1,6 +1,6 @@
 use veon_protocol::{
     DecisionAckStatus, DecisionRecord, ParticipantId, ParticipantKind, ParticipantStatus,
-    ParticipantSummary, UserId,
+    ParticipantSummary, UserId, VerificationStatus,
 };
 
 /// An assignment describes work. Only an explicit invitation authorizes a personal handoff.
@@ -25,7 +25,10 @@ pub(super) fn invitation(
     target: ParticipantId,
     owner: Option<UserId>,
 ) -> Option<DecisionAckStatus> {
-    if !record.status.is_effective_baseline() {
+    // Passing verification retires invitations without removing the public contract.
+    if !record.status.is_effective_baseline()
+        || record.verification_status == VerificationStatus::Verified
+    {
         return None;
     }
     let mut receipts = record.acks.iter().filter(|a| a.participant_id == target);

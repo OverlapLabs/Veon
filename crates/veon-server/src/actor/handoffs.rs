@@ -3,7 +3,7 @@ use veon_protocol::{
     DecisionAck, DecisionAckPayload,
     DecisionAckStatus::{Adopted, Delivered, Failed, Pending, Rejected},
     DecisionDelivery, DecisionRecord, DeliveryStatus, HandoffStatusUpdatedPayload, MessageKind,
-    WsEvent,
+    RoomState, VerificationStatus, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -106,6 +106,12 @@ impl RoomActor {
         let ack = merge_receipt(existing, &payload, file_written, now)?;
         if *existing == ack {
             return Ok(record.clone());
+        }
+        if matches!(payload.status, Adopted | Rejected)
+            && (self.engine.state() == RoomState::Archived
+                || record.verification_status == VerificationStatus::Verified)
+        {
+            return Err(ServerError::Conflict("该交接已结束，无需再次签收。".into()));
         }
         self.repo
             .update_decision_ack(self.summary.id, id, &ack)

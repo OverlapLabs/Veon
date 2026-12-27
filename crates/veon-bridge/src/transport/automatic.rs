@@ -1,10 +1,11 @@
 //! Only a fresh invitation may start an automatic delivery. A reconnect can repair
 //! files but must never replay a session turn from a snapshot.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use veon_protocol::{
     AdapterCapabilityMode, DecisionAckStatus, DecisionId, DecisionSyncPayload, HelloAckPayload,
-    ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, WsEvent,
+    ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomState,
+    VerificationStatus, WsEvent,
 };
 
 use super::{BridgeClient, BridgeConnectionStatus, LocalParticipantBinding, local_handoff};
@@ -17,6 +18,7 @@ use crate::writeback::{
 #[derive(Default)]
 pub(super) struct LiveInvitations {
     agents: HashMap<ParticipantId, ParticipantSummary>,
+    archived: HashSet<RoomId>,
     invitations: HashMap<(DecisionId, ParticipantId), Invitation>,
 }
 
@@ -35,6 +37,7 @@ impl LiveInvitations {
         match event {
             WsEvent::RoomSnapshot(snapshot) => {
                 let room_id = snapshot.room.id;
+                self.set_room_state(room_id, snapshot.room.state);
                 self.agents.retain(|_, p| p.room_id != room_id);
                 self.invitations
                     .retain(|(_, id), _| self.agents.contains_key(id));
@@ -50,6 +53,7 @@ impl LiveInvitations {
                     }
                 }
             }
+            WsEvent::RoomStateChanged(change) => self.set_room_state(change.room_id, change.state),
             WsEvent::ParticipantUpdated(p) => self.track(p, ack),
             WsEvent::HandoffCreated(invite) if self.agents.contains_key(&invite.participant_id) => {
                 self.invitations
@@ -61,7 +65,7 @@ impl LiveInvitations {
             {
                 self.close(receipt.decision_id, receipt.participant_id);
             }
-            WsEvent::DecisionSuperseded(old) => {
+            WsEvent::DecisionSuperseded(old) | WsEvent::DecisionVerified(old) => {
                 for ((id, _), state) in &mut self.invitations {
                     if *id == old.decision_id {
                         *state = Invitation::Closed;
@@ -72,12 +76,30 @@ impl LiveInvitations {
                 for receipt in &record.acks {
                     if receipt.status != DecisionAckStatus::Pending
                         || !record.status.is_effective_baseline()
+                        || record.verification_status == VerificationStatus::Verified
                     {
                         self.close(record.id, receipt.participant_id);
                     }
                 }
             }
             _ => {}
+        }
+    }
+
+    fn set_room_state(&mut self, room: RoomId, state: RoomState) {
+        if state == RoomState::Archived {
+            self.archived.insert(room);
+            for ((_, participant), invitation) in &mut self.invitations {
+                if self
+                    .agents
+                    .get(participant)
+                    .is_some_and(|p| p.room_id == room)
+                {
+                    *invitation = Invitation::Closed;
+                }
+            }
+        } else {
+            self.archived.remove(&room);
         }
     }
 
@@ -103,6 +125,8 @@ impl LiveInvitations {
         if self.agents.get(&p.id).is_some_and(|old| {
             old.local_session_ref != p.local_session_ref
                 || old.adapter_kind != p.adapter_kind
+                || old.capability_mode != p.capability_mode
+                || old.status != p.status
                 || old.room_id != p.room_id
         }) {
             self.remove(p.id);
@@ -123,7 +147,8 @@ impl LiveInvitations {
         }
         *invitation = Invitation::Sending;
         let agent = self.agents.get(&payload.participant_id)?;
-        if payload.room_id != agent.room_id
+        if self.archived.contains(&agent.room_id)
+            || payload.room_id != agent.room_id
             || payload.adapter_kind != agent.adapter_kind
             || payload.local_session_ref != agent.local_session_ref
             || !payload.status.is_effective_baseline()
@@ -141,7 +166,7 @@ impl LiveInvitations {
 }
 
 impl BridgeClient {
-    fn still_invited(&self, payload: &DecisionSyncPayload) -> bool {
+    pub(super) fn still_invited(&self, payload: &DecisionSyncPayload) -> bool {
         matches!(
             self.state.get_room_auto_writeback(payload.room_id),
             Ok(Some(true))

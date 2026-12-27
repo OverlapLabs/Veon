@@ -244,6 +244,23 @@ fn writes_participant_handoffs_and_public_contract_in_shared_workspace()
 }
 
 #[test]
+fn verified_contracts_stay_visible_without_creating_personal_work()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let room = RoomId::new();
+    let pid = ParticipantId::new();
+    let mut decision = record(room, 1, "Accepted", DecisionStatus::Confirmed);
+    invite(&mut decision, pid, DecisionAckStatus::Pending);
+    decision.verification_status = VerificationStatus::Verified;
+    let payload = sync_payload(&decision, pid);
+    assert!(write_decision_file(dir.path(), &payload).is_err());
+    let index = rebuild_room_projections(dir.path(), room, pid, &[decision])?;
+    assert!(fs::read_to_string(index)?.contains("Accepted"));
+    assert!(!dir.path().join(handoff_path(&payload)).exists());
+    Ok(())
+}
+
+#[test]
 fn rebuild_room_projections_excludes_superseded_decisions() -> Result<(), Box<dyn std::error::Error>>
 {
     let dir = tempfile::tempdir()?;
