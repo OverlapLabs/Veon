@@ -1,6 +1,7 @@
 import { WorkItemRevisions } from './WorkItemRevisions';
 import { EvidenceList } from './EvidenceList';
 import type { QueueEntry } from '../utils/projectQueue';
+import { useWorkItemEdit } from './WorkItemEdits';
 import { WorkItemEditor, type WorkItemEditorProps } from './WorkItemEditor';
 import { statusLabel, WORK_ITEM_STATUSES, WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
 import { useState } from 'react';
@@ -46,6 +47,7 @@ export function WorkItemCard(props: WorkItemCardProps) {
     item, access, entry, members, onReviewRevision, allWorkItems, milestones, rooms, isEditing, saving,
     roomBusy, onToggleEdit, onUpdate, onAddEvidence, onOpenOrCreateRoom, onOpenRoom,
   } = props;
+  const [edit] = useWorkItemEdit(item);
   const { waiting, revisions, assignee, overdue } = entry;
   const [blockOpen, setBlockOpen] = useState(false);
   const [reason, setReason] = useState(item.blocked_reason ?? '');
@@ -249,13 +251,13 @@ export function WorkItemCard(props: WorkItemCardProps) {
           {access.edit && <button
             type="button"
             className={`btn btn-sm work-edit-btn ${isEditing ? 'btn-filter-active' : 'btn-secondary'}`}
-            disabled={blockOpen || saving}
-            onClick={() => { setEvidenceOpen(false); onToggleEdit(); }}
+            disabled={blockOpen || saving || !!edit?.saving}
+            onClick={() => { setEvidenceOpen(false); onToggleEdit(!isEditing); }}
             aria-expanded={isEditing}
             title={isEditing ? '收起编辑' : '编辑工单、里程碑与关联群聊'}
           >
             {isEditing ? <ChevronUp size={13} /> : <Pencil size={12} />}
-            <span>{isEditing ? '收起' : '编辑'}</span>
+            <span>{isEditing ? '收起' : edit?.saving ? '保存中…' : edit ? '继续编辑' : '编辑'}</span>
           </button>}
 
           {(linkedRoom || (!item.task_room_id && access.manage && item.status !== 'cancelled')) && <button

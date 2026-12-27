@@ -21,6 +21,7 @@ import { RoadmapPatchModal } from './components/RoadmapPatchModal';
 import { RoomInviteDialog } from './components/RoomInviteDialog';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
+import { WorkItemEdits } from './components/WorkItemEdits';
 import { RoomRuleEdits } from './components/RoomRuleEdits';
 import { TakeawayDialog, type TakeawaySeed } from './components/TakeawayDialog';
 import { decisionSourceText, messageSources } from './utils/takeaway';
@@ -670,6 +671,6 @@ export function App() {
     </div>
   );
   return <RoomRuleEdits key={JSON.stringify([store.connection.server_url, currentUser.user_id])}>
-    {workspace}
+    <WorkItemEdits>{workspace}</WorkItemEdits>
   </RoomRuleEdits>;
 }

@@ -182,6 +182,7 @@ export function ProjectsView({
       if (request === visit.detail && result.snapshot.project.id === projectId) {
         setSnapshot(result.snapshot);
         onProjectCreated(result.snapshot.project);
+        return result.snapshot;
       }
     } catch (err) {
       if (request !== visit.detail) return;
@@ -252,7 +253,7 @@ export function ProjectsView({
 
   const refreshSnapshot = async (projectId = selectedProjectId) => {
     if (!projectId) return;
-    await loadSnapshot(projectId);
+    return loadSnapshot(projectId);
   };
 
   const workItemById = useMemo(() => {
@@ -400,7 +401,12 @@ export function ProjectsView({
         onToast('success', '工单已更新');
       }
     } catch (err) {
-      onToast('error', `更新工单失败：${String(err)}`);
+      const latest = request.expected_work_item && visit.active && await refreshSnapshot();
+      if (latest && String(err).includes('工单已更新')) {
+        onToast('info', '工单已更新，请核对改动。');
+      } else if (visit.active) {
+        onToast('error', `更新工单失败：${err instanceof Error ? err.message : String(err)}`);
+      }
       throw err;
     } finally {
       setSaving(false);
@@ -956,9 +962,8 @@ export function ProjectsView({
                         isEditing={editingWorkItemId === opened.item.id}
                         saving={saving}
                         roomBusy={roomLoadingId === opened.item.id}
-                        onToggleEdit={() =>
-                          setEditingWorkItemId((current) => (current === opened.item.id ? null : opened.item.id))
-                        }
+                        onToggleEdit={(open) => setEditingWorkItemId((current) =>
+                          open ? opened.item.id : current === opened.item.id ? null : current)}
                         onUpdate={handleUpdateWorkItem}
                         onAddEvidence={handleAddWorkItemEvidence}
                         onOpenOrCreateRoom={openWorkItemRoom}

@@ -1943,6 +1943,10 @@ code {
 
 .work-editor-grid {
   display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
@@ -1950,6 +1954,23 @@ code {
 .work-editor-grid .form-field-wide {
   grid-column: 1 / -1;
 }
+
+.work-item-card .work-item-changes {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 12px;
+}
+
+.work-item-changes dl > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  padding: 6px 0;
+}
+
+.work-item-changes dt { color: var(--text-secondary); }
+.work-item-changes dd { margin: 0; white-space: pre-wrap; }
+.work-item-changes select { grid-column: 2; justify-self: start; max-width: 100%; }
 
 .work-editor-room-bar {
   margin-top: 12px;
