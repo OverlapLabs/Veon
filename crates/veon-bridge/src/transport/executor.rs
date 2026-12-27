@@ -100,6 +100,13 @@ pub(super) async fn handle_decision_sync(
     payload: DecisionSyncPayload,
     out_tx: mpsc::Sender<WsEnvelope>,
 ) {
+    if !matches!(
+        client.state.get_room_auto_writeback(payload.room_id),
+        Ok(Some(true))
+    ) {
+        debug!(room_id = %payload.room_id, "waiting for manual decision sign-off");
+        return;
+    }
     let key = (payload.room_id, payload.participant_id);
     let binding = { client.bindings.read().await.get(&key).cloned() };
     let Some(binding) = binding else {
@@ -123,22 +130,6 @@ pub(super) async fn handle_decision_sync(
         return;
     };
 
-    // Respect per-room manual sign-off preference when auto-writeback is explicitly disabled.
-    if client
-        .state
-        .get_room_auto_writeback(payload.room_id)
-        .ok()
-        .flatten()
-        == Some(false)
-    {
-        debug!(
-            room_id = %payload.room_id,
-            decision_id = %payload.decision_id,
-            "skipping automatic projection writeback; awaiting local owner sign-off"
-        );
-        return;
-    }
-
     let mut writeback_payload = payload.clone();
     if writeback_payload.runtime_session_ref.is_none() {
         writeback_payload.runtime_session_ref = client
@@ -153,24 +144,24 @@ pub(super) async fn handle_decision_sync(
         .write_back_decision(&binding.workspace_root, &writeback_payload)
         .await
     {
-        Ok(outcome) => DecisionAckPayload {
+        Ok(_) => DecisionAckPayload {
             decision_id: payload.decision_id,
             room_id: payload.room_id,
             participant_id: payload.participant_id,
             status: DecisionAckStatus::Delivered,
-            detail: Some(format!(
-                "{} ({})",
-                outcome.decision_file.display(),
-                outcome.note
-            )),
+            detail: Some(crate::writeback::handoff_path(&payload)),
         },
-        Err(err) => DecisionAckPayload {
-            decision_id: payload.decision_id,
-            room_id: payload.room_id,
-            participant_id: payload.participant_id,
-            status: DecisionAckStatus::Failed,
-            detail: Some(err.to_string()),
-        },
+        Err(err) => {
+            // Keep absolute workspace paths, local session refs and CLI output on this device.
+            warn!(%err, decision_id = %payload.decision_id, "decision delivery failed");
+            DecisionAckPayload {
+                decision_id: payload.decision_id,
+                room_id: payload.room_id,
+                participant_id: payload.participant_id,
+                status: DecisionAckStatus::Failed,
+                detail: Some("Local handoff failed. Check the bridge logs and retry.".to_owned()),
+            }
+        }
     };
 
     let _ = out_tx

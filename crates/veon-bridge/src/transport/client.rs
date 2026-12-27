@@ -290,6 +290,7 @@ impl BridgeClient {
                 if let Some(max_seq) = snapshot.messages.iter().map(|m| m.seq).max() {
                     let _ = self.state.update_room_cursor(snapshot.room.id, max_seq);
                 }
+                self.restore_trusted_projections(snapshot).await;
             }
             WsEvent::ParticipantUpdated(participant) => {
                 self.sync_owned_participants(&[participant]).await;

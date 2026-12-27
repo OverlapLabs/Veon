@@ -1,289 +1,315 @@
+use std::fmt::Write as _;
 use std::fs;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use veon_protocol::{DecisionRecord, DecisionSyncPayload, ParticipantId, RoomId};
+use veon_protocol::{
+    DecisionAckStatus, DecisionRecord, DecisionStatus, DecisionSyncPayload, ParticipantId,
+    ParticipantSummary, RoomId,
+};
 
 use crate::error::BridgeError;
-use crate::writeback_render::{render_current_summary, render_versioned_projection};
+use crate::writeback_render::{Contract, render_handoff};
 
-/// Writes a self-contained, 4-section team decision handoff into `.veon/rooms/<room_id>/decisions/`
-/// and refreshes `.veon/rooms/<room_id>/current.md` from all active (non-Superseded) decisions.
-///
-/// Strictly writes only Veon metadata files. Never modifies repository source files.
+#[cfg(test)]
+mod tests;
+
+// A room can receive one concurrent sync per local participant. Serialize only the local
+// read/replace transaction, never the adapter's async session follow-up.
+static PROJECTION_WRITE: Mutex<()> = Mutex::new(());
+
+/// Stable under retries. Participant and room IDs scope the decision/version handoff ID.
+pub fn handoff_path(payload: &DecisionSyncPayload) -> String {
+    format!(
+        ".veon/rooms/{}/handoffs/{}/{}-v{}.md",
+        payload.room_id,
+        payload.participant_id,
+        payload.decision_id,
+        payload.version.max(1)
+    )
+}
+
+pub fn resume_instruction(payload: &DecisionSyncPayload) -> String {
+    format!(
+        "先查阅 @.veon/rooms/{}/current.md。仅当决策 {} v{} 仍生效时，读取 @.veon/rooms/{}/{} 和 @{}。忽略被替代的结论，复述你的行动与改动边界，等待确认后再修改代码。",
+        payload.room_id,
+        payload.decision_id,
+        payload.version.max(1),
+        payload.room_id,
+        Contract::from(payload).path(),
+        handoff_path(payload)
+    )
+}
+
+/// Build a handoff from a server record. Runtime references come only from local state.
+pub fn handoff_payload(
+    record: &DecisionRecord,
+    participant: &ParticipantSummary,
+    runtime_session_ref: Option<String>,
+) -> DecisionSyncPayload {
+    DecisionSyncPayload {
+        decision_id: record.id,
+        room_id: record.room_id,
+        participant_id: participant.id,
+        title: record.title.clone(),
+        content: record.content.clone(),
+        version: record.version.max(1),
+        status: record.status,
+        source_checkpoint_id: record.source_checkpoint_id,
+        source_message_ids: record.source_message_ids.clone(),
+        referenced_files: record.referenced_files.clone(),
+        rejected_options: record.rejected_options.clone(),
+        agent_actions: record.agent_actions.clone(),
+        adapter_kind: participant.adapter_kind,
+        attach_mode: participant.attach_mode.unwrap_or_default(),
+        local_session_ref: participant.local_session_ref.clone(),
+        runtime_session_ref,
+        ..Default::default()
+    }
+}
+
+/// Materialize the public baseline and return the target participant's handoff for CLI/GUI resume.
 pub fn write_decision_file(
     workspace_root: &Path,
     payload: &DecisionSyncPayload,
 ) -> Result<PathBuf, BridgeError> {
-    let room_dir = workspace_root
-        .join(".veon")
-        .join("rooms")
-        .join(payload.room_id.to_string());
-    let decisions_dir = room_dir.join("decisions");
-    fs::create_dir_all(&decisions_dir)?;
-
-    let version = payload.version.max(1);
-    let slug_src = if payload.title.trim().is_empty() {
-        payload.content.as_str()
+    let _guard = PROJECTION_WRITE
+        .lock()
+        .map_err(|_| BridgeError::Internal("projection lock poisoned".to_owned()))?;
+    let dir = room_dir(workspace_root, payload.room_id);
+    let records = &payload.active_decisions;
+    // Pre-v2 events had no status or version. Modern drafts and superseded decisions
+    // are never valid handoff targets, even if a stale UI still offers the action.
+    let legacy =
+        payload.version == 0 && payload.status == DecisionStatus::Draft && records.is_empty();
+    if !legacy && !payload.status.is_effective_baseline() {
+        return Err(BridgeError::Internal(
+            "decision is not effective".to_owned(),
+        ));
+    }
+    if records.is_empty() {
+        write_single_contract(&dir, payload)?;
     } else {
-        payload.title.as_str()
-    };
-    let slug = decision_slug(slug_src);
-    let target = decisions_dir.join(format!("{version:03}-{slug}.md"));
-    let file_name = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("projection.md");
-
-    let markdown = render_versioned_projection(payload, version, file_name);
-    write_atomic(&target, &markdown)?;
-
-    let current_md = if payload.active_decisions.is_empty() {
-        markdown
-    } else {
-        render_current_summary(
-            payload.room_id,
-            payload.participant_id,
-            &payload.active_decisions,
-        )
-    };
-    write_atomic(&room_dir.join("current.md"), &current_md)?;
+        if !records.iter().any(|d| {
+            d.id == payload.decision_id
+                && d.room_id == payload.room_id
+                && d.version.max(1) == payload.version.max(1)
+                && d.status.is_effective_baseline()
+        }) {
+            return Err(BridgeError::Internal(
+                "handoff is no longer in the effective baseline".to_owned(),
+            ));
+        }
+        write_baseline(&dir, payload.room_id, records)?;
+    }
+    let target = workspace_root.join(handoff_path(payload));
+    write_atomic(&target, &render_handoff(payload))?;
     Ok(target)
 }
 
-/// Losslessly rebuilds `.veon/rooms/<room_id>/decisions/*.md` and `current.md` from the server's
-/// authoritative effective decisions list.
+/// A pre-v2 event lacks a complete baseline. Preserve any other legacy contracts without
+/// downgrading a versioned index or copying session-specific content from the old layout.
+fn write_single_contract(dir: &Path, payload: &DecisionSyncPayload) -> Result<(), BridgeError> {
+    let contract = Contract::from(payload);
+    let index = dir.join("current.md");
+    let mut current = read_index(&index)?;
+    if generation(&current) > 0 {
+        return Err(BridgeError::Internal(
+            "complete decision baseline required".to_owned(),
+        ));
+    }
+    if !current.starts_with("<!-- veon:0 -->") {
+        current = index_header(payload.room_id, 0);
+    }
+    write_atomic(
+        &dir.join(contract.path()),
+        &contract.render(payload.room_id),
+    )?;
+    if !current.contains(&format!("]({})", contract.path())) {
+        current.push_str(&contract.summary());
+    }
+    write_atomic(&index, &current)
+}
+
+fn index_header(room_id: RoomId, stamp: i64) -> String {
+    format!(
+        "<!-- veon:{stamp} -->\n# 当前生效决策\n\nRoom ID: `{room_id}`\n\n\
+         仅以下版本生效。未列出的历史契约与个人交接均不可作为执行依据。\n\n"
+    )
+}
+
+fn generation(index: &str) -> i64 {
+    index
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("<!-- veon:"))
+        .and_then(|s| s.strip_suffix(" -->"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_default()
+}
+
+fn read_index(path: &Path) -> Result<String, BridgeError> {
+    match fs::read_to_string(path) {
+        Ok(data) => Ok(data),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {
+            Ok(String::new())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn write_baseline(
+    dir: &Path,
+    room_id: RoomId,
+    records: &[DecisionRecord],
+) -> Result<PathBuf, BridgeError> {
+    let index = dir.join("current.md");
+    let mut active: Vec<_> = records
+        .iter()
+        .filter(|d| d.status.is_effective_baseline())
+        .collect();
+    active.sort_unstable_by_key(|d| (d.confirmed_at.unwrap_or(d.created_at), d.id));
+    active.dedup_by_key(|d| d.id);
+    // A withdrawn upstream contract can be newer than every local decision.
+    // Compare only local confirmations so removal cannot make a fresh snapshot look stale.
+    let stamp = active
+        .iter()
+        .rev()
+        .find(|d| d.room_id == room_id)
+        .map_or(0, |d| {
+            d.confirmed_at.unwrap_or(d.created_at).timestamp_micros()
+        });
+    // Async adapters may finish out of order. A delayed delivery may never re-activate
+    // a superseded decision or remove a newer independent decision.
+    let previous = read_index(&index)?;
+    if generation(&previous) > stamp && !active.is_empty() {
+        return Err(BridgeError::Internal("stale decision baseline".to_owned()));
+    }
+    let mut current = index_header(room_id, stamp);
+    let _ = writeln!(current, "共 {} 项生效决策。\n", active.len());
+    for record in active {
+        let contract = Contract::from(record);
+        write_atomic(&dir.join(contract.path()), &contract.render(room_id))?;
+        current.push_str(&contract.summary());
+    }
+    if current != previous {
+        write_atomic(&index, &current)?;
+    }
+    Ok(index)
+}
+
+fn room_dir(root: &Path, room_id: RoomId) -> PathBuf {
+    root.join(".veon").join("rooms").join(room_id.to_string())
+}
+
+/// Rebuild team contracts plus this participant's assigned handoffs. Existing historical
+/// versions remain on disk but never re-enter the effective index.
 pub fn rebuild_room_projections(
     workspace_root: &Path,
     room_id: RoomId,
     participant_id: ParticipantId,
     decisions: &[DecisionRecord],
 ) -> Result<PathBuf, BridgeError> {
-    let room_dir = workspace_root
-        .join(".veon")
-        .join("rooms")
-        .join(room_id.to_string());
-    let decisions_dir = room_dir.join("decisions");
-    fs::create_dir_all(&decisions_dir)?;
-
-    let active: Vec<DecisionRecord> = decisions
-        .iter()
-        .filter(|d| d.status.is_effective_baseline())
-        .cloned()
-        .collect();
-
-    for decision in &active {
-        let payload = DecisionSyncPayload {
-            decision_id: decision.id,
-            room_id,
-            participant_id,
-            title: decision.title.clone(),
-            content: decision.content.clone(),
-            source_message_ids: decision.source_message_ids.clone(),
-            selected_proposals: decision.selected_proposals.clone(),
-            discussion_summary: decision.discussion_summary.clone(),
-            agent_conclusions: decision.agent_conclusions.clone(),
-            referenced_files: decision.referenced_files.clone(),
-            version: decision.version.max(1),
-            status: decision.status,
-            rejected_options: decision.rejected_options.clone(),
-            agent_actions: decision.agent_actions.clone(),
-            source_checkpoint_id: decision.source_checkpoint_id,
-            active_decisions: active.clone(),
-            ..Default::default()
-        };
-        let _ = write_decision_file(workspace_root, &payload)?;
-    }
-
-    let current_path = room_dir.join("current.md");
-    let current_md = render_current_summary(room_id, participant_id, &active);
-    write_atomic(&current_path, &current_md)?;
-    Ok(current_path)
+    rebuild_projections(workspace_root, room_id, participant_id, decisions, None)
 }
 
-/// Builds the short prompt used when a decision is sent directly to a local agent session.
+pub fn rebuild_for_participant(
+    workspace_root: &Path,
+    participant: &ParticipantSummary,
+    decisions: &[DecisionRecord],
+    runtime_session_ref: Option<&str>,
+) -> Result<PathBuf, BridgeError> {
+    rebuild_projections(
+        workspace_root,
+        participant.room_id,
+        participant.id,
+        decisions,
+        Some((participant, runtime_session_ref)),
+    )
+}
+
+fn rebuild_projections(
+    workspace_root: &Path,
+    room_id: RoomId,
+    participant_id: ParticipantId,
+    decisions: &[DecisionRecord],
+    session: Option<(&ParticipantSummary, Option<&str>)>,
+) -> Result<PathBuf, BridgeError> {
+    let _guard = PROJECTION_WRITE
+        .lock()
+        .map_err(|_| BridgeError::Internal("projection lock poisoned".to_owned()))?;
+    let dir = room_dir(workspace_root, room_id);
+    let current = write_baseline(&dir, room_id, decisions)?;
+    for record in decisions {
+        if record.status == DecisionStatus::Superseded {
+            let contract = Contract::from(record);
+            write_atomic(&dir.join(contract.path()), &contract.render(room_id))?;
+            continue;
+        }
+        if !record.status.is_effective_baseline() || record.room_id != room_id {
+            continue;
+        }
+        let assigned = record.acks.iter().any(|ack| {
+            ack.participant_id == participant_id && ack.status != DecisionAckStatus::Rejected
+        }) || (record.acks.is_empty()
+            && record
+                .agent_actions
+                .iter()
+                .any(|a| a.participant_id == Some(participant_id)));
+        if !assigned {
+            continue;
+        }
+        let payload = match session {
+            Some((participant, runtime)) => {
+                handoff_payload(record, participant, runtime.map(str::to_owned))
+            }
+            None => DecisionSyncPayload {
+                room_id,
+                participant_id,
+                decision_id: record.id,
+                version: record.version,
+                title: record.title.clone(),
+                agent_actions: record.agent_actions.clone(),
+                rejected_options: record.rejected_options.clone(),
+                ..Default::default()
+            },
+        };
+        let target = workspace_root.join(handoff_path(&payload));
+        if session.is_some() || !target.exists() {
+            write_atomic(&target, &render_handoff(&payload))?;
+        }
+    }
+    Ok(current)
+}
+
 pub fn decision_followup_prompt(payload: &DecisionSyncPayload, decision_file: &Path) -> String {
     format!(
-        "Veon group decision synced for room {} (decision {}).\n\
-         The human confirmed this plan:\n\n{}\n\n\
-         Full handoff: {}\n\n\
-         Review the decision against the current conversation and workspace. Do not edit files.\n\
-         Acknowledge the plan and state the next implementation steps, then wait for confirmation.",
+        "Veon group decision synced for room {} (decision {} v{}).\n\
+         Check @.veon/rooms/{}/current.md first. Ignore this handoff if that exact decision and \
+         version are not listed. Ignore any earlier conclusions it supersedes.\n\n\
+         Confirmed terms:\n{}\n\nParticipant handoff: {}\n\n\
+         Review your assigned actions and teammates' boundaries against the current workspace. \
+         Do not edit files. Explain the next steps and wait for confirmation.",
         payload.room_id,
         payload.decision_id,
+        payload.version.max(1),
+        payload.room_id,
         payload.content.trim(),
         decision_file.display()
     )
 }
 
 fn write_atomic(path: &Path, contents: &str) -> Result<(), BridgeError> {
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, contents)?;
-    fs::rename(tmp, path)?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| BridgeError::Internal("missing projection directory".to_owned()))?;
+    fs::create_dir_all(dir)?;
+    if fs::read(path).is_ok_and(|existing| existing == contents.as_bytes()) {
+        return Ok(());
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(contents.as_bytes())?;
+    tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
-}
-
-fn decision_slug(content: &str) -> String {
-    let slug: String = content
-        .chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    let trimmed = slug.trim_matches('-');
-    if trimmed.is_empty() {
-        "decision".to_owned()
-    } else {
-        trimmed.chars().take(56).collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use chrono::Utc;
-    use veon_protocol::{
-        AdapterKind, AgentActionItem, DecisionId, DecisionKind, DecisionStatus, MessageId,
-        ParticipantId, RejectedOption, RoomId, SessionAttachMode, UserId, VerificationStatus,
-    };
-
-    use super::*;
-
-    #[test]
-    fn writes_four_section_projection_with_teammate_boundaries()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let source_message_id = MessageId::new();
-        let my_agent = ParticipantId::new();
-        let teammate_agent = ParticipantId::new();
-        let payload = DecisionSyncPayload {
-            decision_id: DecisionId::new(),
-            room_id: RoomId::new(),
-            participant_id: my_agent,
-            local_session_ref: Some("codex-thread-123".to_owned()),
-            attach_mode: SessionAttachMode::ForkNewSession,
-            title: "Cursor Pagination Contract".to_owned(),
-            content: "就按这个结果".to_owned(),
-            source_message_ids: vec![source_message_id],
-            selected_proposals: vec!["Use next_cursor after page 1.".to_owned()],
-            discussion_summary: "- Codex: The endpoint already returns a cursor.".to_owned(),
-            agent_conclusions: vec!["Codex: Preserve total on the first page.".to_owned()],
-            referenced_files: vec!["api/feed.ts".to_owned()],
-            runtime_session_ref: Some("codex-fork-456".to_owned()),
-            adapter_kind: Some(AdapterKind::Codex),
-            rejected_options: vec![RejectedOption {
-                option: "Offset pagination".to_owned(),
-                reason: "Drifts on live inserts".to_owned(),
-            }],
-            agent_actions: vec![
-                AgentActionItem {
-                    participant_id: Some(my_agent),
-                    owner_user_id: None,
-                    title: "Implement server cursor".to_owned(),
-                    target_modules: vec!["crates/veon-server".to_owned()],
-                    expected_output: "Cursor API".to_owned(),
-                    boundary: Some("Keep protocol additive".to_owned()),
-                },
-                AgentActionItem {
-                    participant_id: Some(teammate_agent),
-                    owner_user_id: None,
-                    title: "Update desktop feed".to_owned(),
-                    target_modules: vec!["apps/desktop/src".to_owned()],
-                    expected_output: "Infinite scroll".to_owned(),
-                    boundary: None,
-                },
-            ],
-            ..Default::default()
-        };
-
-        let path = write_decision_file(dir.path(), &payload)?;
-        assert!(
-            path.to_string_lossy()
-                .contains("/decisions/001-cursor-pagination-contract.md")
-        );
-        let body = fs::read_to_string(&path)?;
-        assert!(body.contains("1. 团队公共契约"));
-        assert!(body.contains("2. 明确否决项与约束"));
-        assert!(body.contains("Offset pagination"));
-        assert!(body.contains("3. 仅属于当前 Agent 的行动清单"));
-        assert!(body.contains("Implement server cursor"));
-        assert!(body.contains("4. 其他成员 / Agent 的改动边界"));
-        assert!(body.contains("请勿越界修改"));
-        assert!(body.contains("apps/desktop/src"));
-        assert!(body.contains("codex exec resume codex-fork-456"));
-        Ok(())
-    }
-
-    #[test]
-    fn rebuild_room_projections_excludes_superseded_decisions()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let room_id = RoomId::new();
-        let pid = ParticipantId::new();
-        let uid = UserId::new();
-        let now = Utc::now();
-        let make = |version, title: &str, status| DecisionRecord {
-            id: DecisionId::new(),
-            room_id,
-            author_user_id: uid,
-            title: title.to_owned(),
-            content: format!("Body for {title}"),
-            decision_kind: DecisionKind::Implementation,
-            source_message_ids: Vec::new(),
-            selected_proposals: Vec::new(),
-            discussion_summary: String::new(),
-            agent_conclusions: Vec::new(),
-            referenced_files: Vec::new(),
-            version,
-            status,
-            rejected_options: Vec::new(),
-            agent_actions: Vec::new(),
-            source_checkpoint_id: None,
-            evidence_refs: Vec::new(),
-            evidences: Vec::new(),
-            ai_provenance: None,
-            supersedes_decision_id: None,
-            required_approver_user_ids: Vec::new(),
-            approved_by_user_ids: Vec::new(),
-            confirmed_by_user_id: Some(uid),
-            confirmed_at: Some(now),
-            emergency_override: false,
-            emergency_reason: None,
-            verification_status: VerificationStatus::Unknown,
-            created_at: now,
-            acks: Vec::new(),
-        };
-
-        let current_path = rebuild_room_projections(
-            dir.path(),
-            room_id,
-            pid,
-            &[
-                make(1, "Superseded Old Plan", DecisionStatus::Superseded),
-                make(2, "Active New Plan", DecisionStatus::Confirmed),
-            ],
-        )?;
-        let content = fs::read_to_string(current_path)?;
-        assert!(content.contains("Active New Plan"));
-        assert!(!content.contains("Superseded Old Plan"));
-        Ok(())
-    }
-
-    #[test]
-    fn does_not_offer_gui_id_as_agy_resume_command() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let payload = DecisionSyncPayload {
-            decision_id: DecisionId::new(),
-            room_id: RoomId::new(),
-            participant_id: ParticipantId::new(),
-            local_session_ref: Some("gui-origin-123".to_owned()),
-            attach_mode: SessionAttachMode::ForkNewSession,
-            content: "Use the agreed API contract.".to_owned(),
-            runtime_session_ref: None,
-            adapter_kind: Some(AdapterKind::Antigravity),
-            ..Default::default()
-        };
-
-        let body = fs::read_to_string(write_decision_file(dir.path(), &payload)?)?;
-        assert!(body.contains("use the selected session surface"));
-        assert!(!body.contains("agy --resume gui-origin-123"));
-        Ok(())
-    }
 }

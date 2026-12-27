@@ -155,12 +155,12 @@ impl AntigravityAdapter {
         match payload.attach_mode {
             SessionAttachMode::ForkNewSession => match payload.runtime_session_ref.as_deref() {
                 Some(id) => format!(
-                    "Saved self-contained handoff; original Antigravity GUI was left untouched. Continue the CLI shadow with 'agy --resume {id}' or paste the handoff instruction into the original GUI."
+                    "Saved participant handoff; original Antigravity GUI was left untouched. Continue the CLI shadow with 'agy --resume {id}' or paste the handoff instruction into the original GUI."
                 ),
-                None => "Saved self-contained handoff; original Antigravity GUI was left untouched. Paste the handoff instruction into the original GUI.".to_owned(),
+                None => "Saved participant handoff; original Antigravity GUI was left untouched. Paste the handoff instruction into the original GUI.".to_owned(),
             },
             SessionAttachMode::ContinueInPlace => {
-                "Saved self-contained handoff under .veon/rooms/<id>/decisions/. The original Antigravity GUI thread was left untouched.".to_owned()
+                "Saved participant handoff under .veon/rooms/<id>/handoffs/. The original Antigravity GUI thread was left untouched.".to_owned()
             }
         }
     }

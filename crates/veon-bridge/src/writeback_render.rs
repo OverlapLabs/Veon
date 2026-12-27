@@ -1,70 +1,146 @@
 use std::fmt::Write as _;
 
-use chrono::Utc;
 use veon_protocol::{
-    AdapterKind, AgentActionItem, DecisionRecord, DecisionStatus, DecisionSyncPayload, MessageId,
-    ParticipantId, RoomId, SessionAttachMode,
+    AdapterKind, AgentActionItem, CheckpointId, DecisionId, DecisionRecord, DecisionSyncPayload,
+    MessageId, ParticipantId, RejectedOption, RoomId, SessionAttachMode,
 };
 
-pub(crate) fn render_versioned_projection(
-    payload: &DecisionSyncPayload,
-    version: u32,
-    file_name: &str,
-) -> String {
+/// Only team-visible fields can reach the shared files. Session references, commands and
+/// action assignments belong exclusively to the participant's handoff.
+pub(super) struct Contract<'a> {
+    pub id: DecisionId,
+    pub version: u32,
+    title: &'a str,
+    content: &'a str,
+    source_checkpoint_id: Option<CheckpointId>,
+    source_message_ids: &'a [MessageId],
+    referenced_files: &'a [String],
+    rejected_options: &'a [RejectedOption],
+    supersedes: Option<DecisionId>,
+}
+
+impl<'a> From<&'a DecisionRecord> for Contract<'a> {
+    fn from(record: &'a DecisionRecord) -> Self {
+        Self {
+            id: record.id,
+            version: record.version.max(1),
+            title: record.title.trim(),
+            content: record.content.trim(),
+            source_checkpoint_id: record.source_checkpoint_id,
+            source_message_ids: &record.source_message_ids,
+            referenced_files: &record.referenced_files,
+            rejected_options: &record.rejected_options,
+            supersedes: record.supersedes_decision_id,
+        }
+    }
+}
+
+impl<'a> From<&'a DecisionSyncPayload> for Contract<'a> {
+    fn from(payload: &'a DecisionSyncPayload) -> Self {
+        Self {
+            id: payload.decision_id,
+            version: payload.version.max(1),
+            title: payload.title.trim(),
+            content: payload.content.trim(),
+            source_checkpoint_id: payload.source_checkpoint_id,
+            source_message_ids: &payload.source_message_ids,
+            referenced_files: &payload.referenced_files,
+            rejected_options: &payload.rejected_options,
+            supersedes: None,
+        }
+    }
+}
+
+impl Contract<'_> {
+    pub fn path(&self) -> String {
+        format!("decisions/{}/v{}.md", self.id, self.version)
+    }
+
+    fn title(&self) -> &str {
+        if self.title.is_empty() {
+            "团队决策"
+        } else {
+            self.title
+        }
+    }
+
+    fn terms(&self) -> String {
+        let mut body = String::new();
+        if let Some(previous) = self.supersedes {
+            let _ = writeln!(
+                body,
+                "> 已替代决策 `{previous}`，旧结论与交接指令已失效。\n"
+            );
+        }
+        let _ = writeln!(body, "{}\n", self.content);
+        if !self.rejected_options.is_empty() {
+            let _ = writeln!(
+                body,
+                "### 明确否决项与约束\n\n{}\n",
+                render_rejected_options(self.rejected_options)
+            );
+        }
+        body
+    }
+
+    pub fn render(&self, room_id: RoomId) -> String {
+        format!(
+            "# {} · v{}\n\n\
+             - Room ID: `{room_id}`\n\
+             - Decision ID: `{}`\n\
+             - Source Checkpoint ID: `{}`\n\
+             - Source Message IDs: `{}`\n\n\
+             > 这是确认时的契约快照。执行前请在 [当前生效决策](../../current.md) 核对决策 ID 与版本。\n\n\
+             ## 团队公共契约\n\n{}\
+             ### 关联文件\n\n{}\n",
+            self.title(),
+            self.version,
+            self.id,
+            self.source_checkpoint_id
+                .map_or_else(|| "none".to_owned(), |id| id.to_string()),
+            render_message_ids(self.source_message_ids),
+            self.terms(),
+            render_items(self.referenced_files, "暂无关联文件。"),
+        )
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "## [{} · v{}]({}) (`{}`)\n\n{}",
+            self.title(),
+            self.version,
+            self.path(),
+            self.id,
+            self.terms()
+        )
+    }
+}
+
+pub(super) fn render_handoff(payload: &DecisionSyncPayload) -> String {
     let resume = resume_command(payload);
-    let title = if payload.title.trim().is_empty() {
-        "Veon Decision Handoff"
-    } else {
-        payload.title.trim()
-    };
     let (my_actions, other_boundaries) =
         partition_agent_actions(&payload.agent_actions, payload.participant_id);
-
+    let contract = Contract::from(payload);
     format!(
-        "# {title}\n\n\
-         - **Room ID**: `{}`\n\
-         - **Decision ID**: `{}`\n\
-         - **Version**: `v{}`\n\
-         - **Status**: `{}`\n\
-         - **Source Checkpoint ID**: `{}`\n\
-         - **Target Participant ID**: `{}`\n\
-         - **Adapter**: `{}`\n\
-         - **Source Session Ref**: `{}`\n\
-         - **Runtime / Fork Session Ref**: `{}`\n\
-         - **Source Message IDs**: `{}`\n\
-         - **Attach Mode**: `{}`\n\
-         - **Resume Command**: `{}`\n\
-         - **Synced At**: `{}`\n\n\
-         ## 1. 团队公共契约 (Team Contract)\n\n\
-         {}\n\n\
-         ### Selected Proposal(s)\n\n\
-         {}\n\n\
-         ### Recent Room Alignment\n\n\
-         {}\n\n\
-         ### Agent Conclusions\n\n\
-         {}\n\n\
-         ### Referenced Files\n\n\
-         {}\n\n\
-         ## 2. 明确否决项与约束 (Rejected Options & Constraints)\n\n\
-         {}\n\n\
-         ## 3. 仅属于当前 Agent 的行动清单 (Your Assigned Actions)\n\n\
-         {}\n\n\
-         ## 4. 其他成员 / Agent 的改动边界 — 请勿越界修改 (Other Boundaries — Do Not Modify)\n\n\
-         {}\n\n\
-         ## Continue\n\n\
-         Read this handoff before changing code. For a GUI session, paste the following instruction\n\
-         into the original conversation:\n\n\
-         > Read `@.veon/rooms/{}/decisions/{file_name}` (and `@.veon/rooms/{}/current.md`). It contains\n\
-         > the human-confirmed team contract, rejected options, your assigned actions, and teammates'\n\
-         > off-limits boundaries. Review it against the current conversation, explain the\n\
-         > implementation steps, then wait for confirmation before making changes.\n",
+        "# {} · v{} · 定向交接\n\n\
+         - Room ID: `{}`\n\
+         - Decision ID: `{}`\n\
+         - Target Participant ID: `{}`\n\
+         - Adapter: `{}`\n\
+         - Source Session Ref: `{}`\n\
+         - Runtime / Fork Session Ref: `{}`\n\
+         - Attach Mode: `{}`\n\
+         - Resume Command: `{}`\n\n\
+         > 先查阅 [当前生效决策](../../current.md)。仅当列表中仍包含该决策 ID 和版本时，才可使用此交接。\n\n\
+         ## 1. 团队公共契约\n\n[查看确认版本](../../{})\n\n\
+         ## 2. 明确否决项与约束\n\n{}\n\n\
+         ## 3. 仅属于当前 Agent 的行动清单\n\n{}\n\n\
+         ## 4. 其他成员 / Agent 的改动边界\n\n{}\n\n\
+         ## 继续执行\n\n{}\n",
+        contract.title(),
+        contract.version,
         payload.room_id,
         payload.decision_id,
-        version,
-        decision_status_label(payload.status),
-        payload
-            .source_checkpoint_id
-            .map_or_else(|| "unassigned".to_owned(), |id| id.to_string()),
         payload.participant_id,
         adapter_label(payload.adapter_kind),
         payload.local_session_ref.as_deref().unwrap_or("unassigned"),
@@ -72,84 +148,16 @@ pub(crate) fn render_versioned_projection(
             .runtime_session_ref
             .as_deref()
             .unwrap_or("unassigned"),
-        render_message_ids(&payload.source_message_ids),
         attach_mode_label(payload.attach_mode),
         resume
             .as_deref()
             .unwrap_or("use the selected session surface"),
-        Utc::now().to_rfc3339(),
-        payload.content.trim(),
-        render_items(&payload.selected_proposals, "没有单独选中的方案消息。"),
-        if payload.discussion_summary.trim().is_empty() {
-            "暂无可附带的群聊摘要。"
-        } else {
-            payload.discussion_summary.trim()
-        },
-        render_items(&payload.agent_conclusions, "暂无 Agent 结论。"),
-        render_items(&payload.referenced_files, "暂无关联文件。"),
+        contract.path(),
         render_rejected_options(&payload.rejected_options),
-        render_action_list(&my_actions, "暂无专属定向行动，请遵循上方团队公共契约。"),
+        render_action_list(&my_actions, "暂无专属行动，请等待明确分工。"),
         render_other_boundaries(&other_boundaries),
-        payload.room_id,
-        payload.room_id,
+        crate::writeback::resume_instruction(payload),
     )
-}
-
-pub(crate) fn render_current_summary(
-    room_id: RoomId,
-    participant_id: ParticipantId,
-    decisions: &[DecisionRecord],
-) -> String {
-    let active: Vec<_> = decisions
-        .iter()
-        .filter(|d| d.status.is_effective_baseline())
-        .collect();
-    let mut out = String::new();
-    let _ = writeln!(out, "# Veon Active Decisions Projection");
-    let _ = writeln!(out, "- **Room ID**: `{room_id}`");
-    let _ = writeln!(out, "- **Target Participant ID**: `{participant_id}`");
-    let _ = writeln!(out, "- **Active Decisions**: `{}`", active.len());
-    let _ = writeln!(out, "- **Generated At**: `{}`\n", Utc::now().to_rfc3339());
-
-    if active.is_empty() {
-        out.push_str("当前没有生效决策（已替代的旧决策已自动排除）。\n");
-        return out;
-    }
-
-    for decision in active {
-        let title = if decision.title.trim().is_empty() {
-            "Decision"
-        } else {
-            decision.title.trim()
-        };
-        let _ = writeln!(
-            out,
-            "## [v{} · {}] {title} (`{}`)\n",
-            decision.version.max(1),
-            decision_status_label(decision.status),
-            decision.id
-        );
-        let _ = writeln!(out, "{}\n", decision.content.trim());
-        if !decision.rejected_options.is_empty() {
-            let _ = writeln!(
-                out,
-                "### 明确否决项\n{}\n",
-                render_rejected_options(&decision.rejected_options)
-            );
-        }
-        let (mine, others) = partition_agent_actions(&decision.agent_actions, participant_id);
-        if !mine.is_empty() {
-            let _ = writeln!(out, "### 你的行动清单\n{}\n", render_action_list(&mine, ""));
-        }
-        if !others.is_empty() {
-            let _ = writeln!(
-                out,
-                "### 其他成员边界（请勿越界修改）\n{}\n",
-                render_other_boundaries(&others)
-            );
-        }
-    }
-    out
 }
 
 fn partition_agent_actions(
@@ -160,8 +168,9 @@ fn partition_agent_actions(
     let mut others = Vec::new();
     for action in actions {
         match action.participant_id {
-            Some(pid) if pid != target_participant_id => others.push(action),
-            _ => mine.push(action),
+            Some(pid) if pid == target_participant_id => mine.push(action),
+            None if action.owner_user_id.is_none() => mine.push(action),
+            _ => others.push(action),
         }
     }
     (mine, others)
@@ -204,10 +213,7 @@ fn render_other_boundaries(others: &[&AgentActionItem]) -> String {
             } else {
                 item.target_modules.join(", ")
             };
-            format!(
-                "- **请勿越界修改** `{modules}`（归属 `{owner}`：{} — 产出：{}）",
-                item.title, item.expected_output
-            )
+            format!("- **请勿越界修改** `{modules}`（归属 `{owner}`）")
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -237,7 +243,8 @@ fn resume_command(payload: &DecisionSyncPayload) -> Option<String> {
         .runtime_session_ref
         .as_deref()
         .or_else(|| {
-            (payload.adapter_kind != Some(AdapterKind::Antigravity))
+            (payload.adapter_kind != Some(AdapterKind::Antigravity)
+                && payload.attach_mode == SessionAttachMode::ContinueInPlace)
                 .then_some(payload.local_session_ref.as_deref())
                 .flatten()
         })
@@ -270,14 +277,6 @@ fn render_message_ids(ids: &[MessageId]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-const fn decision_status_label(status: DecisionStatus) -> &'static str {
-    match status {
-        DecisionStatus::Draft => "draft",
-        DecisionStatus::Confirmed => "confirmed",
-        DecisionStatus::Superseded => "superseded",
-    }
 }
 
 fn render_rejected_options(options: &[veon_protocol::RejectedOption]) -> String {

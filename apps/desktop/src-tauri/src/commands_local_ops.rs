@@ -3,17 +3,21 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
+use veon_bridge::writeback::{
+    handoff_path, handoff_payload, rebuild_for_participant, resume_instruction,
+};
 use veon_bridge::{
     CheckpointSynthesisInput, ContextStalenessReport, DecisionSynthesisInput,
     DeterministicLocalSynthesizer, GitCodeState, LocalRunnerSynthesizer, RoadmapSynthesisInput,
     SynthesizedCheckpoint, SynthesizedDecisionDraft, SynthesizedRoadmapPatch, Synthesizer,
-    capture_workspace_git_state, inspect_context_staleness, rebuild_room_projections,
-    write_decision_file,
+    capture_workspace_git_state, inspect_context_staleness, write_decision_file,
 };
 use veon_protocol::{
-    ContextPacket, DecisionRecord, DecisionSyncPayload, ParticipantId, RoomId, SessionAttachMode,
+    ContextPacket, DecisionRecord, ParticipantId, ParticipantStatus, ParticipantSummary, RoomId,
+    RoomSnapshotPayload, SessionAttachMode,
 };
 
+use crate::http_proxy::get_json;
 use crate::state::DesktopState;
 
 #[derive(Debug, Deserialize)]
@@ -22,11 +26,7 @@ pub struct LocalWritebackArgs {
     pub participant_id: ParticipantId,
     pub decision: DecisionRecord,
     #[serde(default)]
-    pub active_decisions: Vec<DecisionRecord>,
-    #[serde(default)]
     pub attach_mode: SessionAttachMode,
-    #[serde(default)]
-    pub local_session_ref: Option<String>,
     #[serde(default)]
     pub reset_runtime_session: bool,
 }
@@ -95,6 +95,28 @@ pub async fn set_room_auto_writeback(
         .map_err(|e| e.to_string())
 }
 
+// A revision can land while the drawer is open. Always project the latest server snapshot.
+async fn projection_source(
+    state: &DesktopState,
+    room_id: RoomId,
+    participant_id: ParticipantId,
+) -> Result<(ParticipantSummary, Vec<DecisionRecord>), String> {
+    let snapshot: RoomSnapshotPayload =
+        get_json(state, &format!("/api/v1/rooms/{room_id}")).await?;
+    let participant = snapshot
+        .participants
+        .into_iter()
+        .find(|p| {
+            p.id == participant_id
+                && p.room_id == room_id
+                && p.status != ParticipantStatus::Detached
+        })
+        .ok_or_else(|| "该 Agent 已离开当前群聊".to_owned())?;
+    let mut records = snapshot.decisions;
+    records.extend(snapshot.inherited_decisions);
+    Ok((participant, records))
+}
+
 #[tauri::command]
 pub async fn apply_local_decision_writeback(
     state: State<'_, DesktopState>,
@@ -106,54 +128,46 @@ pub async fn apply_local_decision_writeback(
         .await
         .ok_or_else(|| "该 Agent 未绑定在当前设备上，无法写入本地投影文件".to_owned())?;
 
-    if args.reset_runtime_session {
-        let _ = client.reset_runtime_session(args.room_id, args.participant_id);
-    }
-
-    let payload = DecisionSyncPayload {
-        decision_id: args.decision.id,
-        room_id: args.room_id,
-        participant_id: args.participant_id,
-        local_session_ref: args.local_session_ref,
-        attach_mode: args.attach_mode,
-        title: args.decision.title.clone(),
-        content: args.decision.content.clone(),
-        source_message_ids: args.decision.source_message_ids.clone(),
-        selected_proposals: args.decision.selected_proposals.clone(),
-        discussion_summary: args.decision.discussion_summary.clone(),
-        agent_conclusions: args.decision.agent_conclusions.clone(),
-        referenced_files: args.decision.referenced_files.clone(),
-        runtime_session_ref: None,
-        adapter_kind: Some(binding.adapter.kind()),
-        version: args.decision.version.max(1),
-        status: args.decision.status,
-        rejected_options: args.decision.rejected_options.clone(),
-        agent_actions: args.decision.agent_actions.clone(),
-        source_checkpoint_id: args.decision.source_checkpoint_id,
-        active_decisions: args.active_decisions,
+    let (participant, records) =
+        projection_source(&state, args.room_id, args.participant_id).await?;
+    let decision = records
+        .iter()
+        .find(|d| {
+            d.room_id == args.room_id
+                && d.id == args.decision.id
+                && d.version == args.decision.version
+                && d.status.is_effective_baseline()
+                && d.acks.iter().any(|a| a.participant_id == participant.id)
+        })
+        .ok_or_else(|| "该交接已失效，请刷新后查看最新决策".to_owned())?;
+    let runtime = if args.reset_runtime_session {
+        None
+    } else {
+        state
+            .local_state
+            .get_runtime_session_id(args.room_id, args.participant_id)
+            .map_err(|e| e.to_string())?
     };
-
-    let decision_file =
-        write_decision_file(&binding.workspace_root, &payload).map_err(|e| e.to_string())?;
+    let mut payload = handoff_payload(decision, &participant, runtime);
+    payload.attach_mode = args.attach_mode;
+    payload.adapter_kind = Some(binding.adapter.kind());
+    payload.active_decisions = records;
+    write_decision_file(&binding.workspace_root, &payload).map_err(|e| e.to_string())?;
+    if args.reset_runtime_session {
+        client
+            .reset_runtime_session(args.room_id, args.participant_id)
+            .map_err(|e| e.to_string())?;
+    }
     let current_file = binding
         .workspace_root
         .join(".veon")
         .join("rooms")
         .join(args.room_id.to_string())
         .join("current.md");
-    let file_name = decision_file
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("current.md");
-    let resume_instruction = format!(
-        "请读取 @.veon/rooms/{}/decisions/{file_name}（以及 @.veon/rooms/{}/current.md）。它包含已确认的团队契约、否决项、你的行动清单与其他成员边界。请先复述执行步骤并等待确认，再修改代码。",
-        args.room_id, args.room_id
-    );
-
     Ok(LocalWritebackResult {
-        decision_file_path: decision_file.display().to_string(),
+        decision_file_path: handoff_path(&payload),
         current_file_path: current_file.display().to_string(),
-        resume_instruction,
+        resume_instruction: resume_instruction(&payload),
     })
 }
 
@@ -162,14 +176,18 @@ pub async fn rebuild_room_decision_projections(
     state: State<'_, DesktopState>,
     room_id: RoomId,
     participant_id: ParticipantId,
-    decisions: Vec<DecisionRecord>,
 ) -> Result<String, String> {
     let client = state.active_client().await?;
     let root = client
         .workspace_root_for(room_id, participant_id)
         .await
         .ok_or_else(|| "该 Agent 未绑定在当前设备上，无法重建本地投影".to_owned())?;
-    let path = rebuild_room_projections(&root, room_id, participant_id, &decisions)
+    let (participant, records) = projection_source(&state, room_id, participant_id).await?;
+    let runtime = state
+        .local_state
+        .get_runtime_session_id(room_id, participant_id)
+        .map_err(|e| e.to_string())?;
+    let path = rebuild_for_participant(&root, &participant, &records, runtime.as_deref())
         .map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
 }

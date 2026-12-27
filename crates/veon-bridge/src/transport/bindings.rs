@@ -1,5 +1,7 @@
 use tracing::warn;
-use veon_protocol::{ParticipantId, ParticipantStatus, ParticipantSummary, RoomId};
+use veon_protocol::{
+    ParticipantId, ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload,
+};
 
 use crate::error::BridgeError;
 use crate::registry::AdapterRegistry;
@@ -103,6 +105,54 @@ impl BridgeClient {
                 owned.remove(&key);
             }
         }
+    }
+
+    /// Recover missed revisions and lost projections on reconnect without replaying a
+    /// CLI follow-up or changing an owner's adoption/rejection state.
+    pub(super) async fn restore_trusted_projections(&self, snapshot: RoomSnapshotPayload) {
+        let room_id = snapshot.room.id;
+        if !matches!(self.state.get_room_auto_writeback(room_id), Ok(Some(true))) {
+            return;
+        }
+        let mut targets = Vec::new();
+        for participant in snapshot.participants {
+            if self.is_owned_participant(room_id, participant.id).await
+                && let Some(root) = self.workspace_root_for(room_id, participant.id).await
+            {
+                targets.push((participant, root));
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        let state = self.state.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut records = snapshot.decisions;
+            records.extend(snapshot.inherited_decisions);
+            for (participant, root) in targets {
+                if records.is_empty()
+                    && !root
+                        .join(".veon/rooms")
+                        .join(room_id.to_string())
+                        .join("current.md")
+                        .exists()
+                {
+                    continue;
+                }
+                let runtime = state
+                    .get_runtime_session_id(room_id, participant.id)
+                    .ok()
+                    .flatten();
+                if let Err(err) = crate::writeback::rebuild_for_participant(
+                    &root,
+                    &participant,
+                    &records,
+                    runtime.as_deref(),
+                ) {
+                    warn!(%err, %room_id, participant_id = %participant.id, "could not restore decision projections");
+                }
+            }
+        });
     }
 
     pub async fn binding_for(

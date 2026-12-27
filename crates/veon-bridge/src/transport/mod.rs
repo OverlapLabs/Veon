@@ -194,13 +194,7 @@ mod tests {
             local_session_ref: Some("gui-origin-1".to_owned()),
             attach_mode: SessionAttachMode::ForkNewSession,
             content: "Adopt cursor pagination.".to_owned(),
-            source_message_ids: Vec::new(),
-            selected_proposals: Vec::new(),
-            discussion_summary: String::new(),
-            agent_conclusions: Vec::new(),
-            referenced_files: Vec::new(),
-            runtime_session_ref: None,
-            adapter_kind: None,
+            status: veon_protocol::DecisionStatus::Confirmed,
             ..Default::default()
         }));
         send_raw_envelope(&mut tx, &sync)
@@ -214,6 +208,12 @@ mod tests {
             WsEvent::DecisionAck(a) => {
                 assert_eq!(a.decision_id, decision_id);
                 assert_eq!(a.status, DecisionAckStatus::Delivered);
+                assert_eq!(
+                    a.detail,
+                    Some(format!(
+                        ".veon/rooms/{room_id}/handoffs/{participant_id}/{decision_id}-v1.md"
+                    ))
+                );
             }
             _ => return Err("expected decision_ack"),
         }
@@ -240,6 +240,7 @@ mod tests {
 
         let temp_dir = tempfile::tempdir()?;
         let state = LocalStateStore::open(temp_dir.path().join("bridge.db"))?;
+        state.set_room_auto_writeback(room_id, true)?;
         let workspace = temp_dir.path().join("ws");
         std::fs::create_dir_all(&workspace)?;
 
