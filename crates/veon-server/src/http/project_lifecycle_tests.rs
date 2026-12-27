@@ -315,14 +315,16 @@ async fn members_can_edit_and_reviewers_can_sign_only_the_unchanged_scope() -> R
     )
     .await?;
     let path = (id, created.snapshot.work_items[0].id);
-    let _ = update_work_item(
+    let Json(review) = update_work_item(
         state.clone(),
         guest(),
         Path(path),
         body(json!({"status":"in_review"}))?,
     )
     .await?;
-    let sign = json!({"status":"verified", "manual_signoff":"Confirmed", "target_outcome":"Fast"});
+    let base = veon_protocol::WorkItemReview::from(&review.snapshot.work_items[0]);
+    let sign = json!({"status":"verified", "manual_signoff":"Confirmed", "target_outcome":"Fast",
+        "expected_work_item":base});
     let denied = update_work_item(state.clone(), guest(), Path(path), body(sign.clone())?).await;
     assert!(matches!(denied, Err(ServerError::Forbidden(_))));
     let _ = set_member(

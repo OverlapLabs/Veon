@@ -7,7 +7,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AdapterCliStatus,
   AdapterKind,
-  AddEvidenceRequest,
+  AddWorkItemEvidenceRequest,
   AmendDecisionRequest,
   ApproveDecisionDraftRequest,
   ApplyRoadmapPatchRequest,
@@ -502,7 +502,7 @@ export const veonClient = {
   async addWorkItemEvidence(
     projectId: string,
     workItemId: string,
-    request: AddEvidenceRequest,
+    request: AddWorkItemEvidenceRequest,
   ): Promise<ProjectResponse> {
     if (isTauriRuntime()) {
       return invoke<ProjectResponse>('add_work_item_evidence', {

@@ -22,7 +22,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import type {
-  AddEvidenceRequest,
+  AddWorkItemEvidenceRequest,
   DecisionRecord,
   Milestone,
   ProjectMember,
@@ -69,7 +69,7 @@ interface WorkItemCardProps {
   roomBusy: boolean;
   onToggleEdit: () => void;
   onUpdate: (workItemId: string, request: UpdateWorkItemRequest) => Promise<void>;
-  onAddEvidence: (workItemId: string, request: AddEvidenceRequest) => Promise<void>;
+  onAddEvidence: (workItemId: string, request: AddWorkItemEvidenceRequest) => Promise<void>;
   onOpenOrCreateRoom: (workItemId: string) => Promise<void>;
   onLinkExistingRoom: (workItemId: string, roomId: string) => Promise<void>;
   onUnlinkRoom: (workItemId: string) => Promise<void>;

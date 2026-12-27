@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
 import type {
-  AddEvidenceRequest,
+  AddWorkItemEvidenceRequest,
   CreateWorkItemRequest,
   DecisionRecord,
   Project,
@@ -379,7 +379,7 @@ export function ProjectsView({
     }
   };
 
-  const handleAddWorkItemEvidence = async (workItemId: string, request: AddEvidenceRequest) => {
+  const handleAddWorkItemEvidence = async (workItemId: string, request: AddWorkItemEvidenceRequest) => {
     if (!selectedProjectId) return;
     setSaving(true);
     try {

@@ -8,6 +8,18 @@ use crate::error::ServerError;
 
 pub(crate) const HUMAN_SIGNOFF: &str = "human_signoff";
 
+pub(crate) fn check_review(
+    item: &WorkItem,
+    expected: Option<&veon_protocol::WorkItemReview>,
+) -> Result<(), ServerError> {
+    if expected.is_some_and(|review| *review != veon_protocol::WorkItemReview::from(item)) {
+        return Err(ServerError::Conflict(
+            "工单已更新，请刷新核对后再提交。".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn is_verified_evidence(record: &EvidenceRecord) -> bool {
     record.verification_status == VerificationStatus::Verified
         && !record.kind.trim().is_empty()

@@ -2,6 +2,7 @@ export type { ActiveTurnSnapshot } from '../../../../crates/veon-protocol/bindin
 export type { AdapterCapabilityMode } from '../../../../crates/veon-protocol/bindings/AdapterCapabilityMode';
 export type { AdapterKind } from '../../../../crates/veon-protocol/bindings/AdapterKind';
 export type { AddEvidenceRequest } from '../../../../crates/veon-protocol/bindings/AddEvidenceRequest';
+export type { AddWorkItemEvidenceRequest } from '../../../../crates/veon-protocol/bindings/AddWorkItemEvidenceRequest';
 export type { AgentActionItem } from '../../../../crates/veon-protocol/bindings/AgentActionItem';
 export type { AgentQueueState } from '../../../../crates/veon-protocol/bindings/AgentQueueState';
 export type { AiProvenance } from '../../../../crates/veon-protocol/bindings/AiProvenance';
@@ -84,6 +85,7 @@ export type { UpsertParticipantRequest } from '../../../../crates/veon-protocol/
 export type { VerificationStatus } from '../../../../crates/veon-protocol/bindings/VerificationStatus';
 export type { VerifyDecisionRequest } from '../../../../crates/veon-protocol/bindings/VerifyDecisionRequest';
 export type { WorkItem } from '../../../../crates/veon-protocol/bindings/WorkItem';
+export type { WorkItemReview } from '../../../../crates/veon-protocol/bindings/WorkItemReview';
 export type { WorkItemStatus } from '../../../../crates/veon-protocol/bindings/WorkItemStatus';
 export type { WsEnvelope } from '../../../../crates/veon-protocol/bindings/WsEnvelope';
 export type { WsEvent } from '../../../../crates/veon-protocol/bindings/WsEvent';

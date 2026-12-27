@@ -1,8 +1,8 @@
 use tauri::State;
 use veon_protocol::{
-    AddEvidenceRequest, ApplyRoadmapPatchRequest, CreateMilestoneRequest, CreateProjectRequest,
-    CreateWorkItemRequest, LinkProjectRoomRequest, LinkWorkItemRoomRequest, ProjectId,
-    ProjectListResponse, ProjectResponse, RoadmapPatchId, RoomId, RoomSnapshotPayload,
+    AddWorkItemEvidenceRequest, ApplyRoadmapPatchRequest, CreateMilestoneRequest,
+    CreateProjectRequest, CreateWorkItemRequest, LinkProjectRoomRequest, LinkWorkItemRoomRequest,
+    ProjectId, ProjectListResponse, ProjectResponse, RoadmapPatchId, RoomId, RoomSnapshotPayload,
     SetProjectMemberRequest, UpdateProjectRequest, UpdateWorkItemRequest, WorkItemId,
 };
 
@@ -183,7 +183,7 @@ pub async fn add_work_item_evidence(
     state: State<'_, DesktopState>,
     project_id: ProjectId,
     work_item_id: WorkItemId,
-    request: AddEvidenceRequest,
+    request: AddWorkItemEvidenceRequest,
 ) -> Result<ProjectResponse, String> {
     post_json(
         &state,

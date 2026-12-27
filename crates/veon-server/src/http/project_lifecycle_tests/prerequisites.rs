@@ -136,6 +136,81 @@ fn rejected(result: Result<ProjectSnapshot>) {
 }
 
 #[tokio::test]
+async fn review_checks_only_the_item_being_edited_and_rejects_stale_evidence() -> Result<()> {
+    use veon_protocol::WorkItemReview;
+
+    let project = Project::new().await?;
+    let api = project.create("API", &[]).await?;
+    let base = WorkItemReview::from(&api);
+    let ui = project.create("UI", &[]).await?;
+    project.sign(ui.id).await?;
+    // Creating a task room and editing a different item do not invalidate this form.
+    project.decision(api.id).await?;
+    let changed = project
+        .edit(
+            api.id,
+            json!({"expected_work_item":base,
+        "target_outcome":"Cursor","acceptance_criteria":["A","B"],
+        "depends_on_work_item_ids":[ui.id]}),
+        )
+        .await?;
+    let current = &changed.work_items[0];
+    assert!(current.task_room_id.is_some());
+    let review = WorkItemReview::from(current);
+    let path = (project.id, api.id);
+    let proof = |seen: &WorkItemReview| {
+        body(json!({
+            "expected_work_item":seen, "kind":"test", "reference":"private command", "summary":"Passed"
+        }))
+    };
+    let stale =
+        add_work_item_evidence(project.state.clone(), owner(), Path(path), proof(&base)?).await;
+    assert!(matches!(stale, Err(ServerError::Conflict(_))));
+    for data in [
+        json!({"expected_work_item":base, "title":"Old", "target_outcome":"API"}),
+        json!({"expected_work_item":base, "status":"verified", "manual_signoff":"Accepted"}),
+    ] {
+        let err = project
+            .edit(api.id, data)
+            .await
+            .err()
+            .and_then(|e| e.downcast::<ServerError>().ok());
+        assert!(matches!(err, Some(ServerError::Conflict(_))));
+    }
+    assert_eq!(project.snapshot().await?.work_items, changed.work_items);
+    project
+        .edit(api.id, json!({"acceptance_criteria":["B"," A ","A"]}))
+        .await?;
+    let Json(saved) =
+        add_work_item_evidence(project.state.clone(), owner(), Path(path), proof(&review)?).await?;
+    let after = WorkItemReview::from(&saved.snapshot.work_items[0]);
+    assert_eq!(after.evidence.len(), 1);
+    assert!(!serde_json::to_string(&after)?.contains("private command"));
+    let repeat =
+        add_work_item_evidence(project.state.clone(), owner(), Path(path), proof(&review)?).await;
+    assert!(matches!(repeat, Err(ServerError::Conflict(_))));
+    let stale = update_work_item(
+        project.state.clone(),
+        owner(),
+        Path(path),
+        body(json!({
+            "status":"verified","expected_work_item":review
+        }))?,
+    )
+    .await;
+    assert!(matches!(stale, Err(ServerError::Conflict(_))));
+    let signed = project
+        .edit(
+            api.id,
+            json!({"status":"verified","expected_work_item":after}),
+        )
+        .await?;
+    assert_eq!(signed.work_items[0].verification_evidences.len(), 1);
+    assert_eq!(signed.work_items[0].status, WorkItemStatus::Verified);
+    Ok(())
+}
+
+#[tokio::test]
 async fn prerequisites_gate_progress_and_receipts_but_keep_negative_reports() -> Result<()> {
     let project = Project::new().await?;
     let api = project.create("API", &[]).await?.id;
