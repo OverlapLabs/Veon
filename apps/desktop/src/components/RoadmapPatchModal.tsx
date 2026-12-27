@@ -1,4 +1,5 @@
 import { RoadmapPatchCard } from './RoadmapPatchCard';
+import { useDialogEscape } from './useDialogEscape';
 import { reviewOperations, selectionIssue, submittedOperation } from '../utils/roadmapPatch';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -111,20 +112,11 @@ export function RoadmapPatchModal({
     else void runSynthesis();
   };
 
-  // A native dialog's cancel event can be non-cancelable after repeated Escape.
-  // Intercept the key before the browser dismisses an in-flight edit.
-  useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || !dialog.current?.open) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat) return;
-      if (prompt) setPrompt(null);
-      else requestAction('close');
-    };
-    document.addEventListener('keydown', handleEscape, true);
-    return () => document.removeEventListener('keydown', handleEscape, true);
-  });
+  const cancel = () => {
+    if (prompt) setPrompt(null);
+    else requestAction('close');
+  };
+  useDialogEscape(dialog, cancel);
 
   const selectedOps = entries.filter((e) => e.included).map((e) => submittedOperation(e.op));
   const issue = selectionIssue(projectSnapshot, selectedOps);
@@ -191,8 +183,7 @@ export function RoadmapPatchModal({
       aria-label="审阅路线图变更"
       onCancel={(event) => {
         event.preventDefault();
-        if (prompt) setPrompt(null);
-        else requestAction('close');
+        cancel();
       }}
       onClick={(event) => {
         if (event.target === event.currentTarget) requestAction('close');
