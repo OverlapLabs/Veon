@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isVerifiedEvidence, progressPercent, scopeChanged, workItemProgress } from '../src/utils/workItemProgress.ts';
 
+let nextId = 0;
 function item(status, milestoneId, ...evidenceStatuses) {
   return {
-    status,
+    id: String(++nextId), depends_on_work_item_ids: [], status,
     milestone_id: milestoneId,
     verification_evidences: evidenceStatuses.map((verification_status) => ({
       verification_status, kind: 'human_signoff', reference: 'Lin', summary: 'Reviewed',
@@ -46,4 +47,20 @@ test('blank references do not count and only meaningful scope edits invalidate s
   assert.equal(scopeChanged(scope, ' Search ', [' Correct ', 'Fast', '', 'Fast']), false);
   assert.equal(scopeChanged(scope, 'Search', ['Fast']), true);
   assert.equal(scopeChanged(scope, 'Index', scope.acceptance_criteria), true);
+});
+
+test('legacy evidence cannot inflate a milestone behind a missing or cancelled prerequisite', () => {
+  const api = item('verified', 'api', 'verified');
+  const ui = item('verified', 'ui', 'verified');
+  const preview = item('verified', 'release', 'verified');
+  ui.depends_on_work_item_ids = [api.id];
+  preview.depends_on_work_item_ids = [ui.id];
+  const all = [preview, ui, api];
+  assert.equal(workItemProgress(all).project.verified, 3);
+  api.status = 'cancelled';
+  assert.equal(workItemProgress(all).milestones.get('release').verified, 0);
+  assert.equal(workItemProgress([preview, ui]).project.verified, 0);
+  api.status = 'verified';
+  api.depends_on_work_item_ids = [preview.id];
+  assert.equal(workItemProgress(all).accepted.size, 0);
 });

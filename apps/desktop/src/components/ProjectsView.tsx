@@ -105,8 +105,13 @@ export function ProjectsView({
   const [activeView, setActiveView] = useState<View>('overview');
   const [openedId, setOpenedId] = useState<string | null>(null);
   const main = useRef<HTMLElement | null>(null);
+  const { project: progress, milestones: workItemsByMilestone, accepted } = useMemo(
+    () => workItemProgress(snapshot?.work_items ?? []),
+    [snapshot?.work_items],
+  );
+
   const today = localDay();
-  const queue = useMemo(() => snapshot ? projectQueue(snapshot, today) : [], [snapshot, today]);
+  const queue = useMemo(() => snapshot ? projectQueue(snapshot, today, accepted) : [], [snapshot, today, accepted]);
   const opened = queue.find((entry) => entry.item.id === openedId);
   function showView(view: View, itemId: string | null = null) {
     setSettings(false);
@@ -221,11 +226,6 @@ export function ProjectsView({
     if (!projectId) return;
     await loadSnapshot(projectId);
   };
-
-  const { project: progress, milestones: workItemsByMilestone } = useMemo(
-    () => workItemProgress(snapshot?.work_items ?? []),
-    [snapshot?.work_items],
-  );
 
   const workItemById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -784,7 +784,7 @@ export function ProjectsView({
                             {queue.filter((e) => e.item.milestone_id === milestone.id).map((e) => (
                               <button type="button" className="btn btn-ghost btn-sm" key={e.item.id}
                                 onClick={() => showView('work', e.item.id)}>
-                                {e.item.title} · {WORK_ITEM_STATUS_LABEL[e.item.status]}
+                                {e.item.title} · {e.reason || WORK_ITEM_STATUS_LABEL[e.item.status]}
                               </button>
                             ))}
                           </details>

@@ -27,29 +27,57 @@ export function scopeChanged(item: WorkItem, outcome: string, criteria: string[]
   return current.size !== next.size || [...next].some((line) => !current.has(line));
 }
 
-function countItem(counts: ProgressCounts, item: WorkItem) {
+/** Only accepted prerequisites release their dependents, even across milestones. */
+export function acceptedWork(items: readonly WorkItem[]): Set<string> {
+  const remaining = new Map<string, number>();
+  const downstream = new Map<string, string[]>();
+  const accepted = new Set<string>();
+  for (const item of items) {
+    if (item.status !== 'verified' || !item.verification_evidences.some(isVerifiedEvidence)) continue;
+    const deps = item.depends_on_work_item_ids;
+    if (!deps.length) accepted.add(item.id);
+    else remaining.set(item.id, deps.length);
+    for (const id of deps) {
+      const dependents = downstream.get(id) ?? [];
+      dependents.push(item.id);
+      downstream.set(id, dependents);
+    }
+  }
+  // Set iteration visits newly added IDs once. Missing and cyclic chains stay unresolved.
+  for (const id of accepted) {
+    for (const child of downstream.get(id) ?? []) {
+      const count = remaining.get(child)! - 1;
+      remaining.set(child, count);
+      if (count === 0) accepted.add(child);
+    }
+  }
+  return accepted;
+}
+
+function countItem(counts: ProgressCounts, item: WorkItem, accepted: Set<string>) {
   if (item.status === 'cancelled') {
     counts.cancelled += 1;
     return;
   }
   counts.total += 1;
   if (item.status === 'in_review' || item.status === 'verified') counts.executed += 1;
-  if (item.status === 'verified' && item.verification_evidences.some(isVerifiedEvidence)) {
+  if (accepted.has(item.id)) {
     counts.verified += 1;
   }
 }
 
 export function workItemProgress(items: readonly WorkItem[]) {
+  const accepted = acceptedWork(items);
   const project = emptyCounts();
   const milestones = new Map<string, ProgressCounts>();
   for (const item of items) {
-    countItem(project, item);
+    countItem(project, item, accepted);
     if (!item.milestone_id) continue;
     const counts = milestones.get(item.milestone_id) ?? emptyCounts();
-    countItem(counts, item);
+    countItem(counts, item, accepted);
     milestones.set(item.milestone_id, counts);
   }
-  return { project, milestones };
+  return { project, milestones, accepted };
 }
 
 export function progressPercent(done: number, total: number) {
