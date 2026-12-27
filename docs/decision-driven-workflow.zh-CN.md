@@ -10,9 +10,9 @@
 
 对照 Veon v1 当前实现，在实际研发协作中存在四个结构性瓶颈：
 
-1. **房间范围过宽**：缺少“任务群”与“项目”的明确分层，群聊容易演变成无限拉长的日常大群。
+1. **房间范围过宽**：缺少“任务群”与“项目”的明确分层，群聊容易演变成无限拉长的日常大群；既有表结构中的 `rooms.mode`（`ephemeral` / `persistent`）也尚未产生真实引擎行为差异（`migrations/0001_initial_schema.sql`）。
 2. **上下文注入缺少语义边界**：
-   - 新接入 Agent 游标从 `seq = 0` 开始，会灌入历史全量消息（`crates/veon-server/src/actor/turns.rs`）。
+   - 新接入 Agent 游标从 `seq = 0` 开始，会灌入历史全量消息（`crates/veon-server/src/actor/turns.rs`）；而对长期留群的老 Agent，历史试探与废话仍持续堆积在其本地线程中。
    - 决策摘要机械截取最近 8 条消息，无法按话题或阶段收口（`crates/veon-server/src/actor/decision_context.rs`）。
 3. **决策停留在普通消息层面**：任何成员都可直接发布最终决策并广播给全部 Agent；本地直接覆盖写单个 `decision.md`（`crates/veon-bridge/src/writeback.rs`），缺乏版本、分工、权限与验证追踪。
 4. **决策与研发进度脱节**：群内拍板之后，结论无法自动回流到项目的里程碑、工单依赖和验收进度中，形成“聊完即忘”的断层。
@@ -140,7 +140,10 @@ L1 不再等同于“从群创建以来的全量聊天记录”，而是严格�
 | `artifact` | 产出了重要工件（接口文档、基准测试、设计稿） | **状态钉选**：保留当前排障脉络，将工件摘要钉选至当前 Round 头部 | `false` |
 | `blocked` | 任务被外部依赖、环境或权限阻塞 | **状态钉选**：保留排查链条以便他人/新 Agent 协助解阻，同时将阻塞原因置顶 | `false` |
 
-### 3.4 双游标分离与四段式 Prompt 组装算法
+> **硬约束：严禁系统隐式自动截断上下文**
+> 工程对齐对边界条件和否决理由极度敏感，静默自动折叠/压缩会导致 Agent 在人类不知情的情况下遗漏关键约束。系统仅允许在“讨论超过 N 轮”“上下文逼近容量阈值”或“语义趋于收敛”时发出**弱提示**（例如在输入区上方提示「看起来已接近结论，是否起草决策或创建检查点？」），最终切分与封口动作必须由人类显式确认。
+
+### 3.4 双游标分离、四段式 Prompt 组装与本地会话防膨胀
 
 服务端必须彻底分离两个游标：
 
@@ -155,6 +158,11 @@ L1 不再等同于“从群创建以来的全量聊天记录”，而是严格�
 3. [代码现状区] 群内各活跃 Agent 最新版 L0（含 branch / head_commit / dirty_files / test & build status / 时效标记）
 4. [讨论增量区] 自最近一个 resets_context=true 的 Checkpoint 之后、大于该 Agent 上下文游标的 L1 增量消息
 ```
+
+> **本地会话自身膨胀治理（Session Handoff / 休眠 / 换棒）**：
+> 仅在服务端截断 L1 Prompt 不足以解决长期留群的老 Agent 上下文污染——在 `ContinueInPlace` 或复用同一 `runtime_session_ref` 时，此前轮次的试探与被否决方案已留存在本地 Claude Code / Codex 线程内部。因此，每当发生封口型 `decision` 或 `handoff` 检查点后：
+> - 支持将已完成上一阶段任务的 Agent 会话标记为**「已交接 / 休眠（`dormant`）」**，避免继续混入后续轮次；
+> - 需要继续下一轮协作或进入编码时，引导拥有者选择**沿用原会话 / Fork 干净新会话 / 更换新本地会话并刷新 L0**。
 
 ---
 
@@ -172,10 +180,18 @@ L1 不再等同于“从群创建以来的全量聊天记录”，而是严格�
 | `agent_actions` | `Vec<AgentActionItem>` | **按参与 Agent / 拥有者拆分的定向行动清单**（目标模块、关键文件、预期产出、禁止越界说明） |
 | `source_checkpoint_id` | `Option<CheckpointId>` | 本决策所属的上下文检查点起点 |
 | `source_message_ids` | `Vec<MessageId>` | 支撑该决策的原始讨论消息溯源 |
-| `referenced_files` | `Vec<String>` | 去重后的关联代码文件 |
+| `referenced_files` | `Vec<String>` | 去重后的关联代码文件（草案审阅时支持人工勾选剔除无关文件） |
 | `evidence_refs` | `Vec<EvidenceRef>` | 关联的工件、日志或测试证据 |
 | `ai_provenance` | `Option<AiProvenance>` | 若由 AI 起草，记录推断字段、置信度与变更差异 |
 | `supersedes_decision_id` | `Option<DecisionId>` | 若替代旧决策，建立双向血缘追踪 |
+
+#### 决策起草入口与修订锚点
+
+- **三种自然起草入口**：
+  1. **消息锚点起草**：在任意人类或 Agent 方案消息上点击「以此起草决策」；
+  2. **轮次汇总起草**：在工具栏点击「汇总本轮次起草决策」，由本地只读合成器提取当前 Checkpoint 之后的讨论生成草案；
+  3. **Agent 主动建议定案**：当 Agent 判断讨论已收敛时，可发出可点击的「建议定案」结构化卡片（需人类点击后才正式进入 `Draft` 审阅态）。
+- **修订与推翻（Amend / Supersede）闭环**：在已有决策卡上点击「发起修订」时，系统自动将该旧决策锚定为新讨论轮次的上下文起点；新决策确认生效后，旧决策自动置灰并标记为 `Superseded`，**立即退出所有后续 Agent 的基线契约注入**，确保不会出现前后矛盾的历史契约污染。
 
 ### 4.2 状态机与「三态严格分离」
 
@@ -235,7 +251,12 @@ stateDiagram-v2
   │   └── 002-fallback-rate-limit.md
   └── current.md          # 由服务端当前所有生效（非 Superseded）决策自动生成
   ```
-- **投影文件必备头信息**：`decision_id`、`version`、`status`、`source_checkpoint_id`、`target_participant_id`、`resume_command`，正文突出展示**“全局契约 + 明确否决项 + 仅属于当前 Agent 的行动清单”**。
+- **投影文件必备头信息与四段正文**：
+  - 头信息携带 `decision_id`、`version`、`status`、`source_checkpoint_id`、`target_participant_id`、`resume_command`；
+  - 正文显式划分为四部分：**① 团队公共契约**、**② 明确否决项与约束**、**③ 仅属于当前 Agent 的行动清单**、**④ 其他成员/Agent 的改动边界（显式声明“请勿越界修改”）**，减少多人并发编码时的模块冲突。
+- **本地签收与目标会话策略**：
+  - 默认在队友端展示清晰的本地签收确认，并允许用户针对**信任的任务群或项目**开启「决策定案后自动写入投影文件」以降低高频协作摩擦；
+  - 签收落地时提供三种本地会话承接方式：**沿用原会话（Continue）**、**Fork 干净新会话执行编码**、或 **仅生成 Handoff 指令供 GUI 会话粘贴**。
 - **状态回传**：本地确认采纳后通过 `handoff.ack(adopted)` 回传服务端；若本地离线误改或删除投影文件，下次同步可直接从服务端无损重建 `current.md` 与对应版本文件。
 
 ---
@@ -345,6 +366,8 @@ Veon Desktop
 
 - **新增 Typed IDs**：`ProjectId`、`MilestoneId`、`WorkItemId`、`CheckpointId`、`ArtifactId`、`EvidenceId`、`RoadmapPatchId`。
 - **新增/升级领域类型**：
+  - `RoomMode` 清理历史歧义：从无实际行为差异的 `ephemeral | persistent` 迁移重定义为 `standalone | work_item`（区分独立快速任务群与工单绑定任务群）。
+  - `ParticipantStatus` 扩展 `dormant`（已交接 / 休眠），支持阶段封板后对旧本地会话进行换棒管理。
   - `ContextPacket` 增加 `repo_identifier`、`head_commit`、`dirty_files`、`test_status`、`build_status`、`last_handoff_at`、`captured_at`。
   - `Checkpoint`、`CheckpointKind`、`RoundContextCursor`。
   - `DecisionRecord` 升级为结构化决策卡（增加 `status`、`version`、`rejected_options`、`agent_actions`、`source_checkpoint_id`、`ai_provenance`、`supersedes_decision_id`）。
@@ -370,7 +393,7 @@ Veon Desktop
   - `on_create_decision` 拆分为 `create_or_update_decision_draft` 与受权限校验的 `confirm_decision`、`verify_decision`、`supersede_decision`。
   - 确认决策时原子完成：锁定版本快照 → 自动创建 `decision` 类型 Checkpoint → 生成按 Agent 定向分发的 `Handoff` → 派发 `decision_confirmed` / `checkpoint_created` / `handoff_created` 事件。
 - **新增项目与路线图服务模块**：
-  - `migrations/` 增量迁移表：`projects`、`milestones`、`work_items`、`work_item_dependencies`、`checkpoints`、`decision_agent_actions`、`evidences`、`roadmap_patches`，以及 `rooms` 可选外键 `project_id` / `work_item_id`。
+  - `migrations/` 增量迁移表：`projects`、`milestones`、`work_items`、`work_item_dependencies`、`checkpoints`、`decision_agent_actions`、`evidences`、`roadmap_patches`；迁移 `rooms` 表增加可选外键 `project_id` / `work_item_id` 并将既有 `rooms.mode` 平滑迁移为 `standalone | work_item`。
   - 实现 `RoadmapPatch` 的事务化应用与版本回滚接口。
 
 ### 7.3 `crates/veon-bridge`（本地执行与投影）
@@ -379,8 +402,8 @@ Veon Desktop
 - **`runners/prompt.rs`**：升级 `render_turn_prompt`，结构化渲染四段式上下文（生效决策基线 / Pinned Signals / L0 代码现状 / L1 轮次增量）。
 - **`writeback.rs`**：
   - 写入版本化投影 `.veon/rooms/<room_id>/decisions/<NNN>-<slug>.md` 并原子刷新 `current.md`。
-  - 针对每个目标 Agent 定向高亮其专属 `agent_actions` 与 `rejected_options`。
-  - 增加本地采纳/拒绝状态回传命令与钩子（驱动 `delivered → adopted | rejected`）。
+  - 针对每个目标 Agent 定向高亮其专属 `agent_actions`、`rejected_options` 以及**其他成员/Agent 的改动边界（禁止越界）**。
+  - 支持本地签收时的三种会话承接策略（沿用原会话 / Fork 干净新会话 / GUI 仅生成 Handoff）、信任房间自动写入偏好，以及 `adopted / rejected` 状态回传钩子。
 - **新增 `synthesizer/` 模块**：复用现有只读 Runner 执行受限 JSON Schema 合成，生成带 `AiProvenance` 的结构化决策草案与 `RoadmapPatch` 供前端预览。
 
 ---
@@ -391,11 +414,11 @@ Veon Desktop
 
 ### Phase 1：房间内闭环升级（地基优先）
 - **交付范围**：
-  1. 结构化决策卡（核心结论、明确否决项、分 Agent 行动、来源证据、`Draft → Confirmed → Handed Off → Verified / Superseded`）。
-  2. 统一 Checkpoint（6 类枚举 + 封口/钉选两类上下文语义）与消息/上下文双游标分离。
-  3. L0 客观代码态自动采集与过期检测。
-  4. 版本化本地投影（`decisions/NNN-*.md` + `current.md`）与三态分离（含 `adopted / rejected` 回传）。
-  5. 轻量 DRI 权限（单人直通 / 指定 DRI 与转交 / 可选会签）。
+  1. 结构化决策卡（核心结论、明确否决项、分 Agent 行动、队友改动边界、可剔除 `referenced_files`、三种起草入口、修订锚点、`Draft → Confirmed → Handed Off → Verified / Superseded`）。
+  2. 统一 Checkpoint（6 类枚举 + 封口/钉选两类上下文语义 + 禁止隐式自动截断仅弱提示）与消息/上下文双游标分离。
+  3. L0 客观代码态自动采集与过期检测；决策后本地会话 `dormant` 休眠/换棒与 Fork 承接。
+  4. 版本化本地投影（`decisions/NNN-*.md` + `current.md`）、信任房间自动写入偏好与三态分离（含 `adopted / rejected` 回传）。
+  5. 轻量 DRI 权限（单人直通 / 指定 DRI 与转交 / 可选会签），同步清理既有 `rooms.mode` 语义。
 - **阶段验收标准**：长讨论群接入新 Agent 不再灌入全量历史；决策可评审、可版本化回写、可推翻替代，不再覆盖旧文件。
 
 ### Phase 2：决策驱动路线图（核心差异化）
