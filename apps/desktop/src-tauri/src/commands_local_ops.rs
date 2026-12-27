@@ -4,13 +4,14 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use veon_bridge::writeback::{
-    handoff_path, handoff_payload, rebuild_for_participant, resume_instruction,
+    handoff_invitation, handoff_path, handoff_payload, rebuild_for_participant, resume_instruction,
 };
 use veon_bridge::{
     CheckpointSynthesisInput, ContextStalenessReport, DecisionSynthesisInput,
-    DeterministicLocalSynthesizer, GitCodeState, LocalRunnerSynthesizer, RoadmapSynthesisInput,
-    SynthesizedCheckpoint, SynthesizedDecisionDraft, SynthesizedRoadmapPatch, Synthesizer,
-    capture_workspace_git_state, inspect_context_staleness, write_decision_file,
+    DeterministicLocalSynthesizer, GitCodeState, LocalParticipantBinding, LocalRunnerSynthesizer,
+    RoadmapSynthesisInput, SynthesizedCheckpoint, SynthesizedDecisionDraft,
+    SynthesizedRoadmapPatch, Synthesizer, capture_workspace_git_state, inspect_context_staleness,
+    write_decision_file,
 };
 use veon_protocol::{
     ContextPacket, DecisionRecord, ParticipantId, ParticipantStatus, ParticipantSummary, RoomId,
@@ -100,9 +101,19 @@ async fn projection_source(
     state: &DesktopState,
     room_id: RoomId,
     participant_id: ParticipantId,
-) -> Result<(ParticipantSummary, Vec<DecisionRecord>), String> {
+) -> Result<
+    (
+        LocalParticipantBinding,
+        ParticipantSummary,
+        Vec<DecisionRecord>,
+    ),
+    String,
+> {
     let snapshot: RoomSnapshotPayload =
         get_json(state, &format!("/api/v1/rooms/{room_id}")).await?;
+    if snapshot.room.id != room_id {
+        return Err("群聊信息已变更，请刷新后重试".to_owned());
+    }
     let participant = snapshot
         .participants
         .into_iter()
@@ -112,9 +123,15 @@ async fn projection_source(
                 && p.status != ParticipantStatus::Detached
         })
         .ok_or_else(|| "该 Agent 已离开当前群聊".to_owned())?;
+    let binding = state
+        .active_client()
+        .await?
+        .verified_binding(&participant)
+        .await
+        .ok_or_else(|| "无法确认该 Agent 是本人在本机绑定的会话".to_owned())?;
     let mut records = snapshot.decisions;
     records.extend(snapshot.inherited_decisions);
-    Ok((participant, records))
+    Ok((binding, participant, records))
 }
 
 #[tauri::command]
@@ -123,12 +140,7 @@ pub async fn apply_local_decision_writeback(
     args: LocalWritebackArgs,
 ) -> Result<LocalWritebackResult, String> {
     let client = state.active_client().await?;
-    let binding = client
-        .binding_for(args.room_id, args.participant_id)
-        .await
-        .ok_or_else(|| "该 Agent 未绑定在当前设备上，无法写入本地投影文件".to_owned())?;
-
-    let (participant, records) =
+    let (binding, participant, records) =
         projection_source(&state, args.room_id, args.participant_id).await?;
     let decision = records
         .iter()
@@ -136,8 +148,7 @@ pub async fn apply_local_decision_writeback(
             d.room_id == args.room_id
                 && d.id == args.decision.id
                 && d.version == args.decision.version
-                && d.status.is_effective_baseline()
-                && d.acks.iter().any(|a| a.participant_id == participant.id)
+                && handoff_invitation(d, &participant).is_some()
         })
         .ok_or_else(|| "该交接已失效，请刷新后查看最新决策".to_owned())?;
     let runtime = if args.reset_runtime_session {
@@ -177,12 +188,9 @@ pub async fn rebuild_room_decision_projections(
     room_id: RoomId,
     participant_id: ParticipantId,
 ) -> Result<String, String> {
-    let client = state.active_client().await?;
-    let root = client
-        .workspace_root_for(room_id, participant_id)
-        .await
-        .ok_or_else(|| "该 Agent 未绑定在当前设备上，无法重建本地投影".to_owned())?;
-    let (participant, records) = projection_source(&state, room_id, participant_id).await?;
+    let (binding, participant, records) =
+        projection_source(&state, room_id, participant_id).await?;
+    let root = binding.workspace_root;
     let runtime = state
         .local_state
         .get_runtime_session_id(room_id, participant_id)

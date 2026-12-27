@@ -1,15 +1,44 @@
 use tracing::warn;
 use veon_protocol::{
-    ParticipantId, ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload,
+    ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId,
+    RoomSnapshotPayload,
 };
 
 use crate::error::BridgeError;
 use crate::registry::AdapterRegistry;
 use crate::state::PersistedParticipantBinding;
 use crate::transport::client::BridgeClient;
-use crate::transport::types::LocalParticipantBinding;
+use crate::transport::types::{BridgeConnectionStatus, LocalParticipantBinding};
 
 impl BridgeClient {
+    /// Match a fresh room participant against the signed-in user, this device and its binding.
+    pub async fn verified_binding(
+        &self,
+        participant: &ParticipantSummary,
+    ) -> Option<LocalParticipantBinding> {
+        let BridgeConnectionStatus::Connected { ack } = self.connection_status() else {
+            return None;
+        };
+        if participant.kind != ParticipantKind::Agent
+            || !matches!(
+                participant.status,
+                ParticipantStatus::Live | ParticipantStatus::Offline
+            )
+            || participant.owner_user_id != ack.user_id
+            || participant.device_id != Some(ack.device_id)
+            || self.device_id().ok()? != ack.device_id
+            || !self
+                .is_owned_participant(participant.room_id, participant.id)
+                .await
+        {
+            return None;
+        }
+        let binding = self
+            .binding_for(participant.room_id, participant.id)
+            .await?;
+        (participant.adapter_kind == Some(binding.adapter.kind())).then_some(binding)
+    }
+
     /// Registers a local agent binding in memory and persists it in `~/.veon/bridge.db` so
     /// subsequent app restarts or WebSocket reconnects continue serving turns for this room.
     pub async fn register_binding(&self, binding: LocalParticipantBinding) {

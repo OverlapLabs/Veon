@@ -167,10 +167,10 @@ fn partition_agent_actions(
     let mut mine = Vec::new();
     let mut others = Vec::new();
     for action in actions {
-        match action.participant_id {
-            Some(pid) if pid == target_participant_id => mine.push(action),
-            None if action.owner_user_id.is_none() => mine.push(action),
-            _ => others.push(action),
+        match (action.participant_id, action.owner_user_id) {
+            (Some(pid), Some(_)) if pid == target_participant_id => mine.push(action),
+            (_, Some(_)) if !action.target_modules.is_empty() => others.push(action),
+            _ => {}
         }
     }
     (mine, others)
@@ -240,18 +240,17 @@ const fn attach_mode_label(mode: SessionAttachMode) -> &'static str {
 
 fn resume_command(payload: &DecisionSyncPayload) -> Option<String> {
     let session_id = payload
-        .runtime_session_ref
+        .local_session_ref
         .as_deref()
-        .or_else(|| {
-            (payload.adapter_kind != Some(AdapterKind::Antigravity)
-                && payload.attach_mode == SessionAttachMode::ContinueInPlace)
-                .then_some(payload.local_session_ref.as_deref())
-                .flatten()
-        })
         .map(str::trim)
-        .filter(|id| !id.is_empty())?;
+        .filter(|id| {
+            !id.is_empty()
+                && !id.starts_with('-')
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        })?;
     match payload.adapter_kind {
-        Some(AdapterKind::Antigravity) => Some(format!("agy --resume {session_id}")),
         Some(AdapterKind::ClaudeCode) => Some(format!("claude --resume {session_id}")),
         Some(AdapterKind::Codex) => Some(format!("codex exec resume {session_id}")),
         _ => None,

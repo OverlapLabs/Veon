@@ -1,7 +1,8 @@
 use chrono::Utc;
 use veon_protocol::{
-    AdapterKind, AgentActionItem, DecisionId, DecisionKind, DecisionStatus, MessageId,
-    ParticipantId, RejectedOption, RoomId, SessionAttachMode, UserId, VerificationStatus,
+    AdapterKind, AgentActionItem, DecisionAckStatus, DecisionId, DecisionKind, DecisionStatus,
+    MessageId, ParticipantId, RejectedOption, RoomId, SessionAttachMode, UserId,
+    VerificationStatus,
 };
 
 use super::*;
@@ -35,7 +36,7 @@ fn writes_participant_handoffs_and_public_contract_in_shared_workspace()
         agent_actions: vec![
             AgentActionItem {
                 participant_id: Some(my_agent),
-                owner_user_id: None,
+                owner_user_id: Some(UserId::new()),
                 title: "Implement server cursor".to_owned(),
                 target_modules: vec!["crates/veon-server".to_owned()],
                 expected_output: "Cursor API".to_owned(),
@@ -43,10 +44,18 @@ fn writes_participant_handoffs_and_public_contract_in_shared_workspace()
             },
             AgentActionItem {
                 participant_id: Some(teammate_agent),
-                owner_user_id: None,
+                owner_user_id: Some(UserId::new()),
                 title: "Update desktop feed".to_owned(),
                 target_modules: vec!["apps/desktop/src".to_owned()],
                 expected_output: "Infinite scroll".to_owned(),
+                boundary: None,
+            },
+            AgentActionItem {
+                participant_id: None,
+                owner_user_id: None,
+                title: "Unassigned action".to_owned(),
+                target_modules: vec!["orphan_module".to_owned()],
+                expected_output: "Discuss".to_owned(),
                 boundary: None,
             },
         ],
@@ -68,6 +77,8 @@ fn writes_participant_handoffs_and_public_contract_in_shared_workspace()
     let other = fs::read_to_string(&other_path)?;
     assert!(other.contains("Update desktop feed"));
     assert!(!other.contains("Implement server cursor"));
+    assert!(!other.contains("Unassigned action"));
+    assert!(!other.contains("orphan_module"));
     assert!(!other.contains("codex-thread-123"));
     assert_eq!(fs::read_to_string(&contract)?, public_before);
     assert_eq!(fs::read_to_string(room.join("current.md"))?, current_before);
@@ -89,7 +100,10 @@ fn writes_participant_handoffs_and_public_contract_in_shared_workspace()
     assert!(body.contains("4. 其他成员 / Agent 的改动边界"));
     assert!(body.contains("请勿越界修改"));
     assert!(body.contains("apps/desktop/src"));
-    assert!(body.contains("codex exec resume codex-fork-456"));
+    assert!(!body.contains("Unassigned action"));
+    assert!(!body.contains("orphan_module"));
+    assert!(body.contains("codex exec resume codex-thread-123"));
+    assert!(!body.contains("codex exec resume codex-fork-456"));
     Ok(())
 }
 
@@ -181,9 +195,58 @@ fn sync_payload(decision: &DecisionRecord, participant_id: ParticipantId) -> Dec
         content: decision.content.clone(),
         version: decision.version,
         status: decision.status,
+        agent_actions: decision.agent_actions.clone(),
         active_decisions: vec![decision.clone()],
         ..Default::default()
     }
+}
+
+fn invite(decision: &mut DecisionRecord, id: ParticipantId, status: DecisionAckStatus) {
+    decision.agent_actions.push(AgentActionItem {
+        participant_id: Some(id),
+        owner_user_id: Some(UserId::new()),
+        title: "对齐分页口径".to_owned(),
+        target_modules: Vec::new(),
+        expected_output: "确认".to_owned(),
+        boundary: None,
+    });
+    decision.acks.push(veon_protocol::DecisionAck {
+        participant_id: id,
+        status,
+        detail: None,
+        updated_at: Utc::now(),
+    });
+}
+
+#[test]
+fn assignments_without_a_unique_invitation_never_create_a_handoff()
+-> Result<(), Box<dyn std::error::Error>> {
+    let workspace = tempfile::tempdir()?;
+    let room = RoomId::new();
+    let id = ParticipantId::new();
+    let mut decision = record(room, 1, "只确认，不交接", DecisionStatus::Confirmed);
+    invite(&mut decision, id, DecisionAckStatus::Pending);
+    let mut invalid = Vec::new();
+    let mut missing = decision.clone();
+    missing.acks.clear();
+    invalid.push(missing);
+    let mut refused = decision.clone();
+    refused.acks[0].status = DecisionAckStatus::Rejected;
+    invalid.push(refused.clone());
+    refused.acks.extend(decision.acks.clone());
+    invalid.push(refused);
+    let mut ownerless = decision.clone();
+    ownerless.agent_actions[0].owner_user_id = None;
+    invalid.push(ownerless);
+    decision.agent_actions.clear();
+    invalid.push(decision);
+    for record in invalid {
+        let payload = sync_payload(&record, id);
+        assert!(write_decision_file(workspace.path(), &payload).is_err());
+        rebuild_room_projections(workspace.path(), room, id, &[record])?;
+        assert!(!workspace.path().join(handoff_path(&payload)).exists());
+    }
+    Ok(())
 }
 
 #[test]
@@ -195,7 +258,10 @@ fn concurrent_chinese_decisions_survive_revision_and_replay()
     let a = ParticipantId::new();
     let b = ParticipantId::new();
     let first = record(room, 1, "改用页码", DecisionStatus::Confirmed);
-    let second = record(room, 1, "共用缓存", DecisionStatus::Confirmed);
+    let mut second = record(room, 1, "共用缓存", DecisionStatus::Confirmed);
+    for id in [a, b] {
+        invite(&mut second, id, DecisionAckStatus::Pending);
+    }
     let mut payload_a = sync_payload(&second, a);
     payload_a.active_decisions.push(first.clone());
     let mut payload_b = payload_a.clone();
@@ -215,6 +281,9 @@ fn concurrent_chinese_decisions_survive_revision_and_replay()
     let current = dir.join("current.md");
     assert!(fs::read_to_string(&current)?.contains("改用页码"));
     let mut revision = record(room, 2, "改用游标", DecisionStatus::Confirmed);
+    for id in [a, b] {
+        invite(&mut revision, id, DecisionAckStatus::Pending);
+    }
     revision.supersedes_decision_id = Some(first.id);
     revision.confirmed_at = second.confirmed_at.map(|ts| ts + chrono::Duration::days(1));
     let mut revised = sync_payload(&revision, a);
@@ -248,18 +317,8 @@ fn rebuild_is_targeted_and_restores_only_confirmed_assignments()
     let a = ParticipantId::new();
     let b = ParticipantId::new();
     let mut decision = record(room, 1, "保留契约", DecisionStatus::Confirmed);
-    for participant_id in [a, b] {
-        decision.acks.push(veon_protocol::DecisionAck {
-            participant_id,
-            status: if participant_id == a {
-                DecisionAckStatus::Adopted
-            } else {
-                DecisionAckStatus::Rejected
-            },
-            detail: None,
-            updated_at: Utc::now(),
-        });
-    }
+    invite(&mut decision, a, DecisionAckStatus::Adopted);
+    invite(&mut decision, b, DecisionAckStatus::Rejected);
     let old = record(room, 1, "旧契约", DecisionStatus::Superseded);
     let draft = record(room, 1, "待确认", DecisionStatus::Draft);
     assert!(write_decision_file(workspace.path(), &sync_payload(&draft, a)).is_err());

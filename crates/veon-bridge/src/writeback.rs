@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use veon_protocol::{
-    DecisionAckStatus, DecisionRecord, DecisionStatus, DecisionSyncPayload, ParticipantId,
-    ParticipantSummary, RoomId,
+    DecisionRecord, DecisionStatus, DecisionSyncPayload, ParticipantId, ParticipantSummary, RoomId,
 };
 
 use crate::error::BridgeError;
 use crate::writeback_render::{Contract, render_handoff};
+
+mod recipient;
+pub use recipient::handoff_invitation;
 
 #[cfg(test)]
 mod tests;
@@ -88,14 +90,21 @@ pub fn write_decision_file(
             "decision is not effective".to_owned(),
         ));
     }
-    if records.is_empty() {
+    if records.is_empty() && payload.version == 0 {
         write_single_contract(&dir, payload)?;
     } else {
         if !records.iter().any(|d| {
             d.id == payload.decision_id
                 && d.room_id == payload.room_id
                 && d.version.max(1) == payload.version.max(1)
-                && d.status.is_effective_baseline()
+                && recipient::invitation(d, payload.participant_id, None).is_some()
+                && d.agent_actions
+                    .iter()
+                    .filter(|a| a.participant_id == Some(payload.participant_id))
+                    .eq(payload
+                        .agent_actions
+                        .iter()
+                        .filter(|a| a.participant_id == Some(payload.participant_id)))
         }) {
             return Err(BridgeError::Internal(
                 "handoff is no longer in the effective baseline".to_owned(),
@@ -250,14 +259,11 @@ fn rebuild_projections(
         if !record.status.is_effective_baseline() || record.room_id != room_id {
             continue;
         }
-        let assigned = record.acks.iter().any(|ack| {
-            ack.participant_id == participant_id && ack.status != DecisionAckStatus::Rejected
-        }) || (record.acks.is_empty()
-            && record
-                .agent_actions
-                .iter()
-                .any(|a| a.participant_id == Some(participant_id)));
-        if !assigned {
+        let invitation = match session {
+            Some((participant, _)) => handoff_invitation(record, participant),
+            None => recipient::invitation(record, participant_id, None),
+        };
+        if invitation.is_none() {
             continue;
         }
         let payload = match session {
