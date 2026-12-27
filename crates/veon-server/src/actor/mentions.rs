@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use veon_protocol::{ParticipantId, ParticipantStatus, ParticipantSummary};
 
 /// Resolves `@DisplayName` mentions in message text to non-detached participant IDs.
@@ -5,71 +7,62 @@ use veon_protocol::{ParticipantId, ParticipantStatus, ParticipantSummary};
 /// Matching rules:
 /// - Matches room participants case-insensitively by longest `display_name` first (supporting
 ///   spaces such as `@Claude Code`).
-/// - Prefers `Live` participants over `Offline` participants if duplicate display names exist,
-///   and ignores `Detached` participants.
+/// - Explicit IDs disambiguate duplicate names. Otherwise prefer live participants.
+///   A detached selection must never be rerouted to another session with the same name.
 /// - Requires non-identifier boundaries around `@` and after the matched name so email addresses
 ///   like `dev@codex.io` or prefixes like `@Codex2` do not false-match `@Codex`.
 /// - Preserves textual order of first appearance and deduplicates results.
-pub(crate) fn resolve_participant_mentions(
-    content: &str,
-    participants: &[ParticipantSummary],
-) -> Vec<ParticipantId> {
-    let mut candidates: Vec<(&str, ParticipantId, bool)> = participants
-        .iter()
-        .filter(|p| p.status != ParticipantStatus::Detached)
-        .filter_map(|p| {
-            let trimmed = p.display_name.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some((trimmed, p.id, p.status == ParticipantStatus::Live))
-            }
-        })
-        .collect();
-
-    if candidates.is_empty() || !content.contains('@') {
-        return Vec::new();
-    }
-
-    // Longest display name first; prefer live agents on ties.
-    candidates.sort_by(|a, b| {
-        b.0.chars()
-            .count()
-            .cmp(&a.0.chars().count())
-            .then_with(|| b.2.cmp(&a.2))
-    });
-
-    let mut resolved = Vec::new();
-    let mut prev_char: Option<char> = None;
-
-    for (idx, ch) in content.char_indices() {
-        if ch == '@' && is_valid_mention_prefix(prev_char) {
-            let after_at = &content[idx + ch.len_utf8()..];
-            for &(name, id, _) in &candidates {
-                if let Some(rest) = strip_prefix_case_insensitive(after_at, name)
-                    && is_valid_mention_suffix(rest)
-                {
-                    if !resolved.contains(&id) {
-                        resolved.push(id);
-                    }
-                    break;
-                }
-            }
-        }
-        prev_char = Some(ch);
-    }
-
-    resolved
-}
-
 pub(crate) fn merge_mentions(
     content: &str,
     provided: Vec<ParticipantId>,
     participants: &[ParticipantSummary],
 ) -> Vec<ParticipantId> {
-    let mut resolved = resolve_participant_mentions(content, participants);
+    if provided.is_empty() && !content.contains('@') {
+        return Vec::new();
+    }
+    let mut candidates: Vec<_> = participants
+        .iter()
+        .filter(|p| !p.display_name.trim().is_empty())
+        .filter(|p| p.status != ParticipantStatus::Detached || provided.contains(&p.id))
+        .collect();
+    candidates.sort_by_cached_key(|p| {
+        (
+            Reverse(p.display_name.trim().chars().count()),
+            provided
+                .iter()
+                .position(|&id| id == p.id)
+                .unwrap_or(usize::MAX),
+            p.status != ParticipantStatus::Live,
+        )
+    });
+
+    let mut resolved = Vec::new();
+    let mut matched_until = 0;
+    for (idx, _) in content.match_indices('@') {
+        // A native conversation name may itself contain an @mention.
+        if idx < matched_until || !is_valid_mention_prefix(content[..idx].chars().next_back()) {
+            continue;
+        }
+        let after_at = &content[idx + 1..];
+        for p in &candidates {
+            if let Some(rest) = strip_prefix_case_insensitive(after_at, p.display_name.trim())
+                && is_valid_mention_suffix(rest)
+            {
+                matched_until = content.len() - rest.len();
+                if p.status != ParticipantStatus::Detached && !resolved.contains(&p.id) {
+                    resolved.push(p.id);
+                }
+                break;
+            }
+        }
+    }
+    // Structured mentions can also be sent without an @label in the message.
     for id in provided {
-        if !resolved.contains(&id) {
+        if !resolved.contains(&id)
+            && participants
+                .iter()
+                .any(|p| p.id == id && p.status != ParticipantStatus::Detached)
+        {
             resolved.push(id);
         }
     }
@@ -141,8 +134,9 @@ mod tests {
         let codex = agent("Codex", ParticipantStatus::Live);
         let participants = vec![claude.clone(), claude_code.clone(), codex.clone()];
 
-        let mentions = resolve_participant_mentions(
+        let mentions = merge_mentions(
             "Hey @claude code, check with @CODEX and confirm with @Claude Code.",
+            vec![],
             &participants,
         );
         assert_eq!(mentions, vec![claude_code.id, codex.id]);
@@ -155,8 +149,9 @@ mod tests {
         let agy = agent("Antigravity", ParticipantStatus::Live);
         let participants = vec![detached_codex, live_codex.clone(), agy.clone()];
 
-        let mentions = resolve_participant_mentions(
+        let mentions = merge_mentions(
             "Ignore dev@Codex.io and @Codex2, but ask @Codex请看 and (@Antigravity).",
+            vec![],
             &participants,
         );
         assert_eq!(mentions, vec![live_codex.id, agy.id]);
@@ -169,11 +164,60 @@ mod tests {
         let zhou = human("Zhou", ParticipantStatus::Offline);
         let participants = vec![lin, codex.clone(), zhou.clone()];
 
-        let mentions = resolve_participant_mentions(
+        let mentions = merge_mentions(
             "@Zhou can you confirm this? @Codex please compare the two options.",
+            vec![],
             &participants,
         );
         assert_eq!(mentions, vec![zhou.id, codex.id]);
+    }
+
+    #[test]
+    fn explicit_selection_disambiguates_a_shared_name_in_textual_order() {
+        let selected = agent("API 分页", ParticipantStatus::Offline);
+        let live = agent("api 分页", ParticipantStatus::Live);
+        let lin = human("Lin", ParticipantStatus::Live);
+        let participants = [live.clone(), selected.clone(), lin.clone()];
+
+        assert_eq!(
+            merge_mentions("@API 分页 @Lin @api 分页", vec![selected.id], &participants),
+            vec![selected.id, lin.id]
+        );
+        assert_eq!(
+            merge_mentions("@API 分页", vec![], &participants),
+            vec![live.id]
+        );
+    }
+
+    #[test]
+    fn a_label_containing_an_at_sign_is_one_mention() {
+        let session = agent("修复 @Lin 的反馈", ParticipantStatus::Live);
+        let lin = human("Lin", ParticipantStatus::Live);
+        let participants = [session.clone(), lin.clone()];
+        assert_eq!(
+            merge_mentions("@修复 @Lin 的反馈", vec![session.id], &participants),
+            vec![session.id]
+        );
+        assert_eq!(
+            merge_mentions("@修复 @Lin 的反馈，请 @Lin 复核", vec![], &participants),
+            vec![session.id, lin.id]
+        );
+    }
+
+    #[test]
+    fn stale_explicit_selection_does_not_wake_a_namesake() {
+        let detached = agent("Codex", ParticipantStatus::Detached);
+        let active = agent("Codex", ParticipantStatus::Live);
+        let selected = agent("Claude", ParticipantStatus::Live);
+        let participants = [active, detached.clone(), selected.clone()];
+        assert_eq!(
+            merge_mentions(
+                "@Codex",
+                vec![detached.id, ParticipantId::new(), selected.id, selected.id],
+                &participants
+            ),
+            vec![selected.id]
+        );
     }
 
     fn human(name: &str, status: ParticipantStatus) -> ParticipantSummary {
