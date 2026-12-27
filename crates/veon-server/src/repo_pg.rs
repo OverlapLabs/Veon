@@ -207,8 +207,12 @@ impl RoomRepository for PgRoomRepository {
         list_rooms_for_user(&self.pool, user_id).await
     }
 
-    async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError> {
-        invites::save_invite(&self.pool, invite).await
+    async fn issue_invite(
+        &self,
+        invite: &RoomInvite,
+        reuse_active: bool,
+    ) -> Result<RoomInvite, ServerError> {
+        invites::issue_invite(&self.pool, invite, reuse_active).await
     }
 
     async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError> {

@@ -85,7 +85,11 @@ impl RoomRepository for InMemoryRoomRepository {
         Ok(rooms)
     }
 
-    async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError> {
+    async fn issue_invite(
+        &self,
+        invite: &RoomInvite,
+        reuse_active: bool,
+    ) -> Result<RoomInvite, ServerError> {
         let rooms = self.rooms.read().await;
         if rooms
             .get(&invite.room_id)
@@ -94,9 +98,7 @@ impl RoomRepository for InMemoryRoomRepository {
             return Err(veon_protocol::OrchestratorError::RoomArchived.into());
         }
         let mut guard = self.invites.write().await;
-        guard.retain(|_, existing| existing.room_id != invite.room_id);
-        guard.insert(invite.invite_token.clone(), invite.clone());
-        Ok(())
+        Ok(room_writes::issue_invite(&mut guard, invite, reuse_active))
     }
 
     async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError> {

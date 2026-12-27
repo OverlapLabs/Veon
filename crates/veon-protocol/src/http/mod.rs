@@ -75,6 +75,10 @@ pub struct CreateInviteRequest {
     #[serde(default)]
     #[ts(type = "number | null", optional)]
     pub ttl_seconds: Option<i64>,
+    // Copy the active invite without extending its lifetime. Omit to rotate as before.
+    #[serde(default)]
+    #[ts(optional)]
+    pub reuse_active: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

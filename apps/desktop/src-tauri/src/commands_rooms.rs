@@ -66,11 +66,15 @@ pub async fn create_invite(
     state: State<'_, DesktopState>,
     room_id: RoomId,
     ttl_seconds: Option<i64>,
+    reuse_active: Option<bool>,
 ) -> Result<RoomInvite, String> {
     post_json(
         &state,
         &format!("/api/v1/rooms/{room_id}/invites"),
-        &CreateInviteRequest { ttl_seconds },
+        &CreateInviteRequest {
+            ttl_seconds,
+            reuse_active,
+        },
     )
     .await
 }

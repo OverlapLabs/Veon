@@ -96,7 +96,12 @@ pub trait RoomRepository: Send + Sync {
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError>;
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError>;
     async fn list_rooms_for_user(&self, user_id: UserId) -> Result<Vec<RoomSummary>, ServerError>;
-    async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError>;
+    /// Concurrent copy requests must return the same still-active invite and expiry.
+    async fn issue_invite(
+        &self,
+        candidate: &RoomInvite,
+        reuse_active: bool,
+    ) -> Result<RoomInvite, ServerError>;
     async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError>;
     /// Detaching the selected decision agent must clear its assignment in the same write.
     async fn upsert_participant(&self, participant: &ParticipantSummary)

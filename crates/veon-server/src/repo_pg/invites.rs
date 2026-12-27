@@ -4,21 +4,33 @@ use veon_protocol::{OrchestratorError, RoomId, RoomInvite};
 
 use crate::error::ServerError;
 
-pub(super) async fn save_invite(pool: &PgPool, invite: &RoomInvite) -> Result<(), ServerError> {
-    let changed = sqlx::query(
+pub(super) async fn issue_invite(
+    pool: &PgPool,
+    invite: &RoomInvite,
+    reuse_active: bool,
+) -> Result<RoomInvite, ServerError> {
+    // A single row update serializes simultaneous copies without a read/replace race.
+    let (invite_token, expires_at) = sqlx::query_as(
         "UPDATE rooms
-         SET invite_token = $2, invite_expires_at = $3, updated_at = NOW()
-         WHERE id = $1 AND archived_at IS NULL",
+         SET invite_token = CASE WHEN $4 AND invite_token IS NOT NULL AND invite_expires_at > NOW()
+                                 THEN invite_token ELSE $2 END,
+             invite_expires_at = CASE WHEN $4 AND invite_token IS NOT NULL AND invite_expires_at > NOW()
+                                      THEN invite_expires_at ELSE $3 END
+         WHERE id = $1 AND archived_at IS NULL
+         RETURNING invite_token, invite_expires_at",
     )
     .bind(invite.room_id.as_uuid())
     .bind(&invite.invite_token)
     .bind(invite.expires_at)
-    .execute(pool)
-    .await?;
-    if changed.rows_affected() == 0 {
-        return Err(OrchestratorError::RoomArchived.into());
-    }
-    Ok(())
+    .bind(reuse_active)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(OrchestratorError::RoomArchived)?;
+    Ok(RoomInvite {
+        room_id: invite.room_id,
+        invite_token,
+        expires_at,
+    })
 }
 
 pub(super) async fn find_invite(

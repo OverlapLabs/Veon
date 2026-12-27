@@ -125,6 +125,15 @@ impl RoomRegistry {
         room_id: RoomId,
         ttl_seconds: Option<i64>,
     ) -> Result<RoomInvite, ServerError> {
+        self.issue_invite(room_id, ttl_seconds, false).await
+    }
+
+    pub(crate) async fn issue_invite(
+        &self,
+        room_id: RoomId,
+        ttl_seconds: Option<i64>,
+        reuse_active: bool,
+    ) -> Result<RoomInvite, ServerError> {
         let ttl = ttl_seconds.unwrap_or(DEFAULT_INVITE_TTL_SECONDS);
         if !(MIN_INVITE_TTL_SECONDS..=MAX_INVITE_TTL_SECONDS).contains(&ttl) {
             return Err(ServerError::InvalidPayload(format!(
@@ -137,9 +146,7 @@ impl RoomRegistry {
             invite_token: format!("inv_{}", Uuid::now_v7().simple()),
             expires_at: Utc::now() + Duration::seconds(ttl),
         };
-        self.repo.save_invite(&invite).await?;
-
-        Ok(invite)
+        self.repo.issue_invite(&invite, reuse_active).await
     }
 
     pub async fn resolve_invite(&self, invite_token: &str) -> Result<RoomInvite, ServerError> {

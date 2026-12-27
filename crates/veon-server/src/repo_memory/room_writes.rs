@@ -1,9 +1,28 @@
+use std::collections::HashMap;
+
 use crate::error::ServerError;
 use crate::repo::DecisionConfirmation;
 use veon_protocol::{
-    Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, RoomMessage,
+    Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, RoomInvite, RoomMessage,
     RoomSnapshotPayload, RoomSummary,
 };
+
+pub(super) fn issue_invite(
+    invites: &mut HashMap<String, RoomInvite>,
+    invite: &RoomInvite,
+    reuse_active: bool,
+) -> RoomInvite {
+    if reuse_active
+        && let Some(active) = invites.values().find(|stored| {
+            stored.room_id == invite.room_id && stored.expires_at > chrono::Utc::now()
+        })
+    {
+        return active.clone();
+    }
+    invites.retain(|_, existing| existing.room_id != invite.room_id);
+    invites.insert(invite.invite_token.clone(), invite.clone());
+    invite.clone()
+}
 
 pub(super) fn new_snapshot(room: &RoomSummary) -> RoomSnapshotPayload {
     RoomSnapshotPayload {

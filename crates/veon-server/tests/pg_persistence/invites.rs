@@ -11,10 +11,25 @@ async fn invitation_lifecycle(server: &ManagedServer) -> Result<RoomId> {
     let invites = format!("{path}/invites");
     let registry = RoomRegistry::with_repository(Arc::clone(&server.repo));
 
-    let original: RoomInvite = server.post_json(&invites, OWNER, &json!({})).await?;
+    let copy = json!({"reuse_active": true});
+    let (original, simultaneous): (RoomInvite, RoomInvite) = tokio::try_join!(
+        server.post_json(&invites, OWNER, &copy),
+        server.post_json(&invites, OWNER, &copy)
+    )?;
+    assert_eq!(original, simultaneous);
+    let outsider = server
+        .client
+        .post(server.http_url(&invites))
+        .bearer_auth("dev:outside:Outside")
+        .json(&copy)
+        .send()
+        .await?;
+    assert_eq!(outsider.status(), reqwest::StatusCode::FORBIDDEN);
     registry.resolve_invite(&original.invite_token).await?;
     let next: RoomInvite = server.post_json(&invites, OWNER, &json!({})).await?;
     assert_ne!(original.invite_token, next.invite_token);
+    let copied: RoomInvite = server.post_json(&invites, OWNER, &copy).await?;
+    assert_eq!(next, copied);
     assert!(
         registry
             .resolve_invite(&original.invite_token)
@@ -32,7 +47,13 @@ async fn invitation_lifecycle(server: &ManagedServer) -> Result<RoomId> {
         .post_json(&format!("{path}/unarchive"), OWNER, &json!({}))
         .await?;
     assert!(registry.resolve_invite(&next.invite_token).await.is_err());
-    let active: RoomInvite = server.post_json(&invites, OWNER, &json!({})).await?;
+    let expired = RoomInvite {
+        expires_at: chrono::Utc::now() - chrono::Duration::seconds(1),
+        ..next
+    };
+    server.repo.issue_invite(&expired, false).await?;
+    let active: RoomInvite = server.post_json(&invites, OWNER, &copy).await?;
+    assert_ne!(active.invite_token, expired.invite_token);
     registry.resolve_invite(&active.invite_token).await?;
     Ok(room)
 }
