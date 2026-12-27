@@ -940,6 +940,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_successful_seal_retires_deferred_turns_and_their_anchors()
+    -> Result<(), ServerError> {
+        use veon_protocol::{CheckpointKind, CreateCheckpointRequest};
+
+        let owner = UserId::new();
+        let handle = RoomRegistry::new()
+            .create_room("Seal".into(), RoomMode::Standalone, 1, owner)
+            .await?;
+        let id = handle.room_id();
+        let human = make_human(id, owner, "Lin");
+        let first = make_agent(id, owner, DeviceId::new(), "Codex", AdapterKind::Codex);
+        let second = make_agent(
+            id,
+            owner,
+            DeviceId::new(),
+            "Claude",
+            AdapterKind::ClaudeCode,
+        );
+        handle.upsert_participant(human.clone()).await?;
+        handle.upsert_participant(first.clone()).await?;
+        handle.upsert_participant(second.clone()).await?;
+        handle
+            .send_human_message(human.id, "Choose a cursor".into(), vec![], vec![])
+            .await?;
+        complete_first_agent_turn(&handle, id, &first).await?;
+        let pending = handle.snapshot(None).await?.queued_turns;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].participant_id, second.id);
+        let checkpoint = |kind| CreateCheckpointRequest {
+            kind,
+            title: "Progress".into(),
+            summary: "Use a cursor".into(),
+            source_message_ids: vec![],
+            discussion_review: None,
+            ai_provenance: None,
+        };
+        handle
+            .create_checkpoint(checkpoint(CheckpointKind::Artifact))
+            .await?;
+        assert_eq!(handle.snapshot(None).await?.queued_turns, pending);
+        let mut invalid = checkpoint(CheckpointKind::ManualCheckpoint);
+        invalid.title.clear();
+        assert!(handle.create_checkpoint(invalid).await.is_err());
+        assert_eq!(handle.snapshot(None).await?.queued_turns, pending);
+
+        let mut events = handle.subscribe();
+        handle
+            .create_checkpoint(checkpoint(CheckpointKind::ManualCheckpoint))
+            .await?;
+        assert_eq!(handle.snapshot(None).await?.queued_turns.len(), 0);
+        let mut cleared = false;
+        while let Ok(env) = events.try_recv() {
+            if let WsEvent::RoomQueueUpdated(q) = env.event {
+                cleared = q.queued_turns.is_empty() && q.active_turns.is_empty();
+            }
+        }
+        assert!(cleared);
+
+        // Even an older client issuing "continue" cannot target the sealed queue.
+        handle.continue_alignment(Some(1)).await?;
+        let fresh = handle.snapshot(None).await?;
+        assert_eq!(fresh.active_turns[0].turn.participant_id, first.id);
+        assert_eq!(fresh.active_turns[0].trigger_seq, None);
+        handle.manual_stop().await?;
+        complete_first_agent_turn(&handle, id, &first).await?;
+        let queued = handle.snapshot(None).await?.queued_turns;
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].trigger_seq, None);
+        handle
+            .create_decision(owner, "Use next_cursor".into(), vec![])
+            .await?;
+        assert_eq!(handle.snapshot(None).await?.queued_turns.len(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn alignment_in_non_empty_room_seeds_queued_trigger_seq() -> Result<(), ServerError> {
         let registry = RoomRegistry::new();
         let lin = UserId::new();

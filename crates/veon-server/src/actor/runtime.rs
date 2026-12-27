@@ -253,7 +253,14 @@ impl RoomActor {
     }
 
     async fn dispatch_alignment_input(&mut self, input: EngineInput) -> Result<(), ServerError> {
-        self.last_trigger_seq = self.messages.last().map(|m| m.seq);
+        let boundary = self
+            .latest_reset_checkpoint()
+            .map_or(0, |cp| cp.boundary_seq);
+        self.last_trigger_seq = self
+            .messages
+            .last()
+            .map(|m| m.seq)
+            .filter(|seq| *seq > boundary);
         let prev_queue = self.queued_turn_snapshots();
         let prev_active = self.sorted_active_turn_ids();
         let effects = self.engine.handle(input)?;

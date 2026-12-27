@@ -4,6 +4,23 @@ use crate::orchestrator::RoomEngine;
 use crate::orchestrator::types::{ActiveTurn, EngineEffect, EngineParticipant};
 
 impl RoomEngine {
+    /// Forget the sealed round's rotation without starting or interrupting any work.
+    /// Returns whether clients need a new queue snapshot.
+    pub fn seal_round(&mut self) -> bool {
+        if self.active_turn.is_some() || self.state == RoomState::Archived {
+            return false;
+        }
+        let had_queue = !self.pending_queue.is_empty() || !self.deferred_queue.is_empty();
+        self.pending_queue.clear();
+        self.deferred_queue.clear();
+        self.last_speaker = None;
+        self.rotation_enabled = false;
+        self.pause_auto_handoff_after_turn = false;
+        self.human_queued_during_turn = false;
+        self.begin_wave(self.default_turn_limit);
+        had_queue
+    }
+
     pub fn queued_turns(&self) -> Vec<QueuedAgentTurn> {
         let mut items = Vec::with_capacity(self.pending_queue.len() + self.deferred_queue.len());
         for &participant_id in &self.pending_queue {

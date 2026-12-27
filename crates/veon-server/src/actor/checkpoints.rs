@@ -200,6 +200,12 @@ impl RoomActor {
     pub(super) fn publish_checkpoint(&mut self, checkpoint: &Checkpoint) {
         self.checkpoints.push(checkpoint.clone());
         if checkpoint.resets_context {
+            // A failed save or an ordinary pin must leave deferred work intact.
+            self.last_trigger_seq = None;
+            self.queued_trigger_seqs.clear();
+            if self.engine.seal_round() {
+                self.emit_queue_updated();
+            }
             for cursor in self.context_cursor_by_agent.values_mut() {
                 cursor.checkpoint_id = Some(checkpoint.id);
                 cursor.round_id = checkpoint.round_id;

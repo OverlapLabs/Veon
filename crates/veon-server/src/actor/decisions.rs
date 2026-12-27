@@ -17,7 +17,7 @@ use crate::repo::DecisionConfirmation;
 
 impl RoomActor {
     pub(super) fn require_finished_turns(&self) -> Result<(), ServerError> {
-        if !self.active_turns.is_empty() {
+        if !self.active_turns.is_empty() || self.engine.active_turn().is_some() {
             return Err(ServerError::Conflict(
                 "Agent 仍在回答，请等发言结束或先保存草案。".to_owned(),
             ));
