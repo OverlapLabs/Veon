@@ -392,3 +392,53 @@ fn legacy_consensus_states_normalize_to_confirmed() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn cosignatures_survive_resave_but_not_changed_agent_boundaries() -> Result<()> {
+    let (base, _state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let (joined, zhou_id, agent) = setup_governed_room_with_agent(&client, &base).await?;
+    let room_id = joined.room.id;
+    let draft = create_protocol_draft(&client, &base, room_id, agent.id).await?;
+    let path = format!("{base}/api/v1/rooms/{room_id}/decisions");
+    client
+        .post(format!("{path}/{}/approve", draft.id))
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?
+        .error_for_status()?;
+    let mut fields = json!({
+        "decision_id": draft.id, "title": draft.title, "content": draft.content,
+        "decision_kind": draft.decision_kind, "source_message_ids": draft.source_message_ids,
+        "referenced_files": draft.referenced_files, "rejected_options": draft.rejected_options,
+        "agent_actions": draft.agent_actions, "required_approver_user_ids": draft.required_approver_user_ids
+    });
+    let save = |fields: &serde_json::Value| {
+        client
+            .post(format!("{path}/draft"))
+            .bearer_auth("dev:lin:Lin")
+            .json(fields)
+    };
+    let unchanged: DecisionRecord = save(&fields)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(unchanged.approved_by_user_ids.contains(&zhou_id));
+    fields["agent_actions"][0]["boundary"] = json!("May also modify frontend");
+    let edited: DecisionRecord = save(&fields)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(edited.approved_by_user_ids.len(), 0);
+    let rejected = client
+        .post(format!("{path}/{}/confirm", draft.id))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?;
+    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
+    Ok(())
+}

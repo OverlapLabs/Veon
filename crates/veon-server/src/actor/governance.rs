@@ -7,6 +7,20 @@ use veon_protocol::{
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
+/// Confirmation resaves the draft. An updated room summary alone does not
+/// invalidate signatures, but an edit to the reviewed terms does.
+pub(super) fn same_review_terms(before: &DecisionRecord, after: &DecisionRecord) -> bool {
+    before.title == after.title
+        && before.content == after.content
+        && before.decision_kind == after.decision_kind
+        && before.source_message_ids == after.source_message_ids
+        && before.referenced_files == after.referenced_files
+        && before.rejected_options == after.rejected_options
+        && before.agent_actions == after.agent_actions
+        && before.required_approver_user_ids == after.required_approver_user_ids
+        && before.supersedes_decision_id == after.supersedes_decision_id
+}
+
 pub(super) fn check_confirm_authorization(
     room: &RoomSummary,
     participants: &[ParticipantSummary],

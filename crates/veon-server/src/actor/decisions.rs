@@ -77,21 +77,26 @@ impl RoomActor {
                         .to_owned(),
                 ));
             }
-            existing.title = title;
-            existing.content = req.content;
-            existing.decision_kind = decision_kind;
-            existing.source_message_ids = handoff.source_message_ids;
-            existing.selected_proposals = handoff.selected_proposals;
-            existing.discussion_summary = handoff.discussion_summary;
-            existing.agent_conclusions = handoff.agent_conclusions;
-            existing.referenced_files = referenced_files;
-            existing.rejected_options = req.rejected_options;
-            existing.agent_actions = req.agent_actions;
-            existing.required_approver_user_ids = required_approvers;
-            existing.ai_provenance = req.ai_provenance;
-            existing.supersedes_decision_id = req.supersedes_decision_id;
-            existing.version = version.max(existing.version);
-            existing.clone()
+            let mut next = existing.clone();
+            next.title = title;
+            next.content = req.content;
+            next.decision_kind = decision_kind;
+            next.source_message_ids = handoff.source_message_ids;
+            next.selected_proposals = handoff.selected_proposals;
+            next.discussion_summary = handoff.discussion_summary;
+            next.agent_conclusions = handoff.agent_conclusions;
+            next.referenced_files = referenced_files;
+            next.rejected_options = req.rejected_options;
+            next.agent_actions = req.agent_actions;
+            next.required_approver_user_ids = required_approvers;
+            next.ai_provenance = req.ai_provenance;
+            next.supersedes_decision_id = req.supersedes_decision_id;
+            next.version = version.max(next.version);
+            if !super::governance::same_review_terms(existing, &next) {
+                next.approved_by_user_ids.clear();
+            }
+            existing.clone_from(&next);
+            next
         } else {
             let created = DecisionRecord {
                 id: DecisionId::new(),
