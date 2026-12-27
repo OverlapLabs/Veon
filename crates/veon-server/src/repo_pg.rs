@@ -1,5 +1,6 @@
+mod invites;
+
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -203,44 +204,11 @@ impl RoomRepository for PgRoomRepository {
     }
 
     async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError> {
-        sqlx::query(
-            "UPDATE rooms
-             SET invite_token = $2, invite_expires_at = $3, updated_at = NOW()
-             WHERE id = $1",
-        )
-        .bind(invite.room_id.as_uuid())
-        .bind(&invite.invite_token)
-        .bind(invite.expires_at)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        invites::save_invite(&self.pool, invite).await
     }
 
     async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError> {
-        let row = sqlx::query(
-            "SELECT id, invite_token, invite_expires_at
-             FROM rooms
-             WHERE invite_token = $1",
-        )
-        .bind(invite_token)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let Some(token) = row.try_get::<Option<String>, _>("invite_token")? else {
-            return Ok(None);
-        };
-        let Some(expires_at) = row.try_get::<Option<DateTime<Utc>>, _>("invite_expires_at")? else {
-            return Ok(None);
-        };
-
-        Ok(Some(RoomInvite {
-            room_id: RoomId::from_uuid(row.try_get("id")?),
-            invite_token: token,
-            expires_at,
-        }))
+        invites::find_invite(&self.pool, invite_token).await
     }
 
     async fn upsert_participant(
