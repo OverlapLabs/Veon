@@ -9,6 +9,7 @@ pub mod sandbox;
 pub mod scrubber;
 pub mod session;
 pub mod state;
+pub mod synthesizer;
 pub mod transport;
 pub mod writeback;
 
@@ -30,6 +31,11 @@ pub use sandbox::ReadOnlySandboxPolicy;
 pub use scrubber::{ScrubReport, SecretFinding, scrub_outbound_text};
 pub use session::{DiscoveredSession, RefreshMechanism, SessionSurface};
 pub use state::{LocalStateStore, PersistedParticipantBinding};
+pub use synthesizer::{
+    CheckpointSynthesisInput, DecisionSynthesisInput, DeterministicLocalSynthesizer,
+    LocalRunnerSynthesizer, RoadmapSynthesisInput, SynthesizedCheckpoint, SynthesizedDecisionDraft,
+    SynthesizedRoadmapPatch, Synthesizer,
+};
 pub use transport::{
     BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding,
 };
