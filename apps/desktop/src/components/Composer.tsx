@@ -12,6 +12,7 @@ import {
 } from 'react';
 import {
   AtSign,
+  BookmarkCheck,
   CheckCircle2,
   FastForward,
   FolderPlus,
@@ -19,6 +20,7 @@ import {
   Play,
   Plus,
   Send,
+  Sparkles,
   Square,
   X,
   Zap,
@@ -77,6 +79,8 @@ interface ComposerProps {
     fromMention?: boolean;
     preselected?: DiscoveredSession;
   }) => void;
+  onOpenStructuredDraft?: (autoSynthesize: boolean) => void;
+  onOpenCheckpoints?: () => void;
 }
 
 type MentionOption =
@@ -170,6 +174,8 @@ export function Composer({
   onContinueAlignment,
   onStopTurn,
   onOpenInviteModal,
+  onOpenStructuredDraft,
+  onOpenCheckpoints,
 }: ComposerProps) {
   const { text, decisionMode, decisionSource, attachments } = draft;
   const [caretPos, setCaretPos] = useState(() => draft.text.length);
@@ -178,6 +184,27 @@ export function Composer({
   const [hasNavigatedPopover, setHasNavigatedPopover] = useState(false);
   const [processingImages, setProcessingImages] = useState(false);
   const [draggingImages, setDraggingImages] = useState(false);
+  const [dismissedHintBoundary, setDismissedHintBoundary] = useState<number | null>(null);
+
+  const activeRoundStats = useMemo(() => {
+    let latestSealSeq = 0;
+    for (let i = snapshot.checkpoints.length - 1; i >= 0; i -= 1) {
+      if (snapshot.checkpoints[i].resets_context) {
+        latestSealSeq = snapshot.checkpoints[i].boundary_seq;
+        break;
+      }
+    }
+    const roundChat = snapshot.messages.filter(
+      (m) => m.kind === 'chat' && m.seq > latestSealSeq,
+    );
+    const chars = roundChat.reduce((sum, m) => sum + m.content.length, 0);
+    return { latestSealSeq, count: roundChat.length, chars };
+  }, [snapshot.checkpoints, snapshot.messages]);
+
+  const showWeakHint =
+    snapshot.room.state !== 'archived' &&
+    dismissedHintBoundary !== activeRoundStats.latestSealSeq &&
+    (activeRoundStats.count >= 10 || activeRoundStats.chars >= 6000);
   const [busy, setBusy] = useState(false);
 
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
@@ -1017,6 +1044,43 @@ export function Composer({
           </div>
         )}
 
+        {showWeakHint && (
+          <div className="round-weak-hint-bar" role="status">
+            <Sparkles size={13} />
+            <span>
+              本轮已讨论 {activeRoundStats.count} 条消息，接近收敛时可提炼结构化决策或封口检查点（绝不自动截断）
+            </span>
+            <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flex: 'none' }}>
+              {onOpenStructuredDraft && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onOpenStructuredDraft(true)}
+                >
+                  AI 起草决策
+                </button>
+              )}
+              {onOpenCheckpoints && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onOpenCheckpoints}
+                >
+                  创建检查点
+                </button>
+              )}
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setDismissedHintBoundary(activeRoundStats.latestSealSeq)}
+                aria-label="忽略提示"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="composer-toolbar">
           <div className="toolbar-group">
             <button
@@ -1051,6 +1115,28 @@ export function Composer({
               <Plus size={14} />
               <span>Agent</span>
             </button>
+            {onOpenStructuredDraft && (
+              <button
+                type="button"
+                className="tool-btn"
+                onClick={() => onOpenStructuredDraft(true)}
+                title="从本轮讨论汇总起草结构化决策（本地 AI 提炼 + 人工审阅拍板）"
+              >
+                <Sparkles size={14} />
+                <span>起草决策</span>
+              </button>
+            )}
+            {onOpenCheckpoints && (
+              <button
+                type="button"
+                className="tool-btn"
+                onClick={onOpenCheckpoints}
+                title="打开上下文与检查点面板"
+              >
+                <BookmarkCheck size={14} />
+                <span>检查点</span>
+              </button>
+            )}
             <button
               type="button"
               className={`tool-btn${decisionMode ? ' active' : ''}`}
@@ -1063,10 +1149,10 @@ export function Composer({
                 setHasNavigatedPopover(false);
                 textareaRef.current?.focus();
               }}
-              title="群决策"
+              title="快捷单条群决策"
             >
               <CheckCircle2 size={14} />
-              <span>决策</span>
+              <span>速决</span>
             </button>
           </div>
 

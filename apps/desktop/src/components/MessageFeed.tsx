@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowLeft,
   AtSign,
+  BookmarkCheck,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,8 +13,11 @@ import {
   Download,
   FileCode2,
   GitBranch,
+  History,
   Layers,
   PauseCircle,
+  Pin,
+  Sparkles,
   Square,
   X,
   XCircle,
@@ -21,6 +25,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type {
+  Checkpoint,
   ContextPacket,
   DecisionRecord,
   MessageAttachment,
@@ -62,6 +67,7 @@ interface MessageFeedProps {
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
   onSelectDecisionSource: (message: RoomMessage) => void;
+  onResolveCheckpoint?: (checkpointId: string) => void;
   onStopTurn: (target?: StopTurnTarget) => Promise<void>;
   onDismissPreservedTurn: (turnRunId: string) => void;
 }
@@ -108,6 +114,11 @@ type TimelineItem =
       isCompact: boolean;
     }
   | {
+      kind: 'checkpoint';
+      key: string;
+      checkpoint: Checkpoint;
+    }
+  | {
       kind: 'preserved';
       key: string;
       turn: PreservedTurn;
@@ -123,6 +134,14 @@ type TimelineItem =
       key: string;
       queued: QueuedAgentTurn;
     };
+
+function hasDecisionProposalHint(content: string): boolean {
+  if (!content) return false;
+  return (
+    content.includes('<!-- veon:propose_decision') ||
+    /##\s*建议定案|建议定案[：:]/.test(content)
+  );
+}
 
 function findDecisionForMessage(
   msg: RoomMessage,
@@ -206,6 +225,7 @@ export function MessageFeed({
   onOpenInviteAgent,
   onReplyToAgent,
   onSelectDecisionSource,
+  onResolveCheckpoint,
   onStopTurn,
   onDismissPreservedTurn,
 }: MessageFeedProps) {
@@ -229,6 +249,7 @@ export function MessageFeed({
     lastMessageId: null,
   });
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
+  const [showHistoricalRounds, setShowHistoricalRounds] = useState(false);
   const [stoppingKeys, setStoppingKeys] = useState<Record<string, boolean>>({});
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
@@ -236,8 +257,29 @@ export function MessageFeed({
   const [lightboxDownloaded, setLightboxDownloaded] = useState(false);
   const downloadFeedbackTimerRef = useRef<number | null>(null);
 
-  const { room, messages, participants, contexts, decisions } = snapshot;
+  const { room, messages, participants, contexts, decisions, checkpoints } = snapshot;
   const isArchived = room.state === 'archived';
+
+  useEffect(() => {
+    setShowHistoricalRounds(false);
+  }, [room.id]);
+
+  const activePinnedCheckpoints = useMemo(
+    () =>
+      checkpoints.filter(
+        (cp) => (cp.kind === 'blocked' || cp.kind === 'artifact') && !cp.resolved_at,
+      ),
+    [checkpoints],
+  );
+
+  const latestSealingCheckpoint = useMemo(() => {
+    for (let i = checkpoints.length - 1; i >= 0; i -= 1) {
+      if (checkpoints[i].resets_context && checkpoints[i].boundary_seq > 0) {
+        return checkpoints[i];
+      }
+    }
+    return null;
+  }, [checkpoints]);
 
   const participantById = useMemo(
     () => new Map<string, ParticipantSummary>(participants.map((p) => [p.id, p])),
@@ -333,13 +375,27 @@ export function MessageFeed({
     [mountedAgents, selectedAgentId],
   );
 
-  const visibleMessages = useMemo(
-    () =>
-      selectedAgent
-        ? messages.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions))
-        : messages,
-    [messages, selectedAgent, decisions],
-  );
+  const foldedHistoryCount = useMemo(() => {
+    if (selectedAgent || !latestSealingCheckpoint) return 0;
+    return messages.filter((m) => m.seq <= latestSealingCheckpoint.boundary_seq).length;
+  }, [latestSealingCheckpoint, messages, selectedAgent]);
+
+  const visibleMessages = useMemo(() => {
+    if (selectedAgent) {
+      return messages.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions));
+    }
+    if (!showHistoricalRounds && latestSealingCheckpoint && foldedHistoryCount > 0) {
+      return messages.filter((msg) => msg.seq > latestSealingCheckpoint.boundary_seq);
+    }
+    return messages;
+  }, [
+    decisions,
+    foldedHistoryCount,
+    latestSealingCheckpoint,
+    messages,
+    selectedAgent,
+    showHistoricalRounds,
+  ]);
 
   const activeStreamingParticipantIds = useMemo(
     () => new Set(streamingTurns.map((t) => t.participant_id)),
@@ -453,6 +509,17 @@ export function MessageFeed({
       }
     }
 
+    const checkpointsByBoundarySeq = new Map<number, Checkpoint[]>();
+    if (!selectedAgent) {
+      for (const cp of checkpoints) {
+        if (cp.boundary_seq > 0 && visibleSeqSet.has(cp.boundary_seq)) {
+          const list = checkpointsByBoundarySeq.get(cp.boundary_seq);
+          if (list) list.push(cp);
+          else checkpointsByBoundarySeq.set(cp.boundary_seq, [cp]);
+        }
+      }
+    }
+
     const items: TimelineItem[] = [];
     const visitedMessageIds = new Set<string>();
     let prevNonAnchoredMsg: RoomMessage | null = null;
@@ -487,6 +554,18 @@ export function MessageFeed({
         prevItemWasMessage = true;
       } else {
         prevItemWasMessage = false;
+      }
+
+      const boundaryCps = checkpointsByBoundarySeq.get(msg.seq);
+      if (boundaryCps) {
+        for (const cp of boundaryCps) {
+          items.push({
+            kind: 'checkpoint',
+            key: `cp-${cp.id}`,
+            checkpoint: cp,
+          });
+          prevItemWasMessage = false;
+        }
       }
 
       const childReplies = repliesBySeq.get(msg.seq);
@@ -571,7 +650,14 @@ export function MessageFeed({
     });
 
     return items;
-  }, [visibleMessages, visiblePreservedTurns, visibleStreamingTurns, visibleQueuedTurns]);
+  }, [
+    checkpoints,
+    selectedAgent,
+    visibleMessages,
+    visiblePreservedTurns,
+    visibleStreamingTurns,
+    visibleQueuedTurns,
+  ]);
 
   const captureScrollAnchor = () => {
     const feed = feedRef.current;
@@ -1197,6 +1283,19 @@ export function MessageFeed({
                 onSelectDecisionSource={() => onSelectDecisionSource(msg)}
                 onReplyToAgent={showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
               />
+              {!isArchived && hasDecisionProposalHint(msg.content) && (
+                <div className="agent-propose-decision-cta">
+                  <Sparkles size={13} />
+                  <span>Agent 建议收敛定案</span>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onSelectDecisionSource(msg)}
+                  >
+                    进入结构化草案审阅
+                  </button>
+                </div>
+              )}
               {hasAttachments && renderAttachments(msg, attachments)}
             </>
           ) : (
@@ -1356,7 +1455,47 @@ export function MessageFeed({
         onTouchStart={cancelAutoScrollOnUserInput}
         onPointerDown={cancelAutoScrollOnUserInput}
       >
-        {timelineItems.length === 0 && (
+        {activePinnedCheckpoints.length > 0 && !selectedAgent && (
+          <div className="pinned-signals-strip" aria-label="置顶阻塞与关键工件">
+            {activePinnedCheckpoints.map((cp) => (
+              <div key={cp.id} className={`pinned-signal-chip ${cp.kind}`}>
+                <Pin size={12} />
+                <strong>{cp.kind === 'blocked' ? '阻塞' : '工件'}</strong>
+                <span title={cp.summary}>{cp.title}</span>
+                {!isArchived && onResolveCheckpoint && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => onResolveCheckpoint(cp.id)}
+                  >
+                    标记已解除
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!selectedAgent && latestSealingCheckpoint && foldedHistoryCount > 0 && (
+          <div className="round-fold-banner">
+            <div className="round-fold-info">
+              <History size={14} />
+              <span>
+                历史轮次（已封口 · {foldedHistoryCount} 条消息）— 检查点「
+                {latestSealingCheckpoint.title}」
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowHistoricalRounds((v) => !v)}
+            >
+              {showHistoricalRounds ? '折叠历史轮次' : '展开历史消息'}
+            </button>
+          </div>
+        )}
+
+        {timelineItems.length === 0 && !foldedHistoryCount && (
           selectedAgent ? (
             <div className="room-welcome-card">
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}>
@@ -1419,6 +1558,25 @@ export function MessageFeed({
           switch (item.kind) {
             case 'message':
               return renderMessage(item.msg, item.isAnchored, item.isCompact, item.key);
+            case 'checkpoint':
+              return (
+                <div
+                  key={item.key}
+                  data-timeline-key={item.key}
+                  className={`checkpoint-divider${item.checkpoint.resets_context ? ' sealing' : ''}`}
+                >
+                  <div className="checkpoint-divider-head">
+                    <BookmarkCheck size={13} />
+                    <strong>{item.checkpoint.title}</strong>
+                    <span className="workflow-pill neutral">
+                      R{item.checkpoint.round_id}
+                      {item.checkpoint.resets_context ? ' · 封口' : ' · 钉选'}
+                    </span>
+                    <span className="msg-time">{formatShortTime(item.checkpoint.created_at)}</span>
+                  </div>
+                  <div className="checkpoint-divider-summary">{item.checkpoint.summary}</div>
+                </div>
+              );
             case 'preserved':
               return renderPreservedTurn(item.turn, item.isAnchored, item.key);
             case 'streaming': {

@@ -4,6 +4,10 @@ import { veonClient } from './api/veonClient';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import { CreateJoinRoomModal } from './components/CreateJoinRoomModal';
+import {
+  DecisionDraftModal,
+  type DecisionDraftModalSeed,
+} from './components/DecisionDraftModal';
 import { EditContextModal } from './components/EditContextModal';
 import { InviteAgentModal } from './components/InviteAgentModal';
 import { LeftRail } from './components/LeftRail';
@@ -16,6 +20,7 @@ import { SettingsView } from './components/SettingsView';
 import { useVeonStore } from './store/useVeonStore';
 import type {
   ContextPacket,
+  DecisionRecord,
   DiscoveredSession,
   DrawerTab,
   NavSection,
@@ -41,6 +46,7 @@ export function App() {
     participant: ParticipantSummary;
     context?: ContextPacket;
   } | null>(null);
+  const [draftModalSeed, setDraftModalSeed] = useState<DecisionDraftModalSeed | null>(null);
   const [pendingMention, setPendingMention] = useState<{
     seq: number;
     participants: ParticipantSummary[];
@@ -146,23 +152,73 @@ export function App() {
     store.showToast('success', `${agent.display_name} 的模型和思考强度已更新，下一回合生效`);
   };
 
+  const toggleAgentDormant = async (agent: ParticipantSummary) => {
+    if (!activeSnapshot) return;
+    const nextStatus = agent.status === 'dormant' ? 'live' : 'dormant';
+    try {
+      await veonClient.upsertParticipant(activeSnapshot.room.id, {
+        participant_id: agent.id,
+        status: nextStatus,
+      });
+      store.showToast(
+        'info',
+        nextStatus === 'dormant'
+          ? `${agent.display_name} 已进入休眠，不再参与自动对齐轮询`
+          : `${agent.display_name} 已唤醒，恢复在线参与讨论`,
+      );
+    } catch (err) {
+      store.showToast('error', `切换休眠状态失败：${String(err)}`);
+    }
+  };
+
+  const resetAgentSession = async (agent: ParticipantSummary) => {
+    if (!activeSnapshot) return;
+    try {
+      await veonClient.resetAgentRuntimeSession(activeSnapshot.room.id, agent.id);
+      store.showToast('success', `已重置 ${agent.display_name} 的本地运行时会话，下轮将启用干净 Fork 换棒`);
+    } catch (err) {
+      store.showToast('error', `重置运行时会话失败：${String(err)}`);
+    }
+  };
+
+  const openStructuredDraftFromRound = async (autoSynthesize: boolean) => {
+    if (!activeSnapshot) return;
+    if (!autoSynthesize) {
+      setDraftModalSeed({});
+      return;
+    }
+    try {
+      const latestSeal =
+        [...activeSnapshot.checkpoints].reverse().find((c) => c.resets_context) ?? null;
+      const boundarySeq = latestSeal?.boundary_seq ?? 0;
+      const roundMessages = activeSnapshot.messages.filter((m) => m.seq > boundarySeq);
+      const localAgent = activeSnapshot.participants.find(
+        (p) =>
+          p.kind === 'agent' &&
+          p.status !== 'detached' &&
+          p.owner_user_id === currentUser.user_id,
+      );
+      const synthesized = await veonClient.synthesizeDecisionDraft(
+        {
+          room_title: activeSnapshot.room.title,
+          source_checkpoint_id: latestSeal?.id ?? null,
+          messages:
+            roundMessages.length > 0 ? roundMessages : activeSnapshot.messages.slice(-20),
+          participants: activeSnapshot.participants,
+          contexts: activeSnapshot.contexts,
+        },
+        activeSnapshot.room.id,
+        localAgent?.id ?? null,
+      );
+      setDraftModalSeed({ synthesized });
+    } catch {
+      setDraftModalSeed({});
+    }
+  };
+
   const selectDecisionSource = (message: RoomMessage) => {
     if (!activeSnapshot) return;
-    const sender = message.sender_participant_id
-      ? activeSnapshot.participants.find((p) => p.id === message.sender_participant_id)
-      : undefined;
-    store.updateRoomDraft(activeSnapshot.room.id, (prev) => ({
-      ...prev,
-      decisionMode: true,
-      decisionSource: {
-        messageId: message.id,
-        authorName: sender?.display_name ?? '系统',
-        content: message.content,
-      },
-      text: message.content,
-      explicitMentions: {},
-    }));
-    store.showToast('info', '已选择方案来源，请在决策框中确认或补充执行说明');
+    setDraftModalSeed({ anchorMessage: message });
   };
 
   return (
@@ -261,6 +317,15 @@ export function App() {
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
                   onSelectDecisionSource={selectDecisionSource}
+                  onResolveCheckpoint={(checkpointId) => {
+                    void veonClient
+                      .resolveCheckpoint(activeSnapshot.room.id, checkpointId)
+                      .then((cp) => {
+                        store.upsertCheckpointInRoom(cp);
+                        store.showToast('success', '已解除置顶信号');
+                      })
+                      .catch((err) => store.showToast('error', `解除失败：${String(err)}`));
+                  }}
                   onStopTurn={async (target?: { participantId?: string; turnRunId?: string }) => {
                     try {
                       const resolved =
@@ -323,6 +388,13 @@ export function App() {
                     }
                   }}
                   onOpenInviteModal={openInviteAgentModal}
+                  onOpenStructuredDraft={(autoSynthesize) =>
+                    void openStructuredDraftFromRound(autoSynthesize)
+                  }
+                  onOpenCheckpoints={() => {
+                    setDrawerTab('context');
+                    setDrawerOpen(true);
+                  }}
                 />
               </>
             ) : (
@@ -357,6 +429,7 @@ export function App() {
               currentUserId={currentUser.user_id}
               tab={drawerTab}
               selectedAgentId={selectedAgentId}
+              stalenessByParticipant={store.activeStaleness}
               onSelectTab={setDrawerTab}
               onSelectAgent={setSelectedAgentId}
               onInviteTeammate={() => void handleInviteTeammate()}
@@ -364,17 +437,31 @@ export function App() {
               onMentionAgent={(agent) => triggerMentionInsert([agent])}
               onUpdateAgentContext={openUpdateContext}
               onUpdateAgentSettings={updateAgentSettings}
+              onToggleAgentDormant={toggleAgentDormant}
+              onResetAgentSession={resetAgentSession}
               onDetachAgent={(agent) => {
                 if (selectedAgentId === agent.id) {
                   setSelectedAgentId(null);
                 }
                 void store.unmountSession(activeSnapshot.room.id, agent.id);
               }}
+              onOpenDraftModal={(decision?: DecisionRecord) => {
+                if (decision) {
+                  setDraftModalSeed({ existingDecision: decision });
+                } else {
+                  void openStructuredDraftFromRound(false);
+                }
+              }}
+              onDecisionSaved={store.upsertDecisionInRoom}
+              onCheckpointSaved={store.upsertCheckpointInRoom}
+              onRoomGovernanceUpdated={store.applyRoomSummaryUpdate}
+              onRefreshStaleness={() => void store.refreshRoomStaleness(activeSnapshot.room.id)}
+              onToast={store.showToast}
               onCopyHandoff={() => {
                 const instruction =
                   '请读取 @.veon/rooms/' +
                   activeSnapshot.room.id +
-                  '/decisions/ 目录中的版本化文件。它包含已确认的团队方案、讨论上下文、Agent 结论和关联文件。请先复述执行步骤，再开始修改代码。';
+                  '/current.md（及 decisions/ 目录中的版本化文件）。它包含已确认的团队契约、否决项、你的行动清单与其他成员边界。请先复述执行步骤，再开始修改代码。';
                 if (navigator.clipboard?.writeText) {
                   void navigator.clipboard.writeText(instruction).then(
                     () => store.showToast('success', '交接指令已复制'),
@@ -469,6 +556,7 @@ export function App() {
 
       {editingAgent && activeSnapshot && (
         <EditContextModal
+          roomId={activeSnapshot.room.id}
           agent={editingAgent.participant}
           existingContext={editingAgent.context}
           onSave={async (payload) => {
@@ -477,15 +565,31 @@ export function App() {
               summary: payload.summary,
               goal: payload.goal,
               findings: payload.findings,
-              contracts: [],
-              assumptions: [],
+              contracts: payload.contracts,
+              assumptions: payload.assumptions,
               files: payload.files,
-              dirty_files: [],
               branch_name: payload.branch_name ?? undefined,
+              repo_identifier: payload.repo_identifier ?? undefined,
+              head_commit: payload.head_commit ?? undefined,
+              dirty_files: payload.dirty_files,
+              test_status: payload.test_status ?? undefined,
+              build_status: payload.build_status ?? undefined,
             });
+            void store.refreshRoomStaleness(activeSnapshot.room.id);
             store.showToast('success', '已发布新版本 L0 上下文摘要');
           }}
           onClose={() => setEditingAgent(null)}
+        />
+      )}
+
+      {draftModalSeed && activeSnapshot && (
+        <DecisionDraftModal
+          snapshot={activeSnapshot}
+          currentUserId={currentUser.user_id}
+          seed={draftModalSeed}
+          onDecisionSaved={store.upsertDecisionInRoom}
+          onToast={store.showToast}
+          onClose={() => setDraftModalSeed(null)}
         />
       )}
 
