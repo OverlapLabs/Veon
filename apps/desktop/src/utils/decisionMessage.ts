@@ -1,4 +1,15 @@
-import type { Checkpoint, DecisionRecord, RoomMessage } from '../types/protocol';
+import type { Checkpoint, DecisionRecord, ParticipantSummary, RoomMessage } from '../types/protocol';
+
+// The server resolves typed and selected mentions. A name in prose can refer to another session.
+export function messageMatchesAgent(
+  message: RoomMessage, agent: ParticipantSummary, decisions: DecisionRecord[], checkpoints: Checkpoint[],
+) {
+  if (message.room_id !== agent.room_id || message.kind === 'system') return false;
+  if (message.sender_participant_id === agent.id || message.mentions.includes(agent.id)) return true;
+  const version = findDecisionForMessage(message, decisions, checkpoints);
+  return !!version && (version.acks.some((ack) => ack.participant_id === agent.id) ||
+    version.agent_actions.some((action) => action.participant_id === agent.id && action.owner_user_id === agent.owner_user_id));
+}
 
 export function findDecisionForMessage(msg: RoomMessage, decisions: DecisionRecord[], checkpoints: Checkpoint[]) {
   if (msg.kind !== 'decision') return;

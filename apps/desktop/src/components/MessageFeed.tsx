@@ -25,7 +25,6 @@ import {
 import type {
   Checkpoint,
   ContextPacket,
-  DecisionRecord,
   MessageAttachment,
   ParticipantSummary,
   PreservedTurn,
@@ -36,7 +35,8 @@ import type {
   TurnAbortReason,
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
-import { findDecisionForMessage, latestRevision } from '../utils/decisionMessage';
+import { findDecisionForMessage, latestRevision, messageMatchesAgent } from '../utils/decisionMessage';
+import { decisionAgentName } from '../utils/decisionAgent';
 import { pendingHandoffs } from '../utils/pendingHandoffs';
 import { handoffSignoffs } from '../utils/handoffSignoffs';
 import { PinnedSignals } from './PinnedSignals';
@@ -165,45 +165,6 @@ function findContextForMessage(
 ): ContextPacket | undefined {
   if (!msg.sender_participant_id) return undefined;
   return contexts.find((c) => c.participant_id === msg.sender_participant_id);
-}
-
-function textMentionsName(content: string, displayName: string): boolean {
-  const name = displayName.trim();
-  if (!name || !content) return false;
-  const lowerContent = content.toLowerCase();
-  const lowerNeedle = `@${name.toLowerCase()}`;
-  const boundaryRe = /[\s,，。!！?？:：;；()（）「」『』【】[\]]/;
-  let start = 0;
-  while (start < lowerContent.length) {
-    const idx = lowerContent.indexOf(lowerNeedle, start);
-    if (idx === -1) return false;
-    const prevOk = idx === 0 || boundaryRe.test(lowerContent[idx - 1]);
-    const endIdx = idx + lowerNeedle.length;
-    const nextOk = endIdx === lowerContent.length || boundaryRe.test(lowerContent[endIdx]);
-    if (prevOk && nextOk) return true;
-    start = idx + 1;
-  }
-  return false;
-}
-
-function messageMatchesAgent(
-  msg: RoomMessage,
-  agent: ParticipantSummary,
-  decisions: DecisionRecord[],
-  checkpoints: Checkpoint[],
-): boolean {
-  if (msg.kind === 'system') return false;
-  if (msg.sender_participant_id === agent.id) return true;
-  if (msg.mentions.includes(agent.id)) return true;
-  if (textMentionsName(msg.content, agent.display_name)) return true;
-  if (msg.kind === 'decision') {
-    const linked = findDecisionForMessage(msg, decisions, checkpoints);
-    if (linked?.acks.some((ack) => ack.participant_id === agent.id) ||
-        linked?.agent_actions.some((a) => a.participant_id === agent.id && a.owner_user_id === agent.owner_user_id)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function preservedReasonLabel(reason: TurnAbortReason): string {
@@ -379,6 +340,7 @@ export function MessageFeed({
     () => (selectedAgentId ? mountedAgents.find((a) => a.id === selectedAgentId) ?? null : null),
     [mountedAgents, selectedAgentId],
   );
+  const filterLabel = selectedAgent ? decisionAgentName(selectedAgent, participants) : '';
 
   const historyKey = [room.id, selectedAgentId, latestSealingCheckpoint?.id].join('/');
   const showHistoricalRounds = expandedHistory === historyKey;
@@ -1388,7 +1350,7 @@ export function MessageFeed({
         <div
           className="agent-filter-strip"
           role="region"
-          aria-label={`正在只看 ${selectedAgent.display_name}`}
+          aria-label={`正在只看 ${filterLabel}`}
         >
           <div className="agent-filter-strip-main">
             <span className="agent-filter-strip-label">正在只看</span>
@@ -1399,7 +1361,7 @@ export function MessageFeed({
               size={22}
               round
             />
-            <strong title={selectedAgent.display_name}>{selectedAgent.display_name}</strong>
+            <strong title={filterLabel}>{filterLabel}</strong>
             <span className="agent-filter-strip-status">
               <i className={`status-dot${selectedAgent.status === 'live' ? '' : ' offline'}`} />
               <span>{selectedAgent.status === 'live' ? '在线' : '离线'}</span>
@@ -1438,7 +1400,7 @@ export function MessageFeed({
         ref={feedRef}
         className={`message-feed${hasWorkingFloat ? ' has-working-float' : ''}`}
         role="log"
-        aria-label={selectedAgent ? `${selectedAgent.display_name} 独立消息流` : '群聊消息流'}
+        aria-label={selectedAgent ? `${filterLabel} 独立消息流` : '群聊消息流'}
         onScroll={handleFeedScroll}
         onWheel={(e) => {
           if (e.deltaY < 0) cancelAutoScrollOnUserInput();
@@ -1474,7 +1436,7 @@ export function MessageFeed({
                   size={44}
                 />
               </div>
-              <h3>{selectedAgent.display_name} 尚未发言</h3>
+              <h3>{filterLabel} 暂无相关消息</h3>
               <p>
                 在输入框中 @{selectedAgent.display_name} 即可发起对话，与该 Agent 相关的回复、上下文与决策将汇聚在此视图中。
               </p>
