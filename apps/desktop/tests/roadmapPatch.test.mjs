@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browserRoadmapPatch } from '../src/utils/roadmapPatch.ts';
+import { browserRoadmapPatch, selectionIssue } from '../src/utils/roadmapPatch.ts';
 
 const decision = {
   id: 'v1', content: 'Return cursor',
@@ -26,4 +26,17 @@ test('partial revision updates keep individual goals and skip already updated or
   ]), [{ UpdateWorkItemScope: {
     work_item_id: item.id, target_outcome: item.target_outcome, acceptance_criteria: item.acceptance_criteria,
   } }]);
+});
+
+test('partial changes need the selected milestone, target and prerequisite items', () => {
+  const project = { milestones: [], work_items: [] };
+  const create = { CreateWorkItem: { id: 'w', title: '接口', milestone_id: 'm', depends_on_work_item_ids: ['dep'] } };
+  const milestone = { CreateMilestone: { id: 'm' } };
+  const update = { MarkBlocked: { work_item_id: 'w' } };
+  assert.match(selectionIssue(project, [create]), /里程碑/);
+  assert.match(selectionIssue(project, [milestone, create]), /前置/);
+  assert.match(selectionIssue(project, [update]), /修改/);
+  project.work_items.push({ id: 'dep' });
+  assert.equal(selectionIssue(project, [milestone, create, update]), null);
+  assert.equal(selectionIssue(project, []), null);
 });

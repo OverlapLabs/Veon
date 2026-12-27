@@ -1,3 +1,4 @@
+import { selectionIssue } from '../utils/roadmapPatch';
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -102,19 +103,24 @@ export function RoadmapPatchModal({
 
   const selectedOps = entries.filter((e) => e.included).map((e) => e.op);
 
+  const issue = selectionIssue(projectSnapshot, selectedOps);
+
   const updateOp = (index: number, nextOp: RoadmapPatchOp) => {
+    setError(null);
     setEntries((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, op: nextOp } : item)),
     );
   };
 
   const toggleInclude = (index: number) => {
+    setError(null);
     setEntries((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, included: !item.included } : item)),
     );
   };
 
   const handleApply = async () => {
+    if (issue || applying || synthesizing) return;
     if (selectedOps.length === 0) {
       setError('请至少勾选一项路线图变更后再应用');
       return;
@@ -130,7 +136,7 @@ export function RoadmapPatchModal({
       onApplied(res.snapshot);
       onToast(
         'success',
-        `已应用 ${selectedOps.length} 项路线图变更到项目「${projectSnapshot.project.name}」（支持一键回滚）`,
+        `已应用 ${selectedOps.length} 项路线图变更到项目「${projectSnapshot.project.name}」`,
       );
       onClose();
     } catch (err) {
@@ -424,7 +430,7 @@ export function RoadmapPatchModal({
             </div>
           )}
 
-          {error && <div className="connect-error">{error}</div>}
+          {(issue || error) && <div role="alert" className="connect-error">{issue || error}</div>}
         </div>
 
         <div className="modal-footer">
@@ -435,7 +441,7 @@ export function RoadmapPatchModal({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={synthesizing || applying || selectedOps.length === 0}
+              disabled={synthesizing || applying || !!issue || selectedOps.length === 0}
               onClick={() => void handleApply()}
             >
               <CheckCircle2 size={14} />

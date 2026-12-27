@@ -93,6 +93,8 @@ export function ProjectsView({
   const [saving, setSaving] = useState(false);
   const [roomLoadingId, setRoomLoadingId] = useState<string | null>(null);
   const [patchModalDecision, setPatchModalDecision] = useState<DecisionRecord | null>(null);
+  const [confirmRollback, setConfirmRollback] = useState<string | null>(null);
+  const latestPatch = snapshot?.patches.filter((p) => !p.rolled_back_at).at(-1);
   const [rollingBackPatchId, setRollingBackPatchId] = useState<string | null>(null);
 
   const projectNameInputRef = useRef<HTMLInputElement | null>(null);
@@ -167,6 +169,7 @@ export function ProjectsView({
   }, [selectedProjectId, projectsLoaded]);
 
   useEffect(() => {
+    setConfirmRollback(null);
     setEditingWorkItemId(null);
     setSelectedRoomToLink('');
     setCreateForm(null);
@@ -352,15 +355,17 @@ export function ProjectsView({
   };
 
   const handleRollbackPatch = async (patchId: string) => {
-    if (!selectedProjectId || rollingBackPatchId) return;
+    if (!selectedProjectId || rollingBackPatchId || latestPatch?.id !== patchId || confirmRollback !== patchId) return;
     setRollingBackPatchId(patchId);
     try {
       const result = await veonClient.rollbackRoadmapPatch(selectedProjectId, patchId);
       setSnapshot(result.snapshot);
-      onToast('success', '已回滚该路线图补丁并恢复至应用前快照');
+      onToast('success', '已回滚路线图变更，关联群聊已保留');
+      void onRefreshRooms().catch(() => onToast('error', '群聊列表刷新失败，请重试'));
     } catch (err) {
       onToast('error', `回滚补丁失败：${String(err)}`);
     } finally {
+      setConfirmRollback(null);
       setRollingBackPatchId(null);
     }
   };
@@ -1049,20 +1054,24 @@ export function ProjectsView({
                                   : '人工提交'}{' '}
                                 · {patch.operations.length} 项操作
                               </span>
-                              {!patch.rolled_back_at && (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  disabled={rollingBackPatchId === patch.id}
-                                  onClick={() => void handleRollbackPatch(patch.id)}
-                                >
-                                  <RotateCcw size={12} />
-                                  <span>
-                                    {rollingBackPatchId === patch.id ? '回滚中…' : '回滚此补丁'}
-                                  </span>
+                              {latestPatch?.id === patch.id && confirmRollback !== patch.id && (
+                                <button type="button" className="btn btn-secondary btn-sm"
+                                  onClick={() => setConfirmRollback(patch.id)}>
+                                  <RotateCcw size={12} /> 回滚
                                 </button>
                               )}
                             </div>
+                            {latestPatch?.id === patch.id && confirmRollback === patch.id && (
+                              <div className="patch-meta" role="group" aria-label="确认回滚">
+                                <span>撤销这 {patch.operations.length} 项变更？新建工单会移除，群聊会保留。</span>
+                                <button type="button" className="btn btn-secondary btn-sm"
+                                  disabled={!!rollingBackPatchId} onClick={() => setConfirmRollback(null)}>取消</button>
+                                <button type="button" className="btn btn-danger btn-sm"
+                                  disabled={!!rollingBackPatchId} onClick={() => void handleRollbackPatch(patch.id)}>
+                                  {rollingBackPatchId ? '回滚中…' : '确认回滚'}
+                                </button>
+                              </div>
+                            )}
                           </article>
                         );
                       })}

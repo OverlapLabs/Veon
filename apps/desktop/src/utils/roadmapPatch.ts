@@ -1,4 +1,4 @@
-import type { RoadmapPatchOp, RoadmapSynthesisInput, SynthesizedRoadmapPatch } from '../types/protocol';
+import type { ProjectSnapshot, RoadmapPatchOp, RoadmapSynthesisInput, SynthesizedRoadmapPatch } from '../types/protocol';
 
 const anonymousAuthor = '00000000-0000-0000-0000-000000000000';
 
@@ -54,4 +54,28 @@ export function browserRoadmapPatch(input: RoadmapSynthesisInput): SynthesizedRo
       diff_summary: `根据决策「${decision.title || '未命名'}」建议 ${operations.length} 项变更`,
     },
   };
+}
+
+export function selectionIssue(project: ProjectSnapshot, selected: RoadmapPatchOp[]): string | null {
+  const milestones = new Set(project.milestones.map((m) => m.id));
+  const items = new Set(project.work_items.map((w) => w.id));
+  for (const op of selected) {
+    if ('CreateMilestone' in op) milestones.add(op.CreateMilestone.id);
+    if ('CreateWorkItem' in op) items.add(op.CreateWorkItem.id);
+  }
+  for (const op of selected) {
+    if ('CreateWorkItem' in op) {
+      const item = op.CreateWorkItem;
+      if (item.milestone_id && !milestones.has(item.milestone_id)) {
+        return `请同时勾选「${item.title}」所属的里程碑，或取消这张工单。`;
+      }
+    } else if (!('CreateMilestone' in op)) {
+      const [change] = Object.values(op);
+      if (!items.has(change.work_item_id)) return '请勾选要修改的工单，或取消对应变更。';
+    }
+    const deps = 'CreateWorkItem' in op ? op.CreateWorkItem.depends_on_work_item_ids
+      : 'UpdateDependencies' in op ? op.UpdateDependencies.depends_on_work_item_ids : [];
+    if (deps.some((id) => !items.has(id))) return '缺少前置工单，请一并勾选或取消相关变更。';
+  }
+  return null;
 }
