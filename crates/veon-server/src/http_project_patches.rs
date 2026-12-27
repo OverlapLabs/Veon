@@ -241,20 +241,20 @@ fn apply_operation(
             target_outcome,
             acceptance_criteria,
         } => {
-            let predecessor = snapshot
+            let earlier = snapshot
                 .decisions
                 .iter()
                 .find(|d| d.id == source_decision_id)
-                .and_then(|d| d.supersedes_decision_id);
+                .map(|d| snapshot.predecessors(d))
+                .unwrap_or_default();
             let item = find_work_item(snapshot, *work_item_id)?;
-            if let Some(old_id) = predecessor
-                && item.linked_decision_ids.contains(&old_id)
+            let before = item.linked_decision_ids.len();
+            item.linked_decision_ids.retain(|id| !earlier.contains(id));
+            if before != item.linked_decision_ids.len()
+                && !item.linked_decision_ids.contains(&source_decision_id)
             {
-                item.linked_decision_ids.retain(|&id| id != old_id);
-                if !item.linked_decision_ids.contains(&source_decision_id) {
-                    item.linked_decision_ids.push(source_decision_id);
-                    require_review(item);
-                }
+                item.linked_decision_ids.push(source_decision_id);
+                require_review(item);
             }
             update_scope(
                 item,

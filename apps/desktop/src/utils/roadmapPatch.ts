@@ -8,10 +8,17 @@ export function browserRoadmapPatch(input: RoadmapSynthesisInput): SynthesizedRo
   const operations: RoadmapPatchOp[] = [];
   const inferred: string[] = [];
   const alreadyLinked = project.work_items.some((w) => w.linked_decision_ids.includes(decision.id));
-  const previous = decision.supersedes_decision_id;
+  const earlier = new Set<string>();
+  const ledger = new Map((project.decisions ?? []).filter((d) => d.room_id === decision.room_id)
+    .map((d) => [d.id, d.supersedes_decision_id]));
+  let previous = decision.supersedes_decision_id;
+  while (previous && previous !== decision.id && !earlier.has(previous)) {
+    earlier.add(previous);
+    previous = ledger.get(previous) ?? null;
+  }
   for (const item of project.work_items) {
-    if (!previous || item.status === 'cancelled' || item.linked_decision_ids.includes(decision.id) ||
-        !item.linked_decision_ids.includes(previous)) continue;
+    if (!earlier.size || item.status === 'cancelled' || item.linked_decision_ids.includes(decision.id) ||
+        !item.linked_decision_ids.some((id) => earlier.has(id))) continue;
     operations.push({
       UpdateWorkItemScope: {
         work_item_id: item.id,

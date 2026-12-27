@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -78,6 +80,29 @@ pub struct ProjectSnapshot {
     // Aggregated project-level decision ledger across linked task rooms.
     #[serde(default)]
     pub decisions: Vec<DecisionRecord>,
+}
+
+impl ProjectSnapshot {
+    /// A work item may have skipped one or more reviewed revisions.
+    pub fn predecessors(&self, source: &DecisionRecord) -> HashSet<DecisionId> {
+        let mut earlier = HashSet::new();
+        let Some(mut id) = source.supersedes_decision_id else {
+            return earlier;
+        };
+        let by_id: HashMap<_, _> = self
+            .decisions
+            .iter()
+            .filter(|d| d.room_id == source.room_id)
+            .map(|d| (d.id, d.supersedes_decision_id))
+            .collect();
+        while id != source.id && earlier.insert(id) {
+            let Some(&Some(previous)) = by_id.get(&id) else {
+                break;
+            };
+            id = previous;
+        }
+        earlier
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

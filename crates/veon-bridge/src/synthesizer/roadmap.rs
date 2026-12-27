@@ -90,11 +90,15 @@ fn resolve_or_create_milestone(
 
 fn append_superseded_updates(input: &RoadmapSynthesisInput, operations: &mut Vec<RoadmapPatchOp>) {
     let decision = &input.decision;
-    let Some(old_id) = decision.supersedes_decision_id else {
+    let earlier = input.project_snapshot.predecessors(decision);
+    if earlier.is_empty() {
         return;
-    };
+    }
     for existing in &input.project_snapshot.work_items {
-        if existing.linked_decision_ids.contains(&old_id)
+        if existing
+            .linked_decision_ids
+            .iter()
+            .any(|id| earlier.contains(id))
             && !existing.linked_decision_ids.contains(&decision.id)
             && existing.status != WorkItemStatus::Cancelled
         {

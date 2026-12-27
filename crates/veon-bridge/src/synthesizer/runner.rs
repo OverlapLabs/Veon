@@ -413,6 +413,14 @@ mod tests {
                 acceptance_criteria: item.acceptance_criteria.clone(),
             }]
         );
+        input
+            .project_snapshot
+            .decisions
+            .push(input.decision.clone());
+        input.decision.supersedes_decision_id = Some(input.decision.id);
+        input.decision.id = DecisionId::new();
+        let skipped = synth.synthesize_roadmap_patch(input).await?;
+        assert_eq!(skipped.operations, revision.operations);
         Ok(())
     }
 }

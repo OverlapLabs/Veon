@@ -626,6 +626,23 @@ async fn assert_linked_revision(
 ) -> Result<()> {
     let owner = "dev:lin:Lin";
     let guest = "dev:chen:Chen";
+    // v2 was confirmed but never applied to the v1 work item. Applying
+    // v3 must replace v1 without creating a duplicate or inheriting v2.
+    let decisions = format!("/api/v1/rooms/{}/decisions", amendment.room_id);
+    let next: veon_protocol::DecisionRecord = server
+        .post(
+            &format!("{decisions}/{}/amend", amendment.id),
+            owner,
+            json!({}),
+        )
+        .await?;
+    let amendment: veon_protocol::DecisionRecord = server
+        .post(
+            &format!("{decisions}/{}/confirm", next.id),
+            owner,
+            json!({}),
+        )
+        .await?;
     let revised: ProjectResponse = server
         .post(
             &format!("/api/v1/projects/{project_id}/patches"),

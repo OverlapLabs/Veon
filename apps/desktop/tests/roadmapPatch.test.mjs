@@ -40,3 +40,14 @@ test('partial changes need the selected milestone, target and prerequisite items
   assert.equal(selectionIssue(project, [milestone, create, update]), null);
   assert.equal(selectionIssue(project, []), null);
 });
+
+test('skipping a confirmed revision updates the original task instead of creating a duplicate', () => {
+  const item = generate(decision, [])[0].CreateWorkItem;
+  const v2 = { ...decision, id: 'v2', supersedes_decision_id: 'v1' };
+  const v3 = { ...decision, id: 'v3', supersedes_decision_id: 'v2' };
+  const { operations } = browserRoadmapPatch({ decision: v3, project_snapshot: {
+    project: { id: 'feed' }, decisions: [v2], work_items: [item], milestones: [],
+  } });
+  assert.equal(operations.length, 1);
+  assert.equal(operations[0].UpdateWorkItemScope.work_item_id, item.id);
+});
