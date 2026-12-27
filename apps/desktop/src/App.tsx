@@ -225,6 +225,7 @@ export function App() {
         theme={store.theme}
         onSelectSection={(next) => {
           setSection(next);
+          if (next === 'chats') setDrawerOpen(false);
           if (next === 'settings') void store.refreshLocalSessions();
         }}
         onToggleTheme={() => store.setTheme(store.theme === 'light' ? 'dark' : 'light')}

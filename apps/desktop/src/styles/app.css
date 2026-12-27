@@ -6182,7 +6182,7 @@ code {
 
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1010px) {
   :root,
   [data-theme='light'],
   [data-theme='dark'] {
@@ -6205,6 +6205,14 @@ code {
 
   .settings-layout {
     grid-template-columns: 208px minmax(0, 1fr);
+  }
+}
+
+/* Below the desktop minimum give the room list's space to the open inspector.
+   Keep the list mounted so its search and collapsed groups survive the switch. */
+@media (max-width: 939px) {
+  .room-list-pane:has(~ .right-drawer) {
+    display: none;
   }
 }
 
