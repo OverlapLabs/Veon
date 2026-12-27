@@ -1,9 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use async_trait::async_trait;
 use veon_protocol::{
-    AgentActionItem, AiProvenance, CheckpointKind, DecisionKind, MessageId, MessageKind,
-    ParticipantKind, ParticipantStatus, RejectedOption, RoomMessage,
+    AgentActionItem, AiProvenance, DecisionKind, MessageId, MessageKind, ParticipantKind,
+    ParticipantStatus, RejectedOption, RoomMessage,
 };
 
 use crate::error::BridgeError;
@@ -76,62 +76,7 @@ impl Synthesizer for DeterministicLocalSynthesizer {
         &self,
         input: &CheckpointSynthesisInput,
     ) -> Result<SynthesizedCheckpoint, BridgeError> {
-        let chat_msgs: Vec<&RoomMessage> = input
-            .messages
-            .iter()
-            .filter(|m| m.kind == MessageKind::Chat && !m.content.trim().is_empty())
-            .collect();
-        let source_message_ids: Vec<MessageId> = chat_msgs.iter().map(|m| m.id).collect();
-        let names: HashMap<_, _> = input
-            .participants
-            .iter()
-            .map(|p| (p.id, p.display_name.as_str()))
-            .collect();
-
-        let title = checkpoint_default_title(input.kind).to_owned();
-        let summary_lines: Vec<String> = chat_msgs
-            .iter()
-            .rev()
-            .take(5)
-            .rev()
-            .map(|m| {
-                let author = m
-                    .sender_participant_id
-                    .and_then(|id| names.get(&id).copied())
-                    .unwrap_or("成员");
-                format!("- {author}: {}", first_sentence(&m.content, 160))
-            })
-            .collect();
-        let summary = if summary_lines.is_empty() {
-            "暂无讨论消息，手动创建阶段检查点。".to_owned()
-        } else {
-            scrub(&summary_lines.join("\n"))
-        };
-
-        let evidence_refs: Vec<String> = chat_msgs
-            .iter()
-            .flat_map(|m| m.referenced_files.iter().cloned())
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .take(12)
-            .collect();
-
-        Ok(SynthesizedCheckpoint {
-            kind: input.kind,
-            title,
-            summary,
-            source_message_ids: source_message_ids.clone(),
-            ai_provenance: AiProvenance {
-                synthesizer: "local_runner".to_owned(),
-                synthesizer_participant_id: None,
-                source_checkpoint_id: input.source_checkpoint_id,
-                source_message_ids,
-                evidence_refs,
-                inferred_fields: vec!["title".to_owned()],
-                confidence: 0.74,
-                diff_summary: format!("压缩最近 {} 条消息为阶段检查点摘要", chat_msgs.len()),
-            },
-        })
+        Ok(super::checkpoint::summarize(input))
     }
 
     async fn synthesize_roadmap_patch(
@@ -139,17 +84,6 @@ impl Synthesizer for DeterministicLocalSynthesizer {
         input: &RoadmapSynthesisInput,
     ) -> Result<SynthesizedRoadmapPatch, BridgeError> {
         Ok(synthesize_roadmap_patch_deterministic(input))
-    }
-}
-
-const fn checkpoint_default_title(kind: CheckpointKind) -> &'static str {
-    match kind {
-        CheckpointKind::Handoff => "阶段交接检查点",
-        CheckpointKind::ScopeChange => "讨论范围调整",
-        CheckpointKind::ManualCheckpoint => "阶段讨论摘要检查点",
-        CheckpointKind::Artifact => "关键工件钉选",
-        CheckpointKind::Blocked => "外部依赖阻塞",
-        CheckpointKind::Decision => "决策确认检查点",
     }
 }
 

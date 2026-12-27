@@ -380,6 +380,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn manual_summary_quotes_only_visible_sources_as_discussion() -> Result<(), BridgeError> {
+        let room = RoomId::new();
+        let agent = sample_agent(room, UserId::new(), "Alex", "backend", AdapterKind::Codex);
+        let mut messages: Vec<_> = (1..=9)
+            .map(|seq| sample_message(room, seq, agent.id, "建议先做原型", "prototype.ts"))
+            .collect();
+        messages[0].referenced_files = vec!["old.ts".to_owned()];
+        messages[7].content = "不同意第一版提议".to_owned();
+        messages[8].content = "下周可以吗？ API_KEY=sensitivedata".to_owned();
+        let ids: Vec<_> = messages[1..].iter().map(|m| m.id).collect();
+        let preview = DeterministicLocalSynthesizer
+            .synthesize_checkpoint_summary(&CheckpointSynthesisInput {
+                kind: CheckpointKind::ManualCheckpoint,
+                source_checkpoint_id: None,
+                messages,
+                participants: vec![agent],
+            })
+            .await?;
+        assert_eq!(preview.title, "讨论小结");
+        assert!(preview.summary.contains("### 讨论要点"));
+        assert!(preview.summary.contains("### 分歧"));
+        assert!(preview.summary.contains("### 待确认"));
+        assert!(preview.summary.contains("**Alex**（#9） 下周可以吗？"));
+        assert!(!preview.summary.contains("sensitivedata"));
+        assert_eq!(preview.source_message_ids, ids);
+        assert_eq!(preview.ai_provenance.source_message_ids, ids);
+        assert_eq!(preview.ai_provenance.evidence_refs, ["prototype.ts"]);
+        assert!(preview.ai_provenance.diff_summary.contains("裁剪 #2 之前"));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn deterministic_synthesizer_extracts_decision_and_progressive_roadmap_patch()
     -> Result<(), Box<dyn std::error::Error>> {
         let synth = DeterministicLocalSynthesizer;

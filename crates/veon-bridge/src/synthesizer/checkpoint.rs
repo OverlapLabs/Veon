@@ -1,0 +1,126 @@
+use std::collections::HashSet;
+use std::fmt::Write;
+
+use veon_protocol::{AiProvenance, CheckpointKind, MessageKind, ParticipantSummary, RoomMessage};
+
+use super::{CheckpointSynthesisInput, SynthesizedCheckpoint, deterministic::first_sentence};
+use crate::scrubber::scrub_outbound_text;
+
+/// Rendering a preview never seals a round or publishes a checkpoint.
+pub(super) fn summarize(input: &CheckpointSynthesisInput) -> SynthesizedCheckpoint {
+    let manual = input.kind == CheckpointKind::ManualCheckpoint;
+    let mut chat: Vec<_> = input
+        .messages
+        .iter()
+        .filter(|m| m.kind == MessageKind::Chat && !m.content.trim().is_empty())
+        .collect();
+    chat.sort_by_key(|m| m.seq);
+    let total = chat.len();
+    let messages = &chat[total.saturating_sub(if manual { 8 } else { 5 })..];
+    let source_message_ids: Vec<_> = messages.iter().map(|m| m.id).collect();
+    let mut seen = HashSet::new();
+    let evidence_refs = messages
+        .iter()
+        .flat_map(|m| &m.referenced_files)
+        .map(|s| scrub_outbound_text(s.trim()).redacted_text)
+        .filter(|f| !f.is_empty() && seen.insert(f.clone()))
+        .take(12)
+        .collect();
+    let summary = if messages.is_empty() {
+        "暂无可整理的讨论消息。".to_owned()
+    } else {
+        render(messages, &input.participants, manual)
+    };
+    let mut diff_summary = format!("摘录 {} 条讨论消息。", messages.len());
+    if let Some(first) = messages.first().filter(|_| total > messages.len()) {
+        let _ = write!(
+            diff_summary,
+            "已裁剪 #{} 之前的 {} 条消息。",
+            first.seq,
+            total - messages.len()
+        );
+    }
+    SynthesizedCheckpoint {
+        kind: input.kind,
+        title: title(input.kind).to_owned(),
+        summary,
+        source_message_ids: source_message_ids.clone(),
+        ai_provenance: AiProvenance {
+            synthesizer: "local_runner".to_owned(),
+            synthesizer_participant_id: None,
+            source_checkpoint_id: input.source_checkpoint_id,
+            source_message_ids,
+            evidence_refs,
+            inferred_fields: vec!["title".to_owned()],
+            confidence: 0.74,
+            diff_summary,
+        },
+    }
+}
+
+fn render(messages: &[&RoomMessage], participants: &[ParticipantSummary], manual: bool) -> String {
+    let mut points = Vec::new();
+    let mut differences = Vec::new();
+    let mut questions = Vec::new();
+    for message in messages {
+        let name = participants
+            .iter()
+            .find(|p| p.room_id == message.room_id && Some(p.id) == message.sender_participant_id)
+            .map_or("成员", |p| p.display_name.as_str());
+        let author = excerpt(name, 50);
+        let body = excerpt(&message.content, 160);
+        if !manual {
+            points.push(format!("- {author}: {body}"));
+            continue;
+        }
+        let lower = body.to_ascii_lowercase();
+        let category = if ["?", "？", "待确认", "待讨论", "尚未确定", "未决", "待定"]
+            .iter()
+            .any(|marker| lower.contains(marker))
+        {
+            &mut questions
+        } else if ["不同意", "不赞成", "反对", "有分歧", "disagree"]
+            .iter()
+            .any(|marker| lower.contains(marker))
+        {
+            &mut differences
+        } else {
+            &mut points
+        };
+        category.push(format!("- **{author}**（#{}） {body}", message.seq));
+    }
+    if !manual {
+        return points.join("\n");
+    }
+    ["讨论要点", "分歧", "待确认"]
+        .into_iter()
+        .zip([points, differences, questions])
+        .filter(|(_, lines)| !lines.is_empty())
+        .map(|(heading, lines)| format!("### {heading}\n{}", lines.join("\n")))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn excerpt(text: &str, limit: usize) -> String {
+    // Preserve quoted text as text, even if a sender used image or link syntax.
+    let clean = scrub_outbound_text(text).redacted_text;
+    let mut escaped = String::new();
+    for ch in first_sentence(&clean, limit).chars() {
+        if "\\*_`[]<>~|".contains(ch) {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+const fn title(kind: CheckpointKind) -> &'static str {
+    match kind {
+        CheckpointKind::Handoff => "阶段交接检查点",
+        CheckpointKind::ScopeChange => "讨论范围调整",
+        CheckpointKind::ManualCheckpoint => "讨论小结",
+        CheckpointKind::Artifact => "关键工件钉选",
+        CheckpointKind::Blocked => "外部依赖阻塞",
+        CheckpointKind::Decision => "决策确认检查点",
+    }
+}

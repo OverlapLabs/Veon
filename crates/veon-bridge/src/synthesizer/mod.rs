@@ -1,3 +1,4 @@
+mod checkpoint;
 mod deterministic;
 mod roadmap;
 mod runner;
