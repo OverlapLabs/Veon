@@ -9,6 +9,7 @@ use veon_protocol::{
 };
 
 use super::*;
+use crate::transport::executor::handle_decision_sync;
 use crate::writeback::{handoff_path, handoff_payload};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
