@@ -75,13 +75,13 @@ export function checkpointReview(snapshot: RoomSnapshotPayload, reviewed: Discus
 }
 
 /** A paused room is not a request for this particular person. */
-export function unreadMentionsMe(snapshot: RoomSnapshotPayload | undefined, unread: number, userId: string) {
-  if (!snapshot || !userId || unread <= 0 || snapshot.room.state === 'archived') return false;
+export function unreadMentionsMe(snapshot: RoomSnapshotPayload | undefined, unread: ReadonlySet<string> | undefined, userId: string) {
+  if (!snapshot || !userId || !unread?.size || snapshot.room.state === 'archived') return false;
   const me = snapshot.participants.find((p) => p.kind === 'human' && p.owner_user_id === userId &&
     p.room_id === snapshot.room.id && p.status !== 'detached');
   if (!me) return false;
   const boundary = latestBoundary(snapshot.checkpoints)?.boundary_seq ?? 0;
-  return snapshot.messages.slice(-unread).some((m) => m.seq > boundary && m.kind === 'chat' &&
+  return snapshot.messages.some((m) => unread.has(m.id) && m.seq > boundary && m.kind === 'chat' &&
     !m.is_interrupted && m.sender_participant_id !== me.id && m.mentions.includes(me.id));
 }
 

@@ -13,6 +13,7 @@ import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/proto
 import { GroupAvatar, formatShortTime } from './Avatar';
 import { unreadMentionsMe } from '../utils/round';
 import { groupedRoomTitle, nextRoomId } from '../utils/roomList';
+import type { UnreadByRoom } from '../utils/unread';
 
 interface RoomListPaneProps {
   rooms: RoomSummary[];
@@ -20,7 +21,7 @@ interface RoomListPaneProps {
   projectNameById: Record<string, string>;
   activeRoomId: string | null;
   currentUserId: string;
-  unreadByRoom: Record<string, number>;
+  unreadByRoom: UnreadByRoom;
   onSelectRoom: (roomId: string) => void;
   onUnarchiveRoom: (roomId: string) => void;
   onOpenCreateModal: () => void;
@@ -193,8 +194,10 @@ export function RoomListPane({
 
   const renderRoom = (room: RoomSummary) => {
     const snap = snapshots[room.id];
-    const unread = unreadByRoom[room.id] ?? 0;
+    const pending = unreadByRoom[room.id];
+    const unread = pending?.size ?? 0;
     const unreadLabel = unread > 99 ? '99+' : String(unread);
+    const mentioned = unreadMentionsMe(snap, pending, currentUserId);
     const badge = stateBadge(room.state);
     const linkedProjectName = room.project_id ? projectNameById[room.project_id] ?? null : null;
     const title = groupedRoomTitle(room, linkedProjectName);
@@ -242,8 +245,8 @@ export function RoomListPane({
             <span className="room-item-sub">
               <span className="room-item-meta">{memberSummary}</span>
               {unread > 0 ? (
-                <span className="unread-pill" title={`${unread} 条未读`}>
-                  {unreadMentionsMe(snap, unread, currentUserId) ? `@你 · ${unreadLabel}` : unreadLabel}
+                <span className={`unread-pill${mentioned ? ' mentioned' : ''}`} title={`${unread} 条未读`}>
+                  {mentioned ? `@你 · ${unreadLabel}` : unreadLabel}
                 </span>
               ) : (
                 badge && <span className={`state-tag ${badge.cls}`}>{badge.label}</span>

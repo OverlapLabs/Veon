@@ -73,9 +73,10 @@ export function App() {
   } | null>(null);
   const mentionSeqRef = useRef(0);
 
-  const totalUnread = useMemo(
-    () => Object.values(store.unreadByRoom).reduce((sum, n) => sum + n, 0),
-    [store.unreadByRoom],
+  const navigationUnread = useMemo(
+    () => Object.entries(store.unreadByRoom).reduce((sum, [id, messages]) =>
+      section === 'chats' && store.activeSnapshot?.room.id === id ? sum : sum + messages.size, 0),
+    [store.unreadByRoom, section, store.activeSnapshot?.room.id],
   );
 
   const projectNameById = useMemo(() => {
@@ -247,7 +248,7 @@ export function App() {
         displayName={currentUser.display_name}
         connectionStatus={store.connection.status}
         section={section}
-        totalUnread={totalUnread}
+        totalUnread={navigationUnread}
         theme={store.theme}
         onSelectSection={(next) => {
           setSection(next);
@@ -324,6 +325,8 @@ export function App() {
                 <MessageFeed
                   snapshot={activeSnapshot}
                   displayTitle={displayTitle}
+                  unread={store.unreadByRoom[activeSnapshot.room.id]}
+                  onRead={store.markRead}
                   streamingTurns={store.activeStreamingTurns}
                   preservedTurns={store.activePreservedTurns}
                   currentUserId={currentUser.user_id}

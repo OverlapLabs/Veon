@@ -1027,6 +1027,11 @@ code {
   color: var(--text-muted);
 }
 
+.room-item.active .unread-pill:not(.mentioned) {
+  color: var(--accent-primary);
+  background: var(--bg-elevated);
+}
+
 .unread-pill {
   flex: none;
   white-space: nowrap;
@@ -3250,6 +3255,12 @@ button.room-project-trigger.linked:hover {
   right: 0;
   bottom: 0;
   width: 36px;
+}
+
+.feed-scroll-bottom-btn .unread-pill {
+  position: absolute;
+  right: -5px;
+  top: -6px;
 }
 
 .turn-activity-pill {

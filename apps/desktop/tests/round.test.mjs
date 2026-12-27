@@ -40,13 +40,16 @@ test('a new round with the same last message requires review and keeps sealed hi
 });
 
 test('only unread, unsealed mentions of the current person deserve an @ badge', () => {
-  assert.equal(unreadMentionsMe(paused, 1, 'u'), true);
-  assert.equal(unreadMentionsMe(paused, 0, 'u'), false);
-  assert.equal(unreadMentionsMe(paused, 1, 'other'), false);
-  assert.equal(unreadMentionsMe({ ...paused, checkpoints }, 1, 'u'), false);
-  assert.equal(unreadMentionsMe({ ...paused, messages: [...paused.messages, { ...old, seq: 2, mentions: [] }] }, 1, 'u'), false);
+  const unread = new Set(['old']);
+  assert.equal(unreadMentionsMe(paused, unread, 'u'), true);
+  assert.equal(unreadMentionsMe(paused, undefined, 'u'), false);
+  assert.equal(unreadMentionsMe(paused, unread, 'other'), false);
+  assert.equal(unreadMentionsMe({ ...paused, checkpoints }, unread, 'u'), false);
+  const newer = { ...paused, messages: [...paused.messages, { ...old, id: 'new', seq: 2, mentions: [] }] };
+  assert.equal(unreadMentionsMe(newer, new Set(['new']), 'u'), false);
+  assert.equal(unreadMentionsMe(newer, unread, 'u'), true);
   for (const patch of [{ is_interrupted: true }, { sender_participant_id: 'me' }, { kind: 'decision' }]) {
-    assert.equal(unreadMentionsMe({ ...paused, messages: [{ ...paused.messages[0], ...patch }] }, 1, 'u'), false);
+    assert.equal(unreadMentionsMe({ ...paused, messages: [{ ...paused.messages[0], ...patch }] }, unread, 'u'), false);
   }
 });
 

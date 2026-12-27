@@ -54,6 +54,7 @@ import {
 import { MarkdownMessage } from './MarkdownMessage';
 import { TurnActivity, turnKey } from './TurnActivity';
 import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
+import { NEAR_BOTTOM_THRESHOLD_PX, useFeedRead } from './useFeedRead';
 
 export interface StopTurnTarget {
   participantId?: string;
@@ -63,6 +64,8 @@ export interface StopTurnTarget {
 interface MessageFeedProps {
   snapshot: RoomSnapshotPayload;
   displayTitle: string;
+  unread?: ReadonlySet<string>;
+  onRead: (roomId: string, messages: RoomMessage[]) => void;
   streamingTurns: StreamingTurnState[];
   preservedTurns: PreservedTurn[];
   currentUserId: string;
@@ -81,7 +84,6 @@ interface MessageFeedProps {
   onDismissPreservedTurn: (turnRunId: string) => void;
 }
 
-const NEAR_BOTTOM_THRESHOLD_PX = 64;
 const SCROLL_TO_BOTTOM_SHOW_PX = 120;
 const DECISION_BOUNDARY_LABEL = '本轮讨论结束';
 const LIGHTBOX_MIN_ZOOM = 0.5;
@@ -224,6 +226,8 @@ function preservedReasonLabel(reason: TurnAbortReason): string {
 export function MessageFeed({
   snapshot,
   displayTitle,
+  unread,
+  onRead,
   streamingTurns,
   preservedTurns,
   currentUserId,
@@ -444,7 +448,6 @@ export function MessageFeed({
   const visiblePreservedTurns = showHistoricalRounds ? scopedDrafts : foldedDrafts.current;
   const historyCount = history.count + foldedDrafts.count;
   const canCollapseHistory = showHistoricalRounds && historyCount > 0;
-  const showReturnButton = canCollapseHistory || showScrollToBottom;
   const returnLabel = canCollapseHistory ? '收起历史消息并回到底部' : '回到底部';
 
   // Build anchored timeline so replies, preserved turns, working turns, and queued turns
@@ -966,6 +969,10 @@ export function MessageFeed({
     scopedDrafts.length,
   ]);
 
+  const { inFeed, hidden } = useFeedRead(feedRef, room.id, scopedMessages, unread, onRead);
+  const showReturnButton = canCollapseHistory || showScrollToBottom || (inFeed > 0 && !isNearBottomRef.current);
+  const returnTitle = inFeed ? `${inFeed} 条新消息，${returnLabel}` : returnLabel;
+
   const toggleCard = (id: string) => {
     setExpandedCards((prev) => ({ ...prev, [id]: !prev[id] }));
   };
@@ -1416,6 +1423,7 @@ export function MessageFeed({
             >
               <ArrowLeft size={12} />
               <span>返回全部群聊</span>
+              {hidden > 0 && <span className="unread-pill" title={`${hidden} 条其他消息`}>{hidden > 99 ? '99+' : hidden}</span>}
             </button>
           </div>
         </div>
@@ -1613,10 +1621,11 @@ export function MessageFeed({
               type="button"
               className="feed-scroll-bottom-btn"
               onClick={canCollapseHistory ? toggleHistory : () => jumpToBottom('smooth')}
-              title={returnLabel}
-              aria-label={returnLabel}
+              title={returnTitle}
+              aria-label={returnTitle}
             >
               {canCollapseHistory ? <ArrowDownToLine size={16} /> : <ArrowDown size={16} />}
+              {inFeed > 0 && <span className="unread-pill" aria-hidden="true">{inFeed > 99 ? '99+' : inFeed}</span>}
             </button>
           )}
         </div>

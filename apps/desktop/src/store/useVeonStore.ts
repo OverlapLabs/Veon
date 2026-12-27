@@ -3,6 +3,7 @@ import type { RoomOpenState } from '../utils/roomEntry';
 import { mergeRoomDecisions } from '../utils/draftReview';
 import { applyRules, latestRules } from '../utils/governance';
 import { later } from '../utils/timestamp';
+import { readMessages, unreadArrivals, type UnreadByRoom } from '../utils/unread';
 import { refreshProjectRows, updateProjectRow } from '../utils/projectList';
 import { mergeCheckpoints, preserveRoundActivity, queueAfterCheckpoint } from '../utils/round';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -127,7 +128,12 @@ export function useVeonStore() {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [roomOpenState, setRoomOpenState] = useState<RoomOpenState>('ready');
   const openRequest = useRef(0);
-  const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
+  const [unreadByRoom, setUnreadByRoom] = useState<UnreadByRoom>({});
+  const viewer = useRef<string | undefined>(undefined);
+  viewer.current = connection?.status.state === 'connected' ? connection.status.ack.user_id : undefined;
+  const markRead = useCallback((id: string, messages: RoomMessage[]) => {
+    setUnreadByRoom((prev) => readMessages(prev, id, messages));
+  }, []);
   const [draftsByRoom, setDraftsByRoom] = useState<Record<string, RoomDraft>>({});
   const [streamingByRoom, setStreamingByRoom] = useState<Record<string, RoomStreamingMap>>({});
   const [preservedTurnsByRoom, setPreservedTurnsByRoom] = useState<
@@ -329,7 +335,10 @@ export function useVeonStore() {
   const storeRoomSnapshot = useCallback(
     (incoming: RoomSnapshotPayload) => {
       const roomId = incoming.room.id;
-      const snap = preserveRoundActivity(snapshotsRef.current[roomId], incoming);
+      const before = snapshotsRef.current[roomId];
+      const user = viewer.current;
+      const snap = preserveRoundActivity(before, incoming);
+      if (before) setUnreadByRoom((prev) => unreadArrivals(prev, before, snap.messages, user, 'snapshot'));
       const rules = latestRules(rulesByRoom.current[roomId], incoming.room);
       rulesByRoom.current[roomId] = rules;
       const buffered = pendingMessagesByRoomRef.current[roomId];
@@ -657,7 +666,6 @@ export function useVeonStore() {
       }
       if (request !== openRequest.current) return;
       applyRoomSnapshot(snapshot);
-      setUnreadByRoom((prev) => ({ ...prev, [roomId]: 0 }));
       void refreshRoomStaleness(roomId, snapshot.contexts);
       // Creation and membership have already been committed. Retrying must only reopen the room.
       try {
@@ -829,12 +837,8 @@ export function useVeonStore() {
             dismissPreservedTurn(msg.room_id, completedTurnRunId);
           }
 
-          if (activeRoomRef.current !== msg.room_id) {
-            setUnreadByRoom((prev) => ({
-              ...prev,
-              [msg.room_id]: (prev[msg.room_id] ?? 0) + 1,
-            }));
-          }
+          const user = viewer.current;
+          setUnreadByRoom((prev) => unreadArrivals(prev, existingSnap, [msg], user, 'live'));
           break;
         }
         case 'turn_start': {
@@ -1342,6 +1346,7 @@ export function useVeonStore() {
     activePreservedTurns,
     activeStaleness,
     unreadByRoom,
+    markRead,
     draftsByRoom,
     streamingByRoom,
     preservedTurnsByRoom,

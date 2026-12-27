@@ -64,6 +64,7 @@ export function LeftRail({
           onClick={() => onSelectSection('chats')}
           title="群聊工作区"
           aria-label="群聊"
+          aria-description={totalUnread ? `${section === 'chats' ? '其他群聊有' : ''}${totalUnread} 条未读消息` : undefined}
         >
           <MessageSquare size={20} strokeWidth={section === 'chats' ? 2.1 : 1.75} />
           <span className="rail-label">群聊</span>
