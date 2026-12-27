@@ -203,6 +203,7 @@ export function DrawerDecisionsTab({
       const updated = await veonClient.reportHandoffAck(room.id, decision.id, {
         participant_id: participantId,
         status: 'adopted',
+        file_written: strategy === 'continue_in_place' || strategy === 'fork_new_session',
         detail,
         handoff_strategy: strategy === 'ack_only' ? undefined : strategy,
       });

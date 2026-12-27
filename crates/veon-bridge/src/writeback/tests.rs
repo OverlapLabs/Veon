@@ -349,6 +349,7 @@ fn invite(decision: &mut DecisionRecord, id: ParticipantId, status: DecisionAckS
         boundary: None,
     });
     decision.acks.push(veon_protocol::DecisionAck {
+        delivery: None,
         participant_id: id,
         status,
         detail: None,

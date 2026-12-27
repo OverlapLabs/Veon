@@ -1,8 +1,9 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use veon_protocol::{
     DecisionAck, DecisionAckPayload,
-    DecisionAckStatus::{Adopted, Rejected},
-    DecisionRecord, HandoffStatusUpdatedPayload, MessageKind, WsEvent,
+    DecisionAckStatus::{Adopted, Delivered, Failed, Pending, Rejected},
+    DecisionDelivery, DecisionRecord, DeliveryStatus, HandoffStatusUpdatedPayload, MessageKind,
+    WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -10,18 +11,77 @@ use crate::actor::decision_lifecycle::matches_assignment;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
+fn session_received(detail: Option<&str>) -> bool {
+    matches!(detail, Some("veon:original" | "veon:runtime" | "veon:new"))
+}
+
+fn merge_receipt(
+    existing: &DecisionAck,
+    payload: &DecisionAckPayload,
+    file_written: bool,
+    now: DateTime<Utc>,
+) -> Result<DecisionAck, ServerError> {
+    let mut next = existing.clone();
+    match payload.status {
+        Pending => {
+            return Err(ServerError::InvalidPayload(
+                "cannot reset a handoff invitation".into(),
+            ));
+        }
+        Delivered | Failed => {
+            let status = if payload.status == Delivered {
+                DeliveryStatus::Delivered
+            } else {
+                DeliveryStatus::Failed
+            };
+            let detail = payload.detail.clone();
+            if existing
+                .delivery
+                .as_ref()
+                .is_some_and(|d| d.status == status && d.detail == detail)
+            {
+                return Ok(next);
+            }
+            next.delivery = Some(DecisionDelivery {
+                status,
+                detail,
+                updated_at: now,
+            });
+            // Keep the explicit response (and its timestamp) as the legacy aggregate status.
+            if matches!(existing.status, Adopted | Rejected) {
+                return Ok(next);
+            }
+        }
+        Adopted
+            if file_written
+                && !existing
+                    .delivery
+                    .as_ref()
+                    .is_some_and(|d| d.status == DeliveryStatus::Delivered) =>
+        {
+            next.delivery = Some(DecisionDelivery {
+                status: DeliveryStatus::Delivered,
+                detail: Some("veon:file".to_owned()),
+                updated_at: now,
+            });
+        }
+        Adopted | Rejected => {}
+    }
+    if next.status != payload.status || next.detail != payload.detail {
+        next.status = payload.status;
+        next.detail.clone_from(&payload.detail);
+        next.updated_at = now;
+    }
+    Ok(next)
+}
+
 impl RoomActor {
     pub(super) async fn on_report_decision_ack(
         &mut self,
         payload: DecisionAckPayload,
+        file_written: bool,
     ) -> Result<DecisionRecord, ServerError> {
         let now = Utc::now();
-        let ack = DecisionAck {
-            participant_id: payload.participant_id,
-            status: payload.status,
-            detail: payload.detail.clone(),
-            updated_at: now,
-        };
         let id = payload.decision_id;
         let record = self
             .decisions
@@ -36,38 +96,40 @@ impl RoomActor {
         let recipient = self
             .participants
             .iter()
-            .find(|p| p.id == ack.participant_id && matches_assignment(record, p))
+            .find(|p| p.id == payload.participant_id && matches_assignment(record, p))
             .ok_or_else(|| ServerError::InvalidPayload("invalid handoff assignment".into()))?;
         let existing = record
             .acks
             .iter_mut()
-            .find(|a| a.participant_id == ack.participant_id)
+            .find(|a| a.participant_id == payload.participant_id)
             .ok_or_else(|| ServerError::InvalidPayload("not a handoff recipient".to_owned()))?;
-        // Late delivery receipts must not erase a participant's explicit response.
-        let explicit = |status| matches!(status, Adopted | Rejected);
-        if explicit(existing.status) && !explicit(ack.status) {
+        let ack = merge_receipt(existing, &payload, file_written, now)?;
+        if *existing == ack {
             return Ok(record.clone());
         }
         self.repo
-            .update_decision_ack(self.summary.id, payload.decision_id, &ack)
+            .update_decision_ack(self.summary.id, id, &ack)
             .await?;
-        *existing = ack;
+        existing.clone_from(&ack);
         let updated = record.clone();
         self.emit(WsEvent::HandoffStatusUpdated(HandoffStatusUpdatedPayload {
-            decision_id: payload.decision_id,
-            participant_id: payload.participant_id,
-            status: payload.status,
-            detail: payload.detail.clone(),
+            decision_id: id,
+            participant_id: ack.participant_id,
+            status: ack.status,
+            detail: ack.detail,
         }));
         self.emit(WsEvent::DecisionUpdated(updated.clone()));
 
-        if payload.status == Adopted
+        if payload.status == Delivered
+            && session_received(payload.detail.as_deref())
             && let Some(ctx) = self.contexts.get_mut(&payload.participant_id)
         {
-            ctx.last_handoff_at = Some(now);
-            let ctx_clone = ctx.clone();
-            let _ = self.repo.save_context_packet(&ctx_clone).await;
-            self.emit(WsEvent::ContextPublished(ctx_clone));
+            let mut packet = ctx.clone();
+            packet.last_handoff_at = Some(now);
+            if self.repo.save_context_packet(&packet).await.is_ok() {
+                ctx.clone_from(&packet);
+                self.emit(WsEvent::ContextPublished(packet));
+            }
         }
         if payload.status == Rejected {
             let agent_name = &recipient.display_name;
@@ -92,5 +154,56 @@ impl RoomActor {
                 .await;
         }
         Ok(updated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use veon_protocol::{DecisionId, ParticipantId, RoomId};
+
+    #[test]
+    fn signing_keeps_the_latest_delivery_and_does_not_invent_a_session_update()
+    -> Result<(), ServerError> {
+        let now = Utc::now();
+        let initial = DecisionAck {
+            participant_id: ParticipantId::new(),
+            status: Pending,
+            detail: None,
+            updated_at: now,
+            delivery: None,
+        };
+        let update = |status, text: &str| DecisionAckPayload {
+            participant_id: initial.participant_id,
+            room_id: RoomId::new(),
+            decision_id: DecisionId::new(),
+            status,
+            detail: Some(text.to_owned()),
+        };
+        let failure = update(Failed, "veon:write-failed");
+        let failed = merge_receipt(&initial, &failure, false, now)?;
+        let response = update(Adopted, "accepted");
+        let signed = merge_receipt(&failed, &response, false, now)?;
+        assert_eq!(signed.delivery, failed.delivery);
+        assert_eq!(signed.status, Adopted);
+        assert_eq!(merge_receipt(&signed, &failure, false, now)?, signed);
+
+        let file = merge_receipt(&failed, &response, true, now)?;
+        assert_eq!(
+            file.delivery.as_ref().and_then(|d| d.detail.as_deref()),
+            Some("veon:file")
+        );
+        let original = merge_receipt(&initial, &update(Delivered, "veon:original"), false, now)?;
+        assert_eq!(
+            merge_receipt(&original, &response, true, now)?.delivery,
+            original.delivery
+        );
+        assert!(merge_receipt(&signed, &update(Pending, ""), false, now).is_err());
+        let rejected = merge_receipt(&initial, &update(Rejected, "wrong scope"), false, now)?;
+        let late = merge_receipt(&rejected, &failure, false, now)?;
+        assert_eq!(late.status, Rejected);
+        assert_eq!(late.detail, rejected.detail);
+        assert_eq!(late.delivery, failed.delivery);
+        Ok(())
     }
 }

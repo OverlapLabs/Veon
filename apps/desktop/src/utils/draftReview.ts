@@ -1,3 +1,4 @@
+import { mergeHandoffReceipt } from './handoff.ts';
 import type { DecisionRecord, UpsertDecisionDraftRequest } from '../types/protocol';
 
 /** A confirmed revision supplies the form fields, never the ID or signatures of a draft. */
@@ -16,6 +17,13 @@ export function pendingAmendment(base: DecisionRecord, decisions: DecisionRecord
 export function mergeDecision(current: DecisionRecord | undefined, incoming: DecisionRecord) {
   if (!current) return incoming;
   if (current.status === 'superseded' && incoming.status !== 'superseded') return current;
+  if (current.status === 'confirmed' && incoming.status === 'confirmed') {
+    // A slow HTTP response to adoption must not erase a newer session receipt or verification.
+    const byAgent = new Map((current.acks ?? []).map((ack) => [ack.participant_id, ack]));
+    const acks = (incoming.acks ?? []).map((ack) => mergeHandoffReceipt(byAgent.get(ack.participant_id), ack));
+    const latest = (current.evidences?.length ?? 0) > (incoming.evidences?.length ?? 0) ? current : incoming;
+    return { ...latest, acks };
+  }
   if (incoming.status !== 'draft') return incoming;
   if (current.status !== 'draft' || current.draft_revision > incoming.draft_revision) return current;
   if (current.draft_revision === incoming.draft_revision && reviewTerms(current) === reviewTerms(incoming)) {

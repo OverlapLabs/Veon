@@ -21,6 +21,8 @@ export type { CreateProjectRequest } from '../../../../crates/veon-protocol/bind
 export type { CreateRoomRequest } from '../../../../crates/veon-protocol/bindings/CreateRoomRequest';
 export type { CreateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/CreateWorkItemRequest';
 export type { DecisionAck } from '../../../../crates/veon-protocol/bindings/DecisionAck';
+export type { DecisionDelivery } from '../../../../crates/veon-protocol/bindings/DecisionDelivery';
+export type { DeliveryStatus } from '../../../../crates/veon-protocol/bindings/DeliveryStatus';
 export type { DecisionAckStatus } from '../../../../crates/veon-protocol/bindings/DecisionAckStatus';
 export type { DecisionKind } from '../../../../crates/veon-protocol/bindings/DecisionKind';
 export type { DiscussionReview } from '../../../../crates/veon-protocol/bindings/DiscussionReview';

@@ -39,6 +39,17 @@ test('late saves cannot undo signatures, restore older terms or reopen a closed 
   assert.equal(mergeDecision(retired, confirmed), retired);
 });
 
+test('a slow handoff response cannot revive reminders after verification', () => {
+  const pending = { participant_id: 'p', status: 'pending' };
+  const complete = { status: 'confirmed', evidences: [{ id: 'e' }], verification_status: 'verified', acks: [pending] };
+  const signed = { ...pending, status: 'adopted', updated_at: '2' };
+  const late = { status: 'confirmed', evidences: [], verification_status: 'unknown', acks: [signed] };
+  for (const merged of [mergeDecision(complete, late), mergeDecision(late, complete)]) {
+    assert.equal(merged.verification_status, 'verified');
+    assert.deepEqual(merged.acks, [signed]);
+  }
+});
+
 test('opening an amendment starts locally and resumes an existing draft for that revision only', () => {
   const base = { ...draft, room_id: 'r', id: 'v2', supersedes_decision_id: 'v1',
     status: 'confirmed', approved_by_user_ids: ['zhou'] };

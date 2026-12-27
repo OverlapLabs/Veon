@@ -77,6 +77,7 @@ impl RoomActor {
         confirmed.acks = target_agents
             .iter()
             .map(|agent| DecisionAck {
+                delivery: None,
                 participant_id: agent.id,
                 status: DecisionAckStatus::Pending,
                 detail: None,

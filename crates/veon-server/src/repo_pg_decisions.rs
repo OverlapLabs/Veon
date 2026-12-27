@@ -190,7 +190,7 @@ async fn load_acks_for_room(
     room_id: RoomId,
 ) -> Result<HashMap<Uuid, Vec<DecisionAck>>, ServerError> {
     let rows = sqlx::query(
-        "SELECT a.decision_id, a.participant_id, a.status, a.detail, a.updated_at
+        "SELECT a.decision_id, a.participant_id, a.status, a.detail, a.updated_at, a.delivery
          FROM decision_acks a INNER JOIN decisions d ON d.id = a.decision_id
          WHERE d.room_id = $1 ORDER BY a.updated_at ASC, a.participant_id ASC",
     )
@@ -208,7 +208,7 @@ async fn load_acks_for_ids(
         return Ok(HashMap::new());
     }
     let rows = sqlx::query(
-        "SELECT decision_id, participant_id, status, detail, updated_at
+        "SELECT decision_id, participant_id, status, detail, updated_at, delivery
          FROM decision_acks WHERE decision_id = ANY($1)
          ORDER BY updated_at ASC, participant_id ASC",
     )
@@ -227,6 +227,9 @@ fn collect_acks(
         let status_raw: String = row.try_get("status")?;
         map.entry(decision_id).or_default().push(DecisionAck {
             participant_id: ParticipantId::from_uuid(row.try_get("participant_id")?),
+            delivery: row
+                .try_get::<Option<Json<veon_protocol::DecisionDelivery>>, _>("delivery")?
+                .map(|r| r.0),
             status: parse_decision_ack_status(status_raw.as_str())?,
             detail: row.try_get("detail")?,
             updated_at: row.try_get("updated_at")?,

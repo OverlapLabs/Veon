@@ -364,7 +364,7 @@ async fn run_ws_turn_and_decision(
             room_id,
             participant_id: agent_id,
             status: DecisionAckStatus::Delivered,
-            detail: Some(".veon/rooms/decision.md".to_owned()),
+            detail: Some("veon:busy".to_owned()),
         }),
     )
     .await?;
@@ -389,6 +389,11 @@ async fn run_ws_turn_and_decision(
 async fn confirm_same_text_revision(server: &ManagedServer, first: &DecisionRecord) -> Result<()> {
     let path = format!("/api/v1/rooms/{}/decisions", first.room_id);
     let token = "dev:pg_lin:PG Lin";
+    let adopted: DecisionRecord = server
+        .post_json(&format!("{path}/{}/handoff-ack", first.id), token,
+            &json!({"participant_id":first.acks[0].participant_id, "status":"adopted", "detail":"reviewed"}))
+        .await?;
+    assert_eq!(adopted.acks[0].status, DecisionAckStatus::Adopted);
     let next: DecisionRecord = server
         .post_json(&format!("{path}/{}/amend", first.id), token, &json!({}))
         .await?;
@@ -556,7 +561,10 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
         joined.decisions[0]
             .acks
             .iter()
-            .any(|a| { a.participant_id == agent.id && a.status == DecisionAckStatus::Delivered })
+            .any(|a| a.participant_id == agent.id
+                && a.status == DecisionAckStatus::Adopted
+                && a.detail.as_deref() == Some("reviewed")
+                && a.delivery.as_ref().and_then(|d| d.detail.as_deref()) == Some("veon:busy"))
     );
     assert!(joined.participants.iter().any(|p| {
         p.id == agent.id

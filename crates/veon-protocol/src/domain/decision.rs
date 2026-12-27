@@ -108,7 +108,27 @@ impl Eq for AiProvenance {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct DecisionDelivery {
+    pub status: DeliveryStatus,
+    pub detail: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DeliveryStatus {
+    Delivered,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct DecisionAck {
+    // The latest actual delivery survives an independent adoption or rejection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delivery: Option<DecisionDelivery>,
     pub participant_id: ParticipantId,
     pub status: DecisionAckStatus,
     pub detail: Option<String>,

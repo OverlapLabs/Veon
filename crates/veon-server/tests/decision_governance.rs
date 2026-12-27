@@ -229,7 +229,8 @@ async fn structured_decision_governance_handoff_and_verification() -> Result<()>
         .error_for_status()?
         .json()
         .await?;
-    assert!(snap.contexts[0].last_handoff_at.is_some());
+    assert!(snap.contexts[0].last_handoff_at.is_none());
+    assert!(adopted.acks[0].delivery.is_none());
 
     let verified: DecisionRecord = client
         .post(format!(
@@ -383,13 +384,30 @@ async fn verify_regression(client: &Client, base: &str, decision: &DecisionRecor
     let late: DecisionRecord = client
         .post(format!("{url}/handoff-ack"))
         .bearer_auth("dev:lin:Lin")
-        .json(&json!({"participant_id": decision.acks[0].participant_id, "status":"delivered"}))
+        .json(&json!({"participant_id": decision.acks[0].participant_id, "status":"delivered", "detail":"veon:original"}))
         .send()
         .await?
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(late.acks, decision.acks);
+    let ack = &late.acks[0];
+    assert_eq!(ack.status, DecisionAckStatus::Adopted);
+    assert_eq!(ack.detail, decision.acks[0].detail);
+    assert_eq!(ack.updated_at, decision.acks[0].updated_at);
+    let receipt = ack.delivery.as_ref().context("missing session receipt")?;
+    assert_eq!(receipt.detail.as_deref(), Some("veon:original"));
+    let snapshot: RoomSnapshotPayload = client
+        .get(format!("{base}/api/v1/rooms/{}", decision.room_id))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(
+        snapshot.contexts[0].last_handoff_at,
+        Some(receipt.updated_at)
+    );
     let failed: DecisionRecord = client
         .post(format!("{url}/verify"))
         .bearer_auth("dev:lin:Lin")
@@ -404,7 +422,7 @@ async fn verify_regression(client: &Client, base: &str, decision: &DecisionRecor
         .await?;
     assert_eq!(failed.status, DecisionStatus::Confirmed);
     assert_eq!(failed.verification_status, VerificationStatus::Failed);
-    assert_eq!(failed.acks, decision.acks);
+    assert_eq!(failed.acks, late.acks);
     assert_eq!(failed.evidences.len(), 2);
     Ok(())
 }

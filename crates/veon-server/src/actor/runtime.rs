@@ -228,8 +228,12 @@ impl RoomActor {
                 let res = self.on_verify_decision(decision_id, request).await;
                 let _ = reply.send(res);
             }
-            RoomCommand::ReportDecisionAck { payload, reply } => {
-                let _ = reply.send(self.on_report_decision_ack(payload).await);
+            RoomCommand::ReportDecisionAck {
+                payload,
+                file_written,
+                reply,
+            } => {
+                let _ = reply.send(self.on_report_decision_ack(payload, file_written).await);
             }
             _ => {}
         }

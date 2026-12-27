@@ -1,4 +1,23 @@
-import type { AgentActionItem, DecisionRecord, ParticipantSummary } from '../types/protocol';
+import type { AgentActionItem, DecisionAck, DecisionDelivery, DecisionRecord, ParticipantSummary } from '../types/protocol';
+
+export function deliveryOf(ack: DecisionAck): DecisionDelivery | undefined {
+  if (ack.delivery) return ack.delivery;
+  if (ack.status === 'delivered' || ack.status === 'failed') {
+    return { status: ack.status, detail: ack.detail, updated_at: ack.updated_at };
+  }
+}
+
+export function mergeHandoffReceipt(current: DecisionAck | undefined, incoming: DecisionAck): DecisionAck {
+  if (!current) return incoming;
+  const explicit = (a: DecisionAck) => a.status === 'adopted' || a.status === 'rejected';
+  const preferCurrent = explicit(current) !== explicit(incoming) ? explicit(current)
+    : current.status !== 'pending' && (incoming.status === 'pending' || current.updated_at > incoming.updated_at);
+  const response = preferCurrent ? current : incoming;
+  const prior = deliveryOf(current);
+  const next = deliveryOf(incoming);
+  const delivery = prior && (!next || prior.updated_at > next.updated_at) ? prior : next;
+  return delivery ? { ...response, delivery } : response;
+}
 
 // Passing verification ends reminders for this version, without changing anyone's receipt.
 export function showHandoffProgress(decision: DecisionRecord) {

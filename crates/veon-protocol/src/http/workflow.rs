@@ -120,6 +120,10 @@ pub struct VerifyDecisionRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ReportHandoffAckRequest {
+    // Explicit file result from local writeback, never inferred from a requested strategy.
+    #[serde(default)]
+    #[ts(optional)]
+    pub file_written: Option<bool>,
     pub participant_id: ParticipantId,
     pub status: DecisionAckStatus,
     #[serde(default)]

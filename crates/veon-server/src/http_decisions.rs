@@ -190,13 +190,16 @@ pub(crate) async fn report_handoff_ack(
     };
 
     let updated = handle
-        .report_decision_ack(DecisionAckPayload {
-            decision_id,
-            room_id,
-            participant_id: req.participant_id,
-            status: req.status,
-            detail,
-        })
+        .report_handoff_result(
+            DecisionAckPayload {
+                decision_id,
+                room_id,
+                participant_id: req.participant_id,
+                status: req.status,
+                detail,
+            },
+            req.file_written == Some(true),
+        )
         .await?;
     Ok(Json(updated))
 }

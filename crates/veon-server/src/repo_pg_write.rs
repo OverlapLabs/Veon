@@ -258,11 +258,12 @@ pub(crate) async fn update_decision_ack(
     ack: &DecisionAck,
 ) -> Result<(), ServerError> {
     sqlx::query(
-        "INSERT INTO decision_acks (decision_id, participant_id, status, detail, updated_at)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO decision_acks (decision_id, participant_id, status, detail, updated_at, delivery)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (decision_id, participant_id) DO UPDATE SET
              status = EXCLUDED.status,
              detail = EXCLUDED.detail,
+             delivery = EXCLUDED.delivery,
              updated_at = EXCLUDED.updated_at",
     )
     .bind(decision_id.as_uuid())
@@ -270,6 +271,7 @@ pub(crate) async fn update_decision_ack(
     .bind(decision_ack_status_str(ack.status))
     .bind(&ack.detail)
     .bind(ack.updated_at)
+    .bind(ack.delivery.as_ref().map(Json))
     .execute(db)
     .await?;
     Ok(())

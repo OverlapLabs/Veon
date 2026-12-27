@@ -128,6 +128,7 @@ pub enum RoomCommand {
         reply: Reply<RoomSummary>,
     },
     ReportDecisionAck {
+        file_written: bool,
         payload: DecisionAckPayload,
         reply: Reply<DecisionRecord>,
     },

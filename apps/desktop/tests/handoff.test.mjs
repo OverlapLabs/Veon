@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { handoffInstruction, handoffTargets } from '../src/utils/handoff.ts';
+import { deliveryOf, handoffInstruction, handoffTargets, mergeHandoffReceipt } from '../src/utils/handoff.ts';
 
 const agent = { id: 'codex', display_name: 'Codex', room_id: 'r', owner_user_id: 'u', kind: 'agent', status: 'live' };
+
+test('signing and delivery merge independently in either network order', () => {
+  const failure = { participant_id: 'codex', status: 'failed', detail: 'veon:no-workspace', updated_at: '1' };
+  const adopted = { participant_id: 'codex', status: 'adopted', detail: '本人已采纳', updated_at: '2' };
+  const receipt = { status: 'delivered', detail: 'veon:original', updated_at: '3' };
+  const latest = { ...adopted, delivery: receipt };
+  assert.equal(deliveryOf(adopted), undefined);
+  for (const merged of [mergeHandoffReceipt(adopted, failure), mergeHandoffReceipt(failure, adopted)]) {
+    assert.equal(merged.status, 'adopted');
+    assert.equal(merged.detail, adopted.detail);
+    assert.equal(merged.delivery.detail, 'veon:no-workspace');
+    assert.deepEqual(mergeHandoffReceipt(merged, latest), latest);
+    assert.deepEqual(mergeHandoffReceipt(latest, merged), latest);
+  }
+});
 const decision = {
   room_id: 'r', id: 'd2', version: 2, supersedes_decision_id: 'd1', status: 'confirmed',
   content: '游标分页', acks: [{ participant_id: 'codex' }, { participant_id: 'claude' }],

@@ -978,41 +978,10 @@ export function useVeonStore() {
           });
           break;
         }
-        case 'handoff_status_updated': {
-          const h = env.payload;
-          updateSnapshots((prev) => {
-            let changed = false;
-            const next: Record<string, RoomSnapshotPayload> = { ...prev };
-            for (const [rid, snap] of Object.entries(prev)) {
-              if (snap.decisions.some((d) => d.id === h.decision_id)) {
-                changed = true;
-                next[rid] = {
-                  ...snap,
-                  decisions: snap.decisions.map((d) => {
-                    if (d.id !== h.decision_id) return d;
-                    const exists = d.acks.some((a) => a.participant_id === h.participant_id);
-                    const nextAck = {
-                      participant_id: h.participant_id,
-                      status: h.status,
-                      detail: h.detail,
-                      updated_at: new Date().toISOString(),
-                    };
-                    return {
-                      ...d,
-                      acks: exists
-                        ? d.acks.map((a) =>
-                            a.participant_id === h.participant_id ? nextAck : a,
-                          )
-                        : [...d.acks, nextAck],
-                    };
-                  }),
-                };
-              }
-            }
-            return changed ? next : prev;
-          });
+        case 'handoff_status_updated':
+          // The accompanying decision_updated carries both receipts and their server timestamps.
+          // The compact event is for Bridge invitation tracking only.
           break;
-        }
         case 'error': {
           showToast('error', `${env.payload.code}: ${env.payload.message}`);
           break;

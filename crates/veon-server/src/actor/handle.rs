@@ -306,8 +306,20 @@ impl RoomActorHandle {
         &self,
         payload: DecisionAckPayload,
     ) -> Result<DecisionRecord, ServerError> {
-        self.call(|reply| RoomCommand::ReportDecisionAck { payload, reply })
-            .await
+        self.report_handoff_result(payload, false).await
+    }
+
+    pub(crate) async fn report_handoff_result(
+        &self,
+        payload: DecisionAckPayload,
+        file_written: bool,
+    ) -> Result<DecisionRecord, ServerError> {
+        self.call(|reply| RoomCommand::ReportDecisionAck {
+            payload,
+            file_written,
+            reply,
+        })
+        .await
     }
 
     pub async fn device_connected(&self, user_id: UserId, device_id: DeviceId) {
