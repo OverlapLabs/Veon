@@ -198,7 +198,7 @@ async fn structured_decision_governance_handoff_and_verification() -> Result<()>
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(confirmed.status, DecisionStatus::HandedOff);
+    assert_eq!(confirmed.status, DecisionStatus::Confirmed);
 
     let adopted: DecisionRecord = client
         .post(format!(
@@ -251,8 +251,10 @@ async fn structured_decision_governance_handoff_and_verification() -> Result<()>
         .error_for_status()?
         .json()
         .await?;
-    assert_eq!(verified.status, DecisionStatus::Verified);
+    assert_eq!(verified.status, DecisionStatus::Confirmed);
     assert_eq!(verified.verification_status, VerificationStatus::Verified);
+    assert_eq!(verified.acks, adopted.acks);
+    verify_regression(&client, &base, &verified).await?;
     Ok(())
 }
 
@@ -345,5 +347,48 @@ async fn amend_and_emergency_override_supersede_old_decision_from_baseline() -> 
     .await??;
     assert_eq!(turn.baseline_decisions.len(), 1);
     assert_eq!(turn.baseline_decisions[0].id, v2.id);
+    Ok(())
+}
+
+async fn verify_regression(client: &Client, base: &str, decision: &DecisionRecord) -> Result<()> {
+    let url = format!(
+        "{base}/api/v1/rooms/{}/decisions/{}",
+        decision.room_id, decision.id
+    );
+    let late: DecisionRecord = client
+        .post(format!("{url}/handoff-ack"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({"participant_id": decision.acks[0].participant_id, "status":"delivered"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(late.acks, decision.acks);
+    let failed: DecisionRecord = client
+        .post(format!("{url}/verify"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({"evidences": [{
+            "kind": "human_signoff", "reference": "pagination review",
+            "summary": "Cursor repeats a row.", "verification_status": "failed"
+        }]}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(failed.status, DecisionStatus::Confirmed);
+    assert_eq!(failed.verification_status, VerificationStatus::Failed);
+    assert_eq!(failed.acks, decision.acks);
+    assert_eq!(failed.evidences.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn legacy_consensus_states_normalize_to_confirmed() -> Result<()> {
+    for old in ["handed_off", "verified"] {
+        let status = serde_json::from_value::<DecisionStatus>(json!(old))?;
+        assert_eq!(serde_json::to_value(status)?, json!("confirmed"));
+    }
     Ok(())
 }

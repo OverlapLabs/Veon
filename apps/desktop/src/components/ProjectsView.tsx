@@ -1,3 +1,4 @@
+import { DecisionProgress } from './DecisionProgress';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
@@ -920,10 +921,7 @@ export function ProjectsView({
                   ) : (
                     <div className="patch-list">
                       {[...snapshot.decisions].reverse().map((dec) => {
-                        const isEffective =
-                          dec.status === 'confirmed' ||
-                          dec.status === 'handed_off' ||
-                          dec.status === 'verified';
+                        const isEffective = dec.status === 'confirmed';
                         const sourceRoom = rooms.find((r) => r.id === dec.room_id);
                         return (
                           <article
@@ -933,21 +931,9 @@ export function ProjectsView({
                             <div className="patch-card-heading">
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                 <strong>{dec.title || '结构化决策'}</strong>
-                                <span
-                                  className={`workflow-pill ${
-                                    dec.status === 'verified'
-                                      ? 'green'
-                                      : isEffective
-                                        ? 'blue'
-                                        : dec.status === 'draft'
-                                          ? 'amber'
-                                          : 'neutral'
-                                  }`}
-                                >
-                                  v{dec.version} · {dec.status}
-                                </span>
+                                <DecisionProgress decision={dec} />
                                 {dec.evidences.length > 0 && (
-                                  <span className="workflow-pill green">
+                                  <span className="workflow-pill neutral">
                                     {dec.evidences.length} 项证据
                                   </span>
                                 )}

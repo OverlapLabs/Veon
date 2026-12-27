@@ -264,23 +264,14 @@ pub(crate) const fn decision_status_str(status: DecisionStatus) -> &'static str 
     match status {
         DecisionStatus::Draft => "draft",
         DecisionStatus::Confirmed => "confirmed",
-        DecisionStatus::HandedOff => "handed_off",
-        DecisionStatus::Verified => "verified",
         DecisionStatus::Superseded => "superseded",
     }
 }
 
 pub(crate) fn parse_decision_status(raw: &str) -> Result<DecisionStatus, ServerError> {
-    match raw {
-        "draft" => Ok(DecisionStatus::Draft),
-        "confirmed" => Ok(DecisionStatus::Confirmed),
-        "handed_off" => Ok(DecisionStatus::HandedOff),
-        "verified" => Ok(DecisionStatus::Verified),
-        "superseded" => Ok(DecisionStatus::Superseded),
-        other => Err(ServerError::Internal(format!(
-            "unexpected decision status in database: {other}"
-        ))),
-    }
+    DecisionStatus::from_label(raw).ok_or_else(|| {
+        ServerError::Internal(format!("unexpected decision status in database: {raw}"))
+    })
 }
 
 pub(crate) const fn verification_status_str(status: VerificationStatus) -> &'static str {

@@ -16,21 +16,38 @@ pub enum DecisionAckStatus {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum DecisionStatus {
     #[default]
     Draft,
     Confirmed,
-    HandedOff,
-    Verified,
     Superseded,
 }
 
+impl<'de> Deserialize<'de> for DecisionStatus {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::from_label(&raw).ok_or_else(|| {
+            serde::de::Error::unknown_variant(&raw, &["draft", "confirmed", "superseded"])
+        })
+    }
+}
+
 impl DecisionStatus {
+    /// Accept historical values on input only. New records always use the three consensus states.
+    pub fn from_label(raw: &str) -> Option<Self> {
+        match raw {
+            "draft" => Some(Self::Draft),
+            "confirmed" | "handed_off" | "verified" => Some(Self::Confirmed),
+            "superseded" => Some(Self::Superseded),
+            _ => None,
+        }
+    }
+
     pub const fn is_effective_baseline(self) -> bool {
-        matches!(self, Self::Confirmed | Self::HandedOff | Self::Verified)
+        matches!(self, Self::Confirmed)
     }
 }
 

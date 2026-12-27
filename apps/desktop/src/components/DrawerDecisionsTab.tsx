@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
   Copy,
   FilePenLine,
   FolderGit2,
@@ -13,15 +11,14 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  XCircle,
 } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
 import type {
   DecisionRecord,
-  DecisionStatus,
   HandoffStrategy,
   RoomSnapshotPayload,
 } from '../types/protocol';
+import { DecisionProgress, HandoffChip, verification } from './DecisionProgress';
 import { formatShortTime } from './Avatar';
 
 interface DrawerDecisionsTabProps {
@@ -33,14 +30,6 @@ interface DrawerDecisionsTabProps {
   onGenerateRoadmapPatch?: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
-
-const STATUS_META: Record<DecisionStatus, { label: string; cls: string }> = {
-  draft: { label: '草案 Draft', cls: 'amber' },
-  confirmed: { label: '已拍板 Confirmed', cls: 'blue' },
-  handed_off: { label: '已交接 HandedOff', cls: 'blue' },
-  verified: { label: '已验收 Verified', cls: 'green' },
-  superseded: { label: '已替代 Superseded', cls: 'neutral' },
-};
 
 export function DrawerDecisionsTab({
   snapshot,
@@ -58,7 +47,7 @@ export function DrawerDecisionsTab({
     (p) => p.kind === 'agent' && p.status !== 'detached' && p.owner_user_id === currentUserId,
   );
   const activeDecisions = decisions.filter(
-    (d) => d.status === 'confirmed' || d.status === 'handed_off' || d.status === 'verified',
+    (d) => d.status === 'confirmed',
   );
 
   const [autoWriteback, setAutoWriteback] = useState(false);
@@ -66,7 +55,8 @@ export function DrawerDecisionsTab({
   const [rejectingKey, setRejectingKey] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [evKind, setEvKind] = useState('test_pass');
+  const [evKind, setEvKind] = useState('human_signoff');
+  const [passed, setPassed] = useState(true);
   const [evRef, setEvRef] = useState('');
   const [evSummary, setEvSummary] = useState('');
   const [expandedAckDetails, setExpandedAckDetails] = useState<Record<string, boolean>>({});
@@ -126,7 +116,7 @@ export function DrawerDecisionsTab({
   };
 
   const handleVerify = async (decisionId: string) => {
-    if (!evRef.trim() || !evSummary.trim()) {
+    if ((evKind !== 'human_signoff' && !evRef.trim()) || !evSummary.trim()) {
       onToast('error', '请填写证据引用与摘要（如测试命令 / PR 链接）');
       return;
     }
@@ -136,9 +126,9 @@ export function DrawerDecisionsTab({
         evidences: [
           {
             kind: evKind,
-            reference: evRef.trim(),
+            reference: evKind === 'human_signoff' ? `user:${currentUserId}` : evRef.trim(),
             summary: evSummary.trim(),
-            verification_status: 'verified',
+            verification_status: passed ? 'verified' : 'failed',
           },
         ],
       });
@@ -146,9 +136,9 @@ export function DrawerDecisionsTab({
       setVerifyingId(null);
       setEvRef('');
       setEvSummary('');
-      onToast('success', '已绑定验收证据并将决策标记为 Verified');
+      onToast('success', passed ? '已记录验收通过' : '已记录验收失败，等待重新验收');
     } catch (err) {
-      onToast('error', `提交验收证据失败：${String(err)}`);
+      onToast('error', `记录验收结果失败：${String(err)}`);
     } finally {
       setBusyKey(null);
     }
@@ -269,9 +259,7 @@ export function DrawerDecisionsTab({
         </div>
       ) : (
         [...decisions].reverse().map((d) => {
-          const meta = STATUS_META[d.status];
-          const isEffective =
-            d.status === 'confirmed' || d.status === 'handed_off' || d.status === 'verified';
+          const isEffective = d.status === 'confirmed';
           const overdue = isDraftOverdue(d);
           return (
             <div
@@ -294,8 +282,7 @@ export function DrawerDecisionsTab({
               </h4>
 
               <div className="governance-summary-pills" style={{ marginBottom: 8 }}>
-                <span className={`workflow-pill ${meta.cls}`}>{meta.label}</span>
-                <span className="workflow-pill neutral">v{d.version}</span>
+                <DecisionProgress decision={d} />
                 {d.emergency_override && (
                   <span className="workflow-pill red" title={d.emergency_reason ?? ''}>
                     紧急覆盖
@@ -349,7 +336,9 @@ export function DrawerDecisionsTab({
                   <ul>
                     {d.evidences.map((ev) => (
                       <li key={ev.id}>
-                        <code>{ev.kind}</code> · {ev.summary} (<code>{ev.reference}</code>)
+                        <span className={`verification-result ${ev.verification_status}`}>
+                          {verification[ev.verification_status]}
+                        </span> · {ev.summary} <code>{ev.reference}</code>
                       </li>
                     ))}
                   </ul>
@@ -381,7 +370,13 @@ export function DrawerDecisionsTab({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() => setVerifyingId(verifyingId === d.id ? null : d.id)}
+                      onClick={() => {
+                        setEvKind('human_signoff');
+                        setEvRef('');
+                        setEvSummary('');
+                        setPassed(true);
+                        setVerifyingId(verifyingId === d.id ? null : d.id);
+                      }}
                     >
                       <ShieldCheck size={12} />
                       <span>验收</span>
@@ -411,38 +406,39 @@ export function DrawerDecisionsTab({
                 )}
               </div>
 
-              {verifyingId === d.id && !isArchived && (
+              {verifyingId === d.id && isEffective && !isArchived && (
                 <div className="inline-verify-box">
-                  <select
-                    className="select"
-                    value={evKind}
-                    onChange={(e) => setEvKind(e.target.value)}
-                  >
-                    <option value="test_pass">自动化测试通过 (test_pass)</option>
-                    <option value="build_pass">构建通过 (build_pass)</option>
-                    <option value="pr_merged">PR 已合并 (pr_merged)</option>
-                    <option value="artifact">关键工件 (artifact)</option>
-                    <option value="human_signoff">人工验收签字 (human_signoff)</option>
+                  <select className="select" aria-label="验收方式" value={evKind}
+                    onChange={(e) => setEvKind(e.target.value)}>
+                    <option value="human_signoff">人工验收</option>
+                    <option value="test">测试记录</option>
+                    <option value="build">构建记录</option>
+                    <option value="pr">合并请求</option>
+                    <option value="artifact">交付物</option>
                   </select>
-                  <input
-                    className="input"
-                    value={evRef}
-                    onChange={(e) => setEvRef(e.target.value)}
-                    placeholder="引用链接 / 命令 / Commit SHA"
-                  />
+                  <select className="select" aria-label="验收结果" value={passed ? 'verified' : 'failed'}
+                    onChange={(e) => setPassed(e.target.value === 'verified')}>
+                    <option value="verified">验收通过</option>
+                    <option value="failed">验收失败</option>
+                  </select>
+                  {evKind !== 'human_signoff' && (
+                    <input className="input" value={evRef} onChange={(e) => setEvRef(e.target.value)}
+                      placeholder="链接、命令或提交号" aria-label="证据引用" />
+                  )}
                   <input
                     className="input"
                     value={evSummary}
                     onChange={(e) => setEvSummary(e.target.value)}
-                    placeholder="验收摘要（例如 cargo test 全部通过）"
+                    aria-label="验收说明"
+                    placeholder={passed ? '说明通过了哪些验收标准' : '记录未通过的原因'}
                   />
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    disabled={busyKey === `verify:${d.id}`}
+                    disabled={Boolean(busyKey) || !evSummary.trim() || (evKind !== 'human_signoff' && !evRef.trim())}
                     onClick={() => void handleVerify(d.id)}
                   >
-                    提交验收证据
+                    记录验收结果
                   </button>
                 </div>
               )}
@@ -458,33 +454,12 @@ export function DrawerDecisionsTab({
                     const canSignOff =
                       isOwnedByMe &&
                       !isArchived &&
-                      (d.status === 'confirmed' || d.status === 'handed_off') &&
+                      isEffective &&
                       ack.status !== 'adopted';
-                    const statusLabel =
-                      ack.status === 'adopted'
-                        ? '已采纳'
-                        : ack.status === 'rejected'
-                          ? '已拒绝'
-                          : ack.status === 'delivered'
-                            ? '待签收'
-                            : ack.status === 'failed'
-                              ? '失败'
-                              : '同步中';
                     return (
                       <div key={ack.participant_id} className="handoff-ack-row">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span className={`ack-chip ${ack.status}`}>
-                            {ack.status === 'adopted' || ack.status === 'delivered' ? (
-                              <CheckCircle2 size={12} />
-                            ) : ack.status === 'rejected' || ack.status === 'failed' ? (
-                              <XCircle size={12} />
-                            ) : (
-                              <Clock size={12} />
-                            )}
-                            <span>
-                              {ackAgentName} · {statusLabel}
-                            </span>
-                          </span>
+                          <HandoffChip name={ackAgentName} ack={ack} />
                           {ack.detail && (
                             <button
                               type="button"

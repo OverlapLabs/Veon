@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Download,
   FileCode2,
   GitBranch,
@@ -19,7 +18,6 @@ import {
   Pin,
   Sparkles,
   X,
-  XCircle,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -38,6 +36,7 @@ import type {
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
 import { latestBoundary } from '../utils/round';
+import { DecisionProgress, HandoffChip } from './DecisionProgress';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
   Avatar,
@@ -147,8 +146,14 @@ function hasDecisionProposalHint(content: string): boolean {
 function findDecisionForMessage(
   msg: RoomMessage,
   decisions: DecisionRecord[],
+  checkpoints: Checkpoint[],
 ): DecisionRecord | undefined {
-  return decisions.find((d) => d.content === msg.content);
+  // Confirmation seals the previous sequence just before publishing its message.
+  const seal = checkpoints.find((cp) => cp.kind === 'decision' && cp.boundary_seq + 1 === msg.seq);
+  const linked = seal && decisions.find((d) => d.status !== 'draft' && d.source_checkpoint_id === seal.id);
+  if (linked) return linked;
+  const legacy = decisions.filter((d) => d.status !== 'draft' && d.content === msg.content);
+  return legacy.length === 1 ? legacy[0] : undefined;
 }
 
 function findContextForMessage(
@@ -182,13 +187,14 @@ function messageMatchesAgent(
   msg: RoomMessage,
   agent: ParticipantSummary,
   decisions: DecisionRecord[],
+  checkpoints: Checkpoint[],
 ): boolean {
   if (msg.kind === 'system') return false;
   if (msg.sender_participant_id === agent.id) return true;
   if (msg.mentions.includes(agent.id)) return true;
   if (textMentionsName(msg.content, agent.display_name)) return true;
   if (msg.kind === 'decision') {
-    const linked = findDecisionForMessage(msg, decisions);
+    const linked = findDecisionForMessage(msg, decisions, checkpoints);
     if (linked?.acks.some((ack) => ack.participant_id === agent.id)) {
       return true;
     }
@@ -374,7 +380,7 @@ export function MessageFeed({
 
   const visibleMessages = useMemo(() => {
     if (selectedAgent) {
-      return messages.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions));
+      return messages.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions, checkpoints));
     }
     if (!showHistoricalRounds && latestSealingCheckpoint && foldedHistoryCount > 0) {
       return messages.filter((msg) => msg.seq > latestSealingCheckpoint.boundary_seq);
@@ -382,6 +388,7 @@ export function MessageFeed({
     return messages;
   }, [
     decisions,
+    checkpoints,
     foldedHistoryCount,
     latestSealingCheckpoint,
     messages,
@@ -1067,7 +1074,7 @@ export function MessageFeed({
     const linkedContext =
       msg.kind === 'context_card' ? findContextForMessage(msg, contexts) : undefined;
     const linkedDecision =
-      msg.kind === 'decision' ? findDecisionForMessage(msg, decisions) : undefined;
+      msg.kind === 'decision' ? findDecisionForMessage(msg, decisions, checkpoints) : undefined;
 
     if (msg.kind === 'context_card') {
       const isExpanded = Boolean(expandedCards[msg.id]);
@@ -1188,12 +1195,11 @@ export function MessageFeed({
           )}
 
           {msg.kind === 'decision' ? (
-            <div className="feishu-decision-card">
+            <div className={`feishu-decision-card ${linkedDecision?.status ?? ''}`}>
               <div className="feishu-decision-head">
-                <span className="decision-badge">
-                  <CheckCircle2 size={14} />
-                  群决策
-                </span>
+                {linkedDecision ? <DecisionProgress decision={linkedDecision} /> : (
+                  <span className="decision-badge"><CheckCircle2 size={14} />群决策</span>
+                )}
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
@@ -1205,35 +1211,12 @@ export function MessageFeed({
               <div className="msg-text" style={{ fontWeight: 500 }}>
                 <MarkdownMessage text={msg.content} participantNames={participantNames} />
               </div>
-              {linkedDecision && linkedDecision.acks.length > 0 && (
+              {linkedDecision?.status === 'confirmed' && linkedDecision.acks.length > 0 && (
                 <div className="ack-list">
-                  {linkedDecision.acks.map((ack) => {
-                    const target = participantById.get(ack.participant_id);
-                    const label = target?.display_name ?? adapterLabel(target?.adapter_kind);
-                    return (
-                      <span
-                        key={ack.participant_id}
-                        className={`ack-chip ${ack.status}`}
-                        title={ack.detail ?? undefined}
-                      >
-                        {ack.status === 'delivered' ? (
-                          <CheckCircle2 size={12} />
-                        ) : ack.status === 'failed' ? (
-                          <XCircle size={12} />
-                        ) : (
-                          <Clock size={12} />
-                        )}
-                        <span>
-                          {label} ·{' '}
-                          {ack.status === 'delivered'
-                            ? '已回写'
-                            : ack.status === 'failed'
-                              ? '失败'
-                              : '同步中'}
-                        </span>
-                      </span>
-                    );
-                  })}
+                  {linkedDecision.acks.map((ack) => (
+                    <HandoffChip key={ack.participant_id} ack={ack}
+                      name={participantById.get(ack.participant_id)?.display_name ?? 'Agent'} />
+                  ))}
                 </div>
               )}
             </div>

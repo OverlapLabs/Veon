@@ -2722,6 +2722,25 @@ code {
   color: var(--status-green-text);
 }
 
+.decision-progress {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.verification-result.verified { color: var(--status-green-text); }
+.verification-result.failed { color: var(--status-red); }
+.verification-result.pending { color: var(--status-amber-text); }
+
+.feishu-decision-card.superseded {
+  border-top-color: var(--border-strong);
+  color: var(--text-muted);
+}
+
 .ack-list {
   display: flex;
   flex-wrap: wrap;
@@ -2745,9 +2764,8 @@ code {
 }
 
 .ack-chip.delivered {
-  background: var(--status-green-bg);
-  color: var(--status-green-text);
-  border-color: var(--status-green-border);
+  color: var(--accent-primary);
+  background: var(--accent-primary-soft);
 }
 
 .ack-chip.failed {

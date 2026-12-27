@@ -1,10 +1,10 @@
 use chrono::Utc;
 use veon_protocol::{
     AmendDecisionRequest, CheckpointKind, DecisionAck, DecisionAckPayload, DecisionAckStatus,
-    DecisionId, DecisionKind, DecisionRecord, DecisionStatus, DecisionStatusPayload,
-    DecisionSyncPayload, EvidenceId, EvidenceRecord, HandoffStatusUpdatedPayload, MessageKind,
-    OrchestratorError, RoomState, UpsertDecisionDraftRequest, UserId, VerificationStatus,
-    VerifyDecisionRequest, WsEvent,
+    DecisionId, DecisionKind, DecisionRecord, DecisionStatusPayload, DecisionSyncPayload,
+    EvidenceId, EvidenceRecord, HandoffStatusUpdatedPayload, MessageKind, OrchestratorError,
+    RoomState, UpsertDecisionDraftRequest, UserId, VerificationStatus, VerifyDecisionRequest,
+    WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -31,7 +31,7 @@ impl RoomActor {
             })?;
         if !old.status.is_effective_baseline() {
             return Err(ServerError::InvalidPayload(
-                "only active confirmed/handed_off/verified decisions can be amended".to_owned(),
+                "only confirmed decisions can be amended".to_owned(),
             ));
         }
 
@@ -93,6 +93,17 @@ impl RoomActor {
                 "at least one verification evidence is required".to_owned(),
             ));
         }
+        let index = self
+            .decisions
+            .iter()
+            .position(|d| d.id == decision_id)
+            .ok_or_else(|| ServerError::NotFound(format!("decision {decision_id} not found")))?;
+        let mut updated = self.decisions[index].clone();
+        if !updated.status.is_effective_baseline() {
+            return Err(ServerError::InvalidPayload(
+                "only confirmed decisions can be verified".to_owned(),
+            ));
+        }
         let mut created_evidences = Vec::new();
         for ev in req.evidences {
             if ev.kind.trim().is_empty()
@@ -113,41 +124,31 @@ impl RoomActor {
                     .unwrap_or(VerificationStatus::Verified),
                 created_at: Utc::now(),
             };
-            self.repo.save_evidence(&record).await?;
             created_evidences.push(record);
         }
 
-        let updated = {
-            let slot = self
-                .decisions
-                .iter_mut()
-                .find(|d| d.id == decision_id)
-                .ok_or_else(|| {
-                    ServerError::NotFound(format!("decision {decision_id} not found"))
-                })?;
-            if !slot.status.is_effective_baseline() {
-                return Err(ServerError::InvalidPayload(
-                    "only confirmed or handed_off decisions can be verified".to_owned(),
-                ));
-            }
-            for ev in created_evidences {
-                slot.evidence_refs.push(ev.id);
-                slot.evidences.push(ev);
-            }
-            let has_verified = slot
-                .evidences
-                .iter()
-                .any(|ev| ev.verification_status == VerificationStatus::Verified);
-            if has_verified {
-                slot.status = DecisionStatus::Verified;
-                slot.verification_status = VerificationStatus::Verified;
-            } else {
-                slot.verification_status = VerificationStatus::Pending;
-            }
-            slot.clone()
+        // Each submission is a new assessment. A past success cannot mask a regression.
+        updated.verification_status = if created_evidences
+            .iter()
+            .any(|ev| ev.verification_status == VerificationStatus::Failed)
+        {
+            VerificationStatus::Failed
+        } else if created_evidences
+            .iter()
+            .all(|ev| ev.verification_status == VerificationStatus::Verified)
+        {
+            VerificationStatus::Verified
+        } else {
+            VerificationStatus::Pending
         };
+        for ev in created_evidences {
+            self.repo.save_evidence(&ev).await?;
+            updated.evidence_refs.push(ev.id);
+            updated.evidences.push(ev);
+        }
         self.repo.save_decision(&updated).await?;
-        if updated.status == DecisionStatus::Verified {
+        self.decisions[index] = updated.clone();
+        if updated.verification_status == VerificationStatus::Verified {
             self.emit(WsEvent::DecisionVerified(DecisionStatusPayload {
                 decision_id: updated.id,
                 status: updated.status,
@@ -178,18 +179,30 @@ impl RoomActor {
                 payload.decision_id
             )));
         };
-        self.repo
-            .update_decision_ack(self.summary.id, payload.decision_id, &ack)
-            .await?;
-        if let Some(existing) = record
+        if !record.status.is_effective_baseline() {
+            return Err(ServerError::InvalidPayload(
+                "handoff is no longer active".to_owned(),
+            ));
+        }
+        let existing = record
             .acks
             .iter_mut()
             .find(|a| a.participant_id == ack.participant_id)
-        {
-            *existing = ack;
-        } else {
-            record.acks.push(ack);
+            .ok_or_else(|| ServerError::InvalidPayload("not a handoff recipient".to_owned()))?;
+        // Late delivery receipts must not erase a participant's explicit response.
+        if matches!(
+            existing.status,
+            DecisionAckStatus::Adopted | DecisionAckStatus::Rejected
+        ) && !matches!(
+            ack.status,
+            DecisionAckStatus::Adopted | DecisionAckStatus::Rejected
+        ) {
+            return Ok(record.clone());
         }
+        self.repo
+            .update_decision_ack(self.summary.id, payload.decision_id, &ack)
+            .await?;
+        *existing = ack;
         let updated = record.clone();
         self.emit(WsEvent::HandoffStatusUpdated(HandoffStatusUpdatedPayload {
             decision_id: payload.decision_id,

@@ -210,7 +210,13 @@ impl RoomActor {
         let target_agents: Vec<_> = self
             .participants
             .iter()
-            .filter(|p| p.kind == ParticipantKind::Agent && p.status == ParticipantStatus::Live)
+            .filter(|p| {
+                p.kind == ParticipantKind::Agent
+                    && matches!(
+                        p.status,
+                        ParticipantStatus::Live | ParticipantStatus::Offline
+                    )
+            })
             .cloned()
             .collect();
         let acks: Vec<_> = target_agents
@@ -231,11 +237,7 @@ impl RoomActor {
                 .ok_or_else(|| {
                     ServerError::NotFound(format!("decision {decision_id} not found"))
                 })?;
-            slot.status = if target_agents.is_empty() {
-                DecisionStatus::Confirmed
-            } else {
-                DecisionStatus::HandedOff
-            };
+            slot.status = DecisionStatus::Confirmed;
             slot.source_checkpoint_id = Some(checkpoint.id);
             slot.confirmed_by_user_id = Some(actor_user_id);
             slot.confirmed_at = Some(now);
@@ -259,6 +261,11 @@ impl RoomActor {
                 "superseded decision {old_id} not found"
             )));
         };
+        if !old.status.is_effective_baseline() {
+            return Err(ServerError::InvalidPayload(
+                "amend the latest confirmed version of the decision".to_owned(),
+            ));
+        }
         old.status = DecisionStatus::Superseded;
         let snapshot = old.clone();
         self.repo.save_decision(&snapshot).await?;

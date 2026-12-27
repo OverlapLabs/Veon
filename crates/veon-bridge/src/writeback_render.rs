@@ -276,8 +276,6 @@ const fn decision_status_label(status: DecisionStatus) -> &'static str {
     match status {
         DecisionStatus::Draft => "draft",
         DecisionStatus::Confirmed => "confirmed",
-        DecisionStatus::HandedOff => "handed_off",
-        DecisionStatus::Verified => "verified",
         DecisionStatus::Superseded => "superseded",
     }
 }

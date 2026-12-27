@@ -198,8 +198,6 @@ impl PromptLabel for veon_protocol::DecisionRecord {
         match self.status {
             veon_protocol::DecisionStatus::Draft => "draft",
             veon_protocol::DecisionStatus::Confirmed => "confirmed",
-            veon_protocol::DecisionStatus::HandedOff => "handed_off",
-            veon_protocol::DecisionStatus::Verified => "verified",
             veon_protocol::DecisionStatus::Superseded => "superseded",
         }
     }
