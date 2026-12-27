@@ -10,8 +10,8 @@ use veon_protocol::{
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
-    decision_ack_status_str, decision_kind_str, decision_status_str, parse_decision_ack_status,
-    parse_decision_kind, parse_decision_status, parse_verification_status, verification_status_str,
+    decision_kind_str, decision_status_str, parse_decision_ack_status, parse_decision_kind,
+    parse_decision_status, parse_verification_status, verification_status_str,
 };
 
 const DECISION_SELECT_COLUMNS: &str = "id, room_id, author_user_id, title, content, decision_kind,
@@ -83,7 +83,9 @@ pub(crate) async fn save_decision(
 ) -> Result<(), ServerError> {
     let mut tx = pool.begin().await?;
     upsert_decision_row(&mut tx, decision).await?;
-    upsert_decision_acks(&mut tx, decision.id, &decision.acks).await?;
+    for ack in &decision.acks {
+        crate::repo_pg_write::update_decision_ack(&mut *tx, decision.id, ack).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -158,29 +160,6 @@ async fn upsert_decision_row(
     .bind(d.discussion_review.as_ref().map(Json))
     .execute(&mut **tx)
     .await?;
-    Ok(())
-}
-
-async fn upsert_decision_acks(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    decision_id: DecisionId,
-    acks: &[DecisionAck],
-) -> Result<(), ServerError> {
-    for ack in acks {
-        sqlx::query(
-            "INSERT INTO decision_acks (decision_id, participant_id, status, detail, updated_at)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (decision_id, participant_id) DO UPDATE SET
-                 status = EXCLUDED.status, detail = EXCLUDED.detail, updated_at = EXCLUDED.updated_at",
-        )
-        .bind(decision_id.as_uuid())
-        .bind(ack.participant_id.as_uuid())
-        .bind(decision_ack_status_str(ack.status))
-        .bind(&ack.detail)
-        .bind(ack.updated_at)
-        .execute(&mut **tx)
-        .await?;
-    }
     Ok(())
 }
 

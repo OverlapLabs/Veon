@@ -7,6 +7,7 @@ mod drafts;
 mod effects;
 mod governance;
 mod handle;
+mod handoffs;
 mod mentions;
 mod registry;
 mod restore;

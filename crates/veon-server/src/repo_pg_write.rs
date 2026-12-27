@@ -253,7 +253,7 @@ pub(crate) async fn append_message(
 }
 
 pub(crate) async fn update_decision_ack(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     decision_id: DecisionId,
     ack: &DecisionAck,
 ) -> Result<(), ServerError> {
@@ -270,7 +270,7 @@ pub(crate) async fn update_decision_ack(
     .bind(decision_ack_status_str(ack.status))
     .bind(&ack.detail)
     .bind(ack.updated_at)
-    .execute(pool)
+    .execute(db)
     .await?;
     Ok(())
 }
