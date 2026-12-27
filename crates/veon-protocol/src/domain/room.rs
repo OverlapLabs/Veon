@@ -5,6 +5,7 @@ use ts_rs::TS;
 use crate::attachments::MessageAttachment;
 use crate::domain::decision::AiProvenance;
 use crate::domain::governance::RoomGovernancePolicy;
+use crate::domain::turn::TurnAbortReason;
 use crate::ids::{
     CheckpointId, ContextPacketId, DeviceId, MessageId, ParticipantId, ProjectId, RoomId,
     TurnRunId, UserId, WorkItemId,
@@ -286,83 +287,4 @@ pub struct RoomMessage {
     #[serde(default)]
     pub abort_reason: Option<TurnAbortReason>,
     pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum AgentQueueState {
-    Queued,
-    Deferred,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct QueuedAgentTurn {
-    pub participant_id: ParticipantId,
-    pub state: AgentQueueState,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub trigger_seq: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct TurnActivityEntry {
-    pub status_text: String,
-    #[serde(default)]
-    pub active_file: Option<String>,
-    pub timestamp: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ActiveTurnSnapshot {
-    pub turn: TurnRun,
-    pub status_text: String,
-    pub active_file: Option<String>,
-    #[serde(default)]
-    pub activity_log: Vec<TurnActivityEntry>,
-    pub partial_content: String,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub trigger_seq: Option<i64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum TurnRunStatus {
-    Queued,
-    Streaming,
-    Done,
-    Aborted,
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum TurnAbortReason {
-    HumanInterrupt,
-    ManualStop,
-    LeaseExpired,
-    DeviceDisconnected,
-    PolicyBlocked,
-    BridgeError,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct TurnRun {
-    pub id: TurnRunId,
-    pub room_id: RoomId,
-    pub participant_id: ParticipantId,
-    pub device_id: DeviceId,
-    pub round_index: u8,
-    pub round_limit: u8,
-    pub status: TurnRunStatus,
-    pub abort_reason: Option<TurnAbortReason>,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: Option<DateTime<Utc>>,
 }

@@ -2,6 +2,7 @@ mod decision;
 mod governance;
 mod project;
 mod room;
+mod turn;
 
 pub use crate::attachments::{
     MAX_IMAGE_ATTACHMENT_BYTES, MAX_MESSAGE_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES,
@@ -11,6 +12,7 @@ pub use decision::*;
 pub use governance::*;
 pub use project::*;
 pub use room::*;
+pub use turn::*;
 
 /// Wire protocol version incremented on breaking frame changes.
 pub const PROTOCOL_VERSION: u8 = 1;
