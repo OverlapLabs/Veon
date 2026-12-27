@@ -36,7 +36,7 @@ import type {
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
 import { latestBoundary, roomHistory } from '../utils/round';
-import { DecisionProgress, HandoffChip } from './DecisionProgress';
+import { DecisionProgress } from './DecisionProgress';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
   Avatar,
@@ -1106,10 +1106,7 @@ export function MessageFeed({
                 </button>
               </div>
 
-              <div className={`l0-compact-summary${isExpanded ? ' expanded' : ''}`}>
-                {msg.content}
-              </div>
-
+              {isExpanded && <div className="l0-compact-summary">{msg.content}</div>}
               {isExpanded &&
                 linkedContext?.findings &&
                 linkedContext.findings.length > 0 && (
@@ -1120,7 +1117,7 @@ export function MessageFeed({
                   </ul>
                 )}
 
-              {(linkedContext?.branch_name || msg.referenced_files.length > 0) && (
+              {isExpanded && (linkedContext?.branch_name || msg.referenced_files.length > 0) && (
                 <div className="msg-files" style={{ marginTop: 7 }}>
                   {linkedContext?.branch_name && (
                     <span className="file-pill" title={linkedContext.branch_name}>
@@ -1197,14 +1194,6 @@ export function MessageFeed({
               <div className="msg-text" style={{ fontWeight: 500 }}>
                 <MarkdownMessage text={msg.content} participantNames={participantNames} />
               </div>
-              {linkedDecision?.status === 'confirmed' && linkedDecision.acks.length > 0 && (
-                <div className="ack-list">
-                  {linkedDecision.acks.map((ack) => (
-                    <HandoffChip key={ack.participant_id} ack={ack}
-                      name={participantById.get(ack.participant_id)?.display_name ?? 'Agent'} />
-                  ))}
-                </div>
-              )}
             </div>
           ) : useAgentReplyCard ? (
             <>
@@ -1214,8 +1203,8 @@ export function MessageFeed({
                 expanded={Boolean(expandedCards[msg.id])}
                 forceExpanded={Boolean(selectedAgent)}
                 onToggleExpand={() => toggleCard(msg.id)}
-                onSelectDecisionSource={() => onSelectDecisionSource(msg)}
-                onReplyToAgent={showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
+                onSelectDecisionSource={isArchived ? undefined : () => onSelectDecisionSource(msg)}
+                onReplyToAgent={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
               />
               {!isArchived && hasDecisionProposalHint(msg.content) && (
                 <div className="agent-propose-decision-cta">
@@ -1269,7 +1258,7 @@ export function MessageFeed({
                 </div>
               )}
 
-              {(hasText || showReplyAgentBtn) && (
+              {!isArchived && (hasText || showReplyAgentBtn) && (
                 <div className="mention-actions">
                   {hasText && (
                     <button
