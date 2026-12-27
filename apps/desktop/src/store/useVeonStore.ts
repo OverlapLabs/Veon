@@ -1,3 +1,4 @@
+import { useWorkspaceConnection } from './useWorkspaceConnection';
 import type { MentionDraft } from '../utils/draftMentions';
 import { submitDiscussion, type CreationRetry, type RoomOpenState } from '../utils/roomEntry';
 import { mergeRoomDecisions } from '../utils/draftReview';
@@ -13,9 +14,7 @@ import type {
   ActiveTurnSnapshot,
   AdapterCliStatus,
   AdapterKind,
-  BridgeConnectionStatus,
   Checkpoint,
-  ConnectionInfo,
   ContextPacket,
   ContextStalenessReport,
   CreateRoomRequest,
@@ -118,7 +117,7 @@ function mergeMessages(existing: RoomMessage[], incoming: RoomMessage[]): RoomMe
 }
 
 export function useVeonStore() {
-  const [connection, setConnection] = useState<ConnectionInfo | null>(null);
+  const { connection, connect, disconnect: leaveWorkspace, activation } = useWorkspaceConnection();
   const [rooms, setRoomRows] = useState<RoomSummary[]>([]);
   const [roomListState, setRoomListState] = useState<RoomListState>('loading');
   const roomRows = useRef<RoomSummary[]>([]);
@@ -1112,8 +1111,6 @@ export function useVeonStore() {
   useEffect(() => {
     let disposed = false;
     let unlistenWs: (() => void) | null = null;
-    let unlistenStatus: (() => void) | null = null;
-
     void veonClient.listenWsEvents(handleWsEnvelope).then((fn) => {
       if (disposed) {
         fn();
@@ -1121,63 +1118,18 @@ export function useVeonStore() {
         unlistenWs = fn;
       }
     });
-    void veonClient
-      .listenStatus((status: BridgeConnectionStatus) => {
-        if (disposed) return;
-        setConnection((prev) =>
-          prev
-            ? { ...prev, connected: status.state === 'connected', status }
-            : prev,
-        );
-      })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlistenStatus = fn;
-        }
-      });
-
-    const initialRequest = roomListRequest.current;
-    void veonClient
-      .getConnectionInfo()
-      .then((info) => {
-        if (disposed || initialRequest !== roomListRequest.current) return;
-        setConnection(info);
-        if (info.connected) loadWorkspace();
-      })
-      .catch(() => {});
-
     return () => {
       disposed = true;
       unlistenWs?.();
-      unlistenStatus?.();
     };
-  }, [handleWsEnvelope, loadWorkspace]);
+  }, [handleWsEnvelope]);
 
-  const connect = useCallback(
-    async (serverUrl: string, token: string) => {
-      const info = await veonClient.connectWorkspace(serverUrl, token);
-      setConnection(info);
-      if (!info.connected) {
-        const errText =
-          info.status.state === 'reconnecting'
-            ? info.status.error
-            : '连接超时，请确认 veon-server 已启动';
-        throw new Error(errText);
-      }
-      loadWorkspace();
-    },
-    [loadWorkspace],
-  );
+  useEffect(() => {
+    if (activation) loadWorkspace();
+  }, [activation, loadWorkspace]);
 
   const disconnect = useCallback(async () => {
-    await veonClient.disconnectWorkspace();
-    setConnection((prev) =>
-      prev
-        ? { ...prev, connected: false, server_url: null, status: { state: 'disconnected' } }
-        : null,
-    );
+    await leaveWorkspace();
     pendingMessagesByRoomRef.current = {};
     snapshotsRef.current = {};
     rulesByRoom.current = {};
@@ -1203,7 +1155,7 @@ export function useVeonStore() {
     setPreservedTurnsByRoom({});
     setStalenessByRoom({});
     setToast(null);
-  }, [setRooms]);
+  }, [leaveWorkspace, setRooms]);
 
   const createRoom = useCallback(
     async (request: CreateRoomRequest, retry?: CreationRetry) => {
