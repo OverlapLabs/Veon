@@ -86,6 +86,7 @@ impl RoomActor {
                 mentions: resolved_mentions.clone(),
                 turn_run_id: Some(payload.turn_run_id),
                 reply_to_seq: completed.trigger_seq,
+                decision_id: None,
             })
             .await?;
         let default_cursor = self.initial_context_cursor();

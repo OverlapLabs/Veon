@@ -7,8 +7,8 @@ use crate::domain::decision::AiProvenance;
 use crate::domain::governance::RoomGovernancePolicy;
 use crate::domain::turn::TurnAbortReason;
 use crate::ids::{
-    CheckpointId, ContextPacketId, DeviceId, MessageId, ParticipantId, ProjectId, RoomId,
-    TurnRunId, UserId, WorkItemId,
+    CheckpointId, ContextPacketId, DecisionId, DeviceId, MessageId, ParticipantId, ProjectId,
+    RoomId, TurnRunId, UserId, WorkItemId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -282,6 +282,10 @@ pub struct RoomMessage {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub reply_to_seq: Option<i64>,
+    // The exact confirmed revision. Legacy decision messages have no link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub decision_id: Option<DecisionId>,
     #[serde(default)]
     pub is_interrupted: bool,
     #[serde(default)]

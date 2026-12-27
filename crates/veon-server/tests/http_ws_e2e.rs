@@ -13,8 +13,8 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use veon_protocol::{
     ClientCapability, ContextPacket, DecisionAckPayload, DecisionAckStatus, DecisionCreatePayload,
-    DecisionRecord, DeviceId, HelloPayload, MessageSendPayload, ParticipantId, ParticipantKind,
-    ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload, RoomState,
+    DecisionRecord, DeviceId, HelloPayload, MessageKind, MessageSendPayload, ParticipantId,
+    ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload, RoomState,
     RoomSubscribePayload, SessionAttachMode, TurnAbortReason, TurnDeltaPayload, TurnDonePayload,
     TurnStatusPayload, WsEnvelope, WsEvent,
 };
@@ -336,12 +336,18 @@ async fn verify_decision_sync_roundtrip(
     )
     .await?;
     // A legacy one-shot confirmation does not ask for a handoff.
+    let card = wait_for_event(ws_a, |ev| match ev {
+        WsEvent::MessageCreated(message) if message.kind == MessageKind::Decision => Some(message),
+        _ => None,
+    })
+    .await?;
     let legacy = wait_for_event(ws_a, |ev| match ev {
         WsEvent::DecisionUpdated(d) => Some(d),
         _ => None,
     })
     .await?;
     assert_eq!(legacy.acks.len(), 0);
+    assert_eq!(card.decision_id, Some(legacy.id));
 
     let decisions = format!("/api/v1/rooms/{room_id}/decisions");
     let draft: DecisionRecord = server

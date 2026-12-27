@@ -270,6 +270,7 @@ mod tests {
             mentions: Vec::new(),
             turn_run_id: None,
             reply_to_seq: None,
+            decision_id: None,
             is_interrupted: false,
             abort_reason: None,
             created_at: Utc::now(),
@@ -277,6 +278,7 @@ mod tests {
         let msg_json = serde_json::to_string(&msg)?;
         let decoded_msg: RoomMessage = serde_json::from_str(&msg_json)?;
         assert_eq!(decoded_msg, msg);
+        assert!(serde_json::to_value(&msg)?.get("decision_id").is_none());
 
         let legacy_msg_json = format!(
             r#"{{
@@ -295,6 +297,7 @@ mod tests {
         );
         let legacy_msg: RoomMessage = serde_json::from_str(&legacy_msg_json)?;
         assert_eq!(legacy_msg.attachments, Vec::<MessageAttachment>::new());
+        assert_eq!(legacy_msg.decision_id, None);
         Ok(())
     }
 }

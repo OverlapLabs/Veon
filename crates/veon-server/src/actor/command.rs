@@ -148,6 +148,7 @@ pub(super) struct AppendMessageInput {
     pub mentions: Vec<ParticipantId>,
     pub turn_run_id: Option<TurnRunId>,
     pub reply_to_seq: Option<i64>,
+    pub decision_id: Option<DecisionId>,
 }
 
 const MAX_ACTIVITY_LOG_ENTRIES: usize = 24;

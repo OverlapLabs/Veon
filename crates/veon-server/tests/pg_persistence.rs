@@ -15,9 +15,9 @@ use tokio_tungstenite::tungstenite::Message;
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, ClientCapability, ContextPacket, ContextPacketId,
     DEFAULT_TURN_LIMIT, DecisionAckPayload, DecisionAckStatus, DecisionRecord, DeviceId,
-    HelloPayload, MessageSendPayload, ParticipantId, ParticipantKind, ParticipantStatus,
-    ParticipantSummary, RoomId, RoomMode, RoomSnapshotPayload, RoomState, RoomSubscribePayload,
-    SessionAttachMode, TurnDonePayload, UserId, WsEnvelope, WsEvent,
+    HelloPayload, MessageKind, MessageSendPayload, ParticipantId, ParticipantKind,
+    ParticipantStatus, ParticipantSummary, RoomId, RoomMode, RoomSnapshotPayload, RoomState,
+    RoomSubscribePayload, SessionAttachMode, TurnDonePayload, UserId, WsEnvelope, WsEvent,
 };
 use veon_server::actor::{RoomInvite, RoomRegistry};
 use veon_server::auth::DevTokenAuthProvider;
@@ -361,7 +361,9 @@ async fn run_ws_turn_and_decision(
     })
     .await?;
 
+    confirm_same_text_revision(server, &confirmed).await?;
     let snap = server.get_snapshot(room_id, "dev:pg_lin:PG Lin").await?;
+    assert_revision_links(&snap);
     let max_seq = snap
         .messages
         .iter()
@@ -369,6 +371,39 @@ async fn run_ws_turn_and_decision(
         .max()
         .unwrap_or(agent_msg.seq);
     Ok(max_seq)
+}
+
+async fn confirm_same_text_revision(server: &ManagedServer, first: &DecisionRecord) -> Result<()> {
+    let path = format!("/api/v1/rooms/{}/decisions", first.room_id);
+    let token = "dev:pg_lin:PG Lin";
+    let next: DecisionRecord = server
+        .post_json(&format!("{path}/{}/amend", first.id), token, &json!({}))
+        .await?;
+    let confirmed: DecisionRecord = server
+        .post_json(&format!("{path}/{}/confirm", next.id), token, &json!({}))
+        .await?;
+    assert_eq!(confirmed.content, first.content);
+    assert_eq!(confirmed.supersedes_decision_id, Some(first.id));
+    Ok(())
+}
+
+fn assert_revision_links(snapshot: &RoomSnapshotPayload) {
+    assert_eq!(snapshot.decisions.len(), 2);
+    let cards: Vec<_> = snapshot
+        .messages
+        .iter()
+        .filter(|message| message.kind == MessageKind::Decision)
+        .collect();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0].content, cards[1].content);
+    assert_eq!(cards[0].decision_id, Some(snapshot.decisions[0].id));
+    assert_eq!(cards[1].decision_id, Some(snapshot.decisions[1].id));
+    assert!(
+        snapshot
+            .messages
+            .iter()
+            .all(|message| message.kind == MessageKind::Decision || message.decision_id.is_none())
+    );
 }
 
 async fn run_phase_before_restart(
@@ -495,7 +530,7 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
     assert_eq!(joined.room.title, "PG Restart E2E");
     assert_eq!(joined.room.state, RoomState::AwaitingHuman);
     assert_eq!(joined.contexts.len(), 1);
-    assert_eq!(joined.decisions.len(), 1);
+    assert_revision_links(&joined);
     assert!(
         joined.decisions[0]
             .acks
