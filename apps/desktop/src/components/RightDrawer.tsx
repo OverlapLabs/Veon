@@ -56,7 +56,6 @@ interface RightDrawerProps {
   onToggleAgentDormant: (agent: ParticipantSummary) => Promise<void>;
   onResetAgentSession: (agent: ParticipantSummary) => Promise<void>;
   onDetachAgent: (agent: ParticipantSummary) => void;
-  onCopyHandoff: (decision: DecisionRecord) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
@@ -83,7 +82,6 @@ export function RightDrawer({
   onToggleAgentDormant,
   onResetAgentSession,
   onDetachAgent,
-  onCopyHandoff,
   onOpenDraftModal,
   onDecisionSaved,
   onCheckpointSaved,
@@ -435,7 +433,8 @@ export function RightDrawer({
                                     type="button"
                                     className="btn btn-secondary btn-sm"
                                     onClick={() => void onResetAgentSession(a)}
-                                    title="清空本地运行时会话句柄，下一轮使用干净 Fork 换棒"
+                                    aria-label={`重置 ${a.display_name} 的运行会话`}
+                                    title="重置运行会话。分叉可能继承原会话历史"
                                   >
                                     <GitFork size={12} />
                                   </button>
@@ -528,7 +527,6 @@ export function RightDrawer({
             currentUserId={currentUserId}
             onOpenDraftModal={onOpenDraftModal}
             onDecisionSaved={onDecisionSaved}
-            onCopyHandoff={onCopyHandoff}
             onGenerateRoadmapPatch={onGenerateRoadmapPatch}
             onToast={onToast}
           />

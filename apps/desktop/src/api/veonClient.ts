@@ -659,26 +659,12 @@ export const veonClient = {
     if (isTauriRuntime()) {
       return invoke<LocalWritebackResult>('apply_local_decision_writeback', { args });
     }
-    return {
-      decision_file_path: `.veon/rooms/${args.room_id}/decisions/${String(args.decision.version || 1).padStart(3, '0')}-decision.md`,
-      current_file_path: `.veon/rooms/${args.room_id}/current.md`,
-      resume_instruction: `请读取 @.veon/rooms/${args.room_id}/current.md 并按已确认决策执行。`,
-    };
+    throw new Error('浏览器无法写入工作区，请复制交接指令');
   },
 
-  async rebuildRoomDecisionProjections(
-    roomId: string,
-    participantId: string,
-    decisions: DecisionRecord[],
-  ): Promise<string> {
-    if (isTauriRuntime()) {
-      return invoke<string>('rebuild_room_decision_projections', {
-        roomId,
-        participantId,
-        decisions,
-      });
-    }
-    return `.veon/rooms/${roomId}/current.md`;
+  async rebuildRoomDecisionProjections(roomId: string, participantId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error('请在桌面端重建投影');
+    return invoke<string>('rebuild_room_decision_projections', { roomId, participantId });
   },
 
   async resetAgentRuntimeSession(roomId: string, participantId: string): Promise<void> {

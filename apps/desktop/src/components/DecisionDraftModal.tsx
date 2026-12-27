@@ -514,7 +514,7 @@ export function DecisionDraftModal({
                       );
                     }}
                   >
-                    <option value="">全体 / 待分配 Agent</option>
+                    <option value="">全体 Agent</option>
                     {activeAgents.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.display_name}

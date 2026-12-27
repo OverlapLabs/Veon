@@ -208,9 +208,7 @@ export interface LocalWritebackArgs {
   room_id: string;
   participant_id: string;
   decision: DecisionRecord;
-  active_decisions?: DecisionRecord[];
   attach_mode?: SessionAttachMode;
-  local_session_ref?: string | null;
   reset_runtime_session?: boolean;
 }
 

@@ -184,7 +184,7 @@ export function App() {
     if (!activeSnapshot) return;
     try {
       await veonClient.resetAgentRuntimeSession(activeSnapshot.room.id, agent.id);
-      store.showToast('success', `已重置 ${agent.display_name} 的本地运行时会话，下轮将启用干净 Fork 换棒`);
+      store.showToast('success', `已重置 ${agent.display_name} 的运行会话，下轮按接入设置启动，可能继承历史`);
     } catch (err) {
       store.showToast('error', `重置运行时会话失败：${String(err)}`);
     }
@@ -434,20 +434,6 @@ export function App() {
               onRefreshStaleness={() => void store.refreshRoomStaleness(activeSnapshot.room.id)}
               onGenerateRoadmapPatch={(dec) => void openRoadmapPatchFromRoom(dec)}
               onToast={store.showToast}
-              onCopyHandoff={() => {
-                const instruction =
-                  '请读取 @.veon/rooms/' +
-                  activeSnapshot.room.id +
-                  '/current.md（及 decisions/ 目录中的版本化文件）。它包含已确认的团队契约、否决项、你的行动清单与其他成员边界。请先复述执行步骤，再开始修改代码。';
-                if (navigator.clipboard?.writeText) {
-                  void navigator.clipboard.writeText(instruction).then(
-                    () => store.showToast('success', '交接指令已复制'),
-                    () => store.showToast('info', instruction),
-                  );
-                } else {
-                  store.showToast('info', instruction);
-                }
-              }}
             />
           )}
         </>

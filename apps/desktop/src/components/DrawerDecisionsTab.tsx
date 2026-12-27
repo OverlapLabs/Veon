@@ -12,7 +12,8 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { veonClient } from '../api/veonClient';
+import { handoffInstruction } from '../utils/handoff';
+import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   DecisionRecord,
   HandoffStrategy,
@@ -27,7 +28,6 @@ interface DrawerDecisionsTabProps {
   currentUserId: string;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
-  onCopyHandoff: (decision: DecisionRecord) => void;
   onGenerateRoadmapPatch?: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
@@ -38,7 +38,6 @@ export function DrawerDecisionsTab({
   currentUserId,
   onOpenDraftModal,
   onDecisionSaved,
-  onCopyHandoff,
   onGenerateRoadmapPatch,
   onToast,
 }: DrawerDecisionsTabProps) {
@@ -48,9 +47,9 @@ export function DrawerDecisionsTab({
   const myAgents = participants.filter(
     (p) => p.kind === 'agent' && p.status !== 'detached' && p.owner_user_id === currentUserId,
   );
-  const activeDecisions = decisions.filter(
-    (d) => d.status === 'confirmed',
-  );
+  const desktop = isTauriRuntime();
+  const defaultStrategy = desktop ? 'fork_new_session' : 'gui_handoff_only';
+  const [manualCopy, setManualCopy] = useState<{ key: string; text: string } | null>(null);
 
   const [expandedId, setExpandedId] = useState<string | null>(() =>
     focus?.id ?? [...decisions].reverse().find((d) => d.status !== 'superseded')?.id ?? null);
@@ -71,11 +70,12 @@ export function DrawerDecisionsTab({
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!desktop) return;
     void veonClient
       .getRoomAutoWriteback(room.id)
       .then(setAutoWriteback)
       .catch(() => setAutoWriteback(false));
-  }, [room.id]);
+  }, [room.id, desktop]);
 
   const toggleAutoWriteback = async () => {
     const next = !autoWriteback;
@@ -94,14 +94,17 @@ export function DrawerDecisionsTab({
   };
 
   const handleRebuildProjections = async () => {
-    const target = myAgents[0];
-    if (!target) return;
     setBusyKey('rebuild');
     try {
-      const path = await veonClient.rebuildRoomDecisionProjections(room.id, target.id, decisions);
-      onToast('success', `已按当前生效决策重建本地投影：${path}`);
-    } catch (err) {
-      onToast('error', `重建投影失败：${String(err)}`);
+      const results = await Promise.allSettled(
+        myAgents.map((agent) => veonClient.rebuildRoomDecisionProjections(room.id, agent.id)),
+      );
+      const failed = myAgents.filter((_, i) => results[i].status === 'rejected');
+      if (failed.length) {
+        onToast('error', `${failed.map((a) => a.display_name).join('、')} 重建失败，请检查当前设备的会话绑定`);
+      } else {
+        onToast('success', `已为 ${results.length} 个 Agent 重建生效决策与交接文件`);
+      }
     } finally {
       setBusyKey(null);
     }
@@ -152,30 +155,47 @@ export function DrawerDecisionsTab({
     }
   };
 
-  const handleAdoptHandoff = async (decision: DecisionRecord, participantId: string) => {
+  const copyInstruction = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setManualCopy(null);
+      return true;
+    } catch {
+      setManualCopy({ key, text });
+      return false;
+    }
+  };
+
+  const handleAdoptHandoff = async (decision: DecisionRecord, participantId: string, copyOnly = false) => {
     const key = `${decision.id}::${participantId}`;
-    const strategy = strategyByKey[key] ?? 'fork_new_session';
+    const strategy = strategyByKey[key] ?? defaultStrategy;
     const agent = participantById.get(participantId);
+    if (!agent || agent.status === 'detached' || agent.owner_user_id !== currentUserId) return;
     setBusyKey(`adopt:${key}`);
     try {
-      let detail = '已手动签收交接';
-      if (strategy !== 'gui_handoff_only') {
+      let detail: string;
+      let copied = true;
+      if (copyOnly || strategy === 'gui_handoff_only') {
+        const text = handoffInstruction(decision, agent);
+        if (!await copyInstruction(key, text)) {
+          onToast('error', '未能访问剪贴板，请手动复制下方指令。交接状态未更改');
+          return;
+        }
+        if (copyOnly) {
+          onToast('success', `已复制 ${agent.display_name} 的 v${decision.version} 交接指令`);
+          return;
+        }
+        detail = '已复制交接指令，未写入文件';
+      } else {
         const res = await veonClient.applyLocalDecisionWriteback({
           room_id: room.id,
           participant_id: participantId,
           decision,
-          active_decisions: activeDecisions,
-          attach_mode: strategy === 'continue_in_place' ? 'continue_in_place' : 'fork_new_session',
-          local_session_ref: agent?.local_session_ref ?? null,
+          attach_mode: strategy,
           reset_runtime_session: strategy === 'fork_new_session',
         });
-        detail = `${res.decision_file_path} (${strategy})`;
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(res.resume_instruction).catch(() => {});
-        }
-      } else {
-        onCopyHandoff(decision);
-        detail = '仅 GUI 交接（未写入本地文件）';
+        detail = res.decision_file_path;
+        copied = await copyInstruction(key, res.resume_instruction);
       }
       const updated = await veonClient.reportHandoffAck(room.id, decision.id, {
         participant_id: participantId,
@@ -184,7 +204,7 @@ export function DrawerDecisionsTab({
         handoff_strategy: strategy,
       });
       onDecisionSaved(updated);
-      onToast('success', '已确认采纳交接并同步回执');
+      onToast('success', copied ? '已采纳并复制交接指令' : '已采纳并写入文件，请手动复制下方指令');
     } catch (err) {
       onToast('error', `采纳交接失败：${String(err)}`);
     } finally {
@@ -237,11 +257,11 @@ export function DrawerDecisionsTab({
               <Plus size={13} />
               <span>起草决策</span>
             </button>
-            {myAgents.length > 0 && (
+            {desktop && myAgents.length > 0 && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                disabled={busyKey === 'rebuild'}
+                disabled={Boolean(busyKey)}
                 onClick={() => void handleRebuildProjections()}
                 title="从服务端生效决策无损重建 .veon/rooms/<id>/current.md"
               >
@@ -250,14 +270,14 @@ export function DrawerDecisionsTab({
               </button>
             )}
           </div>
-          <label className="trusted-room-toggle">
+          {desktop && <label className="trusted-room-toggle">
             <input
               type="checkbox"
               checked={autoWriteback}
               onChange={() => void toggleAutoWriteback()}
             />
             <span>信任此群，自动写入本地文件</span>
-          </label>
+          </label>}
         </div>
       )}
 
@@ -372,7 +392,7 @@ export function DrawerDecisionsTab({
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        disabled={busyKey === `amend:${d.id}`}
+                        disabled={Boolean(busyKey)}
                         onClick={() => void handleAmend(d)}
                       >
                         <GitBranchPlus size={12} />
@@ -403,17 +423,6 @@ export function DrawerDecisionsTab({
                         </button>
                       )}
                     </>
-                  )}
-                  {isEffective && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => onCopyHandoff(d)}
-                      title="复制给原 GUI 会话的交接指令"
-                    >
-                      <Copy size={12} />
-                      <span>交接指令</span>
-                    </button>
                   )}
                 </div>
 
@@ -459,7 +468,7 @@ export function DrawerDecisionsTab({
                     {d.acks.map((ack) => {
                       const target = participantById.get(ack.participant_id);
                       const ackAgentName = target?.display_name ?? 'Agent';
-                      const isOwnedByMe = target?.owner_user_id === currentUserId;
+                      const isOwnedByMe = target?.owner_user_id === currentUserId && target.status !== 'detached';
                       const ackKey = `${d.id}::${ack.participant_id}`;
                       const detailExpanded = Boolean(expandedAckDetails[ackKey]);
                       const canSignOff =
@@ -471,6 +480,15 @@ export function DrawerDecisionsTab({
                         <div key={ack.participant_id} className="handoff-ack-row">
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <HandoffChip name={ackAgentName} ack={ack} />
+                            {isEffective && isOwnedByMe && (
+                              <button type="button" className="icon-btn handoff-copy"
+                                title={`复制 ${ackAgentName} 的交接指令`}
+                                aria-label={`复制 ${ackAgentName} 的交接指令`}
+                                disabled={Boolean(busyKey)}
+                                onClick={() => void handleAdoptHandoff(d, ack.participant_id, true)}>
+                                <Copy size={13} />
+                              </button>
+                            )}
                             {ack.detail && (
                               <button
                                 type="button"
@@ -491,11 +509,18 @@ export function DrawerDecisionsTab({
                           {ack.detail && detailExpanded && (
                             <div className="drawer-ack-detail">{ack.detail}</div>
                           )}
+                          {isEffective && manualCopy?.key === ackKey && (
+                            <textarea className="input handoff-instruction" readOnly
+                              aria-label={`${ackAgentName} 的交接指令`} value={manualCopy.text}
+                              onFocus={(e) => e.currentTarget.select()} />
+                          )}
                           {canSignOff && (
                             <div className="handoff-signoff-bar">
-                              <select
+                              {desktop && <select
                                 className="select"
-                                value={strategyByKey[ackKey] ?? 'fork_new_session'}
+                                aria-label={`${ackAgentName} 的交接方式`}
+                                disabled={Boolean(busyKey)}
+                                value={strategyByKey[ackKey] ?? defaultStrategy}
                                 onChange={(e) =>
                                   setStrategyByKey((prev) => ({
                                     ...prev,
@@ -503,30 +528,32 @@ export function DrawerDecisionsTab({
                                   }))
                                 }
                               >
-                                <option value="fork_new_session">Fork 新会话换棒</option>
-                                <option value="continue_in_place">Continue 原会话继续</option>
-                                <option value="gui_handoff_only">仅 GUI 交接</option>
-                              </select>
+                                <option value="fork_new_session">分叉会话</option>
+                                <option value="continue_in_place">沿用会话</option>
+                                <option value="gui_handoff_only">仅复制指令</option>
+                              </select>}
                               <button
                                 type="button"
                                 className="btn btn-primary btn-sm"
-                                disabled={busyKey === `adopt:${ackKey}`}
+                                disabled={Boolean(busyKey)}
                                 onClick={() => void handleAdoptHandoff(d, ack.participant_id)}
                               >
-                                采纳
+                                {(strategyByKey[ackKey] ?? defaultStrategy) === 'gui_handoff_only' ? '采纳并复制' : '采纳'}
                               </button>
                               <button
                                 type="button"
                                 className="btn btn-danger-soft btn-sm"
-                                onClick={() =>
-                                  setRejectingKey(rejectingKey === ackKey ? null : ackKey)
-                                }
+                                disabled={Boolean(busyKey)}
+                                onClick={() => {
+                                  setRejectReason('');
+                                  setRejectingKey(rejectingKey === ackKey ? null : ackKey);
+                                }}
                               >
                                 拒绝
                               </button>
                             </div>
                           )}
-                          {rejectingKey === ackKey && (
+                          {canSignOff && rejectingKey === ackKey && (
                             <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                               <input
                                 className="input"
@@ -537,7 +564,7 @@ export function DrawerDecisionsTab({
                               <button
                                 type="button"
                                 className="btn btn-danger btn-sm"
-                                disabled={busyKey === `reject:${ackKey}`}
+                                disabled={Boolean(busyKey) || !rejectReason.trim()}
                                 onClick={() => void handleRejectHandoff(d, ack.participant_id)}
                               >
                                 提交
