@@ -28,6 +28,7 @@ interface DrawerContextTabProps {
   currentUserId: string;
   stalenessByParticipant: Record<string, ContextStalenessReport>;
   onUpdateAgentContext: (agent: ParticipantSummary) => void;
+  onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
   onRefreshStaleness: () => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
@@ -47,6 +48,7 @@ export function DrawerContextTab({
   currentUserId,
   stalenessByParticipant,
   onUpdateAgentContext,
+  onRefresh,
   onCheckpointSaved,
   onRefreshStaleness,
   onToast,
@@ -244,6 +246,7 @@ export function DrawerContextTab({
       <div>
         <CheckpointEditor
           snapshot={snapshot}
+          onRefresh={onRefresh}
           onCheckpointSaved={onCheckpointSaved}
           onToast={onToast}
         />

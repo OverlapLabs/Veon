@@ -482,6 +482,7 @@ export function App() {
                 }
               }}
               onDecisionSaved={store.upsertDecisionInRoom}
+              onRefresh={store.applyRoomSnapshot}
               onCheckpointSaved={store.upsertCheckpointInRoom}
               onRoomGovernanceUpdated={store.applyRoomSummaryUpdate}
               onRefreshStaleness={() => void store.refreshRoomStaleness(activeSnapshot.room.id)}

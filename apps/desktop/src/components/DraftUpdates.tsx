@@ -8,10 +8,11 @@ interface DraftUpdatesProps {
   updates: ReturnType<typeof discussionUpdates>;
   snapshot: RoomSnapshotPayload;
   disabled: boolean;
+  confirmLabel?: string;
   onReviewed: () => void;
 }
 
-export function DraftUpdates({ updates, snapshot, disabled, onReviewed }: DraftUpdatesProps) {
+export function DraftUpdates({ updates, snapshot, disabled, confirmLabel = '已核对，保留草案', onReviewed }: DraftUpdatesProps) {
   const [expanded, setExpanded] = useState(false);
   const { changed, messages, boundary } = updates;
   const names = snapshot.participants.map((p) => p.display_name);
@@ -48,7 +49,7 @@ export function DraftUpdates({ updates, snapshot, disabled, onReviewed }: DraftU
             ))}
           </div>
           <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} onClick={onReviewed}>
-            已核对，保留草案
+            {confirmLabel}
           </button>
         </>
       )}

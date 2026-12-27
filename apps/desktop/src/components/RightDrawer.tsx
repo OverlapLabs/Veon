@@ -64,6 +64,7 @@ interface RightDrawerProps {
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
+  onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
   onRoomGovernanceUpdated: (room: RoomSummary) => void;
   onRefreshStaleness: () => void;
@@ -93,6 +94,7 @@ export function RightDrawer({
   onTakeDecision,
   onOpenDraftModal,
   onDecisionSaved,
+  onRefresh,
   onCheckpointSaved,
   onRoomGovernanceUpdated,
   onRefreshStaleness,
@@ -496,6 +498,7 @@ export function RightDrawer({
             currentUserId={currentUserId}
             stalenessByParticipant={stalenessByParticipant}
             onUpdateAgentContext={onUpdateAgentContext}
+            onRefresh={onRefresh}
             onCheckpointSaved={onCheckpointSaved}
             onRefreshStaleness={onRefreshStaleness}
             onToast={onToast}

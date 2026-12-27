@@ -4331,6 +4331,17 @@ code {
 .checkpoint-controls .select { flex: 1; min-width: 0; }
 .checkpoint-controls .btn { flex: none; }
 .checkpoint-form-card > .btn { justify-self: start; }
+.checkpoint-form-card :is(.draft-replace, .draft-updates) {
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  font-size: 12px;
+}
+.checkpoint-form-card :is([role="alert"], [role="status"]) {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.checkpoint-form-card [role="alert"] { color: var(--status-amber-text); }
 .summary-sources {
   font-size: 12px;
   line-height: 1.6;

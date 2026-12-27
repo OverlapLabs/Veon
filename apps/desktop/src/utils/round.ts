@@ -1,4 +1,4 @@
-import type { Checkpoint, DiscussionReview, PreservedTurn, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
+import type { Checkpoint, CheckpointKind, DiscussionReview, PreservedTurn, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
 
 export function latestBoundary(checkpoints: Checkpoint[]) {
   return checkpoints.reduce<Checkpoint | null>((latest, cp) => {
@@ -41,6 +41,14 @@ export function discussionUpdates(snapshot: Timeline, reviewed: DiscussionReview
   const after = Math.max(reviewed.through_seq, boundary?.boundary_seq ?? 0);
   const messages = snapshot.messages.filter((m) => m.seq > after && !m.is_interrupted && m.kind !== 'system');
   return { changed, messages, boundary, pending: changed || messages.length > 0 };
+}
+
+export function checkpointReview(snapshot: RoomSnapshotPayload, reviewed: DiscussionReview, kind: CheckpointKind) {
+  const pin = kind === 'blocked' || kind === 'artifact';
+  const updates = discussionUpdates(snapshot, reviewed);
+  const answering = !pin && (snapshot.room.state === 'agent_speaking' || snapshot.active_turns.length > 0 ||
+    Boolean(snapshot.active_turn));
+  return { pin, updates, needsReview: pin ? updates.changed : updates.pending, answering };
 }
 
 /** A paused room is not a request for this particular person. */

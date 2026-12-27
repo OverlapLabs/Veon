@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activePin, mergeCheckpoints, canResumeDiscussion, discussionForDraft, discussionPosition, discussionUpdates, draftHistory, roomHistory, unreadMentionsMe } from '../src/utils/round.ts';
+import { activePin, checkpointReview, mergeCheckpoints, canResumeDiscussion, discussionForDraft, discussionPosition, discussionUpdates, draftHistory, roomHistory, unreadMentionsMe } from '../src/utils/round.ts';
 
 const old = { id: 'old', kind: 'chat', content: 'text', seq: 1 };
 const last = { id: 'last', boundary_seq: 1, round_id: 2, resets_context: true };
@@ -129,4 +129,19 @@ test('late checkpoint events cannot revive a resolved blocker or remove a newer 
   const completed = mergeCheckpoints([blocker, last], [resolved]);
   assert.deepEqual(completed, [resolved, last]);
   assert.deepEqual(mergeCheckpoints(completed, [blocker]), completed);
+});
+
+test('pins can be posted mid-answer while sealing waits for review and a finished turn', () => {
+  const position = discussionPosition(paused);
+  const live = { ...paused, active_turns: [{ id: 't' }], messages: [old, { ...old, seq: 2, id: 'later' }] };
+  for (const kind of ['manual_checkpoint', 'handoff', 'scope_change']) {
+    const review = checkpointReview(live, position, kind);
+    assert.ok(review.answering && review.needsReview);
+    assert.equal(checkpointReview(live, discussionPosition(live), kind).needsReview, false);
+  }
+  for (const kind of ['blocked', 'artifact']) {
+    const review = checkpointReview(live, position, kind);
+    assert.ok(review.pin && !review.needsReview && !review.answering);
+    assert.ok(checkpointReview({ ...live, checkpoints }, position, kind).needsReview);
+  }
 });
