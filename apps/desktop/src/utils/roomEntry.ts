@@ -1,29 +1,10 @@
+import { newCreationId, uncertainWrite } from './writeRecovery.ts';
 import type { CreateRoomRequest, RoomCreationId, RoomSnapshotPayload } from '../types/protocol';
 
 export type RoomOpenState = 'loading' | 'unavailable' | 'subscription_failed' | 'ready';
 
 export type CreationRetry = { creationId: RoomCreationId; status: 'unknown' | 'missing' };
 type Result = CreationRetry | { snapshot: RoomSnapshotPayload; status: 'created' | 'recovered' };
-
-function uncertainWrite(err: unknown) {
-  if (err instanceof Error && 'status' in err && typeof err.status === 'number') {
-    return err.status === 408 || err.status >= 500;
-  }
-  const message = err instanceof Error ? err.message : String(err);
-  return err instanceof SyntaxError ||
-    /failed to fetch|networkerror|load failed|request failed:|timeout|timed out/i.test(message) ||
-    /failed to (read|parse) server|HTTP (408|5\d\d)|internal server error|database error/i.test(message);
-}
-
-function newCreationId() {
-  if (crypto.randomUUID) return crypto.randomUUID();
-  // A browser preview over plain HTTP may only expose getRandomValues.
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  return Array.from(bytes, (byte, i) =>
-    ([4, 6, 8, 10].includes(i) ? '-' : '') + byte.toString(16).padStart(2, '0')).join('');
-}
 
 // An unknown result is read-only until the server confirms it has no record of the request.
 export async function submitDiscussion(
