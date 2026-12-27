@@ -28,16 +28,16 @@ export function decisionAgentFor(
 
 export type DecisionAgent = ReturnType<typeof decisionAgentFor>;
 
-export function decisionAgentName(agent: ParticipantSummary, participants: ParticipantSummary[]) {
+export function decisionAgentName(agent: ParticipantSummary, participants: ParticipantSummary[], showOwner = false) {
   const sameName = participants.filter((p) =>
     p.room_id === agent.room_id && p.kind === 'agent' && p.display_name === agent.display_name);
-  if (sameName.length <= 1) return agent.display_name;
+  if (!showOwner && sameName.length <= 1) return agent.display_name;
   const owner = participants.find((p) =>
-    p.kind === 'human' && p.owner_user_id === agent.owner_user_id);
+    p.room_id === agent.room_id && p.kind === 'human' && p.owner_user_id === agent.owner_user_id);
   const label = owner?.display_name ?? '成员';
-  const ambiguous = !owner || participants.some((p) =>
-    p.kind === 'human' && p.owner_user_id !== owner.owner_user_id && p.display_name === label) ||
-    sameName.some((p) => p.id !== agent.id && p.owner_user_id === agent.owner_user_id);
+  const ambiguous = sameName.length > 1 && (!owner || participants.some((p) =>
+    p.room_id === agent.room_id && p.kind === 'human' && p.owner_user_id !== owner.owner_user_id && p.display_name === label) ||
+    sameName.some((p) => p.id !== agent.id && p.owner_user_id === agent.owner_user_id));
   const position = sameName.findIndex((p) => p.id === agent.id) + 1;
   return [agent.display_name, label, ambiguous && position > 0 && `#${position}`].filter(Boolean).join(' · ');
 }

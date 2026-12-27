@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftEditKey, draftInputIssue } from '../src/utils/draftEdits.ts';
+import { draftAssignee, draftEditKey, draftInputIssue, unavailableAssignee } from '../src/utils/draftEdits.ts';
 
 const empty = {
   title: '', content: '', decision_kind: 'implementation', referenced_files: [],
   rejected_options: [], agent_actions: [],
 };
 const row = { owner_user_id: null, participant_id: null, title: '', expected_output: '', boundary: null, target_modules: [] };
+
+test('renames and offline sessions keep their assignment but unavailable owners require review', () => {
+  const person = { id: 'h', owner_user_id: 'me', kind: 'human', status: 'live' };
+  const agent = { ...person, id: 'p', kind: 'agent', status: 'offline', display_name: 'renamed' };
+  const humanOnly = { ...row, owner_user_id: 'me' };
+  const action = { ...humanOnly, participant_id: 'p' };
+  const actions = [row, humanOnly, action];
+  assert.equal(draftAssignee(humanOnly, [agent, person]), person);
+  assert.equal(draftAssignee(action, [person, agent]), agent);
+  assert.equal(unavailableAssignee(actions, [person, agent]), -1);
+  assert.equal(unavailableAssignee(actions, [agent]), 1);
+  for (const patch of [{ id: 'other' }, { owner_user_id: 'someone' }, { status: 'detached' }, { status: 'dormant' }]) {
+    assert.equal(unavailableAssignee(actions, [person, { ...agent, ...patch }]), 2);
+  }
+});
 
 test('blank rows can be skipped but named owners and pending paths cannot silently disappear', () => {
   assert.equal(draftInputIssue([], ''), undefined);

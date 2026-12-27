@@ -32,6 +32,11 @@ test('pinning targets exactly one participant and removal restores automatic sel
   assert.equal(choose([{ ...first, status: 'detached' }, next]).localId, next.id);
 });
 
+test('an invitation identifies the owner even for a unique name without leaking private identifiers', () => {
+  assert.equal(decisionAgentName(first, [first, user], true), 'Zeta · Lin');
+  assert.equal(decisionAgentName(first, [first, { ...user, room_id: 'other' }], true), 'Zeta · 成员');
+});
+
 test('an unavailable selection stays visible and cannot silently invoke a different agent', () => {
   for (const props of [{ status: 'dormant' }, { status: 'offline' }, { owner_user_id: 'peer' },
     { device_id: 'other' }, { device_id: null }, { adapter_kind: 'claude_code' }]) {

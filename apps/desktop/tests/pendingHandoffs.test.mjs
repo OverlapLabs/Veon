@@ -60,7 +60,7 @@ test('one decision row counts only my invited work across live and offline sessi
 
 test('the invitation uses owner names when two people mount agents with identical names', () => {
   const team = [agent, { ...agent, id: 'another', owner_user_id: 'other' },
-    { id: 'h', kind: 'human', owner_user_id: 'me', display_name: '林夕' }];
+    { id: 'h', room_id: room.id, kind: 'human', owner_user_id: 'me', display_name: '林夕' }];
   assert.deepEqual(pendingHandoffs(room, [decision], team, 'me')[0].agents, ['Codex · 林夕']);
 });
 

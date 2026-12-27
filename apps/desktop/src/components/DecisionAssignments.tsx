@@ -1,18 +1,20 @@
 import { Plus, Trash2 } from 'lucide-react';
 import type { AgentActionItem, ParticipantSummary } from '../types/protocol';
 import { decisionAgentName } from '../utils/decisionAgent';
+import { draftAssignee } from '../utils/draftEdits';
 
 interface Props {
   actions: AgentActionItem[];
   participants: ParticipantSummary[];
   targets: ParticipantSummary[];
   invited: string[];
+  reset: boolean;
   onChange: (actions: AgentActionItem[]) => void;
   onInvite: (ids: string[]) => void;
   inferred: boolean;
 }
 
-export function DecisionAssignments({ actions, participants, targets, invited, onChange, onInvite, inferred }: Props) {
+export function DecisionAssignments({ actions, participants, targets, invited, reset, onChange, onInvite, inferred }: Props) {
   const humans = participants.filter((p) => p.kind === 'human' && p.status !== 'detached');
   const agents = participants.filter((p) => p.kind === 'agent' && ['live', 'offline'].includes(p.status));
   const update = (index: number, patch: Partial<AgentActionItem>) =>
@@ -31,9 +33,7 @@ export function DecisionAssignments({ actions, participants, targets, invited, o
         </button>
       </div>
       {actions.map((a, i) => {
-        const assignee = a.participant_id
-          ? agents.find((p) => p.id === a.participant_id && p.owner_user_id === a.owner_user_id)
-          : humans.find((p) => p.owner_user_id === a.owner_user_id);
+        const assignee = draftAssignee(a, participants);
         const invalid = !assignee && Boolean(a.participant_id || a.owner_user_id);
         return (
           <div className="workflow-action-card" key={i}>
@@ -51,7 +51,7 @@ export function DecisionAssignments({ actions, participants, targets, invited, o
                 </optgroup>}
                 {agents.length > 0 && <optgroup label="指定 Agent">
                   {agents.map((p) => <option key={p.id} value={p.id}>
-                    {decisionAgentName(p, participants)}{p.status === 'offline' && '（离线）'}
+                    {decisionAgentName(p, participants, true)}{p.status === 'offline' && '（离线）'}
                   </option>)}
                 </optgroup>}
               </select>
@@ -62,7 +62,7 @@ export function DecisionAssignments({ actions, participants, targets, invited, o
                 <Trash2 size={14} />
               </button>
             </div>
-            {invalid && <span className="field-hint" role="alert">原负责人不可用，这项分工不会发送。</span>}
+            {invalid && <span className="field-hint">原负责人不可用，请重新指定或改为待分配。</span>}
             <div className="field-row">
               <input className="input" value={a.target_modules.join('，')} aria-label={`分工 ${i + 1} 负责模块`}
                 placeholder="负责模块，用逗号分隔"
@@ -79,17 +79,19 @@ export function DecisionAssignments({ actions, participants, targets, invited, o
       {targets.length > 0 && (
         <div className="draft-invites">
           <span>邀请接收分工</span>
-          <span className="field-hint">按会话投递，每人只需签收一次。信任本群的设备会尝试自动接收。</span>
+          {reset && <span className="field-hint" role="status">分工已变更，已清空邀请。需要交接时请重新勾选。</span>}
+          <span className="field-hint">每人只需签收一次。信任本群的设备会尝试自动接收。</span>
           <div>
             {targets.map((p) => (
               <label key={p.id}>
                 <input type="checkbox" checked={invited.includes(p.id)} onChange={(e) =>
                   onInvite(e.target.checked ? [...invited, p.id] : invited.filter((id) => id !== p.id))} />
-                {decisionAgentName(p, participants)}{p.status === 'offline' && '（离线）'} · {actions.filter((a) =>
+                {decisionAgentName(p, participants, true)}{p.status === 'offline' && '（离线）'} · {actions.filter((a) =>
                   a.participant_id === p.id && (a.title.trim() || a.expected_output.trim())).length} 项
               </label>
             ))}
           </div>
+          {invited.length > 0 && <span className="field-hint">仅确认时发送，保存草案不保留勾选。</span>}
         </div>
       )}
     </section>

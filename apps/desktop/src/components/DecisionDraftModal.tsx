@@ -14,7 +14,7 @@ import { DecisionAssignments } from './DecisionAssignments';
 import { handoffTargets } from '../utils/handoff';
 import { decisionReviewers } from '../utils/decisionReviewers';
 import { draftReview, draftOrigin } from '../utils/draftReview';
-import { draftEditKey, draftInputIssue } from '../utils/draftEdits';
+import { draftEditKey, draftInputIssue, unavailableAssignee } from '../utils/draftEdits';
 import { DiscardChanges, useDiscardChanges } from './DiscardChanges';
 import { discussionForDraft, discussionPosition, discussionUpdates } from '../utils/round';
 import { DraftUpdates } from './DraftUpdates';
@@ -128,6 +128,7 @@ export function DecisionDraftModal({
     seed.existingDecision?.agent_actions ?? [],
   );
   const [invitations, setInvitations] = useState<string[]>([]);
+  const [inviteReset, setInviteReset] = useState(false);
   const [chosenReviewers, setChosenReviewers] = useState(seed.existingDecision?.required_approver_user_ids ?? []);
   const { required: requiredApprovers, reasons } = decisionReviewers(
     room.governance_policy, decisionKind, selectedFiles, chosenReviewers,
@@ -193,12 +194,22 @@ export function DecisionDraftModal({
   const canSign = !stale && review.canSign;
   const canConfirm = isSingleHuman || (isDriOrDelegate && pending.length === 0);
   const issue = draftInputIssue(agentActions, newFileInput);
+  const unavailable = unavailableAssignee(agentActions, participants);
   const disabled = submitting || synthesizing || stale || !!issue || !content.trim();
-  const confirmDisabled = disabled || updates.pending || answering || replacePrompt;
+  const reviewDisabled = disabled || unavailable >= 0 || updates.pending || replacePrompt;
+  const confirmDisabled = reviewDisabled || answering;
   const inferredSet = useMemo(
     () => new Set(aiProvenance?.inferred_fields ?? []),
     [aiProvenance],
   );
+
+  const changeAssignments = (items: AgentActionItem[]) => {
+    setAgentActions(items);
+    if (invitations.length) {
+      setInvitations([]);
+      setInviteReset(true);
+    }
+  };
 
   const handleSynthesize = async () => {
     if (!canSynthesize) return;
@@ -232,8 +243,7 @@ export function DecisionDraftModal({
       setAllFiles(Array.from(new Set([...allFiles, ...synth.referenced_files])));
       setSelectedFiles(synth.referenced_files);
       setRejectedOptions(synth.rejected_options);
-      setAgentActions(synth.agent_actions);
-      setInvitations([]);
+      changeAssignments(synth.agent_actions);
       setOriginal((previous) => ({ ...previous, editKey: draftEditKey(synth) }));
       setAiProvenance(synth.ai_provenance);
       setFallbackNote(synth.ai_provenance.synthesizer === 'local_runner'
@@ -299,7 +309,7 @@ export function DecisionDraftModal({
   };
 
   const handleApprove = async () => {
-    if (!decisionId || !canSign || updates.pending || disabled) return;
+    if (!decisionId || !canSign || reviewDisabled) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -473,9 +483,10 @@ export function DecisionDraftModal({
           </div>
 
           <DecisionAssignments actions={agentActions} participants={participants}
-            inferred={inferredSet.has('agent_actions')} targets={canConfirm || canEmergencyOverride ? targets : []}
-            invited={invited} onInvite={setInvitations}
-            onChange={(items) => { setAgentActions(items); setInvitations([]); }} />
+            inferred={inferredSet.has('agent_actions')}
+            targets={canConfirm || (canEmergencyOverride && emergencyOpen) ? targets : []}
+            invited={invited} reset={inviteReset} onChange={changeAssignments}
+            onInvite={(ids) => { setInvitations(ids); setInviteReset(false); }} />
 
           <details className="draft-section">
             <summary>否决方案 · {rejectedOptions.length}
@@ -666,7 +677,7 @@ export function DecisionDraftModal({
 
         {close.confirming ? <DiscardChanges onResume={close.resume} onDiscard={onClose} /> : (
           <div className="modal-footer draft-footer">
-            {canConfirm && !stale && !issue && !answering && !updates.pending && (
+            {canConfirm && !stale && !issue && unavailable < 0 && !answering && !updates.pending && (
               <div className="draft-impact">
                 确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
                 {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
@@ -676,6 +687,8 @@ export function DecisionDraftModal({
               <span role="alert">{baseChanged ? '原版本已失效，请从最新结论发起修订。' : '草案已更新，请关闭后重新审阅。'}</span>
             ) : issue ? (
               <span role="alert">{issue}</span>
+            ) : unavailable >= 0 ? (
+              <span role="alert">分工 {unavailable + 1} 的负责人不可用，可先保存草案。</span>
             ) : answering && (canConfirm || canEmergencyOverride) ? (
               <span role="status">Agent 仍在回答，可先保存草案。</span>
             ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
@@ -700,7 +713,7 @@ export function DecisionDraftModal({
               <button
                 type="button"
                 className={canConfirm ? 'btn btn-secondary' : 'btn btn-primary'}
-                disabled={disabled || updates.pending || replacePrompt}
+                disabled={reviewDisabled}
                 onClick={() => void handleApprove()}
               >
                 <CheckCircle2 size={14} />
