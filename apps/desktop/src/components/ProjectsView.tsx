@@ -1,0 +1,1250 @@
+import { ProjectSettings } from './ProjectSettings';
+import { projectAccess, projectRoles, projectStatuses, localDay } from '../utils/projectAccess';
+import { projectQueue } from '../utils/projectQueue';
+import { NextActions, WorkQueue } from './ProjectQueue';
+import { DecisionProgress } from './DecisionProgress';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowUpRight,
+  FileDiff,
+  Flag,
+  FolderKanban,
+  Link2,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Settings2,
+  Sparkles,
+  Unlink,
+} from 'lucide-react';
+import { veonClient } from '../api/veonClient';
+import type {
+  AddEvidenceRequest,
+  CreateWorkItemRequest,
+  DecisionRecord,
+  Project,
+  ProjectSnapshot,
+  RoomSnapshotPayload,
+  RoomSummary,
+  UpdateWorkItemRequest,
+} from '../types/protocol';
+import { progressPercent, workItemProgress, type ProgressCounts } from '../utils/workItemProgress';
+import { RoadmapPatchModal } from './RoadmapPatchModal';
+import { WORK_ITEM_STATUS_LABEL, WorkItemCard } from './WorkItemCard';
+
+const views = { overview: '概览', roadmap: '路线图', work: '工单', decisions: '决策', rooms: '群聊' };
+type View = keyof typeof views;
+
+interface ProjectsViewProps {
+  currentUserId: string;
+  projects: Project[];
+  projectsLoading: boolean;
+  projectsLoaded: boolean;
+  rooms: RoomSummary[];
+  selectedProjectId: string | null;
+  onSelectProjectId: (projectId: string | null) => void;
+  onRefreshProjects: () => Promise<Project[]>;
+  onProjectCreated: (project: Project) => void;
+  onRoomSnapshot: (snapshot: RoomSnapshotPayload) => void;
+  onRefreshRooms: () => Promise<RoomSummary[]>;
+  onLinkProjectRoom: (projectId: string, roomId: string) => Promise<RoomSnapshotPayload>;
+  onUnlinkProjectRoom: (projectId: string, roomId: string) => Promise<RoomSnapshotPayload>;
+  onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
+  onOpenRoom: (roomId: string) => void;
+}
+
+export function ProjectsView({
+  currentUserId,
+  projects,
+  projectsLoading,
+  projectsLoaded,
+  rooms,
+  selectedProjectId,
+  onSelectProjectId,
+  onRefreshProjects,
+  onProjectCreated,
+  onRoomSnapshot,
+  onRefreshRooms,
+  onLinkProjectRoom,
+  onUnlinkProjectRoom,
+  onToast,
+  onOpenRoom,
+}: ProjectsViewProps) {
+  const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
+  const [settings, setSettings] = useState(false);
+  const access = projectAccess(snapshot?.project, currentUserId);
+  const ownerName = snapshot?.project.members?.find((m) => m.role === 'owner')?.display_name;
+  const [snapshotLoading, setSnapshotLoading] = useState(false);
+  const [projectName, setProjectName] = useState('');
+  const [repository, setRepository] = useState('');
+  const [projectError, setProjectError] = useState<string | null>(null);
+
+  const [milestoneTitle, setMilestoneTitle] = useState('');
+  const [milestoneOutcome, setMilestoneOutcome] = useState('');
+  const [milestoneError, setMilestoneError] = useState<{
+    field: 'title' | 'outcome';
+    message: string;
+  } | null>(null);
+
+  const [workItemTitle, setWorkItemTitle] = useState('');
+  const [workItemOutcome, setWorkItemOutcome] = useState('');
+  const [workItemOwner, setWorkItemOwner] = useState('');
+  const [workItemDue, setWorkItemDue] = useState('');
+  const [workItemMilestoneId, setWorkItemMilestoneId] = useState('');
+  const [workItemError, setWorkItemError] = useState<{
+    field: 'title' | 'outcome';
+    message: string;
+  } | null>(null);
+
+  const [editingWorkItemId, setEditingWorkItemId] = useState<string | null>(null);
+  const [selectedRoomToLink, setSelectedRoomToLink] = useState('');
+  const [linkingRoom, setLinkingRoom] = useState(false);
+  const [activeView, setActiveView] = useState<View>('overview');
+  const [openedId, setOpenedId] = useState<string | null>(null);
+  const main = useRef<HTMLElement | null>(null);
+  const { project: progress, milestones: workItemsByMilestone, accepted } = useMemo(
+    () => workItemProgress(snapshot?.work_items ?? []),
+    [snapshot?.work_items],
+  );
+
+  const today = localDay();
+  const queue = useMemo(() => snapshot ? projectQueue(snapshot, today, accepted) : [], [snapshot, today, accepted]);
+  const opened = queue.find((entry) => entry.item.id === openedId);
+  function showView(view: View, itemId: string | null = null) {
+    setSettings(false);
+    setActiveView(view);
+    setOpenedId(itemId);
+    setEditingWorkItemId(null);
+    setCreateForm(null);
+    setConfirmRollback(null);
+    if (main.current) main.current.scrollTop = 0;
+  }
+  const [showProjectForm, setShowProjectForm] = useState(false);
+  const [createForm, setCreateForm] = useState<'milestone' | 'work' | null>(null);
+  const latestLoad = useRef(0);
+  const [saving, setSaving] = useState(false);
+  const [roomLoadingId, setRoomLoadingId] = useState<string | null>(null);
+  const [patchModalDecision, setPatchModalDecision] = useState<DecisionRecord | null>(null);
+  const [confirmRollback, setConfirmRollback] = useState<string | null>(null);
+  const latestPatch = snapshot?.patches.filter((p) => !p.rolled_back_at).at(-1);
+  const [rollingBackPatchId, setRollingBackPatchId] = useState<string | null>(null);
+
+  const projectNameInputRef = useRef<HTMLInputElement | null>(null);
+  const milestoneTitleInputRef = useRef<HTMLInputElement | null>(null);
+  const milestoneOutcomeInputRef = useRef<HTMLInputElement | null>(null);
+  const workItemTitleInputRef = useRef<HTMLInputElement | null>(null);
+  const workItemOutcomeInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isListLoading = projectsLoading || !projectsLoaded;
+
+  const projectNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const project of projects) {
+      map[project.id] = project.name;
+    }
+    return map;
+  }, [projects]);
+
+  const loadSnapshot = async (projectId: string | null) => {
+    const request = ++latestLoad.current;
+    if (!projectId) {
+      setSnapshot(null);
+      setSnapshotLoading(false);
+      return;
+    }
+    setSnapshotLoading(true);
+    try {
+      const result = await veonClient.getProject(projectId);
+      if (request === latestLoad.current) {
+        setSnapshot(result.snapshot);
+        onProjectCreated(result.snapshot.project);
+      }
+    } catch (err) {
+      if (request !== latestLoad.current) return;
+      setSnapshot(null);
+      onToast('error', `加载项目详情失败：${String(err)}`);
+    } finally {
+      if (request === latestLoad.current) setSnapshotLoading(false);
+    }
+  };
+
+  const loadProjects = async () => {
+    try {
+      const list = await onRefreshProjects();
+      const nextId =
+        selectedProjectId && list.some((project) => project.id === selectedProjectId)
+          ? selectedProjectId
+          : list[0]?.id ?? null;
+      if (selectedProjectId === nextId) await loadSnapshot(nextId);
+      else onSelectProjectId(nextId);
+    } catch (err) {
+      onToast('error', `加载项目失败：${String(err)}`);
+    }
+  };
+
+  useEffect(() => {
+    void loadProjects();
+    // Refresh projects once when entering the Projects workspace.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!selectedProjectId) {
+      if (projects.length > 0 && projectsLoaded) {
+        onSelectProjectId(projects[0].id);
+      } else {
+        setSnapshot(null);
+      }
+      return;
+    }
+    if (snapshot?.project.id !== selectedProjectId) {
+      setSnapshot(null);
+      void loadSnapshot(selectedProjectId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedProjectId, projectsLoaded]);
+
+  useEffect(() => {
+    showView('overview');
+    setSelectedRoomToLink('');
+    setCreateForm(null);
+    setMilestoneTitle('');
+    setMilestoneOutcome('');
+    setMilestoneError(null);
+    setWorkItemTitle('');
+    setWorkItemOutcome('');
+    setWorkItemMilestoneId('');
+    setWorkItemOwner('');
+    setWorkItemDue('');
+    setWorkItemError(null);
+  }, [selectedProjectId]);
+
+  const refreshSnapshot = async (projectId = selectedProjectId) => {
+    if (!projectId) return;
+    await loadSnapshot(projectId);
+  };
+
+  const workItemById = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (!snapshot) return map;
+    for (const item of snapshot.work_items) {
+      map[item.id] = item.title;
+    }
+    return map;
+  }, [snapshot]);
+
+  const linkedRooms = useMemo(() => {
+    if (!snapshot) return [] as RoomSummary[];
+    return rooms.filter((room) => room.project_id === snapshot.project.id);
+  }, [rooms, snapshot]);
+
+  const linkableRooms = useMemo(() => {
+    if (!snapshot) return [] as RoomSummary[];
+    return rooms.filter((room) => !room.project_id || (room.project_id !== snapshot.project.id &&
+      projectAccess(projects.find((p) => p.id === room.project_id), currentUserId).manage));
+  }, [rooms, snapshot, projects, currentUserId]);
+
+  const createProject = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    if (!projectName.trim()) {
+      setProjectError('请填写项目名称（必填）。');
+      projectNameInputRef.current?.focus();
+      return;
+    }
+    setProjectError(null);
+    setSaving(true);
+    try {
+      const result = await veonClient.createProject({
+        name: projectName.trim(),
+        ...(repository.trim() ? { repository: repository.trim() } : {}),
+      });
+      setShowProjectForm(false);
+      setProjectName('');
+      setRepository('');
+      onProjectCreated(result.snapshot.project);
+      onSelectProjectId(result.snapshot.project.id);
+      setSnapshot(result.snapshot);
+      onToast('success', '项目已创建');
+    } catch (err) {
+      onToast('error', `创建项目失败：${String(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createMilestone = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedProjectId || saving) return;
+    if (!milestoneTitle.trim()) {
+      setMilestoneError({ field: 'title', message: '请填写里程碑标题（必填）。' });
+      milestoneTitleInputRef.current?.focus();
+      return;
+    }
+    if (!milestoneOutcome.trim()) {
+      setMilestoneError({
+        field: 'outcome',
+        message: '目标结果为必填项，请填写该里程碑的预期结果后再添加。',
+      });
+      milestoneOutcomeInputRef.current?.focus();
+      return;
+    }
+    setMilestoneError(null);
+    setSaving(true);
+    try {
+      const result = await veonClient.createMilestone(selectedProjectId, {
+        title: milestoneTitle.trim(),
+        target_outcome: milestoneOutcome.trim(),
+      });
+      setSnapshot(result.snapshot);
+      setMilestoneTitle('');
+      setMilestoneOutcome('');
+      setCreateForm(null);
+      onToast('success', '里程碑已添加');
+    } catch (err) {
+      onToast('error', `添加里程碑失败：${String(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createWorkItem = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedProjectId || saving) return;
+    if (!workItemTitle.trim()) {
+      setWorkItemError({ field: 'title', message: '请填写工单标题（必填）。' });
+      workItemTitleInputRef.current?.focus();
+      return;
+    }
+    if (!workItemOutcome.trim()) {
+      setWorkItemError({
+        field: 'outcome',
+        message: '目标结果为必填项，请填写可验收的结果说明后再添加。',
+      });
+      workItemOutcomeInputRef.current?.focus();
+      return;
+    }
+    setWorkItemError(null);
+    setSaving(true);
+    const request: CreateWorkItemRequest = {
+      title: workItemTitle.trim(),
+      target_outcome: workItemOutcome.trim(),
+      acceptance_criteria: [],
+      ...(workItemMilestoneId ? { milestone_id: workItemMilestoneId } : {}),
+      owner_user_id: workItemOwner || undefined,
+      due_date: workItemDue || undefined,
+      uncertainty: 'medium',
+      effort_estimate: undefined,
+      depends_on_work_item_ids: [],
+    };
+    try {
+      const result = await veonClient.createWorkItem(selectedProjectId, request);
+      setSnapshot(result.snapshot);
+      setWorkItemTitle('');
+      setWorkItemOutcome('');
+      setWorkItemMilestoneId('');
+      setWorkItemOwner('');
+      setWorkItemDue('');
+      setCreateForm(null);
+      onToast('success', '功能工单已添加');
+    } catch (err) {
+      onToast('error', `添加工单失败：${String(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateWorkItem = async (workItemId: string, request: UpdateWorkItemRequest) => {
+    if (!selectedProjectId) return;
+    setSaving(true);
+    try {
+      const result = await veonClient.updateWorkItem(selectedProjectId, workItemId, request);
+      setSnapshot(result.snapshot);
+      if (request.manual_signoff) {
+        onToast('success', '已记录人工验收，工单已通过验收');
+      } else if (request.status && !request.title && !request.target_outcome) {
+        onToast('success', `工单状态已更新为「${WORK_ITEM_STATUS_LABEL[request.status]}」`);
+      } else {
+        onToast('success', '工单已更新');
+      }
+    } catch (err) {
+      onToast('error', `更新工单失败：${String(err)}`);
+      throw err;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddWorkItemEvidence = async (workItemId: string, request: AddEvidenceRequest) => {
+    if (!selectedProjectId) return;
+    setSaving(true);
+    try {
+      const result = await veonClient.addWorkItemEvidence(selectedProjectId, workItemId, request);
+      setSnapshot(result.snapshot);
+      onToast('success', access.review ? '已添加验收证据，可以确认验收' : '已添加证据，等待验收人确认');
+    } catch (err) {
+      onToast('error', `添加验收证据失败：${String(err)}`);
+      throw err;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRollbackPatch = async (patchId: string) => {
+    if (!selectedProjectId || rollingBackPatchId || latestPatch?.id !== patchId || confirmRollback !== patchId) return;
+    setRollingBackPatchId(patchId);
+    try {
+      const result = await veonClient.rollbackRoadmapPatch(selectedProjectId, patchId);
+      setSnapshot(result.snapshot);
+      onToast('success', '已回滚路线图变更，关联群聊已保留');
+      void onRefreshRooms().catch(() => onToast('error', '群聊列表刷新失败，请重试'));
+    } catch (err) {
+      onToast('error', `回滚补丁失败：${String(err)}`);
+    } finally {
+      setConfirmRollback(null);
+      setRollingBackPatchId(null);
+    }
+  };
+
+  const openWorkItemRoom = async (workItemId: string) => {
+    if (!selectedProjectId || roomLoadingId) return;
+    setRoomLoadingId(workItemId);
+    try {
+      const room = await veonClient.createWorkItemRoom(selectedProjectId, workItemId);
+      onRoomSnapshot(room);
+      await refreshSnapshot(selectedProjectId);
+      onOpenRoom(room.room.id);
+      onToast('success', '已打开任务群');
+    } catch (err) {
+      onToast('error', `打开任务群失败：${String(err)}`);
+    } finally {
+      setRoomLoadingId(null);
+    }
+  };
+
+  const handleLinkWorkItemRoom = async (workItemId: string, roomId: string) => {
+    if (!selectedProjectId || roomLoadingId) return;
+    setRoomLoadingId(workItemId);
+    try {
+      const room = await veonClient.linkWorkItemRoom(selectedProjectId, workItemId, {
+        room_id: roomId,
+      });
+      onRoomSnapshot(room);
+      await refreshSnapshot(selectedProjectId);
+      onToast('success', `已将群聊「${room.room.title}」关联到工单`);
+    } catch (err) {
+      onToast('error', `关联工单群聊失败：${String(err)}`);
+    } finally {
+      setRoomLoadingId(null);
+    }
+  };
+
+  const handleUnlinkWorkItemRoom = async (workItemId: string) => {
+    if (!selectedProjectId || roomLoadingId) return;
+    setRoomLoadingId(workItemId);
+    try {
+      const result = await veonClient.unlinkWorkItemRoom(selectedProjectId, workItemId);
+      setSnapshot(result.snapshot);
+      await onRefreshRooms();
+      onToast('info', '已取消工单的任务群关联');
+    } catch (err) {
+      onToast('error', `取消工单群聊关联失败：${String(err)}`);
+    } finally {
+      setRoomLoadingId(null);
+    }
+  };
+
+  const handleLinkExistingRoomToProject = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedProjectId || !selectedRoomToLink || linkingRoom) return;
+    setLinkingRoom(true);
+    try {
+      const room = await onLinkProjectRoom(selectedProjectId, selectedRoomToLink);
+      setSelectedRoomToLink('');
+      await refreshSnapshot(selectedProjectId);
+      onToast('success', `已将已有群聊「${room.room.title}」关联到当前项目`);
+    } catch (err) {
+      onToast('error', `关联群聊失败：${String(err)}`);
+    } finally {
+      setLinkingRoom(false);
+    }
+  };
+
+  const handleUnlinkRoomFromProject = async (roomId: string) => {
+    if (!selectedProjectId || linkingRoom) return;
+    setLinkingRoom(true);
+    try {
+      await onUnlinkProjectRoom(selectedProjectId, roomId);
+      await refreshSnapshot(selectedProjectId);
+      onToast('info', '已取消群聊与当前项目的关联');
+    } catch (err) {
+      onToast('error', `取消关联失败：${String(err)}`);
+    } finally {
+      setLinkingRoom(false);
+    }
+  };
+
+  return (
+    <div className="project-workspace">
+      <aside className="project-list-pane" aria-label="项目列表">
+        <div className="pane-heading">
+          <div>
+            <h2>项目</h2>
+          </div>
+          <button
+            className="icon-btn"
+            type="button"
+            disabled={saving || snapshotLoading || isListLoading || settings}
+            onClick={() => void loadProjects()}
+            title="刷新项目"
+            aria-label="刷新项目"
+          >
+            <RefreshCw size={16} className={isListLoading ? 'spin' : ''} />
+          </button>
+        </div>
+
+        {projects.length > 0 && (
+          <button className="btn btn-ghost btn-sm project-new" type="button"
+            aria-expanded={showProjectForm} onClick={() => setShowProjectForm((open) => !open)}>
+            {showProjectForm ? '收起' : <><Plus size={15} />新建项目</>}
+          </button>
+        )}
+        {(showProjectForm || (!isListLoading && projects.length === 0)) && (
+          <form className="project-create-form" onSubmit={(event) => void createProject(event)}>
+            <input
+              autoFocus={showProjectForm}
+              ref={projectNameInputRef}
+              className={projectError ? 'is-invalid' : ''}
+              value={projectName}
+              onChange={(event) => {
+                setProjectName(event.target.value);
+                if (projectError) setProjectError(null);
+              }}
+              placeholder="项目名称（必填）"
+              aria-label="项目名称"
+              aria-required="true"
+              aria-invalid={Boolean(projectError)}
+            />
+            <input
+              value={repository}
+              onChange={(event) => setRepository(event.target.value)}
+              placeholder="仓库标识（可选）"
+              aria-label="仓库标识"
+            />
+            {projectError && (
+              <div className="form-error-hint compact" role="alert">
+                <AlertCircle size={13} />
+                <span>{projectError}</span>
+              </div>
+            )}
+            <button className="btn btn-primary btn-sm" type="submit" disabled={saving}>
+              创建项目
+            </button>
+          </form>
+        )}
+
+        <div className="project-list">
+          {projects.map((project) => {
+            const roomCount = rooms.filter((room) => room.project_id === project.id).length;
+            return (
+              <button
+                key={project.id}
+                type="button"
+                className={`project-list-item${project.id === selectedProjectId ? ' active' : ''}`}
+                disabled={saving || linkingRoom || !!roomLoadingId || !!rollingBackPatchId}
+                onClick={() => { if (selectedProjectId === project.id) showView('overview'); else onSelectProjectId(project.id); }}
+              >
+                <FolderKanban size={16} />
+                <span>
+                  <strong>{project.name}</strong>
+                  <small>
+                    {projectStatuses[project.status] ?? '进行中'}
+                    {roomCount > 0 ? ` · ${roomCount} 个群聊` : ''}
+                  </small>
+                </span>
+              </button>
+            );
+          })}
+          {projects.length === 0 && isListLoading && (
+            <div className="project-list-loading">
+              <RefreshCw size={13} className="spin" />
+              <span>正在加载项目列表...</span>
+            </div>
+          )}
+          {projects.length === 0 && !isListLoading && (
+            <div className="empty-list">还没有项目，可在上方新建。</div>
+          )}
+        </div>
+      </aside>
+
+      <main ref={main} key={selectedProjectId} className="project-main">
+        {(isListLoading || snapshotLoading) && !snapshot ? (
+          <div className="empty-state">
+            <RefreshCw size={26} className="spin" />
+            <h3>正在加载项目</h3>
+            <p>正在同步项目路线图、工单与关联群聊。</p>
+          </div>
+        ) : settings && snapshot && access.owner ? (
+          <ProjectSettings key={snapshot.project.id} snapshot={snapshot} saving={saving}
+            canComplete={progress.total > 0 && progress.verified === progress.total}
+            onBusy={setSaving} onClose={() => setSettings(false)}
+            onSaved={(next, message) => {
+              setSnapshot(next);
+              onProjectCreated(next.project);
+              onToast('success', message);
+            }} />
+        ) : snapshot ? (
+          <>
+            <header className="project-header">
+              <div>
+                <h1>{snapshot.project.name}</h1>
+                <p className="project-facts">
+                  <span>{projectStatuses[snapshot.project.status] ?? '进行中'}</span>
+                  {ownerName && <span>负责人 {ownerName}</span>}
+                  {snapshot.project.due_date && (
+                    <span className={!access.locked && snapshot.project.due_date < today ? 'overdue' : ''}>
+                      {snapshot.project.due_date} 截止
+                    </span>
+                  )}
+                  {access.locked ? <span>只读</span> : !access.owner && access.role && <span>{projectRoles[access.role]}</span>}
+                </p>
+              </div>
+              <div className="project-controls">
+                <button type="button" className="icon-btn" title="刷新项目详情" aria-label="刷新项目详情"
+                  disabled={saving || snapshotLoading || linkingRoom || !!rollingBackPatchId}
+                  onClick={() => void Promise.all([refreshSnapshot(), onRefreshRooms()])
+                    .catch(() => onToast('error', '刷新群聊失败，请重试'))}>
+                  <RefreshCw size={15} className={snapshotLoading ? 'spin' : ''} />
+                </button>
+                {access.owner && (
+                  <button type="button" className="icon-btn" aria-label="项目设置" title="项目设置"
+                    disabled={saving || snapshotLoading || linkingRoom || !!rollingBackPatchId}
+                    onClick={() => { setSettings(true); if (main.current) main.current.scrollTop = 0; }}>
+                    <Settings2 size={17} />
+                  </button>
+                )}
+              </div>
+            </header>
+
+            <nav className="project-tabs" aria-label="项目工作区">
+              {(Object.keys(views) as View[]).map((view) => (
+                <button key={view} type="button" className={activeView === view ? 'active' : ''}
+                  aria-pressed={activeView === view} onClick={() => showView(view)}>
+                  {views[view]}
+                </button>
+              ))}
+            </nav>
+
+            {activeView === 'overview' ? (
+              <>
+                {snapshot.project.goal && <p className="project-goal">{snapshot.project.goal}</p>}
+                {progress.total > 0 ? (
+                  <section className="project-progress-grid" aria-label="项目进度">
+                    <ProgressCard
+                      label="执行完成度"
+                      done={progress.executed}
+                      total={progress.total}
+                      tone="blue"
+                    />
+                    <ProgressCard
+                      label="验收完成度"
+                      done={progress.verified}
+                      total={progress.total}
+                      tone="green"
+                    />
+                  </section>
+                ) : null}
+                {queue.length ? (
+                  <NextActions entries={queue} onOpen={(id) => showView('work', id)} onViewAll={() => showView('work')} />
+                ) : (
+                  <div className="empty-state compact">
+                    <Flag size={24} />
+                    <h3>还没有工单</h3>
+                    {access.edit && <>
+                    <p>{access.manage ? '创建第一张工单，或从已确认的决策更新路线图。' : '创建第一张工单开始协作。'}</p>
+                    <button type="button" className="btn btn-primary btn-sm"
+                      onClick={() => { showView('work'); setCreateForm('work'); }}>
+                      <Plus size={14} /> 新建工单
+                    </button>
+                    </>}
+                  </div>
+                )}
+              </>
+            ) : activeView === 'roadmap' ? (
+                <section className="project-section">
+                  <div className="section-heading">
+                    <h2>里程碑 <small>{snapshot.milestones.length}</small></h2>
+                    {access.edit && <button type="button" className="btn btn-sm btn-secondary"
+                      aria-expanded={createForm === 'milestone'}
+                      onClick={() => setCreateForm(createForm === 'milestone' ? null : 'milestone')}>
+                      {createForm === 'milestone' ? '收起' : <><Plus size={14} />新建里程碑</>}
+                    </button>}
+                  </div>
+                  {access.edit && createForm === 'milestone' && (
+                    <form
+                      className="roadmap-create-form"
+                      noValidate
+                      onSubmit={(event) => void createMilestone(event)}
+                    >
+                      <div className="roadmap-create-fields">
+                        <label className="form-field">
+                          <span className="form-field-label">
+                            里程碑标题 <span className="required-mark">*</span>
+                          </span>
+                          <input
+                            autoFocus
+                            ref={milestoneTitleInputRef}
+                            className={milestoneError?.field === 'title' ? 'is-invalid' : ''}
+                            value={milestoneTitle}
+                            onChange={(event) => {
+                              setMilestoneTitle(event.target.value);
+                              if (milestoneError?.field === 'title') setMilestoneError(null);
+                            }}
+                            placeholder="例如：首版联调完成"
+                            aria-label="里程碑标题"
+                            aria-required="true"
+                            aria-invalid={milestoneError?.field === 'title'}
+                          />
+                        </label>
+                        <label className="form-field">
+                          <span className="form-field-label">
+                            目标结果 <span className="required-mark">*</span>
+                            <span className="field-required-tag">必填</span>
+                          </span>
+                          <input
+                            ref={milestoneOutcomeInputRef}
+                            className={milestoneError?.field === 'outcome' ? 'is-invalid' : ''}
+                            value={milestoneOutcome}
+                            onChange={(event) => {
+                              setMilestoneOutcome(event.target.value);
+                              if (milestoneError?.field === 'outcome') setMilestoneError(null);
+                            }}
+                            placeholder="必填：描述该阶段可验收的交付结果"
+                            aria-label="里程碑目标结果"
+                            aria-required="true"
+                            aria-invalid={milestoneError?.field === 'outcome'}
+                          />
+                        </label>
+                        <button
+                          className="btn btn-primary btn-sm roadmap-submit-btn"
+                          type="submit"
+                          disabled={saving}
+                        >
+                          <Plus size={14} /> 添加里程碑
+                        </button>
+                      </div>
+                      {milestoneError && (
+                        <div className="form-error-hint" role="alert">
+                          <AlertCircle size={14} />
+                          <span>{milestoneError.message}</span>
+                        </div>
+                      )}
+                    </form>
+                  )}
+
+                  {!snapshot.milestones.length && !createForm && (
+                    <p className="muted">还没有里程碑，工单也可以独立推进。</p>
+                  )}
+                  {snapshot.milestones.map((milestone) => {
+                    const stats = workItemsByMilestone.get(milestone.id);
+                    const execPct = stats ? progressPercent(stats.executed, stats.total) : 0;
+                    const verifyPct = stats ? progressPercent(stats.verified, stats.total) : 0;
+                    return (
+                      <article className="roadmap-card" key={milestone.id}>
+                        <div className="roadmap-card-head">
+                          <strong>{milestone.title}</strong>
+                          <span className="work-meta-badge milestone">
+                            <Flag size={11} />
+                            <span>{workItemCountLabel(stats)}</span>
+                          </span>
+                        </div>
+                        <p>{milestone.target_outcome}</p>
+                        {stats && stats.total > 0 && (
+                          <div className="milestone-dual-bars">
+                            <div className="milestone-bar-row">
+                              <span>执行 {execPct}%</span>
+                              <div className="progress-track blue">
+                                <i style={{ width: `${execPct}%` }} />
+                              </div>
+                            </div>
+                            <div className="milestone-bar-row">
+                              <span>验收 {verifyPct}%</span>
+                              <div className="progress-track green">
+                                <i style={{ width: `${verifyPct}%` }} />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                        {stats && stats.total > 0 && (
+                          <details className="milestone-tasks">
+                            <summary>{verifyPct === 100 ? '全部已验收' : `已验收 ${stats.verified}/${stats.total}`}</summary>
+                            {queue.filter((e) => e.item.milestone_id === milestone.id).map((e) => (
+                              <button type="button" className="btn btn-ghost btn-sm" key={e.item.id}
+                                onClick={() => showView('work', e.item.id)}>
+                                {e.item.title} · {e.reason || WORK_ITEM_STATUS_LABEL[e.item.status]}
+                              </button>
+                            ))}
+                          </details>
+                        )}
+                      </article>
+                    );
+                  })}
+                </section>
+            ) : activeView === 'work' ? (
+              <>
+                <section className="project-section" hidden={!!opened}>
+                  <div className="section-heading">
+                    <h2>工单 <small>{workItemCountLabel(progress)}</small></h2>
+                    {access.edit && <button type="button" className="btn btn-sm btn-secondary"
+                      aria-expanded={createForm === 'work'}
+                      onClick={() => setCreateForm(createForm === 'work' ? null : 'work')}>
+                      {createForm === 'work' ? '收起' : <><Plus size={14} />新建工单</>}
+                    </button>}
+                  </div>
+                  {access.edit && createForm === 'work' && (
+                    <form
+                      className="roadmap-create-form"
+                      noValidate
+                      onSubmit={(event) => void createWorkItem(event)}
+                    >
+                      <div className="roadmap-create-fields work-item-fields">
+                        <label className="form-field">
+                          <span className="form-field-label">
+                            工单标题 <span className="required-mark">*</span>
+                          </span>
+                          <input
+                            autoFocus
+                            ref={workItemTitleInputRef}
+                            className={workItemError?.field === 'title' ? 'is-invalid' : ''}
+                            value={workItemTitle}
+                            onChange={(event) => {
+                              setWorkItemTitle(event.target.value);
+                              if (workItemError?.field === 'title') setWorkItemError(null);
+                            }}
+                            placeholder="例如：支持群聊关联项目"
+                            aria-label="工单标题"
+                            aria-required="true"
+                            aria-invalid={workItemError?.field === 'title'}
+                          />
+                        </label>
+                        <label className="form-field">
+                          <span className="form-field-label">
+                            可验收目标结果 <span className="required-mark">*</span>
+                            <span className="field-required-tag">必填</span>
+                          </span>
+                          <input
+                            ref={workItemOutcomeInputRef}
+                            className={workItemError?.field === 'outcome' ? 'is-invalid' : ''}
+                            value={workItemOutcome}
+                            onChange={(event) => {
+                              setWorkItemOutcome(event.target.value);
+                              if (workItemError?.field === 'outcome') setWorkItemError(null);
+                            }}
+                            placeholder="必填：明确完成标准或验收结果"
+                            aria-label="工单目标结果"
+                            aria-required="true"
+                            aria-invalid={workItemError?.field === 'outcome'}
+                          />
+                        </label>
+                        <label className="form-field work-item-milestone-field">
+                          <span className="form-field-label">所属里程碑</span>
+                          <select
+                            value={workItemMilestoneId}
+                            onChange={(event) => setWorkItemMilestoneId(event.target.value)}
+                            aria-label="所属里程碑"
+                          >
+                            <option value="">未分配阶段</option>
+                            {snapshot.milestones.map((milestone) => (
+                              <option key={milestone.id} value={milestone.id}>
+                                {milestone.title}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <button
+                          className="btn btn-primary btn-sm roadmap-submit-btn"
+                          type="submit"
+                          disabled={saving}
+                        >
+                          <Plus size={14} /> 添加工单
+                        </button>
+                      </div>
+                      <details className="milestone-tasks">
+                        <summary>分配负责人和截止日期</summary>
+                        <div className="work-editor-grid">
+                          <label className="form-field">
+                            <span className="form-field-label">工单负责人</span>
+                            <select value={workItemOwner} onChange={(e) => setWorkItemOwner(e.target.value)}>
+                              <option value="">未指派</option>
+                              {snapshot.project.members.map((m) => (
+                                <option key={m.user_id} value={m.user_id}>{m.display_name}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="form-field">
+                            <span className="form-field-label">截止日期</span>
+                            <input type="date" value={workItemDue} onChange={(e) => setWorkItemDue(e.target.value)} />
+                          </label>
+                        </div>
+                      </details>
+                      {workItemError && (
+                        <div className="form-error-hint" role="alert">
+                          <AlertCircle size={14} />
+                          <span>{workItemError.message}</span>
+                        </div>
+                      )}
+                    </form>
+                  )}
+
+                  {!snapshot.work_items.length && !createForm && (
+                    <div className="section-empty-hint">{access.manage ? '新建工单，或从决策账本选择已确认的决策来更新路线图。' : '暂无工单'}</div>
+                  )}
+                  {queue.length > 0 && <WorkQueue entries={queue} onOpen={(id) => showView('work', id)} />}
+                </section>
+                {opened && (
+                  <section className="work-detail">
+                    <button type="button" className="btn btn-ghost btn-sm" autoFocus
+                      onClick={() => showView('work')}><ArrowLeft size={14} /> 返回工单</button>
+                    <WorkItemCard
+                        key={opened.item.id}
+                        item={opened.item}
+                        access={access}
+                        entry={opened}
+                        members={snapshot.project.members}
+                        onReviewRevision={() => showView('decisions')}
+                        allWorkItems={snapshot.work_items}
+                        milestones={snapshot.milestones}
+                        rooms={[...linkedRooms, ...linkableRooms]}
+                        projectNameById={projectNameById}
+                        isEditing={editingWorkItemId === opened.item.id}
+                        saving={saving}
+                        roomBusy={roomLoadingId === opened.item.id}
+                        onToggleEdit={() =>
+                          setEditingWorkItemId((current) => (current === opened.item.id ? null : opened.item.id))
+                        }
+                        onUpdate={handleUpdateWorkItem}
+                        onAddEvidence={handleAddWorkItemEvidence}
+                        onOpenOrCreateRoom={openWorkItemRoom}
+                        onLinkExistingRoom={handleLinkWorkItemRoom}
+                        onUnlinkRoom={handleUnlinkWorkItemRoom}
+                        onOpenRoom={onOpenRoom}
+                      />
+                  </section>
+                )}
+              </>
+            ) : activeView === 'rooms' ? (
+                <section className="project-section">
+                  <div className="section-heading">
+                    <div>
+                      <h2>关联群聊</h2>
+                    </div>
+                    <span className="muted">{linkedRooms.length} 个群聊</span>
+                  </div>
+
+                  {linkedRooms.length > 0 ? (
+                    <div className="linked-room-list">
+                      {linkedRooms.map((room) => {
+                        const workItemTitle = room.work_item_id
+                          ? workItemById[room.work_item_id] ?? null
+                          : null;
+                        return (
+                          <div className="linked-room-card" key={room.id}>
+                            <div className="linked-room-main">
+                              <MessageSquare size={15} className="linked-room-icon" />
+                              <div className="linked-room-info">
+                                <strong>{room.title}</strong>
+                                <div className="linked-room-tags">
+                                  <span className="work-meta-badge">
+                                    {workItemTitle ? `工单：${workItemTitle}` : '项目群聊'}
+                                  </span>
+                                  {room.state === 'archived' && (
+                                    <span className="work-meta-badge unlinked">已归档</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="linked-room-actions">
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => onOpenRoom(room.id)}
+                              >
+                                <ArrowUpRight size={13} />
+                                <span>进入群聊</span>
+                              </button>
+                              {access.manage && <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                disabled={linkingRoom}
+                                onClick={() => void handleUnlinkRoomFromProject(room.id)}
+                                title="取消此群聊与当前项目的关联"
+                              >
+                                <Unlink size={13} />
+                                <span>取消关联</span>
+                              </button>}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="section-empty-hint">
+                      {access.manage ? '可以关联已有群聊，或从工单新建任务群。' : '暂无你可访问的关联群聊。'}
+                    </div>
+                  )}
+
+                  {access.manage && <form
+                    className="inline-form room-link-form"
+                    onSubmit={(event) => void handleLinkExistingRoomToProject(event)}
+                  >
+                    <select
+                      value={selectedRoomToLink}
+                      onChange={(event) => setSelectedRoomToLink(event.target.value)}
+                      aria-label="选择已有群聊关联到当前项目"
+                      disabled={linkableRooms.length === 0 || linkingRoom}
+                    >
+                      <option value="">
+                        {linkableRooms.length === 0
+                          ? rooms.length === 0
+                            ? '暂无可关联的已有群聊'
+                            : '所有已有群聊均已关联到当前项目'
+                          : '选择已有群聊关联到当前项目...'}
+                      </option>
+                      {linkableRooms.map((room) => {
+                        const otherProjectName = room.project_id
+                          ? projectNameById[room.project_id] ?? '其他项目'
+                          : null;
+                        return (
+                          <option key={room.id} value={room.id}>
+                            {room.title}
+                            {otherProjectName ? `（当前属：${otherProjectName}）` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      type="submit"
+                      disabled={!selectedRoomToLink || linkingRoom}
+                    >
+                      <Link2 size={14} /> 关联已有群聊
+                    </button>
+                  </form>}
+                </section>
+            ) : (
+              <>
+                <section className="project-section">
+                  <div className="section-heading">
+                    <div>
+                      <h2>项目决策账本</h2>
+                    </div>
+                    <span className="muted">
+                      {snapshot.decisions.length} 条
+                    </span>
+                  </div>
+                  {snapshot.decisions.length === 0 ? (
+                    <div className="empty-state compact">
+                      <Sparkles size={24} />
+                      <h3>还没有关联决策</h3>
+                      <p>在关联群聊中拍板确认结构化决策后，会自动索引到此账本中。</p>
+                    </div>
+                  ) : (
+                    <div className="patch-list">
+                      {[...snapshot.decisions].reverse().map((dec) => {
+                        const isEffective = dec.status === 'confirmed';
+                        const sourceRoom = rooms.find((r) => r.id === dec.room_id);
+                        return (
+                          <article
+                            className={`patch-card${dec.status === 'superseded' ? ' superseded' : ''}`}
+                            key={dec.id}
+                          >
+                            <div className="patch-card-heading">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <strong>{dec.title || '结构化决策'}</strong>
+                                <DecisionProgress decision={dec} />
+                                {dec.evidences.length > 0 && (
+                                  <span className="workflow-pill neutral">
+                                    {dec.evidences.length} 项证据
+                                  </span>
+                                )}
+                              </div>
+                              <time>{formatDate(dec.created_at)}</time>
+                            </div>
+                            <p style={{ whiteSpace: 'pre-wrap' }}>{dec.content}</p>
+                            <div className="patch-meta" style={{ alignItems: 'center' }}>
+                              <span>
+                                来源群：{sourceRoom?.title ?? '仅共享结论'}
+                                {dec.rejected_options.length > 0
+                                  ? ` · 否决 ${dec.rejected_options.length} 项`
+                                  : ''}
+                              </span>
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                {sourceRoom && <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => onOpenRoom(dec.room_id)}
+                                >
+                                  <ArrowUpRight size={12} />
+                                  <span>进入原群</span>
+                                </button>}
+                                {isEffective && access.manage && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => setPatchModalDecision(dec)}
+                                  >
+                                    <Sparkles size={12} />
+                                    <span>更新路线图</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                <details className="project-section milestone-tasks">
+                  <summary>变更与回滚记录 · {snapshot.patches.length}</summary>
+                  {snapshot.patches.length === 0 ? (
+                    <div className="empty-state compact">
+                      <FileDiff size={24} />
+                      <h3>还没有应用过路线图补丁</h3>
+                      <p>点击上方任意生效决策的「更新路线图」，审阅变更后再应用。</p>
+                    </div>
+                  ) : (
+                    <div className="patch-list">
+                      {[...snapshot.patches].reverse().map((patch) => {
+                        const sourceDec = snapshot.decisions.find(
+                          (d) => d.id === patch.source_decision_id,
+                        );
+                        return (
+                          <article
+                            className={`patch-card${patch.rolled_back_at ? ' superseded' : ''}`}
+                            key={patch.id}
+                          >
+                            <div className="patch-card-heading">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <strong>
+                                  {sourceDec?.title || `决策 ${patch.source_decision_id.slice(0, 8)}`}
+                                </strong>
+                                {patch.rolled_back_at ? (
+                                  <span className="workflow-pill amber">已回滚</span>
+                                ) : (
+                                  <span className="workflow-pill green">已生效</span>
+                                )}
+                              </div>
+                              <time>{formatDate(patch.created_at)}</time>
+                            </div>
+                            <p>
+                              {patch.ai_provenance?.diff_summary ??
+                                `${patch.operations.length} 项路线图操作`}
+                            </p>
+                            <div className="patch-meta" style={{ alignItems: 'center' }}>
+                              <span>
+                                {patch.ai_provenance
+                                  ? `${patch.ai_provenance.synthesizer} · 置信度 ${Math.round(patch.ai_provenance.confidence * 100)}%`
+                                  : '人工提交'}{' '}
+                                · {patch.operations.length} 项操作
+                              </span>
+                              {access.manage && latestPatch?.id === patch.id && confirmRollback !== patch.id && (
+                                <button type="button" className="btn btn-secondary btn-sm"
+                                  onClick={() => setConfirmRollback(patch.id)}>
+                                  <RotateCcw size={12} /> 回滚
+                                </button>
+                              )}
+                            </div>
+                            {access.manage && latestPatch?.id === patch.id && confirmRollback === patch.id && (
+                              <div className="patch-meta" role="group" aria-label="确认回滚">
+                                <span>撤销这 {patch.operations.length} 项变更？新建工单会移除，群聊会保留。</span>
+                                <button type="button" className="btn btn-secondary btn-sm"
+                                  disabled={!!rollingBackPatchId} onClick={() => setConfirmRollback(null)}>取消</button>
+                                <button type="button" className="btn btn-danger btn-sm"
+                                  disabled={!!rollingBackPatchId} onClick={() => void handleRollbackPatch(patch.id)}>
+                                  {rollingBackPatchId ? '回滚中…' : '确认回滚'}
+                                </button>
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </details>
+              </>
+            )}
+          </>
+        ) : projects.length === 0 ? (
+          <div className="empty-state">
+            <FolderKanban size={30} />
+            <h3>还没有项目</h3>
+            <p>从左侧创建项目后，即可关联已有群聊、规划里程碑与功能工单。</p>
+          </div>
+        ) : (
+          <div className="empty-state">
+            <FolderKanban size={30} />
+            <h3>{selectedProjectId ? '项目暂时无法加载' : '选择一个项目'}</h3>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadProjects()}>刷新项目列表</button>
+          </div>
+        )}
+      </main>
+
+      {access.manage && patchModalDecision && snapshot && (
+        <RoadmapPatchModal
+          decision={patchModalDecision}
+          projectSnapshot={snapshot}
+          onApplied={(nextSnap) => setSnapshot(nextSnap)}
+          onToast={onToast}
+          onClose={() => setPatchModalDecision(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(value));
+}
+
+function workItemCountLabel(counts?: ProgressCounts) {
+  if (!counts || (!counts.total && !counts.cancelled)) return '暂无工单';
+  if (!counts.total) return `全部 ${counts.cancelled} 项工单已取消`;
+  return counts.cancelled
+    ? `${counts.total} 项计入进度 · ${counts.cancelled} 项已取消`
+    : `${counts.total} 项工单`;
+}
+
+function ProgressCard({
+  label,
+  done,
+  total,
+  tone,
+}: {
+  label: string;
+  done: number;
+  total: number;
+  tone: 'blue' | 'green';
+}) {
+  const value = progressPercent(done, total);
+  return (
+    <div className="progress-card">
+      <div>
+        <span>{label} · {done}/{total}</span>
+        <strong>{value}%</strong>
+      </div>
+      <div className={`progress-track ${tone}`}>
+        <i style={{ width: `${value}%` }} />
+      </div>
+    </div>
+  );
+}

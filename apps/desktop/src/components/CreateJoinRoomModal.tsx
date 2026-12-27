@@ -1,10 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
-import type { RoomMode } from '../types/protocol';
+import type { Project, RoomMode } from '../types/protocol';
 
 interface CreateJoinRoomModalProps {
   initialTab: 'create' | 'join';
-  onCreate: (title: string, mode: RoomMode, defaultTurnLimit: number) => Promise<void>;
+  projects?: Project[];
+  onCreate: (
+    title: string,
+    mode: RoomMode,
+    defaultTurnLimit: number,
+    projectId?: string | null,
+  ) => Promise<void>;
   onJoin: (inviteToken: string, displayName?: string) => Promise<void>;
   onClose: () => void;
 }
@@ -21,13 +27,15 @@ function clampTurnLimit(raw: string): number {
 
 export function CreateJoinRoomModal({
   initialTab,
+  projects = [],
   onCreate,
   onJoin,
   onClose,
 }: CreateJoinRoomModalProps) {
   const [tab, setTab] = useState<'create' | 'join'>(initialTab);
   const [title, setTitle] = useState('');
-  const [mode, setMode] = useState<RoomMode>('persistent');
+  const [mode, setMode] = useState<RoomMode>('standalone');
+  const [projectId, setProjectId] = useState('');
   const [turnLimitInput, setTurnLimitInput] = useState(String(DEFAULT_TURN_LIMIT));
   const [inviteToken, setInviteToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -77,7 +85,7 @@ export function CreateJoinRoomModal({
         }
         const resolvedTurnLimit = clampTurnLimit(turnLimitInput);
         setTurnLimitInput(String(resolvedTurnLimit));
-        await onCreate(title.trim(), mode, resolvedTurnLimit);
+        await onCreate(title.trim(), mode, resolvedTurnLimit, projectId || null);
       } else {
         if (!inviteToken.trim()) {
           setError('请粘贴队友分享的邀请码');
@@ -162,11 +170,11 @@ export function CreateJoinRoomModal({
                     value={mode}
                     onChange={(e) => setMode(e.target.value as RoomMode)}
                   >
-                    <option value="persistent">持久群聊</option>
-                    <option value="ephemeral">临时群聊</option>
+                    <option value="standalone">快速任务群</option>
+                    <option value="work_item">工单任务群</option>
                   </select>
                   <span className="field-hint">
-                    持久群聊长期保留记录；临时群聊适合一次性排查后归档
+                    默认创建独立快速任务群，聊出决策后可随时关联到项目与工单
                   </span>
                 </div>
                 <div className="field">
@@ -186,6 +194,27 @@ export function CreateJoinRoomModal({
                   </span>
                 </div>
               </div>
+              {projects.length > 0 && (
+                <div className="field">
+                  <label htmlFor="roomProject">关联项目（可选）</label>
+                  <select
+                    id="roomProject"
+                    className="select"
+                    value={projectId}
+                    onChange={(e) => setProjectId(e.target.value)}
+                  >
+                    <option value="">暂不关联项目（独立快速群）</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="field-hint">
+                    保持自底向上：默认直接开始讨论，也可立即归属到现有项目下
+                  </span>
+                </div>
+              )}
             </>
           ) : (
             <>

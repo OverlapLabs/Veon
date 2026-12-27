@@ -1,19 +1,17 @@
-use std::collections::HashMap;
-
 use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
-    ContextPacket, ContextPacketId, DecisionAck, DecisionId, DecisionRecord, DeviceId,
-    MessageAttachment, MessageId, ParticipantId, ParticipantSummary, RoomId, RoomMessage,
-    RoomSummary, TurnRunId, UserId,
+    AiProvenance, Checkpoint, CheckpointId, ContextPacket, ContextPacketId, DeviceId,
+    MessageAttachment, MessageId, ParticipantId, ParticipantSummary, ProjectId,
+    RoomGovernancePolicy, RoomId, RoomMessage, RoomSummary, TurnRunId, UserId, WorkItemId,
 };
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
     parse_abort_reason, parse_adapter_kind, parse_attach_mode, parse_capability_mode,
-    parse_decision_ack_status, parse_message_kind, parse_participant_kind,
-    parse_participant_status, parse_room_mode, parse_room_state,
+    parse_checkpoint_kind, parse_message_kind, parse_participant_kind, parse_participant_status,
+    parse_room_mode, parse_room_state,
 };
 
 pub(crate) async fn list_rooms_for_user(
@@ -22,7 +20,8 @@ pub(crate) async fn list_rooms_for_user(
 ) -> Result<Vec<RoomSummary>, ServerError> {
     let rows = sqlx::query(
         "SELECT r.id, r.title, r.mode, r.state, r.default_turn_limit,
-                r.created_by, r.created_at, r.updated_at
+                r.created_by, r.dri_user_id, r.governance_policy,
+                r.project_id, r.work_item_id, r.created_at, r.updated_at
          FROM rooms r
          WHERE EXISTS (
              SELECT 1
@@ -47,6 +46,18 @@ pub(crate) async fn list_rooms_for_user(
                 state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
                 default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
                 created_by: UserId::from_uuid(row.try_get("created_by")?),
+                dri_user_id: row
+                    .try_get::<Option<Uuid>, _>("dri_user_id")?
+                    .map(UserId::from_uuid),
+                governance_policy: row
+                    .try_get::<Json<RoomGovernancePolicy>, _>("governance_policy")?
+                    .0,
+                project_id: row
+                    .try_get::<Option<Uuid>, _>("project_id")?
+                    .map(ProjectId::from_uuid),
+                work_item_id: row
+                    .try_get::<Option<Uuid>, _>("work_item_id")?
+                    .map(WorkItemId::from_uuid),
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
             })
@@ -117,7 +128,9 @@ pub(crate) async fn load_contexts(
     let rows = sqlx::query(
         "SELECT DISTINCT ON (participant_id)
                 id, room_id, participant_id, version, summary, goal,
-                findings, contracts, assumptions, files, tool_name, branch_name, approved_at
+                findings, contracts, assumptions, files, tool_name, branch_name,
+                repo_identifier, head_commit, dirty_files, local_session_ref,
+                last_handoff_at, test_status, build_status, captured_at, approved_at
          FROM context_packets
          WHERE room_id = $1
          ORDER BY participant_id, version DESC",
@@ -144,6 +157,14 @@ pub(crate) async fn load_contexts(
                 files: row.try_get::<Json<Vec<String>>, _>("files")?.0,
                 tool_name: row.try_get("tool_name")?,
                 branch_name: row.try_get("branch_name")?,
+                repo_identifier: row.try_get("repo_identifier")?,
+                head_commit: row.try_get("head_commit")?,
+                dirty_files: row.try_get::<Json<Vec<String>>, _>("dirty_files")?.0,
+                local_session_ref: row.try_get("local_session_ref")?,
+                last_handoff_at: row.try_get("last_handoff_at")?,
+                test_status: row.try_get("test_status")?,
+                build_status: row.try_get("build_status")?,
+                captured_at: row.try_get("captured_at")?,
                 approved_at: row.try_get("approved_at")?,
             })
         })
@@ -203,15 +224,14 @@ pub(crate) async fn load_messages(
         .collect()
 }
 
-pub(crate) async fn load_decisions(
+pub(crate) async fn load_checkpoints(
     pool: &PgPool,
     room_id: RoomId,
-) -> Result<Vec<DecisionRecord>, ServerError> {
-    let decision_rows = sqlx::query(
-        "SELECT id, room_id, author_user_id, content,
-                source_message_ids, selected_proposals, discussion_summary,
-                agent_conclusions, referenced_files, created_at
-         FROM decisions
+) -> Result<Vec<Checkpoint>, ServerError> {
+    let rows = sqlx::query(
+        "SELECT id, room_id, round_id, kind, title, summary, source_message_ids,
+                boundary_seq, resets_context, ai_provenance, resolved_at, created_at
+         FROM checkpoints
          WHERE room_id = $1
          ORDER BY created_at ASC, id ASC",
     )
@@ -219,52 +239,25 @@ pub(crate) async fn load_decisions(
     .fetch_all(pool)
     .await?;
 
-    let ack_rows = sqlx::query(
-        "SELECT a.decision_id, a.participant_id, a.status, a.detail, a.updated_at
-         FROM decision_acks a
-         INNER JOIN decisions d ON d.id = a.decision_id
-         WHERE d.room_id = $1
-         ORDER BY a.updated_at ASC, a.participant_id ASC",
-    )
-    .bind(room_id.as_uuid())
-    .fetch_all(pool)
-    .await?;
-
-    let mut acks_by_decision: HashMap<Uuid, Vec<DecisionAck>> = HashMap::new();
-    for row in ack_rows {
-        let decision_id: Uuid = row.try_get("decision_id")?;
-        let status_raw: String = row.try_get("status")?;
-        acks_by_decision
-            .entry(decision_id)
-            .or_default()
-            .push(DecisionAck {
-                participant_id: ParticipantId::from_uuid(row.try_get("participant_id")?),
-                status: parse_decision_ack_status(status_raw.as_str())?,
-                detail: row.try_get("detail")?,
-                updated_at: row.try_get("updated_at")?,
-            });
-    }
-
-    decision_rows
-        .into_iter()
+    rows.into_iter()
         .map(|row| {
-            let id: Uuid = row.try_get("id")?;
-            let source_message_ids: Vec<Uuid> = row.try_get("source_message_ids")?;
-            Ok(DecisionRecord {
-                id: DecisionId::from_uuid(id),
+            let source_ids: Vec<Uuid> = row.try_get("source_message_ids")?;
+            let round_id = u32::try_from(row.try_get::<i32, _>("round_id")?).unwrap_or(0);
+            Ok(Checkpoint {
+                id: CheckpointId::from_uuid(row.try_get("id")?),
                 room_id: RoomId::from_uuid(row.try_get("room_id")?),
-                author_user_id: UserId::from_uuid(row.try_get("author_user_id")?),
-                content: row.try_get("content")?,
-                source_message_ids: source_message_ids
-                    .into_iter()
-                    .map(MessageId::from_uuid)
-                    .collect(),
-                selected_proposals: row.try_get::<Json<Vec<String>>, _>("selected_proposals")?.0,
-                discussion_summary: row.try_get("discussion_summary")?,
-                agent_conclusions: row.try_get::<Json<Vec<String>>, _>("agent_conclusions")?.0,
-                referenced_files: row.try_get::<Json<Vec<String>>, _>("referenced_files")?.0,
+                round_id,
+                kind: parse_checkpoint_kind(row.try_get::<String, _>("kind")?.as_str())?,
+                title: row.try_get("title")?,
+                summary: row.try_get("summary")?,
+                source_message_ids: source_ids.into_iter().map(MessageId::from_uuid).collect(),
+                boundary_seq: row.try_get("boundary_seq")?,
+                resets_context: row.try_get("resets_context")?,
+                ai_provenance: row
+                    .try_get::<Option<Json<AiProvenance>>, _>("ai_provenance")?
+                    .map(|value| value.0),
+                resolved_at: row.try_get("resolved_at")?,
                 created_at: row.try_get("created_at")?,
-                acks: acks_by_decision.remove(&id).unwrap_or_default(),
             })
         })
         .collect()

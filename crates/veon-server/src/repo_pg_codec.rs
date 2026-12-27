@@ -1,7 +1,7 @@
 use veon_protocol::{
-    AdapterCapabilityMode, AdapterKind, ClientCapability, DecisionAckStatus, MessageKind,
-    ParticipantKind, ParticipantStatus, RoomMode, RoomState, SessionAttachMode, TurnAbortReason,
-    TurnRunStatus,
+    AdapterCapabilityMode, AdapterKind, CheckpointKind, ClientCapability, DecisionAckStatus,
+    DecisionKind, DecisionStatus, MessageKind, ParticipantKind, ParticipantStatus, RoomMode,
+    RoomState, SessionAttachMode, TurnAbortReason, TurnRunStatus, VerificationStatus,
 };
 
 use crate::config::AuthMode;
@@ -23,15 +23,15 @@ pub(crate) const fn capability_str(cap: ClientCapability) -> &'static str {
 
 pub(crate) const fn room_mode_str(mode: RoomMode) -> &'static str {
     match mode {
-        RoomMode::Ephemeral => "ephemeral",
-        RoomMode::Persistent => "persistent",
+        RoomMode::Standalone => "standalone",
+        RoomMode::WorkItem => "work_item",
     }
 }
 
 pub(crate) fn parse_room_mode(raw: &str) -> Result<RoomMode, ServerError> {
     match raw {
-        "ephemeral" => Ok(RoomMode::Ephemeral),
-        "persistent" => Ok(RoomMode::Persistent),
+        "standalone" | "ephemeral" => Ok(RoomMode::Standalone),
+        "work_item" | "persistent" => Ok(RoomMode::WorkItem),
         other => Err(ServerError::Internal(format!(
             "unexpected room mode in database: {other}"
         ))),
@@ -139,6 +139,7 @@ pub(crate) const fn participant_status_str(status: ParticipantStatus) -> &'stati
     match status {
         ParticipantStatus::Live => "live",
         ParticipantStatus::Offline => "offline",
+        ParticipantStatus::Dormant => "dormant",
         ParticipantStatus::Detached => "detached",
     }
 }
@@ -147,6 +148,7 @@ pub(crate) fn parse_participant_status(raw: &str) -> Result<ParticipantStatus, S
     match raw {
         "live" => Ok(ParticipantStatus::Live),
         "offline" => Ok(ParticipantStatus::Offline),
+        "dormant" => Ok(ParticipantStatus::Dormant),
         "detached" => Ok(ParticipantStatus::Detached),
         other => Err(ServerError::Internal(format!(
             "unexpected participant status in database: {other}"
@@ -214,6 +216,8 @@ pub(crate) const fn decision_ack_status_str(status: DecisionAckStatus) -> &'stat
     match status {
         DecisionAckStatus::Pending => "pending",
         DecisionAckStatus::Delivered => "delivered",
+        DecisionAckStatus::Adopted => "adopted",
+        DecisionAckStatus::Rejected => "rejected",
         DecisionAckStatus::Failed => "failed",
     }
 }
@@ -222,9 +226,90 @@ pub(crate) fn parse_decision_ack_status(raw: &str) -> Result<DecisionAckStatus, 
     match raw {
         "pending" => Ok(DecisionAckStatus::Pending),
         "delivered" => Ok(DecisionAckStatus::Delivered),
+        "adopted" => Ok(DecisionAckStatus::Adopted),
+        "rejected" => Ok(DecisionAckStatus::Rejected),
         "failed" => Ok(DecisionAckStatus::Failed),
         other => Err(ServerError::Internal(format!(
             "unexpected decision ack status in database: {other}"
+        ))),
+    }
+}
+
+pub(crate) const fn checkpoint_kind_str(kind: CheckpointKind) -> &'static str {
+    match kind {
+        CheckpointKind::Decision => "decision",
+        CheckpointKind::Handoff => "handoff",
+        CheckpointKind::ScopeChange => "scope_change",
+        CheckpointKind::ManualCheckpoint => "manual_checkpoint",
+        CheckpointKind::Artifact => "artifact",
+        CheckpointKind::Blocked => "blocked",
+    }
+}
+
+pub(crate) fn parse_checkpoint_kind(raw: &str) -> Result<CheckpointKind, ServerError> {
+    match raw {
+        "decision" => Ok(CheckpointKind::Decision),
+        "handoff" => Ok(CheckpointKind::Handoff),
+        "scope_change" => Ok(CheckpointKind::ScopeChange),
+        "manual_checkpoint" => Ok(CheckpointKind::ManualCheckpoint),
+        "artifact" => Ok(CheckpointKind::Artifact),
+        "blocked" => Ok(CheckpointKind::Blocked),
+        other => Err(ServerError::Internal(format!(
+            "unexpected checkpoint kind in database: {other}"
+        ))),
+    }
+}
+
+pub(crate) const fn decision_status_str(status: DecisionStatus) -> &'static str {
+    match status {
+        DecisionStatus::Draft => "draft",
+        DecisionStatus::Confirmed => "confirmed",
+        DecisionStatus::Superseded => "superseded",
+    }
+}
+
+pub(crate) fn parse_decision_status(raw: &str) -> Result<DecisionStatus, ServerError> {
+    DecisionStatus::from_label(raw).ok_or_else(|| {
+        ServerError::Internal(format!("unexpected decision status in database: {raw}"))
+    })
+}
+
+pub(crate) const fn verification_status_str(status: VerificationStatus) -> &'static str {
+    match status {
+        VerificationStatus::Unknown => "unknown",
+        VerificationStatus::Pending => "pending",
+        VerificationStatus::Verified => "verified",
+        VerificationStatus::Failed => "failed",
+    }
+}
+
+pub(crate) fn parse_verification_status(raw: &str) -> Result<VerificationStatus, ServerError> {
+    match raw {
+        "unknown" => Ok(VerificationStatus::Unknown),
+        "pending" => Ok(VerificationStatus::Pending),
+        "verified" => Ok(VerificationStatus::Verified),
+        "failed" => Ok(VerificationStatus::Failed),
+        other => Err(ServerError::Internal(format!(
+            "unexpected verification status in database: {other}"
+        ))),
+    }
+}
+
+pub(crate) const fn decision_kind_str(kind: DecisionKind) -> &'static str {
+    match kind {
+        DecisionKind::Implementation => "implementation",
+        DecisionKind::ApiContract => "api_contract",
+        DecisionKind::ArchitectureMigration => "architecture_migration",
+    }
+}
+
+pub(crate) fn parse_decision_kind(raw: &str) -> Result<DecisionKind, ServerError> {
+    match raw {
+        "implementation" => Ok(DecisionKind::Implementation),
+        "api_contract" => Ok(DecisionKind::ApiContract),
+        "architecture_migration" => Ok(DecisionKind::ArchitectureMigration),
+        other => Err(ServerError::Internal(format!(
+            "unexpected decision kind in database: {other}"
         ))),
     }
 }

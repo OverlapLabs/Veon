@@ -67,23 +67,12 @@ export function WorkingTurnCard({
     setUserToggledTrace(null);
   }, [turn.turn_run_id]);
 
-  const steps = useMemo<TurnActivityEntry[]>(() => {
-    const logged = (turn.activity_log ?? []).filter((entry) => entry.status_text.trim().length > 0);
-    if (logged.length > 0) return logged;
-    if (turn.status_text.trim().length > 0) {
-      return [
-        {
-          status_text: turn.status_text,
-          active_file: turn.active_file,
-          timestamp: turn.started_at ?? '',
-        },
-      ];
-    }
-    return [];
-  }, [turn.activity_log, turn.status_text, turn.active_file, turn.started_at]);
-
+  const steps = useMemo<TurnActivityEntry[]>(
+    () => (turn.activity_log ?? []).filter((entry) => entry.status_text.trim()),
+    [turn.activity_log],
+  );
   const hasDeltaText = turn.delta_text.trim().length > 0;
-  const traceExpanded = userToggledTrace !== null ? userToggledTrace : !hasDeltaText;
+  const traceExpanded = userToggledTrace ?? false;
 
   const agentName = participant?.display_name ?? 'Agent';
   const ownerName = participant ? ownerNameForParticipant(participant, participants) : null;
@@ -101,7 +90,7 @@ export function WorkingTurnCard({
         <div className="msg-byline">
           <span className="msg-author">{agentName}</span>
           {ownerName && <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>}
-          {participant?.adapter_kind && (
+          {participant?.adapter_kind && adapterLabel(participant.adapter_kind) !== agentName && (
             <span className="role-tag">{adapterLabel(participant.adapter_kind)}</span>
           )}
           <span className="state-tag speaking">
@@ -117,7 +106,7 @@ export function WorkingTurnCard({
               {turn.active_file && (
                 <span className="file-pill" title={turn.active_file}>
                   <FileCode2 size={12} />
-                  {turn.active_file}
+                  {fileBasename(turn.active_file)}
                 </span>
               )}
               <button
@@ -133,7 +122,7 @@ export function WorkingTurnCard({
             </div>
           </div>
 
-          {steps.length > 0 && (
+          {steps.length > 1 && (
             <div className={`thinking-trace${traceExpanded ? ' expanded' : ''}`}>
               <button
                 type="button"
@@ -142,7 +131,7 @@ export function WorkingTurnCard({
                 aria-expanded={traceExpanded}
               >
                 {traceExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>思考与检查轨迹 ({steps.length} 步)</span>
+                <span>查看进度 · {steps.length} 步</span>
               </button>
 
               {traceExpanded && (
@@ -201,45 +190,24 @@ export function QueuedTurnCard({
   const ownerName = participant ? ownerNameForParticipant(participant, participants) : null;
   const tone = participant ? stableOwnerTone(participant.owner_user_id, currentUserId) : 'cool';
   const isDeferred = queued.state === 'deferred';
-  const statusLabel = isDeferred
-    ? '已暂缓，等待继续触发'
-    : '已预占输出位，排队等待上一位 Agent 完成…';
+  const statusLabel = isDeferred ? '待继续' : '排队中';
 
   return (
-    <article className="msg-row anchored-reply-row">
-      <Avatar
-        name={agentName}
-        kind="agent"
-        adapterKind={participant?.adapter_kind}
-        size={36}
-      />
-      <div className="msg-body">
-        <div className="msg-byline">
-          <span className="msg-author">{agentName}</span>
-          {ownerName && <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>}
-          {participant?.adapter_kind && (
-            <span className="role-tag">{adapterLabel(participant.adapter_kind)}</span>
-          )}
-          <span className="state-tag awaiting">{isDeferred ? '待继续' : '排队中'}</span>
-        </div>
-
-        <div className="queued-turn-card">
-          <div className="queued-turn-head">
-            <span className="queued-dot" />
-            <span className="queued-turn-note">{statusLabel}</span>
-            <button
-              type="button"
-              className="btn btn-danger-soft btn-sm streaming-stop-btn"
-              onClick={onStop}
-              disabled={stopping}
-              title={isDeferred ? '取消该待继续回合' : '取消排队中的回合'}
-            >
-              <X size={12} />
-              <span>{stopping ? '取消中…' : '取消'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
+    <article className="msg-row anchored-reply-row queued-turn-card">
+      <Avatar name={agentName} kind="agent" adapterKind={participant?.adapter_kind} size={24} round />
+      <strong title={agentName}>{agentName}</strong>
+      {ownerName && <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>}
+      <span className="state-tag awaiting">{statusLabel}</span>
+      <button
+        type="button"
+        className="icon-btn"
+        onClick={onStop}
+        disabled={stopping}
+        title={isDeferred ? '取消待继续的回合' : '取消排队'}
+        aria-label={`取消 ${agentName} 的${statusLabel}回合`}
+      >
+        <X size={14} />
+      </button>
     </article>
   );
 }

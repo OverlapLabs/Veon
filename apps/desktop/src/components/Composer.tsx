@@ -11,18 +11,15 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
+  ArrowUp,
   AtSign,
-  CheckCircle2,
   FastForward,
   FolderPlus,
   ImagePlus,
   Play,
-  Plus,
-  Send,
-  Square,
   X,
-  Zap,
 } from 'lucide-react';
+import { RoundTools } from './RoundTools';
 import type { RoomDraft } from '../store/useVeonStore';
 import type {
   DiscoveredSession,
@@ -61,7 +58,7 @@ interface ComposerProps {
     roomId: string,
     updater: Partial<RoomDraft> | ((prev: RoomDraft) => RoomDraft),
   ) => void;
-  onClearDraft: (roomId: string) => void;
+  onClearDraft: (roomId: string, sent: RoomDraft) => void;
   onConsumePendingMention: () => void;
   onSendMessage: (
     content: string,
@@ -69,14 +66,15 @@ interface ComposerProps {
     attachments: MessageAttachment[],
   ) => Promise<void>;
   onNotifyError?: (message: string) => void;
-  onCreateDecision: (content: string, sourceMessageIds: string[]) => Promise<void>;
   onStartAlignment: () => Promise<void>;
   onContinueAlignment: (extraTurns: number) => Promise<void>;
-  onStopTurn: () => Promise<void>;
   onOpenInviteModal: (options?: {
     fromMention?: boolean;
     preselected?: DiscoveredSession;
   }) => void;
+  onOpenStructuredDraft: (autoSynthesize: boolean, text?: string) => void;
+  onOpenDecisions: () => void;
+  onOpenCheckpoints: () => void;
 }
 
 type MentionOption =
@@ -165,19 +163,21 @@ export function Composer({
   onConsumePendingMention,
   onSendMessage,
   onNotifyError,
-  onCreateDecision,
   onStartAlignment,
   onContinueAlignment,
-  onStopTurn,
   onOpenInviteModal,
+  onOpenStructuredDraft,
+  onOpenDecisions,
+  onOpenCheckpoints,
 }: ComposerProps) {
-  const { text, decisionMode, decisionSource, attachments } = draft;
+  const { text, attachments } = draft;
   const [caretPos, setCaretPos] = useState(() => draft.text.length);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [hasNavigatedPopover, setHasNavigatedPopover] = useState(false);
   const [processingImages, setProcessingImages] = useState(false);
   const [draggingImages, setDraggingImages] = useState(false);
+  const [aligning, setAligning] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
@@ -197,8 +197,6 @@ export function Composer({
   const { room, participants } = snapshot;
   const roomIdRef = useRef(room.id);
   roomIdRef.current = room.id;
-  const prevRoomIdForDecisionRef = useRef(room.id);
-  const prevDecisionSourceRef = useRef(draft.decisionSource);
   const isArchived = room.state === 'archived';
   const isSpeaking = room.state === 'agent_speaking' || Boolean(streaming);
 
@@ -225,8 +223,8 @@ export function Composer({
   );
 
   const activeTrigger = useMemo(
-    () => (decisionMode ? null : parseActiveMentionTrigger(text, caretPos)),
-    [text, caretPos, decisionMode],
+    () => parseActiveMentionTrigger(text, caretPos),
+    [text, caretPos],
   );
   const filterQuery = (activeTrigger?.query ?? '').trim().toLowerCase();
 
@@ -336,12 +334,12 @@ export function Composer({
   // Snapshot pointer origin synchronously before paint when the popover opens
   // or its query changes so a stationary cursor cannot arm hover.
   useLayoutEffect(() => {
-    const visible = popoverOpen && !decisionMode;
+    const visible = popoverOpen;
     popoverOpenRef.current = visible;
     popoverPointerOriginRef.current =
       visible && lastPointerPosRef.current ? { ...lastPointerPosRef.current } : null;
     hasPointerMovedInPopoverRef.current = false;
-  }, [popoverOpen, decisionMode, filterQuery]);
+  }, [popoverOpen, filterQuery]);
 
   // Reset popover highlight & navigation state whenever popover opens or query changes.
   useEffect(() => {
@@ -396,7 +394,6 @@ export function Composer({
     }
     draftRef.current = {
       ...draftRef.current,
-      decisionMode: false,
       text: nextText,
       explicitMentions: {
         ...draftRef.current.explicitMentions,
@@ -405,7 +402,6 @@ export function Composer({
     };
     onUpdateDraft(room.id, (cur) => ({
       ...cur,
-      decisionMode: false,
       text: nextText,
       explicitMentions: {
         ...cur.explicitMentions,
@@ -417,24 +413,6 @@ export function Composer({
     focusAndPlaceCaret(nextCaret);
     onConsumePendingMention();
   }, [focusAndPlaceCaret, onConsumePendingMention, onUpdateDraft, pendingMention, room.id]);
-
-  // Focus the composer when a decision source is freshly selected in the same room
-  // without overwriting restored drafts on room switch or Settings round-trip.
-  useEffect(() => {
-    if (prevRoomIdForDecisionRef.current !== room.id) {
-      prevRoomIdForDecisionRef.current = room.id;
-      prevDecisionSourceRef.current = draft.decisionSource;
-      return;
-    }
-    if (draft.decisionSource && draft.decisionSource !== prevDecisionSourceRef.current) {
-      prevDecisionSourceRef.current = draft.decisionSource;
-      setPopoverOpen(false);
-      setHasNavigatedPopover(false);
-      focusAndPlaceCaret(draftRef.current.text.length);
-      return;
-    }
-    prevDecisionSourceRef.current = draft.decisionSource;
-  }, [draft.decisionSource, focusAndPlaceCaret, room.id]);
 
   const insertMentionParticipant = (participant: ParticipantSummary) => {
     const tag = `@${participant.display_name}`;
@@ -504,10 +482,6 @@ export function Composer({
   const addImageFiles = useCallback(
     async (files: File[]) => {
       if (isArchived || files.length === 0) return;
-      if (draftRef.current.decisionMode) {
-        onNotifyError?.('群决策模式暂不支持发送图片，请先切回普通消息');
-        return;
-      }
       const targetRoomId = roomIdRef.current;
       setProcessingImages(true);
       try {
@@ -567,7 +541,7 @@ export function Composer({
   };
 
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
-    if (decisionMode || isArchived || !hasDraggedFiles(e.dataTransfer)) return;
+    if (isArchived || !hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     dragDepthRef.current += 1;
@@ -575,7 +549,7 @@ export function Composer({
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (decisionMode || isArchived || !hasDraggedFiles(e.dataTransfer)) return;
+    if (isArchived || !hasDraggedFiles(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'copy';
@@ -597,7 +571,7 @@ export function Composer({
     e.stopPropagation();
     dragDepthRef.current = 0;
     setDraggingImages(false);
-    if (decisionMode || isArchived) return;
+    if (isArchived) return;
     const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
     if (files.length > 0) {
       void addImageFiles(files);
@@ -621,28 +595,6 @@ export function Composer({
     const targetRoomId = room.id;
     const curDraft = draftRef.current;
     const trimmed = curDraft.text.trim();
-
-    if (curDraft.decisionMode) {
-      if (!trimmed) return;
-      setBusy(true);
-      try {
-        await onCreateDecision(
-          trimmed,
-          curDraft.decisionSource ? [curDraft.decisionSource.messageId] : [],
-        );
-        onClearDraft(targetRoomId);
-        if (roomIdRef.current === targetRoomId) {
-          setCaretPos(0);
-          setPopoverOpen(false);
-          setHasNavigatedPopover(false);
-        }
-      } catch (err) {
-        onNotifyError?.(`发布决策失败：${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
 
     if (trimmed === '@' && curDraft.attachments.length === 0) {
       setPopoverOpen(false);
@@ -681,8 +633,8 @@ export function Composer({
       }
 
       await onSendMessage(trimmed, resolvedIds, curDraft.attachments);
-      onClearDraft(targetRoomId);
-      if (roomIdRef.current === targetRoomId) {
+      onClearDraft(targetRoomId, curDraft);
+      if (roomIdRef.current === targetRoomId && draftRef.current === curDraft) {
         setCaretPos(0);
         setPopoverOpen(false);
         setHasNavigatedPopover(false);
@@ -777,7 +729,7 @@ export function Composer({
   const syncCaretFromTarget = (el: HTMLTextAreaElement, syncPopover: boolean) => {
     const pos = el.selectionStart ?? el.value.length;
     setCaretPos(pos);
-    if (syncPopover && !decisionMode) {
+    if (syncPopover) {
       const trigger = parseActiveMentionTrigger(el.value, pos);
       setPopoverOpen(Boolean(trigger));
     }
@@ -787,10 +739,6 @@ export function Composer({
     draftRef.current = { ...draftRef.current, text: val };
     onUpdateDraft(room.id, (cur) => ({ ...cur, text: val }));
     setCaretPos(selectionStart);
-    if (decisionMode) {
-      setPopoverOpen(false);
-      return;
-    }
     const trigger = parseActiveMentionTrigger(val, selectionStart);
     setPopoverOpen(Boolean(trigger));
   };
@@ -805,13 +753,12 @@ export function Composer({
       // Closing via toolbar button: clean up a bare empty '@' at caret so nothing gets stuck.
       if (currentTrigger && currentTrigger.query === '') {
         const nextText = `${text.slice(0, currentTrigger.start)}${text.slice(currentTrigger.end)}`;
-        draftRef.current = { ...draftRef.current, decisionMode: false, text: nextText };
-        onUpdateDraft(room.id, (cur) => ({ ...cur, decisionMode: false, text: nextText }));
+        draftRef.current = { ...draftRef.current, text: nextText };
+        onUpdateDraft(room.id, (cur) => ({ ...cur, text: nextText }));
         setPopoverOpen(false);
         setHasNavigatedPopover(false);
         focusAndPlaceCaret(currentTrigger.start);
       } else {
-        onUpdateDraft(room.id, (cur) => (cur.decisionMode ? { ...cur, decisionMode: false } : cur));
         setPopoverOpen(false);
         setHasNavigatedPopover(false);
         el?.focus();
@@ -820,7 +767,6 @@ export function Composer({
     }
 
     if (currentTrigger) {
-      onUpdateDraft(room.id, (cur) => (cur.decisionMode ? { ...cur, decisionMode: false } : cur));
       setPopoverOpen(true);
       setHasNavigatedPopover(false);
       el?.focus();
@@ -833,8 +779,8 @@ export function Composer({
     const insert = `${needsLeadingSpace ? ' ' : ''}@`;
     const nextText = `${before}${insert}${after}`;
     const nextPos = safePos + insert.length;
-    draftRef.current = { ...draftRef.current, decisionMode: false, text: nextText };
-    onUpdateDraft(room.id, (cur) => ({ ...cur, decisionMode: false, text: nextText }));
+    draftRef.current = { ...draftRef.current, text: nextText };
+    onUpdateDraft(room.id, (cur) => ({ ...cur, text: nextText }));
     setPopoverOpen(true);
     setHasNavigatedPopover(false);
     focusAndPlaceCaret(nextPos);
@@ -849,9 +795,20 @@ export function Composer({
   }
 
   const trimmedText = text.trim();
-  const canSubmit = decisionMode
-    ? trimmedText.length > 0
-    : attachments.length > 0 || (trimmedText.length > 0 && trimmedText !== '@');
+  const canSubmit = attachments.length > 0 || (trimmedText.length > 0 && trimmedText !== '@');
+  const continuing = room.state === 'awaiting_human';
+  const align = async () => {
+    if (aligning) return;
+    setAligning(true);
+    try {
+      if (continuing) await onContinueAlignment(room.default_turn_limit);
+      else await onStartAlignment();
+    } catch (err) {
+      onNotifyError?.(`启动对齐失败：${String(err)}`);
+    } finally {
+      setAligning(false);
+    }
+  };
 
   let runningIndex = 0;
 
@@ -859,7 +816,7 @@ export function Composer({
     <div className="composer-wrap">
       <div
         ref={composerBoxRef}
-        className={`composer-box${decisionMode ? ' decision-mode' : ''}${draggingImages ? ' dragging-images' : ''}`}
+        className={`composer-box${draggingImages ? ' dragging-images' : ''}`}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -878,7 +835,7 @@ export function Composer({
           }}
         />
 
-        {popoverOpen && !decisionMode && (
+        {popoverOpen && (
           <div className="mention-popover" role="listbox" aria-label="提及成员或接入 Agent 会话">
             {matchingRoomHumans.length > 0 && (
               <>
@@ -1017,128 +974,7 @@ export function Composer({
           </div>
         )}
 
-        <div className="composer-toolbar">
-          <div className="toolbar-group">
-            <button
-              type="button"
-              className={`tool-btn${popoverOpen ? ' active-blue' : ''}`}
-              onClick={handleMentionButtonClick}
-              title="@ 成员或 Agent"
-            >
-              <AtSign size={14} />
-              <span>提及</span>
-            </button>
-            <button
-              type="button"
-              className="tool-btn"
-              disabled={
-                decisionMode ||
-                processingImages ||
-                attachments.length >= MAX_MESSAGE_ATTACHMENTS
-              }
-              onClick={() => fileInputRef.current?.click()}
-              title={`上传图片（最多 ${MAX_MESSAGE_ATTACHMENTS} 张，支持粘贴或拖拽）`}
-            >
-              <ImagePlus size={14} />
-              <span>图片{attachments.length > 0 ? ` (${attachments.length})` : ''}</span>
-            </button>
-            <button
-              type="button"
-              className="tool-btn"
-              onClick={() => onOpenInviteModal({ fromMention: false })}
-              title="接入 Agent"
-            >
-              <Plus size={14} />
-              <span>Agent</span>
-            </button>
-            <button
-              type="button"
-              className={`tool-btn${decisionMode ? ' active' : ''}`}
-              onClick={() => {
-                onUpdateDraft(room.id, (cur) => ({
-                  ...cur,
-                  decisionMode: !cur.decisionMode,
-                }));
-                setPopoverOpen(false);
-                setHasNavigatedPopover(false);
-                textareaRef.current?.focus();
-              }}
-              title="群决策"
-            >
-              <CheckCircle2 size={14} />
-              <span>决策</span>
-            </button>
-          </div>
-
-          <div className="toolbar-group">
-            {isSpeaking ? (
-              <>
-                <span className="interrupt-banner" style={{ fontSize: 12, marginRight: 4 }}>
-                  <Zap size={12} />
-                  发言中
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  onClick={() => void onStopTurn()}
-                  title="停止当前发言的 Agent"
-                >
-                  <Square size={11} fill="currentColor" />
-                  <span>停止</span>
-                </button>
-              </>
-            ) : (
-              <>
-                {room.state === 'awaiting_human' && hasActiveLiveAgent && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => void onContinueAlignment(room.default_turn_limit)}
-                    title={`继续自动对齐 ${room.default_turn_limit} 轮`}
-                  >
-                    <FastForward size={13} />
-                    <span>+{room.default_turn_limit} 轮</span>
-                  </button>
-                )}
-                {hasActiveLiveAgent && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => void onStartAlignment()}
-                    title="让已接入的 Agent 发起一轮自动对齐"
-                  >
-                    <Play size={12} />
-                    <span>对齐</span>
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-
-        {decisionMode && decisionSource && (
-          <div className="decision-source-banner">
-            <CheckCircle2 size={13} />
-            <span>方案来源 · {decisionSource.authorName}</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                onUpdateDraft(room.id, (cur) => ({
-                  ...cur,
-                  text: '',
-                  decisionMode: false,
-                  decisionSource: null,
-                }));
-                setCaretPos(0);
-              }}
-            >
-              清除
-            </button>
-          </div>
-        )}
-
-        {!decisionMode && attachments.length > 0 && (
+        {attachments.length > 0 && (
           <div className="composer-attachments" aria-label="待发送图片">
             {attachments.map((att, index) => (
               <div
@@ -1192,27 +1028,71 @@ export function Composer({
             onCompositionEnd={(e) => {
               isComposingRef.current = false;
               lastCompositionEndRef.current = performance.now();
-              syncCaretFromTarget(e.currentTarget, !decisionMode);
+              syncCaretFromTarget(e.currentTarget, true);
             }}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
-            placeholder={
-              decisionMode
-                ? '输入群决策...（Enter 发送，Shift+Enter 换行）'
-                : isSpeaking
-                  ? '输入消息（当前发言结束后将排队处理，支持粘贴或拖拽图片）'
-                  : '发送消息，@ 提及成员或 Agent，支持粘贴/拖拽图片（Enter 发送，Shift+Enter 换行）'
-            }
+            aria-label="群聊消息"
+            title="Enter 发送，Shift + Enter 换行"
+            placeholder={isSpeaking ? '发消息，Agent 发言结束后处理…' : '发消息，@ 成员或 Agent'}
           />
-          <button
-            type="button"
-            className={decisionMode ? 'btn btn-decision' : 'btn btn-primary'}
-            onClick={() => void submit()}
-            disabled={busy || processingImages || !canSubmit}
-          >
-            {decisionMode ? <CheckCircle2 size={14} /> : <Send size={14} />}
-            <span>{decisionMode ? '同步' : processingImages ? '处理中' : '发送'}</span>
-          </button>
+        </div>
+        <div className="composer-toolbar">
+          <div className="toolbar-group">
+            <button
+              type="button"
+              className={`tool-btn${popoverOpen ? ' active-blue' : ''}`}
+              onClick={handleMentionButtonClick}
+              title="提及成员或 Agent"
+              aria-label="提及成员或 Agent"
+              aria-expanded={popoverOpen}
+            >
+              <AtSign size={17} />
+            </button>
+            <button
+              type="button"
+              className="tool-btn"
+              disabled={processingImages || attachments.length >= MAX_MESSAGE_ATTACHMENTS}
+              onClick={() => fileInputRef.current?.click()}
+              title={`添加图片（最多 ${MAX_MESSAGE_ATTACHMENTS} 张，可粘贴或拖拽）`}
+              aria-label="添加图片"
+            >
+              <ImagePlus size={17} />
+            </button>
+            <RoundTools
+              key={room.id}
+              snapshot={snapshot}
+              text={text}
+              onOpen={() => setPopoverOpen(false)}
+              onDraft={onOpenStructuredDraft}
+              onDecisions={onOpenDecisions}
+              onCheckpoints={onOpenCheckpoints}
+            />
+          </div>
+          <div className="toolbar-group">
+            {!isSpeaking && hasActiveLiveAgent && (
+              <button
+                type="button"
+                className="tool-btn align-action"
+                disabled={aligning}
+                onClick={() => void align()}
+                title={`${continuing ? '继续' : '发起'} Agent 只读对齐，最多 ${room.default_turn_limit} 轮`}
+              >
+                {continuing ? <FastForward size={14} /> : <Play size={13} />}
+                <span>{aligning ? '启动中…' : continuing ? `继续 ${room.default_turn_limit} 轮` : '对齐'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary composer-send"
+              onClick={() => void submit()}
+              disabled={busy || processingImages || !canSubmit}
+              title="发送消息 (Enter)"
+              aria-label={busy ? '发送中' : processingImages ? '图片处理中' : '发送消息'}
+            >
+              <ArrowUp size={18} strokeWidth={2.3} />
+            </button>
+          </div>
         </div>
       </div>
     </div>

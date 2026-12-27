@@ -1,5 +1,8 @@
 mod commands_bridge;
+mod commands_local_ops;
+mod commands_projects;
 mod commands_rooms;
+mod commands_workflow;
 mod http_proxy;
 mod state;
 
@@ -53,6 +56,41 @@ pub fn run() {
             commands_rooms::continue_alignment,
             commands_rooms::stop_turn,
             commands_rooms::create_decision,
+            commands_projects::list_projects,
+            commands_projects::create_project,
+            commands_projects::get_project,
+            commands_projects::update_project,
+            commands_projects::set_project_member,
+            commands_projects::create_milestone,
+            commands_projects::create_work_item,
+            commands_projects::update_work_item,
+            commands_projects::create_work_item_room,
+            commands_projects::link_project_room,
+            commands_projects::unlink_project_room,
+            commands_projects::link_work_item_room,
+            commands_projects::unlink_work_item_room,
+            commands_projects::apply_roadmap_patch,
+            commands_projects::add_work_item_evidence,
+            commands_projects::rollback_roadmap_patch,
+            commands_workflow::create_checkpoint,
+            commands_workflow::resolve_checkpoint,
+            commands_workflow::upsert_decision_draft,
+            commands_workflow::approve_decision_draft,
+            commands_workflow::confirm_decision,
+            commands_workflow::amend_decision,
+            commands_workflow::verify_decision,
+            commands_workflow::report_handoff_ack,
+            commands_workflow::update_room_governance,
+            commands_local_ops::check_room_context_staleness,
+            commands_local_ops::capture_participant_git_state,
+            commands_local_ops::get_room_auto_writeback,
+            commands_local_ops::set_room_auto_writeback,
+            commands_local_ops::apply_local_decision_writeback,
+            commands_local_ops::rebuild_room_decision_projections,
+            commands_local_ops::reset_agent_runtime_session,
+            commands_local_ops::synthesize_decision_draft,
+            commands_local_ops::synthesize_checkpoint_summary,
+            commands_local_ops::synthesize_roadmap_patch,
         ])
         .run(tauri::generate_context!());
 

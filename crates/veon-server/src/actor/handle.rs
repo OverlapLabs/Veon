@@ -1,8 +1,11 @@
 use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
-    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, ParticipantId,
-    ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload,
-    TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId, WsEnvelope,
+    AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
+    CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
+    MessageAttachment, ParticipantId, ParticipantSummary, ProjectId, RoomId, RoomMessage,
+    RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
+    TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId,
+    VerifyDecisionRequest, WorkItemId, WsEnvelope,
 };
 
 use crate::actor::command::{Reply, RoomCommand};
@@ -67,8 +70,11 @@ impl RoomActorHandle {
         &self,
         packet: ContextPacket,
     ) -> Result<ContextPacket, ServerError> {
-        self.call(|reply| RoomCommand::PublishContext { packet, reply })
-            .await
+        self.call(|reply| RoomCommand::PublishContext {
+            packet: Box::new(packet),
+            reply,
+        })
+        .await
     }
 
     pub async fn send_human_message(
@@ -124,6 +130,43 @@ impl RoomActorHandle {
             .await
     }
 
+    pub async fn link_project(
+        &self,
+        project_id: Option<ProjectId>,
+        work_item_id: Option<WorkItemId>,
+    ) -> Result<RoomSummary, ServerError> {
+        self.call(|reply| RoomCommand::LinkProject {
+            project_id,
+            work_item_id,
+            reply,
+        })
+        .await
+    }
+
+    pub(crate) async fn refresh_upstream(&self) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::RefreshUpstream { reply })
+            .await
+    }
+
+    pub async fn create_checkpoint(
+        &self,
+        request: CreateCheckpointRequest,
+    ) -> Result<Checkpoint, ServerError> {
+        self.call(|reply| RoomCommand::CreateCheckpoint { request, reply })
+            .await
+    }
+
+    pub async fn resolve_checkpoint(
+        &self,
+        checkpoint_id: CheckpointId,
+    ) -> Result<Checkpoint, ServerError> {
+        self.call(|reply| RoomCommand::ResolveCheckpoint {
+            checkpoint_id,
+            reply,
+        })
+        .await
+    }
+
     pub async fn relay_turn_status(&self, payload: TurnStatusPayload) -> Result<(), ServerError> {
         self.call(|reply| RoomCommand::RelayTurnStatus { payload, reply })
             .await
@@ -157,6 +200,88 @@ impl RoomActorHandle {
             author_user_id,
             content,
             source_message_ids,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn upsert_decision_draft(
+        &self,
+        author_user_id: UserId,
+        request: UpsertDecisionDraftRequest,
+    ) -> Result<DecisionRecord, ServerError> {
+        self.call(|reply| RoomCommand::UpsertDecisionDraft {
+            author_user_id,
+            request: Box::new(request),
+            reply,
+        })
+        .await
+    }
+
+    pub async fn approve_decision_draft(
+        &self,
+        approver_user_id: UserId,
+        decision_id: DecisionId,
+    ) -> Result<DecisionRecord, ServerError> {
+        self.call(|reply| RoomCommand::ApproveDecisionDraft {
+            approver_user_id,
+            decision_id,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn confirm_decision(
+        &self,
+        actor_user_id: UserId,
+        decision_id: DecisionId,
+        request: ConfirmDecisionRequest,
+    ) -> Result<DecisionRecord, ServerError> {
+        self.call(|reply| RoomCommand::ConfirmDecision {
+            actor_user_id,
+            decision_id,
+            request,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn amend_decision(
+        &self,
+        author_user_id: UserId,
+        decision_id: DecisionId,
+        request: AmendDecisionRequest,
+    ) -> Result<DecisionRecord, ServerError> {
+        self.call(|reply| RoomCommand::AmendDecision {
+            author_user_id,
+            decision_id,
+            request,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn verify_decision(
+        &self,
+        decision_id: DecisionId,
+        request: VerifyDecisionRequest,
+    ) -> Result<DecisionRecord, ServerError> {
+        self.call(|reply| RoomCommand::VerifyDecision {
+            decision_id,
+            request,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn update_governance(
+        &self,
+        actor_user_id: UserId,
+        request: UpdateRoomGovernanceRequest,
+    ) -> Result<RoomSummary, ServerError> {
+        self.call(|reply| RoomCommand::UpdateGovernance {
+            actor_user_id,
+            request: Box::new(request),
             reply,
         })
         .await

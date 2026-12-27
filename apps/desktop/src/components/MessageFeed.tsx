@@ -3,24 +3,26 @@ import {
   ArrowDown,
   ArrowLeft,
   AtSign,
+  BookmarkCheck,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Download,
   FileCode2,
   GitBranch,
+  History,
   Layers,
   PauseCircle,
-  Square,
+  Pin,
+  Sparkles,
   X,
-  XCircle,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import type {
+  Checkpoint,
   ContextPacket,
   DecisionRecord,
   MessageAttachment,
@@ -33,6 +35,8 @@ import type {
   TurnAbortReason,
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
+import { draftHistory, latestBoundary, roomHistory } from '../utils/round';
+import { DecisionProgress } from './DecisionProgress';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
   Avatar,
@@ -42,6 +46,7 @@ import {
   stableOwnerTone,
 } from './Avatar';
 import { MarkdownMessage } from './MarkdownMessage';
+import { TurnActivity, turnKey } from './TurnActivity';
 import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
 
 export interface StopTurnTarget {
@@ -57,11 +62,12 @@ interface MessageFeedProps {
   selectedAgentId: string | null;
   onSelectAgent: (agentId: string | null) => void;
   onInspectContext: () => void;
-  onInspectDecisions: () => void;
+  onInspectDecisions: (id?: string) => void;
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
   onSelectDecisionSource: (message: RoomMessage) => void;
+  onResolveCheckpoint?: (checkpointId: string) => void;
   onStopTurn: (target?: StopTurnTarget) => Promise<void>;
   onDismissPreservedTurn: (turnRunId: string) => void;
 }
@@ -108,6 +114,11 @@ type TimelineItem =
       isCompact: boolean;
     }
   | {
+      kind: 'checkpoint';
+      key: string;
+      checkpoint: Checkpoint;
+    }
+  | {
       kind: 'preserved';
       key: string;
       turn: PreservedTurn;
@@ -124,11 +135,25 @@ type TimelineItem =
       queued: QueuedAgentTurn;
     };
 
+function hasDecisionProposalHint(content: string): boolean {
+  if (!content) return false;
+  return (
+    content.includes('<!-- veon:propose_decision') ||
+    /##\s*建议定案|建议定案[：:]/.test(content)
+  );
+}
+
 function findDecisionForMessage(
   msg: RoomMessage,
   decisions: DecisionRecord[],
+  checkpoints: Checkpoint[],
 ): DecisionRecord | undefined {
-  return decisions.find((d) => d.content === msg.content);
+  // Confirmation seals the previous sequence just before publishing its message.
+  const seal = checkpoints.find((cp) => cp.kind === 'decision' && cp.boundary_seq + 1 === msg.seq);
+  const linked = seal && decisions.find((d) => d.status !== 'draft' && d.source_checkpoint_id === seal.id);
+  if (linked) return linked;
+  const legacy = decisions.filter((d) => d.status !== 'draft' && d.content === msg.content);
+  return legacy.length === 1 ? legacy[0] : undefined;
 }
 
 function findContextForMessage(
@@ -162,13 +187,14 @@ function messageMatchesAgent(
   msg: RoomMessage,
   agent: ParticipantSummary,
   decisions: DecisionRecord[],
+  checkpoints: Checkpoint[],
 ): boolean {
   if (msg.kind === 'system') return false;
   if (msg.sender_participant_id === agent.id) return true;
   if (msg.mentions.includes(agent.id)) return true;
   if (textMentionsName(msg.content, agent.display_name)) return true;
   if (msg.kind === 'decision') {
-    const linked = findDecisionForMessage(msg, decisions);
+    const linked = findDecisionForMessage(msg, decisions, checkpoints);
     if (linked?.acks.some((ack) => ack.participant_id === agent.id)) {
       return true;
     }
@@ -206,6 +232,7 @@ export function MessageFeed({
   onOpenInviteAgent,
   onReplyToAgent,
   onSelectDecisionSource,
+  onResolveCheckpoint,
   onStopTurn,
   onDismissPreservedTurn,
 }: MessageFeedProps) {
@@ -229,6 +256,7 @@ export function MessageFeed({
     lastMessageId: null,
   });
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
+  const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const [stoppingKeys, setStoppingKeys] = useState<Record<string, boolean>>({});
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
@@ -236,8 +264,16 @@ export function MessageFeed({
   const [lightboxDownloaded, setLightboxDownloaded] = useState(false);
   const downloadFeedbackTimerRef = useRef<number | null>(null);
 
-  const { room, messages, participants, contexts, decisions } = snapshot;
+  const { room, messages, participants, contexts, decisions, checkpoints } = snapshot;
   const isArchived = room.state === 'archived';
+
+  const latestSealingCheckpoint = useMemo(() => latestBoundary(checkpoints), [checkpoints]);
+  const activePinnedCheckpoints = useMemo(
+    () => checkpoints.filter((cp) =>
+      cp.round_id === (latestSealingCheckpoint?.round_id ?? 0) &&
+      (cp.kind === 'blocked' || cp.kind === 'artifact') && !cp.resolved_at),
+    [checkpoints, latestSealingCheckpoint],
+  );
 
   const participantById = useMemo(
     () => new Map<string, ParticipantSummary>(participants.map((p) => [p.id, p])),
@@ -333,13 +369,16 @@ export function MessageFeed({
     [mountedAgents, selectedAgentId],
   );
 
-  const visibleMessages = useMemo(
-    () =>
-      selectedAgent
-        ? messages.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions))
-        : messages,
-    [messages, selectedAgent, decisions],
-  );
+  const historyKey = [room.id, selectedAgentId, latestSealingCheckpoint?.id].join('/');
+  const showHistoricalRounds = expandedHistory === historyKey;
+  useEffect(() => setExpandedHistory(null), [historyKey]);
+
+  const scopedMessages = useMemo(() => selectedAgent
+    ? messages.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions, checkpoints))
+    : messages, [selectedAgent, messages, decisions, checkpoints]);
+  const history = useMemo(() => roomHistory(scopedMessages, latestSealingCheckpoint),
+    [scopedMessages, latestSealingCheckpoint]);
+  const visibleMessages = showHistoricalRounds ? scopedMessages : history.current;
 
   const activeStreamingParticipantIds = useMemo(
     () => new Set(streamingTurns.map((t) => t.participant_id)),
@@ -366,11 +405,13 @@ export function MessageFeed({
     () =>
       selectedAgent
         ? allQueuedTurns.filter((q) => q.participant_id === selectedAgent.id)
-        : allQueuedTurns,
-    [allQueuedTurns, selectedAgent],
+        // Keep placeholders beside their trigger. The pill owns the unanchored queue.
+        : allQueuedTurns.filter((q) => q.trigger_seq != null &&
+            visibleMessages.some((m) => m.seq === q.trigger_seq)),
+    [allQueuedTurns, selectedAgent, visibleMessages],
   );
 
-  const visiblePreservedTurns = useMemo(() => {
+  const scopedDrafts = useMemo(() => {
     const filtered = selectedAgent
       ? preservedTurns.filter((t) => t.participant_id === selectedAgent.id)
       : preservedTurns;
@@ -379,6 +420,10 @@ export function MessageFeed({
       return a.created_at.localeCompare(b.created_at);
     });
   }, [preservedTurns, selectedAgent]);
+  const foldedDrafts = useMemo(() => draftHistory(scopedDrafts, latestSealingCheckpoint),
+    [scopedDrafts, latestSealingCheckpoint]);
+  const visiblePreservedTurns = showHistoricalRounds ? scopedDrafts : foldedDrafts.current;
+  const historyCount = history.count + foldedDrafts.count;
 
   // Build anchored timeline so replies, preserved turns, working turns, and queued turns
   // stay directly beneath their triggering message across multi-hop causal chains with zero jump.
@@ -453,6 +498,17 @@ export function MessageFeed({
       }
     }
 
+    const checkpointsByBoundarySeq = new Map<number, Checkpoint[]>();
+    if (!selectedAgent) {
+      for (const cp of checkpoints) {
+        if (cp.boundary_seq > 0 && visibleSeqSet.has(cp.boundary_seq)) {
+          const list = checkpointsByBoundarySeq.get(cp.boundary_seq);
+          if (list) list.push(cp);
+          else checkpointsByBoundarySeq.set(cp.boundary_seq, [cp]);
+        }
+      }
+    }
+
     const items: TimelineItem[] = [];
     const visitedMessageIds = new Set<string>();
     let prevNonAnchoredMsg: RoomMessage | null = null;
@@ -487,6 +543,18 @@ export function MessageFeed({
         prevItemWasMessage = true;
       } else {
         prevItemWasMessage = false;
+      }
+
+      const boundaryCps = checkpointsByBoundarySeq.get(msg.seq);
+      if (boundaryCps) {
+        for (const cp of boundaryCps) {
+          items.push({
+            kind: 'checkpoint',
+            key: `cp-${cp.id}`,
+            checkpoint: cp,
+          });
+          prevItemWasMessage = false;
+        }
       }
 
       const childReplies = repliesBySeq.get(msg.seq);
@@ -571,7 +639,14 @@ export function MessageFeed({
     });
 
     return items;
-  }, [visibleMessages, visiblePreservedTurns, visibleStreamingTurns, visibleQueuedTurns]);
+  }, [
+    checkpoints,
+    selectedAgent,
+    visibleMessages,
+    visiblePreservedTurns,
+    visibleStreamingTurns,
+    visibleQueuedTurns,
+  ]);
 
   const captureScrollAnchor = () => {
     const feed = feedRef.current;
@@ -739,8 +814,8 @@ export function MessageFeed({
   }, []);
 
   const hasWorkingFloat = streamingTurns.length > 0 || allQueuedTurns.length > 0;
-  const lastVisibleMessage =
-    visibleMessages.length > 0 ? visibleMessages[visibleMessages.length - 1] : null;
+  // Revealing a sealed round is a reading action, not a new incoming message.
+  const lastVisibleMessage = history.current.at(-1);
   const lastVisibleMessageId = lastVisibleMessage?.id ?? null;
   const lastVisibleMessageIsMine = Boolean(
     lastVisibleMessage &&
@@ -842,8 +917,8 @@ export function MessageFeed({
   }, [
     hasWorkingFloat,
     streamingFollowSignature,
-    visibleQueuedTurns.length,
-    visiblePreservedTurns.length,
+    allQueuedTurns.length,
+    scopedDrafts.length,
   ]);
 
   const toggleCard = (id: string) => {
@@ -867,38 +942,11 @@ export function MessageFeed({
     }
   };
 
-  const primaryTurn = useMemo(() => {
-    if (streamingTurns.length === 0) return null;
-    if (selectedAgentId) {
-      const matched = streamingTurns.find((t) => t.participant_id === selectedAgentId);
-      if (matched) return matched;
-    }
-    return streamingTurns[0];
-  }, [streamingTurns, selectedAgentId]);
-
-  const primaryQueued = useMemo(() => {
-    if (primaryTurn || allQueuedTurns.length === 0) return null;
-    if (selectedAgentId) {
-      const matched = allQueuedTurns.find((q) => q.participant_id === selectedAgentId);
-      if (matched) return matched;
-    }
-    return allQueuedTurns[0];
-  }, [primaryTurn, allQueuedTurns, selectedAgentId]);
-
-  const primaryParticipantId = primaryTurn?.participant_id ?? primaryQueued?.participant_id ?? null;
-  const primaryParticipant = primaryParticipantId
-    ? participantById.get(primaryParticipantId)
-    : undefined;
-  const primaryParticipantMounted = primaryParticipant
-    ? mountedAgents.some((a) => a.id === primaryParticipant.id)
-    : false;
-
-  const floatStopKey = primaryTurn
-    ? `turn:${primaryTurn.turn_run_id}`
-    : primaryQueued
-      ? `queued:${primaryQueued.participant_id}`
-      : null;
-  const floatStopping = floatStopKey ? Boolean(stoppingKeys[floatStopKey]) : false;
+  const stopTurn = (turn: StreamingTurnState | QueuedAgentTurn) =>
+    void handleStopTurn(turnKey(turn), {
+      participantId: turn.participant_id,
+      ...('turn_run_id' in turn ? { turnRunId: turn.turn_run_id } : {}),
+    });
 
   const renderAttachments = (msg: RoomMessage, attachments: MessageAttachment[]) => (
     <div className={`msg-attachments${attachments.length === 1 ? ' single' : ''}`}>
@@ -1016,7 +1064,7 @@ export function MessageFeed({
     const linkedContext =
       msg.kind === 'context_card' ? findContextForMessage(msg, contexts) : undefined;
     const linkedDecision =
-      msg.kind === 'decision' ? findDecisionForMessage(msg, decisions) : undefined;
+      msg.kind === 'decision' ? findDecisionForMessage(msg, decisions, checkpoints) : undefined;
 
     if (msg.kind === 'context_card') {
       const isExpanded = Boolean(expandedCards[msg.id]);
@@ -1062,10 +1110,7 @@ export function MessageFeed({
                 </button>
               </div>
 
-              <div className={`l0-compact-summary${isExpanded ? ' expanded' : ''}`}>
-                {msg.content}
-              </div>
-
+              {isExpanded && <div className="l0-compact-summary">{msg.content}</div>}
               {isExpanded &&
                 linkedContext?.findings &&
                 linkedContext.findings.length > 0 && (
@@ -1076,7 +1121,7 @@ export function MessageFeed({
                   </ul>
                 )}
 
-              {(linkedContext?.branch_name || msg.referenced_files.length > 0) && (
+              {isExpanded && (linkedContext?.branch_name || msg.referenced_files.length > 0) && (
                 <div className="msg-files" style={{ marginTop: 7 }}>
                   {linkedContext?.branch_name && (
                     <span className="file-pill" title={linkedContext.branch_name}>
@@ -1127,7 +1172,7 @@ export function MessageFeed({
               {isAgent && ownerName && (
                 <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>
               )}
-              {isAgent && sender?.adapter_kind && (
+              {isAgent && sender?.adapter_kind && adapterLabel(sender.adapter_kind) !== senderName && (
                 <span className="role-tag">{adapterLabel(sender.adapter_kind)}</span>
               )}
               {sender?.role_tag && <span className="role-tag">{sender.role_tag}</span>}
@@ -1137,16 +1182,15 @@ export function MessageFeed({
           )}
 
           {msg.kind === 'decision' ? (
-            <div className="feishu-decision-card">
+            <div className={`feishu-decision-card ${linkedDecision?.status ?? ''}`}>
               <div className="feishu-decision-head">
-                <span className="decision-badge">
-                  <CheckCircle2 size={14} />
-                  群决策
-                </span>
+                {linkedDecision ? <DecisionProgress decision={linkedDecision} /> : (
+                  <span className="decision-badge"><CheckCircle2 size={14} />群决策</span>
+                )}
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={onInspectDecisions}
+                  onClick={() => onInspectDecisions(linkedDecision?.id)}
                 >
                   详情
                 </button>
@@ -1154,37 +1198,6 @@ export function MessageFeed({
               <div className="msg-text" style={{ fontWeight: 500 }}>
                 <MarkdownMessage text={msg.content} participantNames={participantNames} />
               </div>
-              {linkedDecision && linkedDecision.acks.length > 0 && (
-                <div className="ack-list">
-                  {linkedDecision.acks.map((ack) => {
-                    const target = participantById.get(ack.participant_id);
-                    const label = target?.display_name ?? adapterLabel(target?.adapter_kind);
-                    return (
-                      <span
-                        key={ack.participant_id}
-                        className={`ack-chip ${ack.status}`}
-                        title={ack.detail ?? undefined}
-                      >
-                        {ack.status === 'delivered' ? (
-                          <CheckCircle2 size={12} />
-                        ) : ack.status === 'failed' ? (
-                          <XCircle size={12} />
-                        ) : (
-                          <Clock size={12} />
-                        )}
-                        <span>
-                          {label} ·{' '}
-                          {ack.status === 'delivered'
-                            ? '已回写'
-                            : ack.status === 'failed'
-                              ? '失败'
-                              : '同步中'}
-                        </span>
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
             </div>
           ) : useAgentReplyCard ? (
             <>
@@ -1194,9 +1207,22 @@ export function MessageFeed({
                 expanded={Boolean(expandedCards[msg.id])}
                 forceExpanded={Boolean(selectedAgent)}
                 onToggleExpand={() => toggleCard(msg.id)}
-                onSelectDecisionSource={() => onSelectDecisionSource(msg)}
-                onReplyToAgent={showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
+                onSelectDecisionSource={isArchived ? undefined : () => onSelectDecisionSource(msg)}
+                onReplyToAgent={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
               />
+              {!isArchived && hasDecisionProposalHint(msg.content) && (
+                <div className="agent-propose-decision-cta">
+                  <Sparkles size={13} />
+                  <span>Agent 建议收敛定案</span>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onSelectDecisionSource(msg)}
+                  >
+                    进入结构化草案审阅
+                  </button>
+                </div>
+              )}
               {hasAttachments && renderAttachments(msg, attachments)}
             </>
           ) : (
@@ -1236,7 +1262,7 @@ export function MessageFeed({
                 </div>
               )}
 
-              {(hasText || showReplyAgentBtn) && (
+              {!isArchived && (hasText || showReplyAgentBtn) && (
                 <div className="mention-actions">
                   {hasText && (
                     <button
@@ -1356,7 +1382,45 @@ export function MessageFeed({
         onTouchStart={cancelAutoScrollOnUserInput}
         onPointerDown={cancelAutoScrollOnUserInput}
       >
-        {timelineItems.length === 0 && (
+        {activePinnedCheckpoints.length > 0 && !selectedAgent && (
+          <div className="pinned-signals-strip" aria-label="置顶阻塞与关键工件">
+            {activePinnedCheckpoints.map((cp) => (
+              <div key={cp.id} className={`pinned-signal-chip ${cp.kind}`}>
+                <Pin size={12} />
+                <strong>{cp.kind === 'blocked' ? '阻塞' : '工件'}</strong>
+                <span title={cp.summary}>{cp.title}</span>
+                {!isArchived && onResolveCheckpoint && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => onResolveCheckpoint(cp.id)}
+                  >
+                    标记已解除
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {historyCount > 0 && (
+          <div className="round-history">
+            <button
+              type="button"
+              className="round-history-pill"
+              aria-expanded={showHistoricalRounds}
+              aria-label={showHistoricalRounds ? '收起历史消息' : '展开 ' + historyCount + ' 条历史消息'}
+              onClick={() => setExpandedHistory(showHistoricalRounds ? null : historyKey)}
+            >
+              <History size={14} />
+              {showHistoricalRounds ? '收起历史消息' : '历史消息'}
+              <span>{historyCount}</span>
+              <ChevronDown size={13} />
+            </button>
+          </div>
+        )}
+
+        {timelineItems.length === 0 && historyCount === 0 && (
           selectedAgent ? (
             <div className="room-welcome-card">
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}>
@@ -1419,10 +1483,28 @@ export function MessageFeed({
           switch (item.kind) {
             case 'message':
               return renderMessage(item.msg, item.isAnchored, item.isCompact, item.key);
+            case 'checkpoint':
+              return (
+                <div
+                  key={item.key}
+                  data-timeline-key={item.key}
+                  className={`checkpoint-divider${item.checkpoint.resets_context ? ' sealing' : ''}`}
+                >
+                  <div className="checkpoint-divider-head">
+                    <BookmarkCheck size={13} />
+                    <strong>{item.checkpoint.title}</strong>
+                    <span className="workflow-pill neutral">
+                      R{item.checkpoint.round_id}
+                      {item.checkpoint.resets_context ? ' · 封口' : ' · 钉选'}
+                    </span>
+                    <span className="msg-time">{formatShortTime(item.checkpoint.created_at)}</span>
+                  </div>
+                  <div className="checkpoint-divider-summary">{item.checkpoint.summary}</div>
+                </div>
+              );
             case 'preserved':
               return renderPreservedTurn(item.turn, item.isAnchored, item.key);
             case 'streaming': {
-              const stopKey = `turn:${item.turn.turn_run_id}`;
               return (
                 <div key={item.key} data-timeline-key={item.key}>
                   <WorkingTurnCard
@@ -1431,19 +1513,13 @@ export function MessageFeed({
                     participants={participants}
                     currentUserId={currentUserId}
                     participantNames={participantNames}
-                    stopping={Boolean(stoppingKeys[stopKey])}
-                    onStop={() =>
-                      void handleStopTurn(stopKey, {
-                        participantId: item.turn.participant_id,
-                        turnRunId: item.turn.turn_run_id,
-                      })
-                    }
+                    stopping={Boolean(stoppingKeys[turnKey(item.turn)])}
+                    onStop={() => stopTurn(item.turn)}
                   />
                 </div>
               );
             }
             case 'queued': {
-              const stopKey = `queued:${item.queued.participant_id}`;
               return (
                 <div key={item.key} data-timeline-key={item.key}>
                   <QueuedTurnCard
@@ -1451,12 +1527,8 @@ export function MessageFeed({
                     participant={participantById.get(item.queued.participant_id)}
                     participants={participants}
                     currentUserId={currentUserId}
-                    stopping={Boolean(stoppingKeys[stopKey])}
-                    onStop={() =>
-                      void handleStopTurn(stopKey, {
-                        participantId: item.queued.participant_id,
-                      })
-                    }
+                    stopping={Boolean(stoppingKeys[turnKey(item.queued)])}
+                    onStop={() => stopTurn(item.queued)}
                   />
                 </div>
               );
@@ -1467,144 +1539,31 @@ export function MessageFeed({
         <div ref={bottomRef} className="feed-bottom-anchor" />
       </div>
 
-      {showScrollToBottom && !hasWorkingFloat && (
-        <div className="feed-scroll-bottom-wrap">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm feed-scroll-bottom-btn"
-            onClick={() => jumpToBottom('smooth')}
-            title="回到底部查看最新消息"
-          >
-            <ArrowDown size={13} />
-            <span>回到底部</span>
-          </button>
-        </div>
-      )}
-
-      {hasWorkingFloat && (primaryTurn || primaryQueued) && (
-        <div className="working-status-float-wrap" role="status" aria-live="polite">
-          <div className="working-status-float">
-            <div className="working-status-main">
-              {primaryTurn ? <span className="pulse-dot" /> : <span className="queued-dot" />}
-              <Avatar
-                name={primaryParticipant?.display_name ?? 'Agent'}
-                kind="agent"
-                adapterKind={primaryParticipant?.adapter_kind}
-                size={26}
-                round
-              />
-              <div className="working-status-copy">
-                <div className="working-status-top">
-                  <span className="working-status-name">
-                    {primaryParticipant?.display_name ?? 'Agent'}
-                  </span>
-                  {primaryParticipant && (
-                    <span
-                      className={`owner-badge ${stableOwnerTone(primaryParticipant.owner_user_id, currentUserId)}`}
-                    >
-                      {ownerNameForParticipant(primaryParticipant, participants)}的 Agent
-                    </span>
-                  )}
-                  {primaryTurn ? (
-                    <span className="state-tag speaking">
-                      第 {primaryTurn.round_index}/{primaryTurn.round_limit} 轮
-                    </span>
-                  ) : (
-                    <span className="state-tag awaiting">
-                      {primaryQueued?.state === 'deferred' ? '待继续' : '排队中'}
-                    </span>
-                  )}
-                  {streamingTurns.length > 1 && (
-                    <span className="working-float-count">
-                      +{streamingTurns.length - 1} 进行中
-                    </span>
-                  )}
-                  {primaryTurn && allQueuedTurns.length > 0 && (
-                    <span className="working-float-count queued">
-                      {allQueuedTurns.length} 排队中
-                    </span>
-                  )}
-                  {!primaryTurn && allQueuedTurns.length > 1 && (
-                    <span className="working-float-count queued">
-                      +{allQueuedTurns.length - 1} 排队中
-                    </span>
-                  )}
-                </div>
-                <div className="working-status-sub">
-                  <span className="working-status-text">
-                    {primaryTurn
-                      ? primaryTurn.status_text
-                      : primaryQueued?.state === 'deferred'
-                        ? '已暂缓，等待继续触发'
-                        : '已预占输出位，排队等待上一位 Agent 完成…'}
-                  </span>
-                  {primaryTurn?.active_file && (
-                    <span className="file-pill" title={primaryTurn.active_file}>
-                      <FileCode2 size={11} />
-                      {primaryTurn.active_file}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="working-status-actions">
-              {primaryParticipant &&
-                primaryParticipantMounted &&
-                selectedAgent?.id !== primaryParticipant.id && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onSelectAgent(primaryParticipant.id)}
-                  >
-                    查看会话
-                  </button>
-                )}
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => jumpToBottom('smooth')}
-              >
-                回到底部
-              </button>
-              {floatStopKey && (
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  onClick={() =>
-                    void handleStopTurn(
-                      floatStopKey,
-                      primaryTurn
-                        ? {
-                            participantId: primaryTurn.participant_id,
-                            turnRunId: primaryTurn.turn_run_id,
-                          }
-                        : primaryQueued
-                          ? { participantId: primaryQueued.participant_id }
-                          : undefined,
-                    )
-                  }
-                  disabled={floatStopping}
-                  title={
-                    primaryTurn
-                      ? '立即停止当前 Agent 回合，并保留已生成文本'
-                      : '取消当前排队的 Agent 回合'
-                  }
-                >
-                  <Square size={11} fill="currentColor" />
-                  <span>
-                    {primaryTurn
-                      ? floatStopping
-                        ? '停止中…'
-                        : '停止'
-                      : floatStopping
-                        ? '取消中…'
-                        : '取消'}
-                  </span>
-                </button>
-              )}
-            </div>
-          </div>
+      {(hasWorkingFloat || showScrollToBottom) && (
+        <div className="feed-floating-controls">
+          {hasWorkingFloat && (
+            <TurnActivity
+              key={room.id}
+              streaming={streamingTurns}
+              queued={allQueuedTurns}
+              participants={participants}
+              selectedAgentId={selectedAgentId}
+              stoppingKeys={stoppingKeys}
+              onSelectAgent={onSelectAgent}
+              onStop={stopTurn}
+            />
+          )}
+          {showScrollToBottom && (
+            <button
+              type="button"
+              className="feed-scroll-bottom-btn"
+              onClick={() => jumpToBottom('smooth')}
+              title="回到底部查看最新消息"
+              aria-label="回到底部"
+            >
+              <ArrowDown size={16} />
+            </button>
+          )}
         </div>
       )}
 

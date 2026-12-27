@@ -72,6 +72,10 @@ impl RoomRegistry {
             state: RoomState::Idle,
             default_turn_limit: default_turn_limit.clamp(1, 20),
             created_by,
+            dri_user_id: Some(created_by),
+            governance_policy: veon_protocol::RoomGovernancePolicy::default(),
+            project_id: None,
+            work_item_id: None,
             created_at: now,
             updated_at: now,
         };
@@ -84,8 +88,12 @@ impl RoomRegistry {
         Ok(handle)
     }
 
+    pub(crate) async fn loaded_room(&self, room_id: RoomId) -> Option<RoomActorHandle> {
+        self.rooms.read().await.get(&room_id).cloned()
+    }
+
     pub async fn get_room(&self, room_id: RoomId) -> Result<Option<RoomActorHandle>, ServerError> {
-        if let Some(handle) = self.rooms.read().await.get(&room_id).cloned() {
+        if let Some(handle) = self.loaded_room(room_id).await {
             return Ok(Some(handle));
         }
 

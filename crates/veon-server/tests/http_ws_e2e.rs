@@ -396,7 +396,7 @@ async fn run_two_turn_mention_handoff(
     })
     .await?;
     assert_eq!(turn_a.round_index, 1);
-    assert_eq!(turn_a.peer_contexts.len(), 2);
+    assert_eq!(turn_a.code_contexts.len(), 2);
     assert!(turn_a.read_only);
 
     send_ws(
@@ -441,7 +441,7 @@ async fn run_two_turn_mention_handoff(
     assert_eq!(turn_b.round_index, 2);
     assert!(
         turn_b
-            .unread_messages
+            .discussion_messages
             .iter()
             .any(|m| m.mentions == vec![claude_id])
     );

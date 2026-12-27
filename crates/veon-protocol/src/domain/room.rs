@@ -2,20 +2,14 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::attachments::MessageAttachment;
+use crate::domain::decision::AiProvenance;
+use crate::domain::governance::RoomGovernancePolicy;
+use crate::domain::turn::TurnAbortReason;
 use crate::ids::{
-    ContextPacketId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId,
+    CheckpointId, ContextPacketId, DeviceId, MessageId, ParticipantId, ProjectId, RoomId,
+    TurnRunId, UserId, WorkItemId,
 };
-
-pub use crate::attachments::{
-    MAX_IMAGE_ATTACHMENT_BYTES, MAX_MESSAGE_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES,
-    MessageAttachment, validate_message_attachments,
-};
-
-/// Wire protocol version incremented on breaking frame changes.
-pub const PROTOCOL_VERSION: u8 = 1;
-
-/// Default maximum consecutive agent replies before pausing for human input.
-pub const DEFAULT_TURN_LIMIT: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -25,12 +19,32 @@ pub enum ClientCapability {
     Bridge,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum RoomMode {
-    Ephemeral,
-    Persistent,
+    /// Standalone quick task room not bound to a specific work item.
+    #[default]
+    Standalone,
+    /// Deliverable-bound task room associated with a roadmap work item.
+    WorkItem,
+}
+
+impl<'de> Deserialize<'de> for RoomMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        match raw.as_str() {
+            "standalone" | "ephemeral" => Ok(Self::Standalone),
+            "work_item" | "persistent" => Ok(Self::WorkItem),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["standalone", "work_item"],
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -90,6 +104,8 @@ pub enum SessionAttachMode {
 pub enum ParticipantStatus {
     Live,
     Offline,
+    /// Handed off / paused after a sealing checkpoint to avoid polluting subsequent rounds.
+    Dormant,
     Detached,
 }
 
@@ -102,8 +118,23 @@ pub struct RoomSummary {
     pub state: RoomState,
     pub default_turn_limit: u8,
     pub created_by: UserId,
+    /// Directly Responsible Individual authorized to confirm decisions (defaults to `created_by`).
+    #[serde(default)]
+    pub dri_user_id: Option<UserId>,
+    #[serde(default)]
+    pub governance_policy: RoomGovernancePolicy,
+    #[serde(default)]
+    pub project_id: Option<ProjectId>,
+    #[serde(default)]
+    pub work_item_id: Option<WorkItemId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl RoomSummary {
+    pub fn effective_dri(&self) -> UserId {
+        self.dri_user_id.unwrap_or(self.created_by)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -131,7 +162,7 @@ pub struct ParticipantSummary {
 }
 
 /// Human-approved L0 context packet shared into a room (~500-800 tokens).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ContextPacket {
     pub id: ContextPacketId,
@@ -147,7 +178,79 @@ pub struct ContextPacket {
     pub files: Vec<String>,
     pub tool_name: String,
     pub branch_name: Option<String>,
+    /// Sanitized repository identity. Absolute local paths and credentials are excluded.
+    #[serde(default)]
+    pub repo_identifier: Option<String>,
+    /// Short HEAD SHA captured with this packet for staleness detection.
+    #[serde(default)]
+    pub head_commit: Option<String>,
+    #[serde(default)]
+    pub dirty_files: Vec<String>,
+    #[serde(default)]
+    pub local_session_ref: Option<String>,
+    #[serde(default)]
+    pub last_handoff_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub test_status: Option<String>,
+    #[serde(default)]
+    pub build_status: Option<String>,
+    #[serde(default = "Utc::now")]
+    pub captured_at: DateTime<Utc>,
     pub approved_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CheckpointKind {
+    Decision,
+    Handoff,
+    ScopeChange,
+    ManualCheckpoint,
+    Artifact,
+    Blocked,
+}
+
+impl CheckpointKind {
+    pub const fn resets_context(self) -> bool {
+        matches!(
+            self,
+            Self::Decision | Self::Handoff | Self::ScopeChange | Self::ManualCheckpoint
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Checkpoint {
+    pub id: CheckpointId,
+    pub room_id: RoomId,
+    pub round_id: u32,
+    pub kind: CheckpointKind,
+    pub title: String,
+    pub summary: String,
+    #[serde(default)]
+    pub source_message_ids: Vec<MessageId>,
+    /// Authoritative room message sequence boundary anchored when this checkpoint was created.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub boundary_seq: i64,
+    pub resets_context: bool,
+    #[serde(default)]
+    pub ai_provenance: Option<AiProvenance>,
+    #[serde(default)]
+    pub resolved_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoundContextCursor {
+    #[serde(default)]
+    pub checkpoint_id: Option<CheckpointId>,
+    pub round_id: u32,
+    #[ts(type = "number")]
+    pub last_seen_seq: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -184,127 +287,4 @@ pub struct RoomMessage {
     #[serde(default)]
     pub abort_reason: Option<TurnAbortReason>,
     pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum AgentQueueState {
-    Queued,
-    Deferred,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct QueuedAgentTurn {
-    pub participant_id: ParticipantId,
-    pub state: AgentQueueState,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub trigger_seq: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct TurnActivityEntry {
-    pub status_text: String,
-    #[serde(default)]
-    pub active_file: Option<String>,
-    pub timestamp: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ActiveTurnSnapshot {
-    pub turn: TurnRun,
-    pub status_text: String,
-    pub active_file: Option<String>,
-    #[serde(default)]
-    pub activity_log: Vec<TurnActivityEntry>,
-    pub partial_content: String,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub trigger_seq: Option<i64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum TurnRunStatus {
-    Queued,
-    Streaming,
-    Done,
-    Aborted,
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum TurnAbortReason {
-    HumanInterrupt,
-    ManualStop,
-    LeaseExpired,
-    DeviceDisconnected,
-    PolicyBlocked,
-    BridgeError,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct TurnRun {
-    pub id: TurnRunId,
-    pub room_id: RoomId,
-    pub participant_id: ParticipantId,
-    pub device_id: DeviceId,
-    pub round_index: u8,
-    pub round_limit: u8,
-    pub status: TurnRunStatus,
-    pub abort_reason: Option<TurnAbortReason>,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum DecisionAckStatus {
-    Pending,
-    Delivered,
-    Failed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct DecisionAck {
-    pub participant_id: ParticipantId,
-    pub status: DecisionAckStatus,
-    pub detail: Option<String>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct DecisionRecord {
-    pub id: DecisionId,
-    pub room_id: RoomId,
-    pub author_user_id: UserId,
-    pub content: String,
-    /// Messages selected as the proposal or evidence for this human-approved decision.
-    #[serde(default)]
-    pub source_message_ids: Vec<MessageId>,
-    /// The exact proposal text captured when the decision was created.
-    #[serde(default)]
-    pub selected_proposals: Vec<String>,
-    /// Bounded room discussion context captured at decision time.
-    #[serde(default)]
-    pub discussion_summary: String,
-    /// Final agent conclusions captured at decision time.
-    #[serde(default)]
-    pub agent_conclusions: Vec<String>,
-    /// Deduplicated files cited by the selected messages and approved L0 packets.
-    #[serde(default)]
-    pub referenced_files: Vec<String>,
-    pub created_at: DateTime<Utc>,
-    pub acks: Vec<DecisionAck>,
 }

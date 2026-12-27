@@ -1,10 +1,12 @@
 use chrono::Utc;
 use tokio::sync::oneshot;
 use veon_protocol::{
-    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, MessageId,
-    MessageKind, ParticipantId, ParticipantSummary, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnActivityEntry, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId,
-    TurnStatusPayload, UserId,
+    AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
+    CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
+    MessageAttachment, MessageId, MessageKind, ParticipantId, ParticipantSummary, ProjectId,
+    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnActivityEntry, TurnDeltaPayload,
+    TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest,
+    UpsertDecisionDraftRequest, UserId, VerifyDecisionRequest, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -21,7 +23,7 @@ pub enum RoomCommand {
         reply: Reply<ParticipantSummary>,
     },
     PublishContext {
-        packet: ContextPacket,
+        packet: Box<ContextPacket>,
         reply: Reply<ContextPacket>,
     },
     SendHumanMessage {
@@ -49,6 +51,22 @@ pub enum RoomCommand {
     UnarchiveRoom {
         reply: Reply<RoomSummary>,
     },
+    LinkProject {
+        project_id: Option<ProjectId>,
+        work_item_id: Option<WorkItemId>,
+        reply: Reply<RoomSummary>,
+    },
+    RefreshUpstream {
+        reply: Reply<()>,
+    },
+    CreateCheckpoint {
+        request: CreateCheckpointRequest,
+        reply: Reply<Checkpoint>,
+    },
+    ResolveCheckpoint {
+        checkpoint_id: CheckpointId,
+        reply: Reply<Checkpoint>,
+    },
     RelayTurnStatus {
         payload: TurnStatusPayload,
         reply: Reply<()>,
@@ -70,6 +88,38 @@ pub enum RoomCommand {
         content: String,
         source_message_ids: Vec<MessageId>,
         reply: Reply<DecisionRecord>,
+    },
+    UpsertDecisionDraft {
+        author_user_id: UserId,
+        request: Box<UpsertDecisionDraftRequest>,
+        reply: Reply<DecisionRecord>,
+    },
+    ApproveDecisionDraft {
+        approver_user_id: UserId,
+        decision_id: DecisionId,
+        reply: Reply<DecisionRecord>,
+    },
+    ConfirmDecision {
+        actor_user_id: UserId,
+        decision_id: DecisionId,
+        request: ConfirmDecisionRequest,
+        reply: Reply<DecisionRecord>,
+    },
+    AmendDecision {
+        author_user_id: UserId,
+        decision_id: DecisionId,
+        request: AmendDecisionRequest,
+        reply: Reply<DecisionRecord>,
+    },
+    VerifyDecision {
+        decision_id: DecisionId,
+        request: VerifyDecisionRequest,
+        reply: Reply<DecisionRecord>,
+    },
+    UpdateGovernance {
+        actor_user_id: UserId,
+        request: Box<UpdateRoomGovernanceRequest>,
+        reply: Reply<RoomSummary>,
     },
     ReportDecisionAck {
         payload: DecisionAckPayload,

@@ -146,16 +146,9 @@ impl AntigravityAdapter {
         decision_file: &Path,
     ) -> Value {
         let prompt_text = format!(
-            "Veon group decision synced (room {}, decision {}).\n\
-             Saved locally at: {}\n\n\
-             Original Antigravity conversation: {}\n\n\
-             Agreed decision:\n{}\n\n\
-             Please review this decision against the local workspace and await my confirmation before editing code.",
-            payload.room_id,
-            payload.decision_id,
-            decision_file.display(),
+            "{}\n\nOriginal Antigravity conversation: {}",
+            crate::writeback::decision_followup_prompt(payload, decision_file),
             payload.local_session_ref.as_deref().unwrap_or("unassigned"),
-            payload.content.trim()
         );
 
         let mut body = json!({
@@ -350,6 +343,7 @@ mod tests {
             referenced_files: Vec::new(),
             runtime_session_ref: None,
             adapter_kind: Some(AdapterKind::Antigravity),
+            ..Default::default()
         };
         let body = AntigravityAdapter::build_gui_followup_request(
             Some("proj-1"),

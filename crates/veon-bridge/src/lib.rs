@@ -2,21 +2,30 @@ pub mod adapter;
 pub mod discovery;
 pub mod error;
 pub mod extractor;
+mod extractor_parse;
+pub mod git_state;
 pub mod registry;
 pub mod runners;
 pub mod sandbox;
 pub mod scrubber;
 pub mod session;
 pub mod state;
+mod state_prefs;
+pub mod synthesizer;
 pub mod transport;
 pub mod writeback;
+mod writeback_render;
 
 pub use adapter::{
-    AdapterCliStatus, AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome,
+    AdapterCliStatus, AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, SessionDelivery,
+    WriteBackOutcome,
 };
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;
-pub use extractor::{ContextPacketDraft, draft_from_discovered_session, extract_antigravity_l0};
+pub use extractor::{
+    ContextPacketDraft, ContextStalenessReport, GitCodeState, capture_workspace_git_state,
+    draft_from_discovered_session, extract_antigravity_l0, inspect_context_staleness,
+};
 pub use registry::AdapterRegistry;
 pub use runners::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
@@ -26,7 +35,12 @@ pub use sandbox::ReadOnlySandboxPolicy;
 pub use scrubber::{ScrubReport, SecretFinding, scrub_outbound_text};
 pub use session::{DiscoveredSession, RefreshMechanism, SessionSurface};
 pub use state::{LocalStateStore, PersistedParticipantBinding};
+pub use synthesizer::{
+    CheckpointSynthesisInput, DecisionSynthesisInput, DeterministicLocalSynthesizer,
+    LocalRunnerSynthesizer, RoadmapSynthesisInput, SynthesizedCheckpoint, SynthesizedDecisionDraft,
+    SynthesizedRoadmapPatch, Synthesizer,
+};
 pub use transport::{
     BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding,
 };
-pub use writeback::write_decision_file;
+pub use writeback::{rebuild_room_projections, write_decision_file};

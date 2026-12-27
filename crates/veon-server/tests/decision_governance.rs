@@ -1,0 +1,444 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use reqwest::{Client, StatusCode};
+use serde_json::json;
+use tokio::net::TcpListener;
+use tokio::time::timeout;
+use veon_protocol::{
+    ContextPacket, DecisionAckStatus, DecisionRecord, DecisionStatus, DeviceId, ParticipantSummary,
+    RoomId, RoomInvite, RoomSnapshotPayload, RoomSummary, UserId, VerificationStatus, WsEvent,
+};
+use veon_server::actor::RoomRegistry;
+use veon_server::auth::DevTokenAuthProvider;
+use veon_server::http::{AppState, build_router};
+
+async fn spawn_server() -> Result<(String, Arc<AppState>, tokio::task::JoinHandle<()>)> {
+    let state = Arc::new(AppState {
+        auth: Arc::new(DevTokenAuthProvider),
+        rooms: RoomRegistry::new(),
+        db: None,
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let router = build_router(Arc::clone(&state));
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    Ok((format!("http://{addr}"), state, task))
+}
+
+async fn setup_governed_room_with_agent(
+    client: &Client,
+    base: &str,
+) -> Result<(RoomSnapshotPayload, UserId, ParticipantSummary)> {
+    let created: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({ "title": "Governance Room" }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let room_id = created.room.id;
+    let invite: RoomInvite = client
+        .post(format!("{base}/api/v1/rooms/{room_id}/invites"))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let joined: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms/join"))
+        .bearer_auth("dev:zhou:Zhou")
+        .json(&json!({ "invite_token": invite.invite_token }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let zhou_id = joined
+        .participants
+        .iter()
+        .find(|p| p.display_name == "Zhou")
+        .map(|p| p.owner_user_id)
+        .context("zhou missing")?;
+
+    let updated: RoomSummary = client
+        .patch(format!("{base}/api/v1/rooms/{room_id}/governance"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({
+            "governance_policy": {
+                "codeowner_rules": [{
+                    "path_prefix": "crates/veon-protocol/",
+                    "required_reviewer_user_ids": [zhou_id]
+                }],
+                "emergency_override_user_ids": [zhou_id]
+            }
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(updated.governance_policy.codeowner_rules.len(), 1);
+
+    let agent: ParticipantSummary = client
+        .post(format!("{base}/api/v1/rooms/{room_id}/participants"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({
+            "display_name": "Codex",
+            "device_id": DeviceId::new(),
+            "adapter_kind": "codex",
+            "capability_mode": "active"
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let _ctx: ContextPacket = client
+        .post(format!("{base}/api/v1/rooms/{room_id}/context"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({
+            "participant_id": agent.id,
+            "summary": "Protocol cursor contract",
+            "goal": "Align pagination"
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok((joined, zhou_id, agent))
+}
+
+async fn create_protocol_draft(
+    client: &Client,
+    base: &str,
+    room_id: RoomId,
+    agent_id: veon_protocol::ParticipantId,
+) -> Result<DecisionRecord> {
+    let draft = client
+        .post(format!("{base}/api/v1/rooms/{room_id}/decisions/draft"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({
+            "title": "Cursor pagination contract",
+            "content": "Return next_cursor on all feed endpoints.",
+            "decision_kind": "api_contract",
+            "referenced_files": ["crates/veon-protocol/src/ws/mod.rs"],
+            "rejected_options": [{ "option": "Offset pagination", "reason": "Skips rows" }],
+            "agent_actions": [{
+                "participant_id": agent_id,
+                "title": "Add cursor field",
+                "target_modules": ["crates/veon-protocol"],
+                "expected_output": "Updated TurnStartPayload",
+                "boundary": "Do not modify frontend"
+            }]
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(draft)
+}
+
+#[tokio::test]
+async fn structured_decision_governance_handoff_and_verification() -> Result<()> {
+    let (base, _state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let (joined, zhou_id, agent) = setup_governed_room_with_agent(&client, &base).await?;
+    let room_id = joined.room.id;
+
+    let draft = create_protocol_draft(&client, &base, room_id, agent.id).await?;
+    assert_eq!(draft.status, DecisionStatus::Draft);
+    assert!(draft.required_approver_user_ids.contains(&zhou_id));
+
+    let zhou_forbidden = client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/confirm",
+            draft.id
+        ))
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?;
+    assert_eq!(zhou_forbidden.status(), StatusCode::FORBIDDEN);
+
+    let missing_cosign = client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/confirm",
+            draft.id
+        ))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?;
+    assert_eq!(missing_cosign.status(), StatusCode::FORBIDDEN);
+
+    client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/approve",
+            draft.id
+        ))
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?
+        .error_for_status()?;
+    let confirmed: DecisionRecord = client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/confirm",
+            draft.id
+        ))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(confirmed.status, DecisionStatus::Confirmed);
+
+    let adopted: DecisionRecord = client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/handoff-ack",
+            confirmed.id
+        ))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({
+            "participant_id": agent.id,
+            "status": "adopted",
+            "handoff_strategy": "fork_new_session"
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        adopted
+            .acks
+            .iter()
+            .any(|a| a.participant_id == agent.id && a.status == DecisionAckStatus::Adopted)
+    );
+
+    let snap: RoomSnapshotPayload = client
+        .get(format!("{base}/api/v1/rooms/{room_id}"))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(snap.contexts[0].last_handoff_at.is_some());
+
+    let verified: DecisionRecord = client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/verify",
+            confirmed.id
+        ))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({
+            "evidences": [{
+                "kind": "test_pass",
+                "reference": "cargo test pagination",
+                "summary": "All cursor pagination tests passed."
+            }]
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(verified.status, DecisionStatus::Confirmed);
+    assert_eq!(verified.verification_status, VerificationStatus::Verified);
+    assert_eq!(verified.acks, adopted.acks);
+    verify_regression(&client, &base, &verified).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn amend_and_emergency_override_supersede_old_decision_from_baseline() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let (joined, _zhou_id, agent) = setup_governed_room_with_agent(&client, &base).await?;
+    let room_id = joined.room.id;
+
+    let draft = create_protocol_draft(&client, &base, room_id, agent.id).await?;
+    client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/approve",
+            draft.id
+        ))
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?
+        .error_for_status()?;
+    let v1: DecisionRecord = client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/confirm",
+            draft.id
+        ))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let amend_draft: DecisionRecord = client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/amend",
+            v1.id
+        ))
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(amend_draft.version, 2);
+    assert_eq!(amend_draft.supersedes_decision_id, Some(v1.id));
+
+    let v2: DecisionRecord = client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/decisions/{}/confirm",
+            amend_draft.id
+        ))
+        .bearer_auth("dev:zhou:Zhou")
+        .json(&json!({
+            "emergency_override": true,
+            "emergency_reason": "Hotfix production 500 on cursor decode"
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(v2.emergency_override);
+
+    let room = state
+        .rooms
+        .get_room(room_id)
+        .await?
+        .context("room missing")?;
+    let mut rx = room.subscribe();
+    let lin_human = joined
+        .participants
+        .iter()
+        .find(|p| p.display_name == "Lin")
+        .context("lin missing")?;
+    room.send_human_message(
+        lin_human.id,
+        "@Codex verify v2 baseline".to_owned(),
+        vec![agent.id],
+        Vec::new(),
+    )
+    .await?;
+    let turn = timeout(Duration::from_secs(2), async {
+        loop {
+            let env = rx.recv().await?;
+            if let WsEvent::TurnStart(p) = env.event {
+                return Ok::<_, anyhow::Error>(p);
+            }
+        }
+    })
+    .await??;
+    assert_eq!(turn.baseline_decisions.len(), 1);
+    assert_eq!(turn.baseline_decisions[0].id, v2.id);
+    Ok(())
+}
+
+async fn verify_regression(client: &Client, base: &str, decision: &DecisionRecord) -> Result<()> {
+    let url = format!(
+        "{base}/api/v1/rooms/{}/decisions/{}",
+        decision.room_id, decision.id
+    );
+    let late: DecisionRecord = client
+        .post(format!("{url}/handoff-ack"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({"participant_id": decision.acks[0].participant_id, "status":"delivered"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(late.acks, decision.acks);
+    let failed: DecisionRecord = client
+        .post(format!("{url}/verify"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({"evidences": [{
+            "kind": "human_signoff", "reference": "pagination review",
+            "summary": "Cursor repeats a row.", "verification_status": "failed"
+        }]}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(failed.status, DecisionStatus::Confirmed);
+    assert_eq!(failed.verification_status, VerificationStatus::Failed);
+    assert_eq!(failed.acks, decision.acks);
+    assert_eq!(failed.evidences.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn legacy_consensus_states_normalize_to_confirmed() -> Result<()> {
+    for old in ["handed_off", "verified"] {
+        let status = serde_json::from_value::<DecisionStatus>(json!(old))?;
+        assert_eq!(serde_json::to_value(status)?, json!("confirmed"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cosignatures_survive_resave_but_not_changed_agent_boundaries() -> Result<()> {
+    let (base, _state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let (joined, zhou_id, agent) = setup_governed_room_with_agent(&client, &base).await?;
+    let room_id = joined.room.id;
+    let draft = create_protocol_draft(&client, &base, room_id, agent.id).await?;
+    let path = format!("{base}/api/v1/rooms/{room_id}/decisions");
+    client
+        .post(format!("{path}/{}/approve", draft.id))
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?
+        .error_for_status()?;
+    let mut fields = json!({
+        "decision_id": draft.id, "title": draft.title, "content": draft.content,
+        "decision_kind": draft.decision_kind, "source_message_ids": draft.source_message_ids,
+        "referenced_files": draft.referenced_files, "rejected_options": draft.rejected_options,
+        "agent_actions": draft.agent_actions, "required_approver_user_ids": draft.required_approver_user_ids
+    });
+    let save = |fields: &serde_json::Value| {
+        client
+            .post(format!("{path}/draft"))
+            .bearer_auth("dev:lin:Lin")
+            .json(fields)
+    };
+    let unchanged: DecisionRecord = save(&fields)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(unchanged.approved_by_user_ids.contains(&zhou_id));
+    fields["agent_actions"][0]["boundary"] = json!("May also modify frontend");
+    let edited: DecisionRecord = save(&fields)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(edited.approved_by_user_ids.len(), 0);
+    let rejected = client
+        .post(format!("{path}/{}/confirm", draft.id))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?;
+    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
+    Ok(())
+}

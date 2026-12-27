@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
@@ -16,7 +16,23 @@ use veon_protocol::{
 use crate::actor::RoomRegistry;
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
+use crate::http_checkpoints::{create_checkpoint, resolve_checkpoint};
+use crate::http_decisions::{
+    amend_decision, approve_decision_draft, confirm_decision, report_handoff_ack,
+    update_room_governance, upsert_decision_draft, verify_decision,
+};
 use crate::http_participants::{detach_participant, upsert_participant};
+use crate::http_project_patches::{
+    add_work_item_evidence, apply_roadmap_patch, rollback_roadmap_patch,
+};
+use crate::http_project_rooms::{
+    create_work_item_room, link_project_room, link_work_item_room, unlink_project_room,
+    unlink_work_item_room,
+};
+use crate::http_projects::{
+    create_milestone, create_project, create_work_item, get_project, list_projects,
+    update_work_item,
+};
 use crate::http_rooms::{
     archive_room, create_invite, join_room, list_rooms, publish_context, require_human_member,
     require_room, unarchive_room,
@@ -48,10 +64,100 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(detach_participant),
         )
         .route("/api/v1/rooms/{room_id}/context", post(publish_context))
+        .route(
+            "/api/v1/rooms/{room_id}/checkpoints",
+            post(create_checkpoint),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/checkpoints/{checkpoint_id}/resolve",
+            post(resolve_checkpoint),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/draft",
+            post(upsert_decision_draft),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/approve",
+            post(approve_decision_draft),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/confirm",
+            post(confirm_decision),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/amend",
+            post(amend_decision),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/verify",
+            post(verify_decision),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/handoff-ack",
+            post(report_handoff_ack),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/governance",
+            patch(update_room_governance),
+        )
+        .merge(project_routes())
         .route("/ws", get(ws_upgrade))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+fn project_routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/api/v1/projects", get(list_projects).post(create_project))
+        .route(
+            "/api/v1/projects/{project_id}",
+            get(get_project).patch(crate::project_lifecycle::update_project),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/members",
+            patch(crate::project_lifecycle::set_member),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/rooms",
+            post(link_project_room),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/rooms/{room_id}",
+            delete(unlink_project_room),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/milestones",
+            post(create_milestone),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/work-items",
+            post(create_work_item),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/work-items/{work_item_id}",
+            patch(update_work_item),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/work-items/{work_item_id}/evidences",
+            post(add_work_item_evidence),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/work-items/{work_item_id}/room",
+            post(create_work_item_room).delete(unlink_work_item_room),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/work-items/{work_item_id}/room/link",
+            post(link_work_item_room),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/patches",
+            post(apply_roadmap_patch),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/patches/{patch_id}/rollback",
+            post(rollback_roadmap_patch),
+        )
 }
 
 async fn healthz(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
@@ -94,15 +200,40 @@ async fn create_room(
         ));
     }
 
+    if let Some(project_id) = req.project_id {
+        let project =
+            crate::http_projects::load_owned_project(&state, project_id, user.user_id).await?;
+        if let Some(item_id) = req.work_item_id
+            && !project.work_items.iter().any(|item| item.id == item_id)
+        {
+            return Err(ServerError::InvalidPayload(
+                "work item does not belong to this project".to_owned(),
+            ));
+        }
+    } else if req.work_item_id.is_some() {
+        return Err(ServerError::InvalidPayload(
+            "work item requires a project".to_owned(),
+        ));
+    }
+    let mode = if req.work_item_id.is_some() {
+        veon_protocol::RoomMode::WorkItem
+    } else {
+        req.mode
+    };
     let handle = state
         .rooms
         .create_room(
             req.title.trim().to_owned(),
-            req.mode,
+            mode,
             req.default_turn_limit,
             user.user_id,
         )
         .await?;
+    if req.project_id.is_some() || req.work_item_id.is_some() {
+        handle
+            .link_project(req.project_id, req.work_item_id)
+            .await?;
+    }
 
     let creator = ParticipantSummary {
         id: ParticipantId::new(),
@@ -142,3 +273,6 @@ async fn get_room_snapshot(
 async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
+
+#[cfg(test)]
+mod project_lifecycle_tests;

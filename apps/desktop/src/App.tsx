@@ -1,33 +1,44 @@
+import { projectAccess } from './utils/projectAccess';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { veonClient } from './api/veonClient';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import { CreateJoinRoomModal } from './components/CreateJoinRoomModal';
+import {
+  DecisionDraftModal,
+  type DecisionDraftModalSeed,
+} from './components/DecisionDraftModal';
 import { EditContextModal } from './components/EditContextModal';
 import { InviteAgentModal } from './components/InviteAgentModal';
 import { LeftRail } from './components/LeftRail';
 import { MessageFeed } from './components/MessageFeed';
+import { ProjectsView } from './components/ProjectsView';
 import { RightDrawer } from './components/RightDrawer';
+import { RoadmapPatchModal } from './components/RoadmapPatchModal';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
 import { SettingsView } from './components/SettingsView';
 import { useVeonStore } from './store/useVeonStore';
 import type {
   ContextPacket,
+  DecisionRecord,
   DiscoveredSession,
   DrawerTab,
   NavSection,
   ParticipantSummary,
+  ProjectSnapshot,
   RoomMessage,
 } from './types/protocol';
 
 export function App() {
   const store = useVeonStore();
   const [section, setSection] = useState<NavSection>('chats');
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   // The room feed is the primary work surface. Context stays closed until the user asks for it.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
+  const [decisionFocus, setDecisionFocus] = useState<{ id: string } | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
   const [inviteModal, setInviteModal] = useState<{
@@ -38,6 +49,11 @@ export function App() {
   const [editingAgent, setEditingAgent] = useState<{
     participant: ParticipantSummary;
     context?: ContextPacket;
+  } | null>(null);
+  const [draftModalSeed, setDraftModalSeed] = useState<DecisionDraftModalSeed | null>(null);
+  const [roomPatchReview, setRoomPatchReview] = useState<{
+    decision: DecisionRecord;
+    projectSnapshot: ProjectSnapshot;
   } | null>(null);
   const [pendingMention, setPendingMention] = useState<{
     seq: number;
@@ -50,11 +66,21 @@ export function App() {
     [store.unreadByRoom],
   );
 
+  const projectNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const project of store.projects) {
+      map[project.id] = project.name;
+    }
+    return map;
+  }, [store.projects]);
+
   const activeParticipants = store.activeSnapshot?.participants;
 
   useEffect(() => {
     setSelectedAgentId(null);
     setPendingMention(null);
+    setDraftModalSeed(null);
+    setDecisionFocus(null);
   }, [store.activeRoomId]);
 
   useEffect(() => {
@@ -77,6 +103,8 @@ export function App() {
 
   const currentUser = store.currentUser;
   const activeSnapshot = store.activeSnapshot;
+  const managedProjects = store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage);
+  const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
 
   const handleInviteTeammate = async () => {
     if (!activeSnapshot) return;
@@ -136,23 +164,61 @@ export function App() {
     store.showToast('success', `${agent.display_name} 的模型和思考强度已更新，下一回合生效`);
   };
 
+  const toggleAgentDormant = async (agent: ParticipantSummary) => {
+    if (!activeSnapshot) return;
+    const nextStatus = agent.status === 'dormant' ? 'live' : 'dormant';
+    try {
+      await veonClient.upsertParticipant(activeSnapshot.room.id, {
+        participant_id: agent.id,
+        status: nextStatus,
+      });
+      store.showToast(
+        'info',
+        nextStatus === 'dormant'
+          ? `${agent.display_name} 已进入休眠，不再参与自动对齐轮询`
+          : `${agent.display_name} 已唤醒，恢复在线参与讨论`,
+      );
+    } catch (err) {
+      store.showToast('error', `切换休眠状态失败：${String(err)}`);
+    }
+  };
+
+  const resetAgentSession = async (agent: ParticipantSummary) => {
+    if (!activeSnapshot) return;
+    try {
+      await veonClient.resetAgentRuntimeSession(activeSnapshot.room.id, agent.id);
+      store.showToast('success', `已重置 ${agent.display_name} 的运行会话，下轮按接入设置启动，可能继承历史`);
+    } catch (err) {
+      store.showToast('error', `重置运行时会话失败：${String(err)}`);
+    }
+  };
+
+  const openStructuredDraftFromRound = (autoSynthesize: boolean, text?: string) => {
+    if (activeSnapshot) setDraftModalSeed({ roomId: activeSnapshot.room.id, autoSynthesize, text });
+  };
+
   const selectDecisionSource = (message: RoomMessage) => {
     if (!activeSnapshot) return;
-    const sender = message.sender_participant_id
-      ? activeSnapshot.participants.find((p) => p.id === message.sender_participant_id)
-      : undefined;
-    store.updateRoomDraft(activeSnapshot.room.id, (prev) => ({
-      ...prev,
-      decisionMode: true,
-      decisionSource: {
-        messageId: message.id,
-        authorName: sender?.display_name ?? '系统',
-        content: message.content,
-      },
-      text: message.content,
-      explicitMentions: {},
-    }));
-    store.showToast('info', '已选择方案来源，请在决策框中确认或补充执行说明');
+    setDraftModalSeed({ roomId: message.room_id, anchorMessage: message });
+  };
+
+  const openRoadmapPatchFromRoom = async (decision: DecisionRecord) => {
+    const projectId = activeSnapshot?.room.project_id;
+    if (!projectId) {
+      store.showToast('info', '当前群聊尚未关联项目，请先在顶部关联项目后再生成路线图补丁');
+      return;
+    }
+    try {
+      const res = await veonClient.getProject(projectId);
+      if (!projectAccess(res.snapshot.project, currentUser.user_id).manage) {
+        store.upsertProject(res.snapshot.project);
+        store.showToast('info', '当前项目为只读，或你没有管理路线图的权限');
+        return;
+      }
+      setRoomPatchReview({ decision, projectSnapshot: res.snapshot });
+    } catch (err) {
+      store.showToast('error', `加载关联项目失败：${String(err)}`);
+    }
   };
 
   return (
@@ -167,6 +233,7 @@ export function App() {
         theme={store.theme}
         onSelectSection={(next) => {
           setSection(next);
+          if (next === 'chats') setDrawerOpen(false);
           if (next === 'settings') void store.refreshLocalSessions();
         }}
         onToggleTheme={() => store.setTheme(store.theme === 'light' ? 'dark' : 'light')}
@@ -177,6 +244,7 @@ export function App() {
           <RoomListPane
             rooms={store.rooms}
             snapshots={store.snapshots}
+            projectNameById={projectNameById}
             activeRoomId={store.activeRoomId}
             currentUserId={currentUser.user_id}
             unreadByRoom={store.unreadByRoom}
@@ -195,6 +263,7 @@ export function App() {
               <>
                 <RoomHeader
                   snapshot={activeSnapshot}
+                  projects={store.projects}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
                   drawerOpen={drawerOpen}
@@ -202,6 +271,27 @@ export function App() {
                   onOpenMembersDrawer={() => {
                     setDrawerTab('members');
                     setDrawerOpen(true);
+                  }}
+                  onLinkProject={async (projectId) => {
+                    try {
+                      await store.linkRoomToProject(projectId, activeSnapshot.room.id);
+                      const name = projectNameById[projectId] ?? '项目';
+                      store.showToast('success', `已将当前群聊关联到「${name}」`);
+                    } catch (err) {
+                      store.showToast('error', `关联项目失败：${String(err)}`);
+                    }
+                  }}
+                  onUnlinkProject={async (projectId) => {
+                    try {
+                      await store.unlinkRoomFromProject(projectId, activeSnapshot.room.id);
+                      store.showToast('info', '已取消当前群聊的项目关联');
+                    } catch (err) {
+                      store.showToast('error', `取消项目关联失败：${String(err)}`);
+                    }
+                  }}
+                  onOpenProject={(projectId) => {
+                    setSelectedProjectId(projectId);
+                    setSection('projects');
                   }}
                   onInviteTeammate={() => void handleInviteTeammate()}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
@@ -220,7 +310,8 @@ export function App() {
                     setDrawerTab('context');
                     setDrawerOpen(true);
                   }}
-                  onInspectDecisions={() => {
+                  onInspectDecisions={(id) => {
+                    setDecisionFocus(id ? { id } : null);
                     setDrawerTab('decisions');
                     setDrawerOpen(true);
                   }}
@@ -228,6 +319,15 @@ export function App() {
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
                   onSelectDecisionSource={selectDecisionSource}
+                  onResolveCheckpoint={(checkpointId) => {
+                    void veonClient
+                      .resolveCheckpoint(activeSnapshot.room.id, checkpointId)
+                      .then((cp) => {
+                        store.upsertCheckpointInRoom(cp);
+                        store.showToast('success', '已解除置顶信号');
+                      })
+                      .catch((err) => store.showToast('error', `解除失败：${String(err)}`));
+                  }}
                   onStopTurn={async (target?: { participantId?: string; turnRunId?: string }) => {
                     try {
                       const resolved =
@@ -262,34 +362,21 @@ export function App() {
                     veonClient.sendMessage(activeSnapshot.room.id, content, mentions, attachments)
                   }
                   onNotifyError={(message) => store.showToast('error', message)}
-                  onCreateDecision={async (content, sourceMessageIds) => {
-                    await veonClient.createDecision(
-                      activeSnapshot.room.id,
-                      content,
-                      sourceMessageIds,
-                    );
-                    store.showToast('success', '已确认决策并同步给相关 Agent');
-                  }}
                   onStartAlignment={() => veonClient.startAlignment(activeSnapshot.room.id)}
                   onContinueAlignment={(extra) =>
                     veonClient.continueAlignment(activeSnapshot.room.id, extra)
                   }
-                  onStopTurn={async () => {
-                    try {
-                      await veonClient.stopTurn(
-                        activeSnapshot.room.id,
-                        store.activeStreaming
-                          ? {
-                              participantId: store.activeStreaming.participant_id,
-                              turnRunId: store.activeStreaming.turn_run_id,
-                            }
-                          : undefined,
-                      );
-                    } catch (err) {
-                      store.showToast('error', `停止回合失败：${String(err)}`);
-                    }
-                  }}
                   onOpenInviteModal={openInviteAgentModal}
+                  onOpenStructuredDraft={openStructuredDraftFromRound}
+                  onOpenDecisions={() => {
+                    setDecisionFocus(null);
+                    setDrawerTab('decisions');
+                    setDrawerOpen(true);
+                  }}
+                  onOpenCheckpoints={() => {
+                    setDrawerTab('context');
+                    setDrawerOpen(true);
+                  }}
                 />
               </>
             ) : (
@@ -320,10 +407,13 @@ export function App() {
 
           {drawerOpen && activeSnapshot && (
             <RightDrawer
+              key={activeSnapshot.room.id}
               snapshot={activeSnapshot}
               currentUserId={currentUser.user_id}
               tab={drawerTab}
+              decisionFocus={decisionFocus}
               selectedAgentId={selectedAgentId}
+              stalenessByParticipant={store.activeStaleness}
               onSelectTab={setDrawerTab}
               onSelectAgent={setSelectedAgentId}
               onInviteTeammate={() => void handleInviteTeammate()}
@@ -331,26 +421,27 @@ export function App() {
               onMentionAgent={(agent) => triggerMentionInsert([agent])}
               onUpdateAgentContext={openUpdateContext}
               onUpdateAgentSettings={updateAgentSettings}
+              onToggleAgentDormant={toggleAgentDormant}
+              onResetAgentSession={resetAgentSession}
               onDetachAgent={(agent) => {
                 if (selectedAgentId === agent.id) {
                   setSelectedAgentId(null);
                 }
                 void store.unmountSession(activeSnapshot.room.id, agent.id);
               }}
-              onCopyHandoff={() => {
-                const instruction =
-                  '请读取 @.veon/rooms/' +
-                  activeSnapshot.room.id +
-                  '/decision.md。它包含已确认的团队方案、讨论上下文、Agent 结论和关联文件。请先复述执行步骤，再开始修改代码。';
-                if (navigator.clipboard?.writeText) {
-                  void navigator.clipboard.writeText(instruction).then(
-                    () => store.showToast('success', '交接指令已复制'),
-                    () => store.showToast('info', instruction),
-                  );
+              onOpenDraftModal={(decision?: DecisionRecord) => {
+                if (decision) {
+                  setDraftModalSeed({ roomId: decision.room_id, existingDecision: decision });
                 } else {
-                  store.showToast('info', instruction);
+                  void openStructuredDraftFromRound(false);
                 }
               }}
+              onDecisionSaved={store.upsertDecisionInRoom}
+              onCheckpointSaved={store.upsertCheckpointInRoom}
+              onRoomGovernanceUpdated={store.applyRoomSummaryUpdate}
+              onRefreshStaleness={() => void store.refreshRoomStaleness(activeSnapshot.room.id)}
+              onGenerateRoadmapPatch={manageRoadmap ? (dec) => void openRoadmapPatchFromRoom(dec) : undefined}
+              onToast={store.showToast}
             />
           )}
         </>
@@ -372,11 +463,35 @@ export function App() {
         />
       )}
 
+      {section === 'projects' && (
+        <ProjectsView
+          currentUserId={currentUser.user_id}
+          projects={store.projects}
+          projectsLoading={store.projectsLoading}
+          projectsLoaded={store.projectsLoaded}
+          rooms={store.rooms}
+          selectedProjectId={selectedProjectId}
+          onSelectProjectId={setSelectedProjectId}
+          onRefreshProjects={store.refreshProjects}
+          onProjectCreated={store.upsertProject}
+          onRoomSnapshot={store.applyRoomSnapshot}
+          onRefreshRooms={store.refreshRooms}
+          onLinkProjectRoom={store.linkRoomToProject}
+          onUnlinkProjectRoom={store.unlinkRoomFromProject}
+          onToast={store.showToast}
+          onOpenRoom={(roomId) => {
+            setSection('chats');
+            void store.openRoom(roomId);
+          }}
+        />
+      )}
+
       {roomModal && (
         <CreateJoinRoomModal
           initialTab={roomModal}
-          onCreate={async (title, mode, limit) => {
-            await store.createRoom(title, mode, limit);
+          projects={managedProjects}
+          onCreate={async (title, mode, limit, projectId) => {
+            await store.createRoom(title, mode, limit, projectId);
             setSelectedAgentId(null);
             setSection('chats');
           }}
@@ -413,6 +528,7 @@ export function App() {
 
       {editingAgent && activeSnapshot && (
         <EditContextModal
+          roomId={activeSnapshot.room.id}
           agent={editingAgent.participant}
           existingContext={editingAgent.context}
           onSave={async (payload) => {
@@ -421,14 +537,53 @@ export function App() {
               summary: payload.summary,
               goal: payload.goal,
               findings: payload.findings,
-              contracts: [],
-              assumptions: [],
+              contracts: payload.contracts,
+              assumptions: payload.assumptions,
               files: payload.files,
               branch_name: payload.branch_name ?? undefined,
+              repo_identifier: payload.repo_identifier ?? undefined,
+              head_commit: payload.head_commit ?? undefined,
+              dirty_files: payload.dirty_files,
+              test_status: payload.test_status ?? undefined,
+              build_status: payload.build_status ?? undefined,
             });
+            void store.refreshRoomStaleness(activeSnapshot.room.id);
             store.showToast('success', '已发布新版本 L0 上下文摘要');
           }}
           onClose={() => setEditingAgent(null)}
+        />
+      )}
+
+      {draftModalSeed && activeSnapshot && draftModalSeed.roomId === activeSnapshot.room.id && (
+        <DecisionDraftModal
+          key={draftModalSeed.roomId}
+          snapshot={activeSnapshot}
+          currentUserId={currentUser.user_id}
+          seed={draftModalSeed}
+          onDecisionSaved={store.upsertDecisionInRoom}
+          onToast={store.showToast}
+          onClose={() => setDraftModalSeed(null)}
+        />
+      )}
+
+      {roomPatchReview && activeSnapshot && (
+        <RoadmapPatchModal
+          decision={roomPatchReview.decision}
+          projectSnapshot={roomPatchReview.projectSnapshot}
+          roomId={activeSnapshot.room.id}
+          localAgentId={
+            activeSnapshot.participants.find(
+              (p) =>
+                p.kind === 'agent' &&
+                p.status !== 'detached' &&
+                p.owner_user_id === currentUser.user_id,
+            )?.id ?? null
+          }
+          onApplied={(nextSnap) => {
+            store.upsertProject(nextSnap.project);
+          }}
+          onToast={store.showToast}
+          onClose={() => setRoomPatchReview(null)}
         />
       )}
 

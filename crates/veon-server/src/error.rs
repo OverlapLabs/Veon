@@ -15,6 +15,8 @@ pub enum ServerError {
     Forbidden(String),
     #[error("not found: {0}")]
     NotFound(String),
+    #[error("{0}")]
+    Conflict(String),
     #[error("invalid payload: {0}")]
     InvalidPayload(String),
     #[error("protocol version mismatch: expected {expected}, got {got}")]
@@ -30,6 +32,10 @@ pub enum ServerError {
 }
 
 impl ServerError {
+    pub(crate) fn stale_project() -> Self {
+        Self::Conflict("项目已被修改，请刷新后重试。".to_owned())
+    }
+
     pub fn to_protocol_payload(&self, request_id: Option<Uuid>) -> ErrorPayload {
         let (code, retryable) = match self {
             Self::Unauthorized(_) => (ProtocolErrorCode::Unauthorized, false),
@@ -45,9 +51,10 @@ impl ServerError {
             Self::Orchestrator(OrchestratorError::NoEligibleAgent) => {
                 (ProtocolErrorCode::AgentOffline, false)
             }
-            Self::InvalidPayload(_) | Self::Config(_) | Self::Orchestrator(_) => {
-                (ProtocolErrorCode::InvalidPayload, false)
-            }
+            Self::Conflict(_)
+            | Self::InvalidPayload(_)
+            | Self::Config(_)
+            | Self::Orchestrator(_) => (ProtocolErrorCode::InvalidPayload, false),
             Self::NotImplemented(_) | Self::Database(_) | Self::Internal(_) => {
                 (ProtocolErrorCode::Internal, true)
             }
@@ -71,7 +78,8 @@ impl ServerError {
             | Self::Orchestrator(
                 OrchestratorError::InvalidBudget | OrchestratorError::TurnMismatch(_),
             ) => StatusCode::BAD_REQUEST,
-            Self::Orchestrator(
+            Self::Conflict(_)
+            | Self::Orchestrator(
                 OrchestratorError::FloorBusy
                 | OrchestratorError::RoomArchived
                 | OrchestratorError::NoEligibleAgent,

@@ -3,16 +3,82 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 use veon_protocol::{
-    ContextPacket, DecisionAck, DecisionId, DecisionRecord, ParticipantId, RoomMessage, TurnRun,
-    TurnRunId,
+    Checkpoint, ContextPacket, DecisionAck, DecisionId, DeviceId, ParticipantId,
+    ParticipantSummary, RoomMessage, TurnRun, TurnRunId,
 };
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
-    abort_reason_str, decision_ack_status_str, message_kind_str, turn_status_str,
+    abort_reason_str, adapter_kind_str, attach_mode_str, capability_mode_str, checkpoint_kind_str,
+    decision_ack_status_str, message_kind_str, participant_kind_str, participant_status_str,
+    turn_status_str,
 };
 
 const DEFAULT_TURN_LEASE_SECONDS: i64 = 120;
+
+pub(crate) async fn upsert_participant(
+    pool: &PgPool,
+    participant: &ParticipantSummary,
+) -> Result<(), ServerError> {
+    if let Some(device_id) = participant.device_id {
+        sqlx::query(
+            "INSERT INTO devices (id, user_id, hostname, os, capabilities, last_seen_at)
+             VALUES ($1, $2, 'pending-device', 'unknown', ARRAY['bridge']::TEXT[], NOW())
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(device_id.as_uuid())
+        .bind(participant.owner_user_id.as_uuid())
+        .execute(pool)
+        .await?;
+    }
+
+    sqlx::query(
+        "WITH saved AS (
+         INSERT INTO room_participants (
+             id, room_id, kind, display_name, owner_user_id, device_id,
+             adapter_kind, capability_mode, attach_mode, local_session_ref,
+             role_tag, model, reasoning_effort, status, has_approved_context, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
+         ON CONFLICT (id) DO UPDATE SET
+             display_name = EXCLUDED.display_name,
+             device_id = EXCLUDED.device_id,
+             adapter_kind = EXCLUDED.adapter_kind,
+             capability_mode = EXCLUDED.capability_mode,
+             attach_mode = EXCLUDED.attach_mode,
+             local_session_ref = EXCLUDED.local_session_ref,
+             role_tag = EXCLUDED.role_tag,
+             model = EXCLUDED.model,
+             reasoning_effort = EXCLUDED.reasoning_effort,
+             status = EXCLUDED.status,
+             has_approved_context = EXCLUDED.has_approved_context,
+             updated_at = NOW()
+         RETURNING id, room_id, status
+         )
+         UPDATE rooms r SET governance_policy = r.governance_policy - 'decision_agent_id'
+         FROM saved s
+         WHERE s.status = 'detached' AND r.id = s.room_id
+           AND r.governance_policy ->> 'decision_agent_id' = s.id::text",
+    )
+    .bind(participant.id.as_uuid())
+    .bind(participant.room_id.as_uuid())
+    .bind(participant_kind_str(participant.kind))
+    .bind(&participant.display_name)
+    .bind(participant.owner_user_id.as_uuid())
+    .bind(participant.device_id.map(DeviceId::as_uuid))
+    .bind(participant.adapter_kind.map(adapter_kind_str))
+    .bind(participant.capability_mode.map(capability_mode_str))
+    .bind(participant.attach_mode.map(attach_mode_str))
+    .bind(&participant.local_session_ref)
+    .bind(&participant.role_tag)
+    .bind(&participant.model)
+    .bind(&participant.reasoning_effort)
+    .bind(participant_status_str(participant.status))
+    .bind(participant.has_approved_context)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 
 pub(crate) async fn save_context_packet(
     pool: &PgPool,
@@ -22,9 +88,12 @@ pub(crate) async fn save_context_packet(
     sqlx::query(
         "INSERT INTO context_packets (
              id, room_id, participant_id, version, summary, goal,
-             findings, contracts, assumptions, files, tool_name, branch_name, approved_at
+             findings, contracts, assumptions, files, tool_name, branch_name,
+             repo_identifier, head_commit, dirty_files, local_session_ref,
+             last_handoff_at, test_status, build_status, captured_at, approved_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                 $15, $16, $17, $18, $19, $20, $21)
          ON CONFLICT (participant_id, version) DO UPDATE SET
              summary = EXCLUDED.summary,
              goal = EXCLUDED.goal,
@@ -34,6 +103,14 @@ pub(crate) async fn save_context_packet(
              files = EXCLUDED.files,
              tool_name = EXCLUDED.tool_name,
              branch_name = EXCLUDED.branch_name,
+             repo_identifier = EXCLUDED.repo_identifier,
+             head_commit = EXCLUDED.head_commit,
+             dirty_files = EXCLUDED.dirty_files,
+             local_session_ref = EXCLUDED.local_session_ref,
+             last_handoff_at = EXCLUDED.last_handoff_at,
+             test_status = EXCLUDED.test_status,
+             build_status = EXCLUDED.build_status,
+             captured_at = EXCLUDED.captured_at,
              approved_at = EXCLUDED.approved_at",
     )
     .bind(packet.id.as_uuid())
@@ -48,6 +125,14 @@ pub(crate) async fn save_context_packet(
     .bind(Json(&packet.files))
     .bind(&packet.tool_name)
     .bind(&packet.branch_name)
+    .bind(&packet.repo_identifier)
+    .bind(&packet.head_commit)
+    .bind(Json(&packet.dirty_files))
+    .bind(&packet.local_session_ref)
+    .bind(packet.last_handoff_at)
+    .bind(&packet.test_status)
+    .bind(&packet.build_status)
+    .bind(packet.captured_at)
     .bind(packet.approved_at)
     .execute(pool)
     .await?;
@@ -78,6 +163,45 @@ pub(crate) async fn save_turn_run(pool: &PgPool, turn: &TurnRun) -> Result<(), S
     .bind(lease_expires_at)
     .bind(turn.started_at)
     .bind(turn.ended_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn save_checkpoint(
+    pool: &PgPool,
+    checkpoint: &Checkpoint,
+) -> Result<(), ServerError> {
+    let round_id = i32::try_from(checkpoint.round_id).unwrap_or(i32::MAX);
+    sqlx::query(
+        "INSERT INTO checkpoints (
+             id, room_id, round_id, kind, title, summary, source_message_ids,
+             boundary_seq, resets_context, ai_provenance, resolved_at, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         ON CONFLICT (id) DO UPDATE SET
+             title = EXCLUDED.title,
+             summary = EXCLUDED.summary,
+             boundary_seq = EXCLUDED.boundary_seq,
+             resolved_at = EXCLUDED.resolved_at",
+    )
+    .bind(checkpoint.id.as_uuid())
+    .bind(checkpoint.room_id.as_uuid())
+    .bind(round_id)
+    .bind(checkpoint_kind_str(checkpoint.kind))
+    .bind(&checkpoint.title)
+    .bind(&checkpoint.summary)
+    .bind(
+        checkpoint
+            .source_message_ids
+            .iter()
+            .map(|id| id.as_uuid())
+            .collect::<Vec<_>>(),
+    )
+    .bind(checkpoint.boundary_seq)
+    .bind(checkpoint.resets_context)
+    .bind(checkpoint.ai_provenance.as_ref().map(Json))
+    .bind(checkpoint.resolved_at)
+    .bind(checkpoint.created_at)
     .execute(pool)
     .await?;
     Ok(())
@@ -123,60 +247,6 @@ pub(crate) async fn append_message(
         .bind(message.created_at)
         .execute(pool)
         .await?;
-    Ok(())
-}
-
-pub(crate) async fn save_decision(
-    pool: &PgPool,
-    decision: &DecisionRecord,
-) -> Result<(), ServerError> {
-    let mut tx = pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO decisions (
-             id, room_id, author_user_id, content, source_message_ids,
-             selected_proposals, discussion_summary, agent_conclusions,
-             referenced_files, created_at
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-    )
-    .bind(decision.id.as_uuid())
-    .bind(decision.room_id.as_uuid())
-    .bind(decision.author_user_id.as_uuid())
-    .bind(&decision.content)
-    .bind(
-        decision
-            .source_message_ids
-            .iter()
-            .map(|id| id.as_uuid())
-            .collect::<Vec<_>>(),
-    )
-    .bind(Json(&decision.selected_proposals))
-    .bind(&decision.discussion_summary)
-    .bind(Json(&decision.agent_conclusions))
-    .bind(Json(&decision.referenced_files))
-    .bind(decision.created_at)
-    .execute(&mut *tx)
-    .await?;
-
-    for ack in &decision.acks {
-        sqlx::query(
-            "INSERT INTO decision_acks (decision_id, participant_id, status, detail, updated_at)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (decision_id, participant_id) DO UPDATE SET
-                 status = EXCLUDED.status,
-                 detail = EXCLUDED.detail,
-                 updated_at = EXCLUDED.updated_at",
-        )
-        .bind(decision.id.as_uuid())
-        .bind(ack.participant_id.as_uuid())
-        .bind(decision_ack_status_str(ack.status))
-        .bind(&ack.detail)
-        .bind(ack.updated_at)
-        .execute(&mut *tx)
-        .await?;
-    }
-
-    tx.commit().await?;
     Ok(())
 }
 

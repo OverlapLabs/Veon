@@ -100,6 +100,13 @@ pub(super) async fn handle_decision_sync(
     payload: DecisionSyncPayload,
     out_tx: mpsc::Sender<WsEnvelope>,
 ) {
+    if !matches!(
+        client.state.get_room_auto_writeback(payload.room_id),
+        Ok(Some(true))
+    ) {
+        debug!(room_id = %payload.room_id, "waiting for manual decision sign-off");
+        return;
+    }
     let key = (payload.room_id, payload.participant_id);
     let binding = { client.bindings.read().await.get(&key).cloned() };
     let Some(binding) = binding else {
@@ -113,10 +120,7 @@ pub(super) async fn handle_decision_sync(
                     room_id: payload.room_id,
                     participant_id: payload.participant_id,
                     status: DecisionAckStatus::Failed,
-                    detail: Some(
-                        "local workspace binding missing on this device; re-mount the agent session"
-                            .to_owned(),
-                    ),
+                    detail: Some("veon:no-workspace".to_owned()),
                 })))
                 .await;
         }
@@ -142,19 +146,19 @@ pub(super) async fn handle_decision_sync(
             room_id: payload.room_id,
             participant_id: payload.participant_id,
             status: DecisionAckStatus::Delivered,
-            detail: Some(format!(
-                "{} ({})",
-                outcome.decision_file.display(),
-                outcome.note
-            )),
+            detail: Some(outcome.session_delivery.receipt().to_owned()),
         },
-        Err(err) => DecisionAckPayload {
-            decision_id: payload.decision_id,
-            room_id: payload.room_id,
-            participant_id: payload.participant_id,
-            status: DecisionAckStatus::Failed,
-            detail: Some(err.to_string()),
-        },
+        Err(err) => {
+            // Keep absolute workspace paths, local session refs and CLI output on this device.
+            warn!(%err, decision_id = %payload.decision_id, "decision delivery failed");
+            DecisionAckPayload {
+                decision_id: payload.decision_id,
+                room_id: payload.room_id,
+                participant_id: payload.participant_id,
+                status: DecisionAckStatus::Failed,
+                detail: Some("veon:write-failed".to_owned()),
+            }
+        }
     };
 
     let _ = out_tx

@@ -23,7 +23,7 @@ pub enum RefreshMechanism {
     FocusWindowRefresh { app_name: String },
     /// Official local `ConversationService` can spawn a fresh GUI thread seeded with the decision.
     SpawnGuiFollowUp { app_name: String },
-    /// Writes `.veon/rooms/<id>/decision.md` and exposes it via local MCP resource / clipboard.
+    /// Projects a versioned contract and the participant's own handoff into the workspace.
     WorkspaceFileAndMcp,
 }
 

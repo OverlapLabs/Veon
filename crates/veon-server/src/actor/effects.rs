@@ -1,9 +1,9 @@
 use chrono::Utc;
 use tracing::warn;
 use veon_protocol::{
-    DecisionAck, DecisionAckPayload, DecisionAckStatus, DecisionId, DecisionRecord,
-    DecisionSyncPayload, DeviceId, EngineEffect, EngineInput, MessageId, MessageKind,
-    OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, RoomMessage, RoomState,
+    ActiveTurnSnapshot, ContextPacket, DeviceId, EngineEffect, EngineInput, EngineParticipant,
+    MessageId, MessageKind, OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, QueuedAgentTurn, RoomMessage, RoomQueueUpdatedPayload, RoomState,
     RoomStateChangedPayload, TurnAbortReason, TurnRunId, UserId, WsEvent,
 };
 
@@ -12,137 +12,165 @@ use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
 impl RoomActor {
-    pub(super) async fn on_create_decision(
+    pub(super) fn sorted_active_turn_ids(&self) -> Vec<TurnRunId> {
+        let mut ids: Vec<TurnRunId> = self.active_turns.keys().copied().collect();
+        ids.sort();
+        ids
+    }
+
+    pub(super) fn active_turn_snapshots(&self) -> Vec<ActiveTurnSnapshot> {
+        let mut snapshots: Vec<ActiveTurnSnapshot> = self
+            .active_turns
+            .values()
+            .map(|rt| ActiveTurnSnapshot {
+                turn: rt.turn.clone(),
+                status_text: rt.status_text.clone(),
+                active_file: rt.active_file.clone(),
+                activity_log: rt.activity_log.clone(),
+                partial_content: rt.partial_content.clone(),
+                trigger_seq: rt.trigger_seq,
+            })
+            .collect();
+        snapshots.sort_by(|a, b| {
+            a.turn
+                .started_at
+                .cmp(&b.turn.started_at)
+                .then_with(|| a.turn.id.cmp(&b.turn.id))
+        });
+        snapshots
+    }
+
+    pub(super) fn queued_turn_snapshots(&self) -> Vec<QueuedAgentTurn> {
+        self.engine
+            .queued_turns()
+            .into_iter()
+            .map(|mut item| {
+                item.trigger_seq = self.queued_trigger_seqs.get(&item.participant_id).copied();
+                item
+            })
+            .collect()
+    }
+
+    pub(super) fn emit_queue_updated(&self) {
+        self.emit(WsEvent::RoomQueueUpdated(RoomQueueUpdatedPayload {
+            room_id: self.summary.id,
+            active_turns: self.active_turn_snapshots(),
+            queued_turns: self.queued_turn_snapshots(),
+        }));
+    }
+
+    pub(super) fn prune_stale_queued_trigger_seqs(&mut self) {
+        let queued_ids: Vec<ParticipantId> = self
+            .engine
+            .queued_turns()
+            .into_iter()
+            .map(|item| item.participant_id)
+            .collect();
+        self.queued_trigger_seqs
+            .retain(|pid, _| queued_ids.contains(pid));
+    }
+
+    pub(super) async fn on_upsert_participant(
         &mut self,
-        author_user_id: UserId,
-        content: &str,
-        source_message_ids: &[MessageId],
-    ) -> Result<DecisionRecord, ServerError> {
-        if content.trim().is_empty() {
-            return Err(ServerError::InvalidPayload(
-                "decision content cannot be empty".to_owned(),
-            ));
-        }
+        participant: ParticipantSummary,
+    ) -> Result<ParticipantSummary, ServerError> {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
-        let handoff = self.build_decision_handoff_context(source_message_ids)?;
-        let now = Utc::now();
-        let decision_id = DecisionId::new();
-        let target_agents: Vec<_> = self
-            .participants
-            .iter()
-            .filter(|p| p.kind == ParticipantKind::Agent && p.status == ParticipantStatus::Live)
-            .cloned()
-            .collect();
-
-        let acks = target_agents
-            .iter()
-            .map(|agent| DecisionAck {
-                participant_id: agent.id,
-                status: DecisionAckStatus::Pending,
-                detail: None,
-                updated_at: now,
-            })
-            .collect();
-
-        let record = DecisionRecord {
-            id: decision_id,
-            room_id: self.summary.id,
-            author_user_id,
-            content: content.to_owned(),
-            source_message_ids: handoff.source_message_ids.clone(),
-            selected_proposals: handoff.selected_proposals.clone(),
-            discussion_summary: handoff.discussion_summary.clone(),
-            agent_conclusions: handoff.agent_conclusions.clone(),
-            referenced_files: handoff.referenced_files.clone(),
-            created_at: now,
-            acks,
+        self.repo.upsert_participant(&participant).await?;
+        let prev_queue = self.queued_turn_snapshots();
+        let prev_active = self.sorted_active_turn_ids();
+        let engine_participant = EngineParticipant {
+            id: participant.id,
+            kind: participant.kind,
+            device_id: participant.device_id,
+            capability_mode: participant.capability_mode,
+            status: participant.status,
+            has_approved_context: participant.has_approved_context,
         };
-        self.repo.save_decision(&record).await?;
-        self.decisions.push(record.clone());
-
-        let author_participant = self
+        let mut effects = self
+            .engine
+            .handle(EngineInput::UpsertParticipant(engine_participant))?;
+        if participant.status != ParticipantStatus::Live {
+            effects.extend(self.engine.handle(EngineInput::SetParticipantStatus {
+                participant_id: participant.id,
+                status: participant.status,
+            })?);
+        }
+        if let Some(existing) = self
             .participants
-            .iter()
-            .find(|p| p.kind == ParticipantKind::Human && p.owner_user_id == author_user_id)
-            .map(|p| p.id);
+            .iter_mut()
+            .find(|p| p.id == participant.id)
+        {
+            *existing = participant.clone();
+        } else {
+            self.participants.push(participant.clone());
+        }
+        self.emit(WsEvent::ParticipantUpdated(participant.clone()));
+        if self
+            .summary
+            .governance_policy
+            .clear_detached_agent(&participant)
+        {
+            self.emit(WsEvent::RoomGovernanceUpdated(self.summary.clone()));
+        }
+        self.finish_engine_effects(effects, &prev_queue, &prev_active)
+            .await;
+        Ok(participant)
+    }
+
+    pub(super) async fn on_publish_context(
+        &mut self,
+        mut packet: ContextPacket,
+    ) -> Result<ContextPacket, ServerError> {
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
+        }
+        let participant_id = packet.participant_id;
+        let Some(existing) = self.participants.iter().find(|p| p.id == participant_id) else {
+            return Err(ServerError::NotFound(format!(
+                "participant {participant_id} not found"
+            )));
+        };
+        let next_version = self
+            .contexts
+            .get(&participant_id)
+            .map_or(1, |prev| prev.version.saturating_add(1));
+        if packet.version < next_version {
+            packet.version = next_version;
+        }
+        let mut updated_participant = existing.clone();
+        updated_participant.has_approved_context = true;
+
+        self.repo.save_context_packet(&packet).await?;
+        self.repo.upsert_participant(&updated_participant).await?;
+
+        let effects = self
+            .engine
+            .handle(EngineInput::MarkContextApproved { participant_id })?;
+        if let Some(p) = self
+            .participants
+            .iter_mut()
+            .find(|p| p.id == participant_id)
+        {
+            p.has_approved_context = true;
+        }
+        self.emit(WsEvent::ParticipantUpdated(updated_participant));
+        self.contexts.insert(participant_id, packet.clone());
+        self.emit(WsEvent::ContextPublished(packet.clone()));
         self.append_message(AppendMessageInput {
-            sender_participant_id: author_participant,
-            kind: MessageKind::Decision,
-            content: content.to_owned(),
+            sender_participant_id: Some(participant_id),
+            kind: MessageKind::ContextCard,
+            content: packet.summary.clone(),
             attachments: Vec::new(),
-            referenced_files: Vec::new(),
+            referenced_files: packet.files.clone(),
             mentions: Vec::new(),
             turn_run_id: None,
             reply_to_seq: None,
         })
         .await?;
-        self.emit(WsEvent::DecisionUpdated(record.clone()));
-
-        for agent in target_agents {
-            self.emit(WsEvent::DecisionSync(DecisionSyncPayload {
-                decision_id,
-                room_id: self.summary.id,
-                participant_id: agent.id,
-                local_session_ref: agent.local_session_ref,
-                attach_mode: agent.attach_mode.unwrap_or_default(),
-                content: content.to_owned(),
-                source_message_ids: handoff.source_message_ids.clone(),
-                selected_proposals: handoff.selected_proposals.clone(),
-                discussion_summary: handoff.discussion_summary.clone(),
-                agent_conclusions: handoff.agent_conclusions.clone(),
-                referenced_files: handoff.referenced_files.clone(),
-                runtime_session_ref: None,
-                adapter_kind: agent.adapter_kind,
-            }));
-        }
-
-        Ok(record)
-    }
-
-    pub(super) async fn on_report_decision_ack(
-        &mut self,
-        payload: DecisionAckPayload,
-    ) -> Result<DecisionRecord, ServerError> {
-        if !self.decisions.iter().any(|d| d.id == payload.decision_id) {
-            return Err(ServerError::NotFound(format!(
-                "decision {} not found",
-                payload.decision_id
-            )));
-        }
-        let ack = DecisionAck {
-            participant_id: payload.participant_id,
-            status: payload.status,
-            detail: payload.detail,
-            updated_at: Utc::now(),
-        };
-        self.repo
-            .update_decision_ack(self.summary.id, payload.decision_id, &ack)
-            .await?;
-
-        let Some(record) = self
-            .decisions
-            .iter_mut()
-            .find(|d| d.id == payload.decision_id)
-        else {
-            return Err(ServerError::NotFound(format!(
-                "decision {} not found",
-                payload.decision_id
-            )));
-        };
-        if let Some(existing) = record
-            .acks
-            .iter_mut()
-            .find(|a| a.participant_id == ack.participant_id)
-        {
-            *existing = ack;
-        } else {
-            record.acks.push(ack);
-        }
-        let updated = record.clone();
-        self.emit(WsEvent::DecisionUpdated(updated.clone()));
-        Ok(updated)
+        self.apply_effects(effects).await;
+        Ok(packet)
     }
 
     pub(super) async fn append_message(

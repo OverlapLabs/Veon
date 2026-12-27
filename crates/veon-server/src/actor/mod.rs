@@ -1,12 +1,17 @@
+mod checkpoints;
 mod command;
 mod decision_context;
+mod decision_lifecycle;
+mod decisions;
 mod effects;
+mod governance;
 mod handle;
 mod mentions;
 mod registry;
 mod restore;
 mod runtime;
 mod turns;
+mod upstream;
 
 pub use command::RoomCommand;
 pub use handle::RoomActorHandle;
@@ -70,6 +75,14 @@ mod tests {
             files: vec!["api/feed.ts".to_owned()],
             tool_name: "codex".to_owned(),
             branch_name: Some("main".to_owned()),
+            repo_identifier: None,
+            head_commit: None,
+            dirty_files: Vec::new(),
+            local_session_ref: None,
+            last_handoff_at: None,
+            test_status: None,
+            build_status: None,
+            captured_at: Utc::now(),
             approved_at: Utc::now(),
         }
     }
@@ -131,7 +144,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "API Pagination".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -173,7 +186,7 @@ mod tests {
                 assert_eq!(start.participant_id, agent_a.id);
                 assert_eq!(start.round_index, 1);
                 assert_eq!(start.round_limit, 2);
-                assert_eq!(start.peer_contexts.len(), 2);
+                assert_eq!(start.code_contexts.len(), 2);
                 first_turn_id = Some(start.turn_run_id);
             }
         }
@@ -208,7 +221,7 @@ mod tests {
                 assert_eq!(start.round_index, 2);
                 assert!(
                     start
-                        .unread_messages
+                        .discussion_messages
                         .iter()
                         .any(|m| m.content.contains("Server expects cursor"))
                 );
@@ -243,7 +256,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Mentioned Agent Only".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -309,7 +322,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Decision Sync".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -364,7 +377,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Decision Context".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 owner,
             )
@@ -444,7 +457,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Non-Preemptive & Draft Test".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -551,7 +564,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Runtime Settings Test".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -587,7 +600,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Attachment Flow".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -651,7 +664,7 @@ mod tests {
                 }
                 WsEvent::TurnStart(start) => {
                     let unread = start
-                        .unread_messages
+                        .discussion_messages
                         .iter()
                         .find(|m| m.id == created.id)
                         .ok_or_else(|| {
@@ -692,7 +705,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Queued Trigger Seq Broadcast".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -769,7 +782,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Alignment Trigger Anchor".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -836,7 +849,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Unarchive Roundtrip".to_owned(),
-                RoomMode::Persistent,
+                RoomMode::WorkItem,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )

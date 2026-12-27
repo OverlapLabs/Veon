@@ -46,7 +46,12 @@ interface SelectedInviteItem {
   goal: string;
   summary: string;
   findingsText: string;
+  contracts: string[];
+  assumptions: string[];
   branchName: string;
+  repoIdentifier: string | null;
+  headCommit: string | null;
+  dirtyFiles: string[];
   allFiles: string[];
   selectedFiles: string[];
   redactions: ContextPacketDraft['redactions'];
@@ -191,7 +196,12 @@ export function InviteAgentModal({
       goal: sessionDisplayTitle(session),
       summary: session.preview.trim() || sessionDisplayTitle(session),
       findingsText: '',
+      contracts: [],
+      assumptions: [],
       branchName: session.git_branch ?? '',
+      repoIdentifier: null,
+      headCommit: null,
+      dirtyFiles: [],
       allFiles: [],
       selectedFiles: [],
       redactions: [],
@@ -212,7 +222,12 @@ export function InviteAgentModal({
                   goal: draft.goal || item.goal,
                   summary: draft.summary || item.summary,
                   findingsText: draft.findings.join('\n'),
+                  contracts: draft.contracts,
+                  assumptions: draft.assumptions,
                   branchName: draft.branch_name ?? item.branchName,
+                  repoIdentifier: draft.repo_identifier ?? null,
+                  headCommit: draft.head_commit ?? null,
+                  dirtyFiles: draft.dirty_files ?? [],
                   allFiles: draft.files,
                   selectedFiles: draft.files,
                   redactions: draft.redactions,
@@ -346,10 +361,13 @@ export function InviteAgentModal({
           .split('\n')
           .map((l) => l.trim())
           .filter(Boolean),
-        contracts: [],
-        assumptions: [],
+        contracts: item.contracts,
+        assumptions: item.assumptions,
         files: item.selectedFiles,
         branch_name: item.branchName.trim() || null,
+        repo_identifier: item.repoIdentifier,
+        head_commit: item.headCommit,
+        dirty_files: item.dirtyFiles,
       }));
       const mounted = await onMountBatch(payload);
       onMounted?.(mounted);

@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { discussionForDraft, draftHistory, roomHistory } from '../src/utils/round.ts';
+
+const old = { id: 'old', kind: 'chat', seq: 1 };
+const last = { id: 'last', boundary_seq: 1, round_id: 2, resets_context: true };
+const checkpoints = [
+  last,
+  { ...last, id: 'earlier', round_id: 1 },
+  { ...last, id: 'pin', boundary_seq: 3, resets_context: false },
+];
+
+test('an empty round never falls back to sealed history or decision messages', () => {
+  const messages = [old, { kind: 'decision', seq: 2 }];
+  assert.deepEqual(discussionForDraft({ messages, checkpoints }), {
+    messages: [], source_checkpoint_id: 'last',
+  });
+});
+
+test('a pin does not cut the round and an explicit historical anchor is isolated', () => {
+  const fresh = { id: 'fresh', kind: 'chat', seq: 3 };
+  const room = { checkpoints, messages: [old, fresh] };
+  assert.deepEqual(discussionForDraft(room).messages, [fresh]);
+  assert.deepEqual(discussionForDraft(room, old), { messages: [old], source_checkpoint_id: null });
+  assert.deepEqual(discussionForDraft(room, { ...old, id: 'missing' }).messages, []);
+});
+
+test('history counts only the selected timeline and hides everything through the seal', () => {
+  const decision = { id: 'next', kind: 'decision', seq: 9 };
+  const middle = { id: 'middle', kind: 'chat', seq: 5 };
+  const seal = { ...last, boundary_seq: 5 };
+  assert.deepEqual(roomHistory([old, middle, decision], seal), { count: 2, current: [decision] });
+  assert.deepEqual(roomHistory([middle], seal), { count: 1, current: [] });
+  assert.deepEqual(roomHistory([decision], seal), { count: 0, current: [decision] });
+  assert.deepEqual(roomHistory([old], null), { count: 0, current: [old] });
+});
+
+test('interrupted drafts at a seal stay hidden unless created after the seal', () => {
+  const seal = { boundary_seq: 3, created_at: '2026-04-30T10:00:00Z' };
+  const old = { after_seq: 3, created_at: '2026-04-30T09:59:59Z' };
+  const fresh = { after_seq: 3, created_at: '2026-04-30T10:00:01Z' };
+  assert.deepEqual(draftHistory([old, fresh, { ...old, after_seq: 2 }], seal),
+    { count: 2, current: [fresh] });
+  assert.deepEqual(draftHistory([old], null), { count: 0, current: [old] });
+});

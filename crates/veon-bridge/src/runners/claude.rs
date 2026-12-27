@@ -8,7 +8,9 @@ use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, SessionAttachMode, TurnStartPayload,
 };
 
-use crate::adapter::{AdapterCliStatus, AgentAdapter, LocalTurnEvent, WriteBackOutcome};
+use crate::adapter::{
+    AdapterCliStatus, AgentAdapter, LocalTurnEvent, SessionDelivery, WriteBackOutcome,
+};
 use crate::discovery::{DiscoveryConfig, claude::discover_claude_sessions};
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
@@ -207,28 +209,34 @@ impl AgentAdapter for ClaudeCodeAdapter {
                     .filter(|s| !s.is_empty())
             });
         if let Some(session_ref) = target_session {
-            let binary =
-                self.resolve_claude_binary()
-                    .ok_or_else(|| BridgeError::AdapterUnavailable {
-                        adapter: "claude_code".to_owned(),
-                        detail: "could not locate 'claude' CLI binary for decision follow-up"
-                            .to_owned(),
-                    })?;
+            let Some(binary) = self.resolve_claude_binary() else {
+                return Ok(WriteBackOutcome::file_only(
+                    decision_file,
+                    SessionDelivery::Unconfirmed,
+                    "Claude CLI unavailable.",
+                ));
+            };
             let args = Self::build_decision_followup_args(
                 session_ref,
                 &decision_followup_prompt(payload, &decision_file),
             );
-            run_one_shot_cli(&binary, &args, workspace_root, DECISION_FOLLOWUP_TIMEOUT).await?;
+            if let Err(err) =
+                run_one_shot_cli(&binary, &args, workspace_root, DECISION_FOLLOWUP_TIMEOUT).await
+            {
+                return Ok(WriteBackOutcome::unconfirmed(decision_file, &err));
+            }
             return Ok(WriteBackOutcome {
                 decision_file,
+                session_delivery: SessionDelivery::resumed(payload, session_ref),
                 refresh_applied: RefreshMechanism::CliResumeSharedStore,
                 note: format!(
-                    "Decision was sent to the original Claude Code session ({session_ref}) with --resume."
+                    "Decision was sent to the Claude Code session ({session_ref}) with --resume."
                 ),
             });
         }
         Ok(WriteBackOutcome {
             decision_file,
+            session_delivery: SessionDelivery::NoSession,
             refresh_applied: RefreshMechanism::WorkspaceFileAndMcp,
             note: "Saved decision markdown because no original Claude Code session was attached."
                 .to_owned(),
@@ -256,9 +264,10 @@ mod tests {
             round_index: 1,
             round_limit: 2,
             trigger_seq: None,
-            peer_contexts: vec![],
-            unread_messages: vec![],
+            code_contexts: vec![],
+            discussion_messages: vec![],
             read_only: true,
+            ..Default::default()
         };
         let in_place = ClaudeCodeAdapter::build_read_only_args(&req, "check cache");
         assert!(!in_place.contains(&"--fork-session".to_owned()));

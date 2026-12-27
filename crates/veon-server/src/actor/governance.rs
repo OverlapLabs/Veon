@@ -1,0 +1,140 @@
+use chrono::Utc;
+use veon_protocol::{
+    ConfirmDecisionRequest, DecisionAgentChoice, DecisionRecord, OrchestratorError,
+    ParticipantKind, ParticipantStatus, ParticipantSummary, RoomState, RoomSummary,
+    UpdateRoomGovernanceRequest, UserId, WsEvent,
+};
+
+use crate::actor::runtime::RoomActor;
+use crate::error::ServerError;
+
+/// Confirmation resaves the draft. An updated room summary alone does not
+/// invalidate signatures, but an edit to the reviewed terms does.
+pub(super) fn same_review_terms(before: &DecisionRecord, after: &DecisionRecord) -> bool {
+    before.title == after.title
+        && before.content == after.content
+        && before.decision_kind == after.decision_kind
+        && before.source_message_ids == after.source_message_ids
+        && before.referenced_files == after.referenced_files
+        && before.rejected_options == after.rejected_options
+        && before.agent_actions == after.agent_actions
+        && before.required_approver_user_ids == after.required_approver_user_ids
+        && before.supersedes_decision_id == after.supersedes_decision_id
+}
+
+pub(super) fn check_confirm_authorization(
+    room: &RoomSummary,
+    participants: &[ParticipantSummary],
+    decision: &DecisionRecord,
+    actor_user_id: UserId,
+    req: &ConfirmDecisionRequest,
+) -> Result<(), ServerError> {
+    let human_count = participants
+        .iter()
+        .filter(|p| p.kind == ParticipantKind::Human)
+        .count();
+    if human_count <= 1 {
+        return Ok(());
+    }
+
+    let dri = room.effective_dri();
+    let policy = &room.governance_policy;
+    let is_dri_or_delegate = actor_user_id == dri || policy.delegate_user_id == Some(actor_user_id);
+
+    if req.emergency_override {
+        let can_override =
+            actor_user_id == dri || policy.emergency_override_user_ids.contains(&actor_user_id);
+        if !can_override {
+            return Err(ServerError::Forbidden(
+                "user is not authorized to perform an emergency decision override".to_owned(),
+            ));
+        }
+        let has_reason = req
+            .emergency_reason
+            .as_deref()
+            .is_some_and(|reason| !reason.trim().is_empty());
+        if !has_reason {
+            return Err(ServerError::InvalidPayload(
+                "emergency_reason is required for an emergency override".to_owned(),
+            ));
+        }
+        return Ok(());
+    }
+
+    if !is_dri_or_delegate {
+        return Err(ServerError::Forbidden(
+            "only the room DRI or authorized delegate can confirm decisions".to_owned(),
+        ));
+    }
+
+    let missing_approvers: Vec<_> = decision
+        .required_approver_user_ids
+        .iter()
+        .copied()
+        .filter(|uid| *uid != actor_user_id && !decision.approved_by_user_ids.contains(uid))
+        .collect();
+    if !missing_approvers.is_empty() {
+        return Err(ServerError::Forbidden(format!(
+            "decision requires {} additional co-signer approval(s) before confirmation",
+            missing_approvers.len()
+        )));
+    }
+    Ok(())
+}
+
+impl RoomActor {
+    pub(super) async fn on_update_governance(
+        &mut self,
+        actor_user_id: UserId,
+        req: UpdateRoomGovernanceRequest,
+    ) -> Result<RoomSummary, ServerError> {
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
+        }
+        let current_dri = self.summary.effective_dri();
+        if actor_user_id != current_dri && actor_user_id != self.summary.created_by {
+            return Err(ServerError::Forbidden(
+                "only the current DRI or room creator can update governance policy".to_owned(),
+            ));
+        }
+        let mut next = self.summary.clone();
+        if let Some(next_dri) = req.dri_user_id {
+            let is_member = self
+                .participants
+                .iter()
+                .any(|p| p.kind == ParticipantKind::Human && p.owner_user_id == next_dri);
+            if !is_member {
+                return Err(ServerError::InvalidPayload(
+                    "new DRI must be a human member of this room".to_owned(),
+                ));
+            }
+            next.dri_user_id = Some(next_dri);
+        }
+        if let Some(policy) = req.governance_policy {
+            next.governance_policy = policy;
+        }
+        // A concurrent edit to reviewers or DRI must not replace the agent assignment.
+        next.governance_policy.decision_agent_id = match req.decision_agent {
+            None => self.summary.governance_policy.decision_agent_id,
+            Some(DecisionAgentChoice::Auto) => None,
+            Some(DecisionAgentChoice::Participant(id)) => {
+                if !self.participants.iter().any(|p| {
+                    p.id == id
+                        && p.room_id == self.summary.id
+                        && p.kind == ParticipantKind::Agent
+                        && p.status != ParticipantStatus::Detached
+                }) {
+                    return Err(ServerError::InvalidPayload(
+                        "decision agent must be a mounted agent in this room".to_owned(),
+                    ));
+                }
+                Some(id)
+            }
+        };
+        next.updated_at = Utc::now();
+        self.repo.save_room(&next).await?;
+        self.summary = next;
+        self.emit(WsEvent::RoomGovernanceUpdated(self.summary.clone()));
+        Ok(self.summary.clone())
+    }
+}

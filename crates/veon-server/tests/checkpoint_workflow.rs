@@ -1,0 +1,270 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use reqwest::Client;
+use serde_json::json;
+use tokio::net::TcpListener;
+use tokio::sync::broadcast;
+use tokio::time::timeout;
+use veon_protocol::{
+    AdapterCapabilityMode, AdapterKind, Checkpoint, CheckpointKind, DeviceId, ParticipantId,
+    ParticipantKind, ParticipantStatus, ParticipantSummary, RoomSnapshotPayload, SessionAttachMode,
+    TurnStartPayload, WsEnvelope, WsEvent,
+};
+use veon_server::actor::RoomRegistry;
+use veon_server::auth::DevTokenAuthProvider;
+use veon_server::http::{AppState, build_router};
+
+async fn spawn_server() -> Result<(String, Arc<AppState>, tokio::task::JoinHandle<()>)> {
+    let state = Arc::new(AppState {
+        auth: Arc::new(DevTokenAuthProvider),
+        rooms: RoomRegistry::new(),
+        db: None,
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let router = build_router(Arc::clone(&state));
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    Ok((format!("http://{addr}"), state, task))
+}
+
+async fn next_turn_start(rx: &mut broadcast::Receiver<WsEnvelope>) -> Result<TurnStartPayload> {
+    timeout(Duration::from_secs(2), async {
+        loop {
+            let env = rx.recv().await?;
+            if let WsEvent::TurnStart(payload) = env.event {
+                return Ok::<_, anyhow::Error>(payload);
+            }
+        }
+    })
+    .await?
+}
+
+async fn post_checkpoint(
+    client: &Client,
+    base: &str,
+    token: &str,
+    room_id: veon_protocol::RoomId,
+    kind: &str,
+    title: &str,
+    summary: &str,
+) -> Result<Checkpoint> {
+    let checkpoint = client
+        .post(format!("{base}/api/v1/rooms/{room_id}/checkpoints"))
+        .bearer_auth(token)
+        .json(&json!({
+            "kind": kind,
+            "title": title,
+            "summary": summary,
+            "source_message_ids": []
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(checkpoint)
+}
+
+fn make_late_agent(
+    room_id: veon_protocol::RoomId,
+    owner_user_id: veon_protocol::UserId,
+) -> ParticipantSummary {
+    ParticipantSummary {
+        id: ParticipantId::new(),
+        room_id,
+        kind: ParticipantKind::Agent,
+        display_name: "LateCodex".to_owned(),
+        owner_user_id,
+        device_id: Some(DeviceId::new()),
+        adapter_kind: Some(AdapterKind::Codex),
+        capability_mode: Some(AdapterCapabilityMode::Active),
+        attach_mode: Some(SessionAttachMode::ForkNewSession),
+        local_session_ref: Some("codex-late-1".to_owned()),
+        role_tag: Some("backend".to_owned()),
+        model: None,
+        reasoning_effort: None,
+        status: ParticipantStatus::Live,
+        has_approved_context: true,
+    }
+}
+
+#[tokio::test]
+async fn new_agent_joining_after_sealing_checkpoint_starts_from_round_boundary() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let token = "dev:lin:Lin";
+
+    let created: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth(token)
+        .json(&json!({ "title": "Cursor Boundary Room" }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let room_id = created.room.id;
+    let human_id = created.participants[0].id;
+    let room = state
+        .rooms
+        .get_room(room_id)
+        .await?
+        .context("room actor missing")?;
+
+    room.send_human_message(human_id, "Old noise #1".to_owned(), Vec::new(), Vec::new())
+        .await?;
+    room.send_human_message(human_id, "Old noise #2".to_owned(), Vec::new(), Vec::new())
+        .await?;
+
+    let sealed = post_checkpoint(
+        &client,
+        &base,
+        token,
+        room_id,
+        "manual_checkpoint",
+        "Round 0 sealed",
+        "Root cause isolated to retry jitter.",
+    )
+    .await?;
+    assert!(sealed.resets_context);
+    assert_eq!((sealed.round_id, sealed.boundary_seq), (1, 2));
+
+    let blocked = post_checkpoint(
+        &client,
+        &base,
+        token,
+        room_id,
+        "blocked",
+        "Waiting on staging token",
+        "Staging OAuth callback needs allowlist update.",
+    )
+    .await?;
+    assert!(!blocked.resets_context);
+    assert_eq!(blocked.round_id, 1);
+
+    let late_agent = make_late_agent(room_id, created.room.created_by);
+    room.upsert_participant(late_agent.clone()).await?;
+
+    let mut rx = room.subscribe();
+    room.send_human_message(
+        human_id,
+        "Fresh question for @LateCodex".to_owned(),
+        vec![late_agent.id],
+        Vec::new(),
+    )
+    .await?;
+
+    let turn_start = next_turn_start(&mut rx).await?;
+    assert_eq!(turn_start.discussion_messages.len(), 1);
+    assert_eq!(
+        turn_start.discussion_messages[0].content,
+        "Fresh question for @LateCodex"
+    );
+    assert_eq!(turn_start.round_summary.as_ref(), Some(&sealed.summary));
+    assert_eq!(turn_start.pinned_checkpoints.len(), 1);
+    assert_eq!(turn_start.pinned_checkpoints[0].id, blocked.id);
+    assert_eq!(
+        turn_start
+            .context_cursor
+            .as_ref()
+            .map(|c| (c.round_id, c.last_seen_seq)),
+        Some((1, 2))
+    );
+
+    let resolved: Checkpoint = client
+        .post(format!(
+            "{base}/api/v1/rooms/{room_id}/checkpoints/{}/resolve",
+            blocked.id
+        ))
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(resolved.resolved_at.is_some());
+    assert_eq!(resolved.kind, CheckpointKind::Blocked);
+
+    room.manual_stop().await?;
+    room.send_human_message(
+        human_id,
+        "Follow-up for @LateCodex".to_owned(),
+        vec![late_agent.id],
+        Vec::new(),
+    )
+    .await?;
+    let second_turn = next_turn_start(&mut rx).await?;
+    assert_eq!(second_turn.round_summary.as_ref(), Some(&sealed.summary));
+    assert_eq!(second_turn.pinned_checkpoints.len(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn dormant_agent_stays_excluded_across_disconnect_and_reconnect() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let token = "dev:lin:Lin";
+    let dev = DeviceId::new();
+
+    let created: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth(token)
+        .json(&json!({ "title": "Dormancy Room" }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let room_id = created.room.id;
+
+    let agent: ParticipantSummary = client
+        .post(format!("{base}/api/v1/rooms/{room_id}/participants"))
+        .bearer_auth(token)
+        .json(&json!({
+            "display_name": "Claude",
+            "device_id": dev,
+            "adapter_kind": "claude_code",
+            "capability_mode": "active"
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let dormant: ParticipantSummary = client
+        .post(format!("{base}/api/v1/rooms/{room_id}/participants"))
+        .bearer_auth(token)
+        .json(&json!({
+            "participant_id": agent.id,
+            "status": "dormant"
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(dormant.status, ParticipantStatus::Dormant);
+
+    let room = state
+        .rooms
+        .get_room(room_id)
+        .await?
+        .context("room actor missing")?;
+    room.device_disconnected(dev).await;
+    room.device_connected(created.room.created_by, dev).await;
+
+    let snap = room.snapshot(None).await?;
+    let after = snap
+        .participants
+        .iter()
+        .find(|p| p.id == agent.id)
+        .context("agent missing")?;
+    assert_eq!(after.status, ParticipantStatus::Dormant);
+    assert!(room.start_alignment().await.is_err());
+    Ok(())
+}

@@ -32,6 +32,7 @@ pub fn run_write_decision(
         referenced_files: Vec::new(),
         runtime_session_ref: None,
         adapter_kind: Some(veon_protocol::AdapterKind::Antigravity),
+        ..Default::default()
     };
     let path = write_decision_file(workspace, &payload)?;
     println!("Decision synced to {}", path.display());
@@ -60,8 +61,8 @@ pub async fn run_test_agy(
         round_index: 1,
         round_limit: 2,
         trigger_seq: Some(1),
-        peer_contexts: Vec::new(),
-        unread_messages: vec![RoomMessage {
+        code_contexts: Vec::new(),
+        discussion_messages: vec![RoomMessage {
             id: MessageId::new(),
             room_id,
             seq: 1,
@@ -78,6 +79,7 @@ pub async fn run_test_agy(
             created_at: chrono::Utc::now(),
         }],
         read_only: true,
+        ..Default::default()
     };
 
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
@@ -150,6 +152,7 @@ pub async fn run_sync_agy_gui(
         referenced_files: Vec::new(),
         runtime_session_ref: None,
         adapter_kind: Some(veon_protocol::AdapterKind::Antigravity),
+        ..Default::default()
     };
     let decision_file = write_decision_file(workspace, &payload)?;
     let client = ConversationServiceClient::from_env()?;

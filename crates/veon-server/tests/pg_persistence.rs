@@ -176,7 +176,7 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
     let handle = registry_before
         .create_room(
             "Restart Recovery".to_owned(),
-            RoomMode::Persistent,
+            RoomMode::WorkItem,
             DEFAULT_TURN_LIMIT,
             lin,
         )
@@ -235,6 +235,7 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
             tool_name: "codex".to_owned(),
             branch_name: Some("main".to_owned()),
             approved_at: chrono::Utc::now(),
+            ..Default::default()
         })
         .await?;
     let msg_before = handle
@@ -541,3 +542,6 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
         .await?;
     Ok(())
 }
+
+#[path = "pg_persistence/project_lifecycle.rs"]
+mod project_lifecycle;

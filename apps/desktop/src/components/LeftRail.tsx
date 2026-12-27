@@ -1,4 +1,4 @@
-import { MessageSquare, Moon, Settings, Sun } from 'lucide-react';
+import { FolderKanban, MessageSquare, Moon, Settings, Sun } from 'lucide-react';
 import type { BridgeConnectionStatus, NavSection, ThemeMode } from '../types/protocol';
 import veonLogo from '../assets/veon.svg';
 import { Avatar } from './Avatar';
@@ -47,6 +47,17 @@ export function LeftRail({
       </div>
 
       <nav className="rail-nav">
+        <button
+          type="button"
+          className={`rail-btn${section === 'projects' ? ' active' : ''}`}
+          onClick={() => onSelectSection('projects')}
+          title="项目路线图"
+          aria-label="项目"
+        >
+          <FolderKanban size={20} strokeWidth={section === 'projects' ? 2.1 : 1.75} />
+          <span className="rail-label">项目</span>
+        </button>
+
         <button
           type="button"
           className={`rail-btn${section === 'chats' ? ' active' : ''}`}

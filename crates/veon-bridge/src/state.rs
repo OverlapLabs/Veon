@@ -49,7 +49,7 @@ impl LocalStateStore {
         &self.db_path
     }
 
-    fn connect(&self) -> Result<Connection, BridgeError> {
+    pub(crate) fn connect(&self) -> Result<Connection, BridgeError> {
         let conn = Connection::open(&self.db_path)
             .map_err(|err| BridgeError::Internal(format!("open local bridge db failed: {err}")))?;
         conn.pragma_update(None, "journal_mode", "WAL")
@@ -284,48 +284,9 @@ impl LocalStateStore {
         }
         Ok(bindings)
     }
-
-    /// Saves a user-configured CLI executable path override for `kind` in `bridge_meta`.
-    pub fn set_adapter_cli_path(&self, kind: AdapterKind, path: &Path) -> Result<(), BridgeError> {
-        let conn = self.connect()?;
-        let key = format!("cli_path:{}", adapter_kind_str(kind));
-        conn.execute(
-            "INSERT OR REPLACE INTO bridge_meta (key, value) VALUES (?1, ?2)",
-            params![key, path.to_string_lossy().as_ref()],
-        )
-        .map_err(|err| BridgeError::Internal(format!("save adapter cli path failed: {err}")))?;
-        Ok(())
-    }
-
-    pub fn get_adapter_cli_path(&self, kind: AdapterKind) -> Result<Option<PathBuf>, BridgeError> {
-        let conn = self.connect()?;
-        let key = format!("cli_path:{}", adapter_kind_str(kind));
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT value FROM bridge_meta WHERE key = ?1",
-                params![key],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|err| BridgeError::Internal(format!("read adapter cli path failed: {err}")))?;
-        Ok(raw
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from))
-    }
-
-    pub fn clear_adapter_cli_path(&self, kind: AdapterKind) -> Result<(), BridgeError> {
-        let conn = self.connect()?;
-        let key = format!("cli_path:{}", adapter_kind_str(kind));
-        conn.execute("DELETE FROM bridge_meta WHERE key = ?1", params![key])
-            .map_err(|err| {
-                BridgeError::Internal(format!("clear adapter cli path failed: {err}"))
-            })?;
-        Ok(())
-    }
 }
 
-const fn adapter_kind_str(kind: AdapterKind) -> &'static str {
+pub(crate) const fn adapter_kind_str(kind: AdapterKind) -> &'static str {
     match kind {
         AdapterKind::ClaudeCode => "claude_code",
         AdapterKind::Codex => "codex",

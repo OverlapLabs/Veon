@@ -1,29 +1,24 @@
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 use chrono::Utc;
-use regex::Regex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use veon_protocol::{ContextPacket, ContextPacketId, ParticipantId, RoomId};
 
-use crate::discovery::{parse_file_uri, truncate_preview};
+use crate::discovery::truncate_preview;
 use crate::error::BridgeError;
-use crate::sandbox::ReadOnlySandboxPolicy;
+use crate::extractor_parse::{
+    extract_bullet_points, extract_questions, extract_safe_files, extract_workspace_from_uris,
+};
+use crate::git_state::detect_git_branch;
+pub use crate::git_state::{
+    ContextStalenessReport, GitCodeState, capture_workspace_git_state, inspect_context_staleness,
+};
 use crate::scrubber::{SecretFinding, scrub_outbound_text};
 use crate::session::DiscoveredSession;
 
 const MAX_FINDINGS: usize = 5;
 const MAX_ASSUMPTIONS: usize = 3;
-const MAX_FILES: usize = 8;
-
-static FILE_REF_REGEX: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r"(?:^|[\s`'(\x22\[])((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}|[A-Za-z0-9_.-]+\.(?:rs|ts|tsx|js|jsx|sql|toml|md|json|py|go|css|html))\b",
-    )
-    .ok()
-});
 
 /// Editable L0 context draft extracted locally for 3-second human approval before joining a room.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +32,14 @@ pub struct ContextPacketDraft {
     pub files: Vec<String>,
     pub tool_name: String,
     pub branch_name: Option<String>,
+    #[serde(default)]
+    pub repo_identifier: Option<String>,
+    #[serde(default)]
+    pub head_commit: Option<String>,
+    #[serde(default)]
+    pub dirty_files: Vec<String>,
+    #[serde(default)]
+    pub captured_at: chrono::DateTime<Utc>,
     /// Any secret patterns automatically scrubbed while assembling this draft.
     pub redactions: Vec<SecretFinding>,
 }
@@ -62,6 +65,14 @@ impl ContextPacketDraft {
             files: self.files,
             tool_name: self.tool_name,
             branch_name: self.branch_name,
+            repo_identifier: self.repo_identifier,
+            head_commit: self.head_commit,
+            dirty_files: self.dirty_files,
+            local_session_ref: Some(self.session_id),
+            last_handoff_at: None,
+            test_status: None,
+            build_status: None,
+            captured_at: self.captured_at,
             approved_at: Utc::now(),
         }
     }
@@ -119,6 +130,11 @@ pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPack
     }
     .to_owned();
 
+    let git_state = session
+        .workspace_path
+        .as_deref()
+        .map(capture_workspace_git_state)
+        .unwrap_or_default();
     ContextPacketDraft {
         session_id: session.session_id.clone(),
         summary: truncate_preview(&summary_src, 260),
@@ -128,9 +144,18 @@ pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPack
         assumptions: Vec::new(),
         files,
         tool_name,
-        branch_name,
+        branch_name: branch_name.or(git_state.branch_name),
+        repo_identifier: git_state.repo_identifier,
+        head_commit: git_state.head_commit,
+        dirty_files: git_state.dirty_files,
+        captured_at: Utc::now(),
         redactions,
     }
+}
+
+/// Compares the approved L0 code state with the attached workspace without reading source files.
+pub fn context_packet_is_stale(packet: &ContextPacket, workspace: &Path) -> bool {
+    inspect_context_staleness(packet, workspace).is_stale
 }
 
 /// Extracts a concise, scrubbed L0 context draft from an Antigravity GUI or CLI conversation.
@@ -290,6 +315,11 @@ fn build_l0_draft(session_id: &str, raw: &RawAntigravitySession) -> ContextPacke
     };
     let summary = truncate_preview(&summary_source, 260);
 
+    let git_state = raw
+        .workspace_path
+        .as_deref()
+        .map(capture_workspace_git_state)
+        .unwrap_or_default();
     ContextPacketDraft {
         session_id: session_id.to_owned(),
         summary,
@@ -299,148 +329,19 @@ fn build_l0_draft(session_id: &str, raw: &RawAntigravitySession) -> ContextPacke
         assumptions,
         files,
         tool_name: "antigravity".to_owned(),
-        branch_name,
+        branch_name: branch_name.or(git_state.branch_name),
+        repo_identifier: git_state.repo_identifier,
+        head_commit: git_state.head_commit,
+        dirty_files: git_state.dirty_files,
+        captured_at: Utc::now(),
         redactions,
     }
-}
-
-fn extract_bullet_points(chunks: &[String], max_items: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    for chunk in chunks {
-        for raw_line in chunk.lines() {
-            let trimmed = raw_line.trim();
-            if trimmed.len() < 12 {
-                continue;
-            }
-            let cleaned = trimmed
-                .trim_start_matches(['-', '*', '•'])
-                .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.')
-                .trim();
-            if cleaned.len() < 12 || cleaned.starts_with("```") || cleaned.starts_with('#') {
-                continue;
-            }
-            let item = truncate_preview(cleaned, 150);
-            if !out.contains(&item) {
-                out.push(item);
-                if out.len() >= max_items {
-                    return out;
-                }
-            }
-        }
-    }
-    out
-}
-
-fn extract_questions(
-    user_chunks: &[String],
-    agent_chunks: &[String],
-    max_items: usize,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    for chunk in user_chunks.iter().chain(agent_chunks.iter()) {
-        for line in chunk.lines() {
-            let trimmed = line.trim().trim_start_matches(['-', '*', '•']).trim();
-            if trimmed.len() < 8 || trimmed.starts_with("```") {
-                continue;
-            }
-            if trimmed.ends_with('?') || trimmed.ends_with('？') {
-                let item = truncate_preview(trimmed, 140);
-                if !out.contains(&item) {
-                    out.push(item);
-                    if out.len() >= max_items {
-                        return out;
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-fn extract_safe_files(text: &str, workspace_root: Option<&Path>) -> Vec<String> {
-    let Some(regex) = FILE_REF_REGEX.as_ref() else {
-        return Vec::new();
-    };
-    let policy =
-        workspace_root.and_then(|root| ReadOnlySandboxPolicy::new(root.to_path_buf()).ok());
-    let mut out = Vec::new();
-
-    for caps in regex.captures_iter(text) {
-        let Some(m) = caps.get(1) else {
-            continue;
-        };
-        let raw_candidate = m.as_str().trim();
-        let candidate = if let Some(root) = workspace_root {
-            let root_str = root.to_string_lossy();
-            raw_candidate
-                .strip_prefix(root_str.as_ref())
-                .map_or(raw_candidate, |rel| rel.trim_start_matches('/'))
-        } else {
-            raw_candidate
-        };
-
-        if let Some(p) = policy.as_ref() {
-            if p.validate_read_path(Path::new(candidate)).is_err() {
-                continue;
-            }
-        } else {
-            let lower = candidate.to_ascii_lowercase();
-            let has_secret_ext = Path::new(candidate)
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("pem") || ext.eq_ignore_ascii_case("key")
-                });
-            if lower.contains(".env") || lower.contains(".ssh") || has_secret_ext {
-                continue;
-            }
-        }
-
-        if !out.iter().any(|existing| existing == candidate) {
-            out.push(candidate.to_owned());
-            if out.len() >= MAX_FILES {
-                break;
-            }
-        }
-    }
-    out
-}
-
-fn extract_workspace_from_uris(raw: &str) -> Option<PathBuf> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(uris) = serde_json::from_str::<Vec<String>>(trimmed) {
-        for uri in uris {
-            if let Some(path) = parse_file_uri(&uri) {
-                return Some(path);
-            }
-        }
-    }
-    for part in trimmed.split([',', '\n', ' ']) {
-        if let Some(path) = parse_file_uri(part) {
-            return Some(path);
-        }
-    }
-    None
-}
-
-fn detect_git_branch(workspace: &Path) -> Option<String> {
-    let head = fs::read_to_string(workspace.join(".git").join("HEAD")).ok()?;
-    let trimmed = head.trim();
-    if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
-        return Some(branch.to_owned());
-    }
-    if trimmed.len() >= 7 {
-        return Some(trimmed[..7].to_owned());
-    }
-    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn extracts_scrubbed_l0_draft_filtering_sensitive_files_and_detecting_branch()
