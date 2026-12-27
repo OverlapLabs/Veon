@@ -5,7 +5,8 @@ export function useDiscardChanges(
   dialog: RefObject<HTMLDialogElement | null>, changed: boolean, busy: boolean,
   onClose: () => void, cancelReplace?: () => void,
 ) {
-  const [confirming, setConfirming] = useState(false);
+  const [discard, setDiscard] = useState<(() => void) | null>(null);
+  const confirming = !!discard;
   const field = useRef<HTMLElement | null>(null);
   const restore = useRef(false);
 
@@ -20,25 +21,28 @@ export function useDiscardChanges(
 
   function resume() {
     restore.current = true;
-    setConfirming(false);
+    setDiscard(null);
   }
-  function requestClose() {
+  function requestAction(action: () => void) {
     if (busy || confirming) return;
     if (cancelReplace) cancelReplace();
-    else if (changed) setConfirming(true);
-    else onClose();
+    else if (changed) setDiscard(() => action);
+    else action();
   }
+  const requestClose = () => requestAction(onClose);
   const cancel = confirming ? resume : requestClose;
   useDialogEscape(dialog, cancel);
-  return { confirming, rememberField, requestClose, cancel, resume };
+  return { confirming, rememberField, requestClose, requestAction, discard, cancel, resume };
 }
 
-export function DiscardChanges({ onResume, onDiscard }: { onResume: () => void; onDiscard: () => void }) {
+export function DiscardChanges({ onResume, onDiscard, readOnly }: {
+  onResume: () => void; onDiscard: () => void; readOnly?: boolean;
+}) {
   return (
     <footer className="modal-footer draft-replace" role="group" aria-label="确认放弃修改">
       <span role="alert">关闭会丢失未保存的修改。</span>
-      <button type="button" className="btn btn-secondary" autoFocus onClick={onResume}>继续编辑</button>
-      <button type="button" className="btn btn-danger" onClick={onDiscard}>放弃修改</button>
+      <button type="button" className="btn btn-secondary" autoFocus onClick={onResume}>{readOnly ? '返回查看' : '继续编辑'}</button>
+      <button type="button" className="btn btn-danger" onClick={() => onDiscard()}>放弃修改</button>
     </footer>
   );
 }

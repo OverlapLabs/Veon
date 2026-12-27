@@ -23,21 +23,19 @@ const retry = {
 };
 
 export function useDraftRecovery({ roomId, userId, onRefresh, onSaved, onClose, onError, onNotice, onToast }: Props) {
-  const [pending, setPending] = useState<DraftWrite>();
+  const [pending, setPending] = useState<{ write: DraftWrite; conflict?: 'changed' | 'ambiguous' }>();
 
   async function check(write: DraftWrite) {
     const snapshot = await veonClient.getRoomSnapshot(roomId).catch(() => undefined);
     const result = snapshot && inspectDraftWrite(snapshot, roomId, userId, write);
     if (!result || result.state === 'unknown') {
-      setPending(write);
+      setPending({ write });
       onError('暂时无法核对提交结果。已保留填写内容。');
       return;
     }
     onRefresh(snapshot);
     if (result.state === 'ambiguous' || result.state === 'changed') {
-      setPending(write);
-      onError(result.state === 'ambiguous' ? '有相似的新记录，请先到决策列表核对。'
-        : '记录与提交内容不一致。已保留本次填写，请核对最新决策。');
+      setPending({ write, conflict: result.state });
       return;
     }
     setPending(undefined);
@@ -74,5 +72,8 @@ export function useDraftRecovery({ roomId, userId, onRefresh, onSaved, onClose, 
     }
   }
 
-  return { submit, pending, check, label: pending && `核对${labels[pending.kind]}结果` };
+  return {
+    submit, check, pending: pending?.write, conflict: pending?.conflict,
+    label: pending && `核对${labels[pending.write.kind]}结果`,
+  };
 }

@@ -14,7 +14,9 @@ import { DecisionAssignments } from './DecisionAssignments';
 import { handoffTargets } from '../utils/handoff';
 import { decisionReviewers } from '../utils/decisionReviewers';
 import { draftReview, draftOrigin } from '../utils/draftReview';
-import { draftEditKey, draftInputIssue, unavailableAssignee } from '../utils/draftEdits';
+import { DECISION_KIND_LABELS, draftEditKey, draftInputIssue, draftNotes, unavailableAssignee } from '../utils/draftEdits';
+import { latestRevision } from '../utils/decisionMessage';
+import { DraftConflict } from './DraftConflict';
 import { DiscardChanges, useDiscardChanges } from './DiscardChanges';
 import { useDraftRecovery } from './useDraftRecovery';
 import { newCreationId } from '../utils/writeRecovery';
@@ -49,13 +51,8 @@ interface DecisionDraftModalProps {
   onDecisionSaved: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
   onClose: (savedId?: string) => void;
+  onInspect: (id?: string) => void;
 }
-
-const DECISION_KIND_LABELS: Record<DecisionKind, string> = {
-  implementation: '实现方案',
-  api_contract: '接口契约',
-  architecture_migration: '架构与迁移',
-};
 
 const FIELD_LABELS: Record<string, string> = {
   title: '标题', content: '核心结论', decision_kind: '决策类型',
@@ -71,6 +68,7 @@ export function DecisionDraftModal({
   onDecisionSaved,
   onToast,
   onClose,
+  onInspect,
 }: DecisionDraftModalProps) {
   const { room, participants, contexts } = snapshot;
   const humans = useMemo(() => participants.filter((p) => p.kind === 'human'), [participants]);
@@ -149,17 +147,16 @@ export function DecisionDraftModal({
   const [emergencyReason, setEmergencyReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
-  const editKey = draftEditKey({
+  const fields = {
     title, content, decision_kind: decisionKind, referenced_files: selectedFiles,
     rejected_options: rejectedOptions, agent_actions: agentActions,
-  });
+  };
+  const editKey = draftEditKey(fields);
   const [original, setOriginal] = useState({ editKey, reviewers: chosenReviewers });
   const changed = editKey !== original.editKey || !!newFileInput.trim() || !!emergencyReason.trim() ||
     invitations.length > 0 || JSON.stringify(chosenReviewers) !== JSON.stringify(original.reviewers);
 
   const dialog = useRef<HTMLDialogElement>(null);
-  const close = useDiscardChanges(dialog, changed, submitting, onClose,
-    replacePrompt ? () => setReplacePrompt(false) : undefined);
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -195,7 +192,10 @@ export function DecisionDraftModal({
   const liveDraft = snapshot.decisions.find((decision) => decision.id === decisionId);
   const review = draftReview(savedDraft, liveDraft, request, currentUserId);
   const { signed, edited, pending } = review;
-  const stale = review.stale || baseChanged;
+  const archived = room.state === 'archived';
+  const stale = review.stale || baseChanged || archived;
+  const close = useDiscardChanges(dialog, changed, submitting, onClose,
+    replacePrompt && !stale ? () => setReplacePrompt(false) : undefined);
   const canSign = !stale && review.canSign;
   const canConfirm = isSingleHuman || (isDriOrDelegate && pending.length === 0);
   const issue = draftInputIssue(agentActions, newFileInput);
@@ -204,6 +204,15 @@ export function DecisionDraftModal({
     roomId: room.id, userId: currentUserId, onRefresh, onClose, onToast,
     onSaved: acceptDraft, onError: setError, onNotice: setNotice,
   });
+  const conflict = recovery.conflict === 'ambiguous' ? '发现相似的新记录，请到列表核对。'
+    : recovery.conflict === 'changed' ? '记录与本次填写不一致，请核对最新内容。'
+    : recovery.pending || !stale ? ''
+    : archived ? '群聊已归档，暂时无法提交。'
+    : baseChanged ? '原版本已失效，请从最新结论发起修订。'
+    : liveDraft?.status === 'draft' ? '草案已更新，请重新审阅。' : '这份草案已经发布。';
+  const record = recovery.conflict === 'ambiguous' ? undefined
+    : baseChanged ? base : liveDraft ?? snapshot.decisions.find((d) => d.id === creationId && d.room_id === room.id);
+  const latest = record && (latestRevision(record, snapshot.decisions) ?? record);
   const disabled = submitting || !!recovery.pending || synthesizing || stale || !!issue || !content.trim();
   const reviewDisabled = disabled || unavailable >= 0 || updates.pending || replacePrompt;
   const confirmDisabled = reviewDisabled || answering;
@@ -443,7 +452,7 @@ export function DecisionDraftModal({
           </div>
         </div>
 
-        {error && !recovery.pending && (
+        {error && !recovery.pending && !conflict && (
           <div className="connect-error" role="alert" inert={close.confirming}>
             {error}
             <button type="button" className="btn btn-ghost btn-sm" disabled={submitting}
@@ -701,7 +710,12 @@ export function DecisionDraftModal({
           {!isSingleHuman && !isDriOrDelegate && <p>由 {nameForUser(driUserId)} 或代理人确认</p>}
         </fieldset>
 
-        {close.confirming ? <DiscardChanges onResume={close.resume} onDiscard={() => onClose()} /> : recovery.pending ? (
+        {close.discard ? <DiscardChanges onResume={close.resume} onDiscard={close.discard}
+          readOnly={!!conflict || !!recovery.pending} /> : conflict && !submitting ? (
+          <DraftConflict message={conflict} hasRecord={!!latest}
+            notes={changed || !decisionId ? draftNotes(fields, participants, newFileInput) : ''}
+            onInspect={() => close.requestAction(() => onInspect(latest?.id))} />
+        ) : recovery.pending ? (
           <div className="modal-footer draft-footer">
             <span role="alert">{error}</span>
             <button type="button" className="btn btn-secondary" disabled={submitting}

@@ -142,6 +142,12 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const managedProjects = store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage);
   const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
 
+  const openDecisions = (id?: string) => {
+    setDecisionFocus(id ? { id } : null);
+    setDrawerTab('decisions');
+    setDrawerOpen(true);
+  };
+
   const openInviteAgentModal = (options?: {
     fromMention?: boolean;
     preselected?: DiscoveredSession;
@@ -347,11 +353,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     setDrawerTab('context');
                     setDrawerOpen(true);
                   }}
-                  onInspectDecisions={(id) => {
-                    setDecisionFocus(id ? { id } : null);
-                    setDrawerTab('decisions');
-                    setDrawerOpen(true);
-                  }}
+                  onInspectDecisions={openDecisions}
                   onOpenInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
@@ -413,11 +415,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onOpenInviteModal={openInviteAgentModal}
                   onSummary={openSummary}
                   onOpenStructuredDraft={openStructuredDraftFromRound}
-                  onOpenDecisions={() => {
-                    setDecisionFocus(null);
-                    setDrawerTab('decisions');
-                    setDrawerOpen(true);
-                  }}
+                  onOpenDecisions={() => openDecisions()}
                   onOpenCheckpoints={() => {
                     setDrawerTab('context');
                     setDrawerOpen(true);
@@ -671,6 +669,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           seed={draftModalSeed}
           onRefresh={store.applyRoomSnapshot}
           onDecisionSaved={store.upsertDecisionInRoom}
+          onInspect={(id) => {
+            setDraftModalSeed(null);
+            openDecisions(id);
+          }}
           onToast={store.showToast}
           onClose={(savedId) => {
             setDraftModalSeed(null);

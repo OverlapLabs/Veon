@@ -5838,6 +5838,8 @@ button.room-project-trigger.linked:hover {
   min-height: 0;
   margin: 0;
   border: 0;
+  /* Native fieldsets may paint a partially visible control past the scroll area. */
+  contain: paint;
 }
 
 .draft-tools { display: flex; align-items: center; gap: 6px; }
@@ -5914,6 +5916,11 @@ button.room-project-trigger.linked:hover {
 
 .draft-footer {
   flex-wrap: wrap;
+}
+
+.draft-footer > .textarea {
+  max-height: 22vh;
+  min-height: min(84px, 18vh);
 }
 
 .draft-footer > span {
