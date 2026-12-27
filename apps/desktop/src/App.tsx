@@ -170,16 +170,18 @@ export function App() {
 
   const updateAgentSettings = async (
     agent: ParticipantSummary,
+    displayName: string,
     model: string,
     reasoningEffort: string,
   ) => {
     if (!activeSnapshot) return;
     await veonClient.upsertParticipant(activeSnapshot.room.id, {
       participant_id: agent.id,
-      model,
-      reasoning_effort: reasoningEffort,
+      display_name: displayName !== agent.display_name ? displayName : undefined,
+      model: model !== (agent.model ?? '') ? model : undefined,
+      reasoning_effort: reasoningEffort !== (agent.reasoning_effort ?? '') ? reasoningEffort : undefined,
     });
-    store.showToast('success', `${agent.display_name} 的模型和思考强度已更新，下一回合生效`);
+    store.showToast('success', `已更新「${displayName}」的群内配置`);
   };
 
   const toggleAgentDormant = async (agent: ParticipantSummary) => {
@@ -446,6 +448,7 @@ export function App() {
             <RightDrawer
               key={activeSnapshot.room.id}
               snapshot={activeSnapshot}
+              localBindings={localBindings}
               currentUserId={currentUser.user_id}
               decisionAgent={decisionAgent}
               tab={drawerTab}

@@ -4331,6 +4331,10 @@ code {
 }
 
 .agent-runtime-settings-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
   font-size: 12px;
   font-weight: 650;
   color: var(--text-primary);

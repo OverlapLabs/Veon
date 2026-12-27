@@ -18,6 +18,7 @@ import type {
   Checkpoint,
   ContextStalenessReport,
   DecisionRecord,
+  DiscoveredSession,
   DrawerTab,
   ParticipantSummary,
   RoomSnapshotPayload,
@@ -30,6 +31,7 @@ import {
   stableOwnerTone,
 } from './Avatar';
 import type { DecisionAgent } from '../utils/decisionAgent';
+import { suggestAgentMentionName } from '../utils/sessionTree';
 import { DecisionAgentSetting } from './DecisionAgentSetting';
 import { DrawerContextTab } from './DrawerContextTab';
 import { DrawerDecisionsTab } from './DrawerDecisionsTab';
@@ -37,6 +39,7 @@ import { DrawerGovernancePanel } from './DrawerGovernancePanel';
 
 interface RightDrawerProps {
   snapshot: RoomSnapshotPayload;
+  localBindings: ReadonlyMap<string, DiscoveredSession>;
   currentUserId: string;
   decisionAgent: DecisionAgent;
   tab: DrawerTab;
@@ -51,6 +54,7 @@ interface RightDrawerProps {
   onUpdateAgentContext: (agent: ParticipantSummary) => void;
   onUpdateAgentSettings: (
     agent: ParticipantSummary,
+    displayName: string,
     model: string,
     reasoningEffort: string,
   ) => Promise<void>;
@@ -69,6 +73,7 @@ interface RightDrawerProps {
 
 export function RightDrawer({
   snapshot,
+  localBindings,
   currentUserId,
   decisionAgent,
   tab,
@@ -104,6 +109,7 @@ export function RightDrawer({
   const activeDrawerKeyRef = useRef(`${room.id}::${tab}`);
   const restoringScrollRef = useRef(false);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState('');
   const [draftEffort, setDraftEffort] = useState('');
   const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
@@ -156,6 +162,7 @@ export function RightDrawer({
       return;
     }
     setExpandedAgentId(agent.id);
+    setDraftName(null);
     setDraftModel(agent.model ?? '');
     setDraftEffort(agent.reasoning_effort ?? '');
     setSettingsError(null);
@@ -165,7 +172,7 @@ export function RightDrawer({
     setSavingAgentId(agent.id);
     setSettingsError(null);
     try {
-      await onUpdateAgentSettings(agent, draftModel.trim(), draftEffort);
+      await onUpdateAgentSettings(agent, draftName?.trim() ?? agent.display_name, draftModel.trim(), draftEffort);
       setExpandedAgentId(null);
     } catch (err) {
       setSettingsError(err instanceof Error ? err.message : String(err));
@@ -289,10 +296,17 @@ export function RightDrawer({
                   const ownerName = ownerNameForParticipant(a, participants);
                   const tone = stableOwnerTone(a.owner_user_id, currentUserId);
                   const isExpanded = expandedAgentId === a.id;
+                  const local = isExpanded ? localBindings.get(a.id) : undefined;
+                  const originalName = local?.name ? suggestAgentMentionName(local, new Set(
+                    participants.filter((p) => p.id !== a.id && p.status !== 'detached')
+                      .map((p) => p.display_name.trim().toLowerCase()),
+                  )) : null;
+                  const displayName = draftName ?? a.display_name;
                   const stale = stalenessByParticipant[a.id]?.is_stale;
                   const memberSubText = [adapterLabel(a.adapter_kind) !== a.display_name && adapterLabel(a.adapter_kind), a.role_tag,
                     a.attach_mode === 'fork_new_session' ? '分叉会话' : '沿用会话'].filter(Boolean).join(' · ');
                   const isDirty =
+                    displayName.trim() !== a.display_name ||
                     draftModel.trim() !== (a.model ?? '').trim() ||
                     draftEffort !== (a.reasoning_effort ?? '');
                   return (
@@ -402,7 +416,22 @@ export function RightDrawer({
                                 <Trash2 size={13} /> 移出
                               </button>
                             </div>
-                            <div className="agent-runtime-settings-title">运行配置</div>
+                            <div className="agent-runtime-settings-title">
+                              会话配置
+                              {originalName && originalName !== displayName.trim() && (
+                                <button type="button" className="btn btn-ghost btn-sm"
+                                  title={`使用原会话名称「${originalName}」`}
+                                  onClick={() => setDraftName(originalName)}>
+                                  使用原名
+                                </button>
+                              )}
+                            </div>
+                            <label className="agent-runtime-field">
+                              <span>群内名称</span>
+                              <input className="input" value={displayName}
+                                aria-label={`${a.display_name} 群内名称`}
+                                onChange={(event) => setDraftName(event.target.value)} />
+                            </label>
                             <label className="agent-runtime-field">
                               <span>模型</span>
                               <input
@@ -433,14 +462,14 @@ export function RightDrawer({
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"
-                              disabled={!isDirty || savingAgentId === a.id}
+                              disabled={!isDirty || !displayName.trim() || savingAgentId === a.id}
                               onClick={() => void saveAgentSettings(a)}
                             >
                               <Save size={12} />
                               <span>{savingAgentId === a.id ? '保存中...' : '保存配置'}</span>
                             </button>
                             <div className="agent-runtime-settings-hint">
-                              留空表示使用原会话和官方默认值，下一回合生效。
+                              改名仅对本群生效。模型和思考强度留空则沿用默认值。
                             </div>
                           </div>
                         )}
