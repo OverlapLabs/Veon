@@ -12,11 +12,13 @@ import {
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
 import { unreadMentionsMe } from '../utils/round';
-import { groupedRoomTitle, nextRoomId } from '../utils/roomList';
+import { groupedRoomTitle, nextRoomId, type RoomListState } from '../utils/roomList';
 import type { UnreadByRoom } from '../utils/unread';
 
 interface RoomListPaneProps {
   rooms: RoomSummary[];
+  listState: RoomListState;
+  onReload: () => void;
   snapshots: Record<string, RoomSnapshotPayload>;
   projectNameById: Record<string, string>;
   activeRoomId: string | null;
@@ -41,6 +43,8 @@ function stateBadge(state: RoomState): { label: string; cls: string } | null {
 
 export function RoomListPane({
   rooms,
+  listState = 'ready',
+  onReload,
   snapshots,
   projectNameById,
   activeRoomId,
@@ -349,7 +353,18 @@ export function RoomListPane({
         </div>
       </div>
 
-      <div className="room-list-scroll" id={resultsId}>
+      {activeRoomId && listState === 'error' && (
+        <div className="room-list-retry" role="alert">
+          群聊列表刷新失败
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="重试加载群聊" onClick={onReload}>
+            重试
+          </button>
+        </div>
+      )}
+      <div className="room-list-scroll" id={resultsId} aria-busy={listState === 'loading'}>
+        {activeRoomId && listState === 'loading' && !filtered.length && (
+          <div className="room-list-empty" role="status">正在加载群聊…</div>
+        )}
         {projectGroups.map((group) => {
           const isOpen = !folded[group.projectId];
           return (
@@ -372,7 +387,7 @@ export function RoomListPane({
           );
         })}
 
-        {(standaloneRooms.length > 0 || filtered.length === 0) && <div className="room-list-section">
+        {(standaloneRooms.length > 0 || (!filtered.length && listState === 'ready')) && <div className="room-list-section">
           <div className="room-list-section-head">
             <span>{projectGroups.length > 0 ? '独立快速群' : '进行中'}</span>
             <span className="room-list-section-count">{standaloneRooms.length}</span>

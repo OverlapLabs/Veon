@@ -5,6 +5,7 @@ import { applyRules, latestRules } from '../utils/governance';
 import { later } from '../utils/timestamp';
 import { readMessages, unreadArrivals, type UnreadByRoom } from '../utils/unread';
 import { refreshProjectRows, updateProjectRow } from '../utils/projectList';
+import { refreshRoomRows, type RoomListState } from '../utils/roomList';
 import { mergeCheckpoints, preserveRoundActivity, queueAfterCheckpoint } from '../utils/round';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
@@ -118,7 +119,15 @@ function mergeMessages(existing: RoomMessage[], incoming: RoomMessage[]): RoomMe
 
 export function useVeonStore() {
   const [connection, setConnection] = useState<ConnectionInfo | null>(null);
-  const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [rooms, setRoomRows] = useState<RoomSummary[]>([]);
+  const [roomListState, setRoomListState] = useState<RoomListState>('loading');
+  const roomRows = useRef<RoomSummary[]>([]);
+  const roomListRequest = useRef(0);
+  const subscriptions = useRef(new Map<string, Promise<boolean>>());
+  const setRooms = useCallback((update: (prev: RoomSummary[]) => RoomSummary[]) => {
+    roomRows.current = update(roomRows.current);
+    setRoomRows(roomRows.current);
+  }, []);
   const [projects, setProjects] = useState<Project[]>([]);
   const projectRows = useRef<Project[]>([]);
   const listRequest = useRef(0);
@@ -158,7 +167,6 @@ export function useVeonStore() {
   });
 
   const activeRoomRef = useRef<string | null>(null);
-  activeRoomRef.current = activeRoomId;
 
   const snapshotsRef = useRef<Record<string, RoomSnapshotPayload>>({});
   const rulesByRoom = useRef<Record<string, RoomSummary>>({});
@@ -514,12 +522,6 @@ export function useVeonStore() {
     }
   }, [showToast]);
 
-  const refreshRooms = useCallback(async () => {
-    const res = await veonClient.listRooms(true);
-    setRooms(res.rooms);
-    return res.rooms;
-  }, []);
-
   const refreshProjects = useCallback(async () => {
     const request = ++listRequest.current;
     const before = projectRows.current;
@@ -552,7 +554,7 @@ export function useVeonStore() {
         upsertById(prev, room).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
       );
     },
-    [storeRoomSnapshot],
+    [setRooms, storeRoomSnapshot],
   );
 
   const changeRoomProject = useCallback(
@@ -649,14 +651,29 @@ export function useVeonStore() {
       });
       return rules;
     },
-    [updateSnapshots],
+    [setRooms, updateSnapshots],
   );
+
+  const subscribe = useCallback((roomId: string) => {
+    const active = subscriptions.current;
+    const existing = active.get(roomId);
+    if (existing) return existing;
+    const result = veonClient.subscribeRoom(roomId, null).then(
+      () => true,
+      () => { active.delete(roomId); return false; },
+    );
+    active.set(roomId, result);
+    return result;
+  }, []);
 
   const openRoom = useCallback(
     async (roomId: string, initial?: RoomSnapshotPayload) => {
       const request = ++openRequest.current;
+      activeRoomRef.current = roomId;
       setActiveRoomId(roomId);
       setRoomOpenState('loading');
+      // Keep receiving messages even if the user switches rooms before this snapshot resolves.
+      const subscription = subscribe(roomId);
       let snapshot = initial;
       try {
         snapshot ??= await veonClient.getRoomSnapshot(roomId);
@@ -667,16 +684,41 @@ export function useVeonStore() {
       if (request !== openRequest.current) return;
       applyRoomSnapshot(snapshot);
       void refreshRoomStaleness(roomId, snapshot.contexts);
-      // Creation and membership have already been committed. Retrying must only reopen the room.
-      try {
-        await veonClient.subscribeRoom(roomId, null);
-        if (request === openRequest.current) setRoomOpenState('ready');
-      } catch {
-        if (request === openRequest.current) setRoomOpenState('subscription_failed');
-      }
+      const subscribed = await subscription;
+      if (request === openRequest.current) setRoomOpenState(subscribed ? 'ready' : 'subscription_failed');
     },
-    [applyRoomSnapshot, refreshRoomStaleness],
+    [applyRoomSnapshot, refreshRoomStaleness, subscribe],
   );
+
+  const refreshRooms = useCallback(async () => {
+    const request = ++roomListRequest.current;
+    const before = roomRows.current;
+    setRoomListState('loading');
+    try {
+      const res = await veonClient.listRooms(true);
+      if (request !== roomListRequest.current) return roomRows.current;
+      const rows = refreshRoomRows(before, roomRows.current, res.rooms);
+      setRooms(() => rows);
+      setRoomListState('ready');
+      // Opening, creating or joining a room while this GET was in flight takes precedence.
+      if (!activeRoomRef.current && rows.length) {
+        void openRoom((rows.find((room) => room.state !== 'archived') ?? rows[0]).id);
+      }
+      for (const room of rows) {
+        if (activeRoomRef.current !== room.id) void subscribe(room.id);
+      }
+      return rows;
+    } catch (err) {
+      if (request === roomListRequest.current) setRoomListState('error');
+      throw err;
+    }
+  }, [openRoom, setRooms, subscribe]);
+
+  const loadWorkspace = useCallback(() => {
+    void refreshRooms().catch(() => {});
+    void refreshProjects().catch(() => {});
+    void refreshLocalSessions();
+  }, [refreshLocalSessions, refreshProjects, refreshRooms]);
 
   const handleWsEnvelope = useCallback(
     (env: WsEnvelope) => {
@@ -1056,6 +1098,7 @@ export function useVeonStore() {
       preserveStreamingTurn,
       reconcileActiveTurns,
       refreshRoomStaleness,
+      setRooms,
       showToast,
       storeRoomSnapshot,
       updatePreservedTurns,
@@ -1095,16 +1138,13 @@ export function useVeonStore() {
         }
       });
 
+    const initialRequest = roomListRequest.current;
     void veonClient
       .getConnectionInfo()
       .then((info) => {
-        if (disposed) return;
+        if (disposed || initialRequest !== roomListRequest.current) return;
         setConnection(info);
-        if (info.connected) {
-          void refreshRooms();
-          void refreshProjects().catch(() => {});
-          void refreshLocalSessions();
-        }
+        if (info.connected) loadWorkspace();
       })
       .catch(() => {});
 
@@ -1113,7 +1153,7 @@ export function useVeonStore() {
       unlistenWs?.();
       unlistenStatus?.();
     };
-  }, [handleWsEnvelope, refreshLocalSessions, refreshProjects, refreshRooms]);
+  }, [handleWsEnvelope, loadWorkspace]);
 
   const connect = useCallback(
     async (serverUrl: string, token: string) => {
@@ -1126,17 +1166,9 @@ export function useVeonStore() {
             : '连接超时，请确认 veon-server 已启动';
         throw new Error(errText);
       }
-      const list = await refreshRooms();
-      void refreshProjects().catch(() => {});
-      void refreshLocalSessions();
-      for (const room of list) {
-        void veonClient.subscribeRoom(room.id, null).catch(() => {});
-      }
-      if (list.length > 0) {
-        await openRoom(list[0].id);
-      }
+      loadWorkspace();
     },
-    [openRoom, refreshLocalSessions, refreshProjects, refreshRooms],
+    [loadWorkspace],
   );
 
   const disconnect = useCallback(async () => {
@@ -1151,7 +1183,10 @@ export function useVeonStore() {
     rulesByRoom.current = {};
     streamingByRoomRef.current = {};
     preservedTurnsRef.current = {};
-    setRooms([]);
+    roomListRequest.current++;
+    subscriptions.current = new Map();
+    setRooms(() => []);
+    setRoomListState('loading');
     listRequest.current++;
     projectRows.current = [];
     setProjects([]);
@@ -1160,13 +1195,15 @@ export function useVeonStore() {
     setSnapshots({});
     openRequest.current += 1;
     setRoomOpenState('ready');
+    activeRoomRef.current = null;
     setActiveRoomId(null);
     setUnreadByRoom({});
     setDraftsByRoom({});
     setStreamingByRoom({});
     setPreservedTurnsByRoom({});
     setStalenessByRoom({});
-  }, []);
+    setToast(null);
+  }, [setRooms]);
 
   const createRoom = useCallback(
     async (request: CreateRoomRequest) => {
@@ -1218,7 +1255,7 @@ export function useVeonStore() {
         );
       }
     },
-    [showToast, updateSnapshots],
+    [setRooms, showToast, updateSnapshots],
   );
 
   const unarchiveRoom = useCallback(
@@ -1256,7 +1293,7 @@ export function useVeonStore() {
         );
       }
     },
-    [refreshRooms, showToast, storeRoomSnapshot, updateSnapshots],
+    [refreshRooms, setRooms, showToast, storeRoomSnapshot, updateSnapshots],
   );
 
   const mountSessionsBatch = useCallback(
@@ -1333,6 +1370,7 @@ export function useVeonStore() {
     connection,
     currentUser,
     rooms,
+    roomListState,
     projects,
     projectsLoading,
     projectsLoaded,

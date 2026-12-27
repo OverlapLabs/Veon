@@ -2,7 +2,7 @@ import { decisionAgentFor } from './utils/decisionAgent';
 import { projectAccess } from './utils/projectAccess';
 import { groupedRoomTitle } from './utils/roomList';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, CircleCheck, Info, MessageSquarePlus } from 'lucide-react';
+import { CircleAlert, CircleCheck, Info, LoaderCircle, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { isTauriRuntime, veonClient } from './api/veonClient';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
@@ -124,6 +124,7 @@ export function App() {
   }
 
   const currentUser = store.currentUser;
+  const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
   const activeSnapshot = store.activeSnapshot;
   const displayTitle = activeSnapshot
     ? groupedRoomTitle(activeSnapshot.room, projectNameById[activeSnapshot.room.project_id ?? '']) : '';
@@ -263,6 +264,8 @@ export function App() {
         <>
           <RoomListPane
             rooms={store.rooms}
+            listState={store.roomListState}
+            onReload={reloadRooms}
             snapshots={store.snapshots}
             projectNameById={projectNameById}
             activeRoomId={store.activeRoomId}
@@ -425,6 +428,18 @@ export function App() {
                   </>
                 ) : <span role="status">正在打开群聊…</span>}
               </div>
+            ) : store.roomListState === 'loading' ? (
+              <div className="empty-state" role="status">
+                <LoaderCircle size={20} className="spin" aria-hidden />
+                <span>正在加载群聊…</span>
+              </div>
+            ) : store.roomListState === 'error' ? (
+              <div className="empty-state">
+                <h3 role="alert">群聊列表加载失败</h3>
+                <button type="button" className="btn btn-secondary" onClick={reloadRooms}>
+                  <RefreshCw size={15} aria-hidden /> 重试加载群聊
+                </button>
+              </div>
             ) : (
               <div className="empty-state">
                 <div className="empty-icon-circle">
@@ -512,7 +527,11 @@ export function App() {
           onConfigureCliPath={store.configureAdapterCliPath}
           onChangeTheme={store.setTheme}
           onChangeAttachMode={store.setDefaultAttachMode}
-          onDisconnect={() => void store.disconnect()}
+          onDisconnect={() => void store.disconnect().then(() => {
+            setSection('chats');
+            setSelectedProjectId(null);
+            setDrawerOpen(false);
+          })}
         />
       )}
 
