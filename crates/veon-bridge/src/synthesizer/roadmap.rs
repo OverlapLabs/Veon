@@ -16,16 +16,25 @@ pub(super) fn synthesize_roadmap_patch_deterministic(
     let mut operations = Vec::new();
     let mut inferred_fields = Vec::new();
 
-    let target_milestone_id =
-        resolve_or_create_milestone(input, &mut operations, &mut inferred_fields);
     append_superseded_updates(input, &mut operations);
-    let created_count = append_feature_work_items(
-        decision,
-        project_id,
-        Some(target_milestone_id),
-        &mut operations,
-        &mut inferred_fields,
-    );
+    let linked = input
+        .project_snapshot
+        .work_items
+        .iter()
+        .any(|item| item.linked_decision_ids.contains(&decision.id));
+    let created_count = if linked || !operations.is_empty() {
+        0
+    } else {
+        let milestone_id =
+            resolve_or_create_milestone(input, &mut operations, &mut inferred_fields);
+        append_feature_work_items(
+            decision,
+            project_id,
+            Some(milestone_id),
+            &mut operations,
+            &mut inferred_fields,
+        )
+    };
 
     let label = if decision.title.is_empty() {
         &decision.content
@@ -86,15 +95,15 @@ fn append_superseded_updates(input: &RoadmapSynthesisInput, operations: &mut Vec
     };
     for existing in &input.project_snapshot.work_items {
         if existing.linked_decision_ids.contains(&old_id)
-            && !matches!(
-                existing.status,
-                WorkItemStatus::Verified | WorkItemStatus::Cancelled
-            )
+            && !existing.linked_decision_ids.contains(&decision.id)
+            && existing.status != WorkItemStatus::Cancelled
         {
             operations.push(RoadmapPatchOp::UpdateWorkItemScope {
                 work_item_id: existing.id,
-                target_outcome: scrub(&first_sentence(&decision.content, 160)),
-                acceptance_criteria: derive_acceptance_criteria(decision),
+                // Keep each team's own deliverable and criteria editable. A
+                // revised shared contract is not a replacement for either.
+                target_outcome: existing.target_outcome.clone(),
+                acceptance_criteria: existing.acceptance_criteria.clone(),
             });
         }
     }
@@ -122,7 +131,8 @@ fn append_feature_work_items(
             target_outcome: scrub(&first_sentence(&decision.content, 180)),
             acceptance_criteria: derive_acceptance_criteria(decision),
             status: WorkItemStatus::Ready,
-            owner_user_id: Some(decision.author_user_id),
+            owner_user_id: (!decision.author_user_id.as_uuid().is_nil())
+                .then_some(decision.author_user_id),
             linked_decision_ids: vec![decision.id],
             task_room_id: None,
             depends_on_work_item_ids: Vec::new(),

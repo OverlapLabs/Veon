@@ -613,6 +613,40 @@ async fn room_contracts_hide_private_fields_and_require_review_after_replacement
     let reopened: RoomSnapshotPayload = server.post(&room_path, owner, json!({})).await?;
     assert_eq!(reopened.checkpoints, updated.checkpoints);
     assert_eq!(reopened.inherited_decisions.len(), 0);
+
+    assert_linked_revision(&server, &amendment, project_id, item_id, &target_path).await
+}
+
+async fn assert_linked_revision(
+    server: &TestServer,
+    amendment: &veon_protocol::DecisionRecord,
+    project_id: veon_protocol::ProjectId,
+    item_id: WorkItemId,
+    target_path: &str,
+) -> Result<()> {
+    let owner = "dev:lin:Lin";
+    let guest = "dev:chen:Chen";
+    let revised: ProjectResponse = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/patches"),
+            owner,
+            json!({
+                "source_decision_id": amendment.id,
+                "operations": [{"UpdateWorkItemScope": {
+                    "work_item_id": item_id, "target_outcome": "Render feed",
+                    "acceptance_criteria": ["verified tests"]
+                }}]
+            }),
+        )
+        .await?;
+    assert_eq!(revised.snapshot.work_items.len(), 1);
+    assert_eq!(
+        revised.snapshot.work_items[0].linked_decision_ids,
+        vec![amendment.id]
+    );
+    let live: RoomSnapshotPayload = server.get(target_path, guest).await?;
+    assert_eq!(live.inherited_decisions.len(), 1);
+    assert_eq!(live.inherited_decisions[0].id, amendment.id);
     Ok(())
 }
 

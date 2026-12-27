@@ -338,28 +338,29 @@ mod tests {
         };
 
         let project_id = ProjectId::new();
-        let patch = synth
-            .synthesize_roadmap_patch(&RoadmapSynthesisInput {
-                decision,
-                project_snapshot: ProjectSnapshot {
-                    project: Project {
-                        id: project_id,
-                        name: "Veon".to_owned(),
-                        repository: None,
-                        created_by: uid,
-                        created_at: Utc::now(),
-                        updated_at: Utc::now(),
-                    },
-                    milestones: Vec::new(),
-                    work_items: Vec::new(),
-                    patches: Vec::new(),
-                    decisions: Vec::new(),
+        let mut input = RoadmapSynthesisInput {
+            decision,
+            project_snapshot: ProjectSnapshot {
+                project: Project {
+                    id: project_id,
+                    name: "Veon".to_owned(),
+                    repository: None,
+                    created_by: uid,
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
                 },
-            })
-            .await?;
+                milestones: Vec::new(),
+                work_items: Vec::new(),
+                patches: Vec::new(),
+                decisions: Vec::new(),
+            },
+        };
+        let patch = synth.synthesize_roadmap_patch(&input).await?;
 
         assert_eq!(patch.operations.len(), 3);
         assert_ne!(patch.ai_provenance.inferred_fields.len(), 0);
+
+        check_roadmap_replay(&synth, &mut input).await?;
 
         let cp = synth
             .synthesize_checkpoint_summary(&CheckpointSynthesisInput {
@@ -370,6 +371,35 @@ mod tests {
             })
             .await?;
         assert_eq!(cp.kind, CheckpointKind::ManualCheckpoint);
+        Ok(())
+    }
+
+    async fn check_roadmap_replay(
+        synth: &DeterministicLocalSynthesizer,
+        input: &mut RoadmapSynthesisInput,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use veon_protocol::RoadmapPatchOp;
+        input.decision.agent_actions.clear();
+        input.decision.author_user_id = "00000000-0000-0000-0000-000000000000".parse()?;
+        let initial = synth.synthesize_roadmap_patch(input).await?;
+        let RoadmapPatchOp::CreateWorkItem(item) = &initial.operations[1] else {
+            return Err("expected a work item".into());
+        };
+        assert_eq!(item.owner_user_id, None);
+        input.project_snapshot.work_items.push(item.clone());
+        let same = synth.synthesize_roadmap_patch(input).await?;
+        assert_eq!(same.operations.len(), 0);
+        input.decision.supersedes_decision_id = Some(input.decision.id);
+        input.decision.id = DecisionId::new();
+        let revision = synth.synthesize_roadmap_patch(input).await?;
+        assert_eq!(
+            revision.operations,
+            vec![RoadmapPatchOp::UpdateWorkItemScope {
+                work_item_id: item.id,
+                target_outcome: item.target_outcome.clone(),
+                acceptance_criteria: item.acceptance_criteria.clone(),
+            }]
+        );
         Ok(())
     }
 }

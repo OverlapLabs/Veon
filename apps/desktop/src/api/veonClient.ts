@@ -1,3 +1,4 @@
+import { browserRoadmapPatch } from '../utils/roadmapPatch';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
@@ -769,44 +770,7 @@ export const veonClient = {
         input,
       });
     }
-    const msId =
-      input.project_snapshot.milestones[input.project_snapshot.milestones.length - 1]?.id ?? null;
-    const itemId =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `wi-${Date.now()}`;
-    return {
-      operations: [
-        {
-          CreateWorkItem: {
-            id: itemId,
-            project_id: input.project_snapshot.project.id,
-            milestone_id: msId,
-            title: input.decision.title || input.decision.content.slice(0, 60),
-            target_outcome: input.decision.content.slice(0, 180),
-            acceptance_criteria: ['满足已确认决策契约并通过自动化测试'],
-            status: 'ready',
-            owner_user_id: input.decision.author_user_id,
-            linked_decision_ids: [input.decision.id],
-            task_room_id: null,
-            depends_on_work_item_ids: [],
-            deliverables: [],
-            verification_evidences: [],
-            effort_estimate: null,
-            uncertainty: 'medium',
-          },
-        },
-      ],
-      ai_provenance: {
-        synthesizer: 'local_runner',
-        source_checkpoint_id: input.decision.source_checkpoint_id,
-        source_message_ids: input.decision.source_message_ids,
-        evidence_refs: input.decision.referenced_files,
-        inferred_fields: ['work_items[0].uncertainty'],
-        confidence: 0.78,
-        diff_summary: `基于决策「${input.decision.title || '决策'}」生成路线图补丁`,
-      },
-    };
+    return browserRoadmapPatch(input);
   },
 
   async subscribeRoom(roomId: string, lastSeq: number | null = null): Promise<void> {

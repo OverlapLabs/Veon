@@ -6057,6 +6057,24 @@ code {
   margin-left: auto;
 }
 
+.roadmap-review {
+  overflow-wrap: anywhere;
+}
+
+.roadmap-review > * + * {
+  margin-top: 12px;
+}
+
+.roadmap-review > p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.patch-diff-check strong {
+  font-size: 13px;
+}
+
 .roadmap-patch-source {
   padding: 8px 10px;
   border-radius: var(--radius-sm);
