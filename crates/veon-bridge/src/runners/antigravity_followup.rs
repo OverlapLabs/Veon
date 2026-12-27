@@ -3,7 +3,7 @@ use std::path::Path;
 use tracing::warn;
 use veon_protocol::{DecisionSyncPayload, SessionAttachMode};
 
-use crate::adapter::{AgentAdapter, WriteBackOutcome};
+use crate::adapter::{AgentAdapter, SessionDelivery, WriteBackOutcome};
 use crate::error::BridgeError;
 use crate::runners::antigravity::AntigravityAdapter;
 use crate::runners::antigravity_api::ConversationServiceClient;
@@ -76,6 +76,7 @@ impl AntigravityAdapter {
                         Ok(created) => {
                             return Ok(WriteBackOutcome {
                                 decision_file,
+                                session_delivery: SessionDelivery::NewConversation,
                                 refresh_applied: RefreshMechanism::SpawnGuiFollowUp {
                                     app_name: "Antigravity".to_owned(),
                                 },
@@ -94,7 +95,7 @@ impl AntigravityAdapter {
                     }
                 }
                 Err(BridgeError::AdapterUnavailable { .. }) => {}
-                Err(err) => return Err(err),
+                Err(err) => warn!(%err, "Antigravity GUI integration unavailable"),
             }
         }
 
@@ -117,6 +118,11 @@ impl AntigravityAdapter {
 
         Ok(WriteBackOutcome {
             decision_file,
+            session_delivery: if local_ref.is_none() {
+                SessionDelivery::NoSession
+            } else {
+                SessionDelivery::Manual
+            },
             refresh_applied: RefreshMechanism::WorkspaceFileAndMcp,
             note: Self::passive_handoff_note(&handoff_payload),
         })
@@ -129,21 +135,30 @@ impl AntigravityAdapter {
         decision_file: &Path,
         session_id: &str,
     ) -> Result<WriteBackOutcome, BridgeError> {
-        let binary = self
-            .resolve_agy_binary()
-            .ok_or_else(|| BridgeError::AdapterUnavailable {
-                adapter: "antigravity".to_owned(),
-                detail: "could not locate 'agy' binary for decision follow-up".to_owned(),
-            })?;
+        let Some(binary) = self.resolve_agy_binary() else {
+            return Ok(WriteBackOutcome::file_only(
+                decision_file.to_path_buf(),
+                SessionDelivery::Unconfirmed,
+                "Antigravity CLI unavailable.",
+            ));
+        };
         let args = Self::build_read_only_args(
             Some(session_id),
             None,
             self.effort.as_deref(),
             &decision_followup_prompt(payload, decision_file),
         );
-        run_one_shot_cli(&binary, &args, workspace_root, DECISION_FOLLOWUP_TIMEOUT).await?;
+        if let Err(err) =
+            run_one_shot_cli(&binary, &args, workspace_root, DECISION_FOLLOWUP_TIMEOUT).await
+        {
+            return Ok(WriteBackOutcome::unconfirmed(
+                decision_file.to_path_buf(),
+                &err,
+            ));
+        }
         Ok(WriteBackOutcome {
             decision_file: decision_file.to_path_buf(),
+            session_delivery: SessionDelivery::resumed(payload, session_id),
             refresh_applied: RefreshMechanism::CliResumeSharedStore,
             note: format!(
                 "Decision was sent to Antigravity CLI trajectory {session_id} with --resume."
@@ -241,6 +256,7 @@ mod tests {
             }
         );
         assert!(outcome.note.contains("gui-followup-77"));
+        assert_eq!(outcome.session_delivery.receipt(), "veon:new");
         Ok(())
     }
 
@@ -269,6 +285,7 @@ mod tests {
             RefreshMechanism::CliResumeSharedStore
         );
         let args = std::fs::read_to_string(dir.path().join("agy-followup-args.log"))?;
+        assert_eq!(outcome.session_delivery.receipt(), "veon:runtime");
         assert!(args.contains("agy-shadow-42"));
         assert!(args.contains("Keep the cursor contract."));
         Ok(())

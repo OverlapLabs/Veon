@@ -17,7 +17,8 @@ pub mod writeback;
 mod writeback_render;
 
 pub use adapter::{
-    AdapterCliStatus, AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome,
+    AdapterCliStatus, AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, SessionDelivery,
+    WriteBackOutcome,
 };
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;

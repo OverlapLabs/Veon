@@ -8,7 +8,9 @@ use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, SessionAttachMode, TurnStartPayload,
 };
 
-use crate::adapter::{AdapterCliStatus, AgentAdapter, LocalTurnEvent, WriteBackOutcome};
+use crate::adapter::{
+    AdapterCliStatus, AgentAdapter, LocalTurnEvent, SessionDelivery, WriteBackOutcome,
+};
 use crate::discovery::{
     DiscoveryConfig,
     codex::{discover_codex_sessions, requires_gui_visible_fork},
@@ -172,46 +174,48 @@ impl AgentAdapter for CodexAdapter {
         payload: &DecisionSyncPayload,
     ) -> Result<WriteBackOutcome, BridgeError> {
         let decision_file = write_decision_file(workspace_root, payload)?;
-        if payload
-            .local_session_ref
-            .as_deref()
-            .or(payload.runtime_session_ref.as_deref())
-            .is_some_and(|session| !session.trim().is_empty())
+        if ![&payload.local_session_ref, &payload.runtime_session_ref]
+            .into_iter()
+            .flatten()
+            .any(|session| !session.trim().is_empty())
         {
-            let binary =
-                self.resolve_codex_binary()
-                    .ok_or_else(|| BridgeError::AdapterUnavailable {
-                        adapter: "codex".to_owned(),
-                        detail: "could not locate 'codex' binary for decision follow-up".to_owned(),
-                    })?;
-            let outcome = run_codex_decision_followup(
-                &binary,
-                workspace_root,
-                payload,
-                &decision_followup_prompt(payload, &decision_file),
-            )
-            .await?;
-            let note = match outcome {
-                CodexFollowupOutcome::DeliveredToThread(thread_id) => format!(
-                    "Decision was sent to the original Codex thread ({thread_id}) through app-server."
-                ),
-                CodexFollowupOutcome::DeferredActiveWriter(thread_id) => format!(
-                    "Saved decision markdown; original Codex thread ({thread_id}) is currently open in Codex Desktop."
-                ),
-            };
-            return Ok(WriteBackOutcome {
+            return Ok(WriteBackOutcome::file_only(
                 decision_file,
+                SessionDelivery::NoSession,
+                "No Codex thread was attached.",
+            ));
+        }
+        let Some(binary) = self.resolve_codex_binary() else {
+            return Ok(WriteBackOutcome::file_only(
+                decision_file,
+                SessionDelivery::Unconfirmed,
+                "Codex CLI unavailable.",
+            ));
+        };
+        let outcome = run_codex_decision_followup(
+            &binary,
+            workspace_root,
+            payload,
+            &decision_followup_prompt(payload, &decision_file),
+        )
+        .await;
+        Ok(match outcome {
+            Ok(CodexFollowupOutcome::DeliveredToThread(thread_id)) => WriteBackOutcome {
+                decision_file,
+                session_delivery: SessionDelivery::resumed(payload, &thread_id),
                 refresh_applied: RefreshMechanism::FocusWindowRefresh {
                     app_name: "Codex".to_owned(),
                 },
-                note,
-            });
-        }
-        Ok(WriteBackOutcome {
-            decision_file,
-            refresh_applied: RefreshMechanism::WorkspaceFileAndMcp,
-            note: "Saved decision markdown because no original Codex thread was attached."
-                .to_owned(),
+                note: format!("Decision was sent to Codex thread {thread_id}."),
+            },
+            Ok(CodexFollowupOutcome::DeferredActiveWriter(thread_id)) => {
+                WriteBackOutcome::file_only(
+                    decision_file,
+                    SessionDelivery::Busy,
+                    format!("Codex thread {thread_id} is currently open in Codex Desktop."),
+                )
+            }
+            Err(err) => WriteBackOutcome::unconfirmed(decision_file, &err),
         })
     }
 }
@@ -437,6 +441,7 @@ for raw in sys.stdin:
         };
 
         let outcome = adapter.write_back_decision(dir.path(), &payload).await?;
+        assert_eq!(outcome.session_delivery.receipt(), "veon:original");
         assert!(outcome.note.contains("codex-original"));
         assert_eq!(
             std::fs::read_to_string(dir.path().join("resumed-thread.txt"))?,
@@ -447,11 +452,31 @@ for raw in sys.stdin:
         // When Codex Desktop holds the writer lock on the original thread, write-back still succeeds.
         payload.local_session_ref = Some("codex-locked".to_owned());
         let locked_outcome = adapter.write_back_decision(dir.path(), &payload).await?;
+        assert_eq!(locked_outcome.session_delivery.receipt(), "veon:busy");
+        assert_eq!(
+            locked_outcome.refresh_applied,
+            RefreshMechanism::WorkspaceFileAndMcp
+        );
         assert!(
             locked_outcome
                 .note
                 .contains("currently open in Codex Desktop")
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn missing_session_is_file_only() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let adapter = CodexAdapter::with_home(dir.path().to_path_buf());
+        let payload = DecisionSyncPayload {
+            content: "Confirmed terms".to_owned(),
+            status: veon_protocol::DecisionStatus::Confirmed,
+            ..Default::default()
+        };
+        let result = adapter.write_back_decision(dir.path(), &payload).await?;
+        assert!(result.decision_file.is_file());
+        assert_eq!(result.session_delivery.receipt(), "veon:no-session");
         Ok(())
     }
 }

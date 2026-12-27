@@ -120,10 +120,7 @@ pub(super) async fn handle_decision_sync(
                     room_id: payload.room_id,
                     participant_id: payload.participant_id,
                     status: DecisionAckStatus::Failed,
-                    detail: Some(
-                        "local workspace binding missing on this device; re-mount the agent session"
-                            .to_owned(),
-                    ),
+                    detail: Some("veon:no-workspace".to_owned()),
                 })))
                 .await;
         }
@@ -144,12 +141,12 @@ pub(super) async fn handle_decision_sync(
         .write_back_decision(&binding.workspace_root, &writeback_payload)
         .await
     {
-        Ok(_) => DecisionAckPayload {
+        Ok(outcome) => DecisionAckPayload {
             decision_id: payload.decision_id,
             room_id: payload.room_id,
             participant_id: payload.participant_id,
             status: DecisionAckStatus::Delivered,
-            detail: Some(crate::writeback::handoff_path(&payload)),
+            detail: Some(outcome.session_delivery.receipt().to_owned()),
         },
         Err(err) => {
             // Keep absolute workspace paths, local session refs and CLI output on this device.
@@ -159,7 +156,7 @@ pub(super) async fn handle_decision_sync(
                 room_id: payload.room_id,
                 participant_id: payload.participant_id,
                 status: DecisionAckStatus::Failed,
-                detail: Some("Local handoff failed. Check the bridge logs and retry.".to_owned()),
+                detail: Some("veon:write-failed".to_owned()),
             }
         }
     };

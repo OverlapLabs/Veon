@@ -63,11 +63,72 @@ pub enum LocalTurnEvent {
     },
 }
 
+/// The workspace file is durable for every successful write-back. A session update is
+/// a separate operation and does not imply that the owner adopted the decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionDelivery {
+    Original,
+    Runtime,
+    NewConversation,
+    Busy,
+    NoSession,
+    Manual,
+    Unconfirmed,
+}
+
+impl SessionDelivery {
+    pub(crate) fn resumed(payload: &DecisionSyncPayload, session: &str) -> Self {
+        if payload.local_session_ref.as_deref().map(str::trim) == Some(session) {
+            Self::Original
+        } else {
+            Self::Runtime
+        }
+    }
+
+    /// Only these fixed codes may leave the bridge. Notes may contain local identifiers.
+    pub(crate) const fn receipt(self) -> &'static str {
+        match self {
+            Self::Original => "veon:original",
+            Self::Runtime => "veon:runtime",
+            Self::NewConversation => "veon:new",
+            Self::Busy => "veon:busy",
+            Self::NoSession => "veon:no-session",
+            Self::Manual => "veon:file",
+            Self::Unconfirmed => "veon:unconfirmed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriteBackOutcome {
     pub decision_file: PathBuf,
+    pub session_delivery: SessionDelivery,
     pub refresh_applied: RefreshMechanism,
     pub note: String,
+}
+
+impl WriteBackOutcome {
+    pub(crate) fn file_only(
+        decision_file: PathBuf,
+        session_delivery: SessionDelivery,
+        note: impl Into<String>,
+    ) -> Self {
+        Self {
+            decision_file,
+            session_delivery,
+            refresh_applied: RefreshMechanism::WorkspaceFileAndMcp,
+            note: note.into(),
+        }
+    }
+
+    pub(crate) fn unconfirmed(decision_file: PathBuf, error: &BridgeError) -> Self {
+        tracing::warn!(%error, "session update unconfirmed after writing the handoff");
+        Self::file_only(
+            decision_file,
+            SessionDelivery::Unconfirmed,
+            "Session update unconfirmed",
+        )
+    }
 }
 
 /// Unified interface implemented by every local AI agent integration (Claude Code, Codex, Antigravity, Cursor).

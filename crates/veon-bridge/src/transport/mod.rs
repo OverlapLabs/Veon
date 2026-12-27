@@ -28,7 +28,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::adapter::{AgentAdapter, LocalTurnEvent, WriteBackOutcome};
+    use crate::adapter::{AgentAdapter, LocalTurnEvent, SessionDelivery, WriteBackOutcome};
     use crate::error::BridgeError;
     use crate::session::{DiscoveredSession, RefreshMechanism};
     use crate::state::LocalStateStore;
@@ -105,6 +105,7 @@ mod tests {
             let file = write_decision_file(workspace_root, payload)?;
             Ok(WriteBackOutcome {
                 decision_file: file,
+                session_delivery: SessionDelivery::Manual,
                 refresh_applied: RefreshMechanism::WorkspaceFileAndMcp,
                 note: "synced".to_owned(),
             })
@@ -208,12 +209,7 @@ mod tests {
             WsEvent::DecisionAck(a) => {
                 assert_eq!(a.decision_id, decision_id);
                 assert_eq!(a.status, DecisionAckStatus::Delivered);
-                assert_eq!(
-                    a.detail,
-                    Some(format!(
-                        ".veon/rooms/{room_id}/handoffs/{participant_id}/{decision_id}-v1.md"
-                    ))
-                );
+                assert_eq!(a.detail.as_deref(), Some("veon:file"));
             }
             _ => return Err("expected decision_ack"),
         }
@@ -287,6 +283,38 @@ mod tests {
                 .join("current.md")
                 .exists()
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn decision_requires_trust_and_a_workspace_before_reporting_file_delivery()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let state = LocalStateStore::open(dir.path().join("bridge.db"))?;
+        let client = BridgeClient::new(
+            BridgeConnectionConfig::new("ws://localhost", "dev:lin"),
+            state.clone(),
+        );
+        let payload = DecisionSyncPayload {
+            status: veon_protocol::DecisionStatus::Confirmed,
+            content: "Terms".to_owned(),
+            ..Default::default()
+        };
+        client
+            .owned_participants
+            .write()
+            .await
+            .insert((payload.room_id, payload.participant_id));
+        let (tx, mut rx) = mpsc::channel(2);
+        executor::handle_decision_sync(&client, payload.clone(), tx.clone()).await;
+        assert!(rx.try_recv().is_err());
+        state.set_room_auto_writeback(payload.room_id, true)?;
+        executor::handle_decision_sync(&client, payload, tx).await;
+        let WsEvent::DecisionAck(ack) = rx.try_recv()?.event else {
+            return Err("missing receipt".into());
+        };
+        assert_eq!(ack.status, DecisionAckStatus::Failed);
+        assert_eq!(ack.detail.as_deref(), Some("veon:no-workspace"));
         Ok(())
     }
 
@@ -619,6 +647,7 @@ mod tests {
             let file = write_decision_file(workspace_root, payload)?;
             Ok(WriteBackOutcome {
                 decision_file: file,
+                session_delivery: SessionDelivery::Manual,
                 refresh_applied: RefreshMechanism::WorkspaceFileAndMcp,
                 note: "ok".to_owned(),
             })
