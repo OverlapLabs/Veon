@@ -6025,8 +6025,21 @@ code {
   margin-top: 4px;
 }
 
-.inherited-card {
-  border-left: 3px solid var(--accent-primary);
+.room-welcome-card .upstream-shortcut {
+  color: var(--accent-primary);
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+}
+.inherited-card p { white-space: pre-wrap; }
+.upstream-receipt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .trusted-room-toggle {

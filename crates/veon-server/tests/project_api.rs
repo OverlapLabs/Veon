@@ -920,7 +920,7 @@ async fn roadmap_patch_rollback_cycle_guard_and_upstream_inheritance() -> Result
     assert_eq!(downstream_room.upstream_evidences[0].reference, "");
     assert!(!serde_json::to_string(&downstream_room)?.contains("Backend cursor API merged"));
     assert_eq!(downstream_room.messages.len(), 0);
-    assert_eq!(downstream_room.checkpoints.len(), 1);
+    assert_eq!(downstream_room.checkpoints.len(), 0);
 
     let response = server
         .client

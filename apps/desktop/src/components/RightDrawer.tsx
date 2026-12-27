@@ -202,7 +202,7 @@ export function RightDrawer({
           title="上下文与检查点"
           onClick={() => onSelectTab('context')}
         >
-          上下文 ({contexts.length + checkpoints.length})
+          上下文 ({contexts.length + checkpoints.length + snapshot.inherited_decisions.length + snapshot.upstream_evidences.length})
           {staleCount > 0 && <span className="tab-stale-dot" title="检测到 L0 代码状态变更" />}
         </button>
         <button

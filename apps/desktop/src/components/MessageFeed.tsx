@@ -269,6 +269,10 @@ export function MessageFeed({
 
   const { room, messages, participants, contexts, decisions, checkpoints } = snapshot;
   const isArchived = room.state === 'archived';
+  const upstreamSummary = [
+    snapshot.inherited_decisions.length && `${snapshot.inherited_decisions.length} 条上游契约`,
+    snapshot.upstream_evidences.length && `${snapshot.upstream_evidences.length} 条验收回执`,
+  ].filter(Boolean).join(' · ');
 
   const latestSealingCheckpoint = useMemo(() => latestBoundary(checkpoints), [checkpoints]);
   const activePinnedCheckpoints = useMemo(
@@ -1486,6 +1490,11 @@ export function MessageFeed({
           ) : (
             <div className="room-welcome-card">
               <h3>{room.title}</h3>
+              {upstreamSummary && (
+                <button type="button" className="btn btn-ghost btn-sm upstream-shortcut" onClick={onInspectContext}>
+                  {upstreamSummary}<ChevronRight size={13} />
+                </button>
+              )}
               {!isArchived && (
                 <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
                   <button

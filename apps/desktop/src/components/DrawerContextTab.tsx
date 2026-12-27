@@ -23,6 +23,7 @@ import type {
   RoomSnapshotPayload,
 } from '../types/protocol';
 import { formatShortTime } from './Avatar';
+import { verification } from './DecisionProgress';
 
 interface DrawerContextTabProps {
   snapshot: RoomSnapshotPayload;
@@ -147,27 +148,37 @@ export function DrawerContextTab({
       {(inherited_decisions.length > 0 || upstream_evidences.length > 0) && (
         <div>
           <div className="drawer-section-title">
-            上游契约与证据 ({inherited_decisions.length + upstream_evidences.length})
+            上游契约与回执 ({inherited_decisions.length + upstream_evidences.length})
           </div>
           {inherited_decisions.map((dec) => (
             <details key={dec.id} className="drawer-card context-detail inherited-card">
               <summary>
                 <span>{dec.title || '上游决策契约'}</span>
-                <span className="workflow-pill green">v{dec.version}</span>
+                {dec.verification_status !== 'unknown' && (
+                  <span className={`verification-result ${dec.verification_status}`}>{verification[dec.verification_status]}</span>
+                )}
+                <span className="workflow-pill neutral">v{dec.version}</span>
               </summary>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{dec.content}</p>
+              <p>{dec.content}</p>
+              {dec.rejected_options.map((rejected, index) => (
+                <p key={index} className="muted">已否决「{rejected.option}」 · {rejected.reason}</p>
+              ))}
             </details>
           ))}
-          {upstream_evidences.map((ev) => (
-            <details key={ev.id} className="drawer-card context-detail inherited-card">
-              <summary>
-                <span>前置证据 · {ev.kind}</span>
-                <span className="workflow-pill green">{ev.verification_status}</span>
-              </summary>
-              <p>{ev.summary}</p>
-              <code style={{ fontSize: 11 }}>{ev.reference}</code>
+          {upstream_evidences.length > 0 && (
+            <details className="drawer-card context-detail inherited-card">
+              <summary><span>前置验收回执</span><span className="workflow-pill neutral">{upstream_evidences.length} 条</span></summary>
+              <p className="muted">这里只共享验收结果，详细证据留在来源工作区。</p>
+              {[...upstream_evidences].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((ev) => (
+                <div key={ev.id} className="upstream-receipt">
+                  <time dateTime={ev.created_at}>{new Date(ev.created_at).toLocaleString('zh-CN', {
+                    dateStyle: 'medium', timeStyle: 'short',
+                  })}</time>
+                  <span className={`verification-result ${ev.verification_status}`}>{verification[ev.verification_status]}</span>
+                </div>
+              ))}
             </details>
-          ))}
+          )}
         </div>
       )}
 

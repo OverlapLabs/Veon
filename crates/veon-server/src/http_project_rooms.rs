@@ -4,9 +4,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use veon_protocol::{
-    CheckpointKind, CreateCheckpointRequest, DEFAULT_TURN_LIMIT, LinkProjectRoomRequest,
-    LinkWorkItemRoomRequest, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary,
-    ProjectId, ProjectResponse, RoomId, RoomMode, RoomSnapshotPayload, UserId, WorkItemId,
+    DEFAULT_TURN_LIMIT, LinkProjectRoomRequest, LinkWorkItemRoomRequest, ParticipantId,
+    ParticipantKind, ParticipantStatus, ParticipantSummary, ProjectId, ProjectResponse, RoomId,
+    RoomMode, RoomSnapshotPayload, UserId, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -78,24 +78,7 @@ pub(crate) async fn create_work_item_room(
         .link_project(Some(project_id), Some(work_item_id))
         .await?;
 
-    let snap = handle.snapshot(None).await?;
-    if !snap.inherited_decisions.is_empty() || !snap.upstream_evidences.is_empty() {
-        let summary = format!(
-            "已载入 {} 条上游决策与 {} 条验收状态。",
-            snap.inherited_decisions.len(),
-            snap.upstream_evidences.len()
-        );
-        let _ = handle
-            .create_checkpoint(CreateCheckpointRequest {
-                kind: CheckpointKind::Artifact,
-                title: "上游契约已预载".to_owned(),
-                summary,
-                source_message_ids: Vec::new(),
-                ai_provenance: None,
-            })
-            .await;
-    }
-
+    // Counts are live room state, not an artifact to pin and repeat in Agent prompts.
     Ok(Json(handle.snapshot(None).await?))
 }
 
