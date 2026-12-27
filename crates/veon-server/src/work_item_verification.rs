@@ -6,6 +6,8 @@ use veon_protocol::{EvidenceId, EvidenceRecord, VerificationStatus, WorkItem, Wo
 use crate::auth::AuthenticatedUser;
 use crate::error::ServerError;
 
+pub(crate) const HUMAN_SIGNOFF: &str = "human_signoff";
+
 pub(crate) fn is_verified_evidence(record: &EvidenceRecord) -> bool {
     record.verification_status == VerificationStatus::Verified
         && !record.kind.trim().is_empty()
@@ -84,7 +86,7 @@ pub(crate) fn manual_signoff(
     }
     Ok(EvidenceRecord {
         id: EvidenceId::new(),
-        kind: "human_signoff".to_owned(),
+        kind: HUMAN_SIGNOFF.to_owned(),
         reference: format!("{} ({})", user.display_name, user.user_id),
         summary: note.trim().to_owned(),
         verification_status: VerificationStatus::Verified,

@@ -12,8 +12,8 @@ use veon_protocol::{
 };
 
 use super::{
-    AppState, RoomRegistry, create_invite, create_project, create_room, create_work_item,
-    get_project, get_room_snapshot, join_room, list_projects, update_work_item,
+    AppState, RoomRegistry, add_work_item_evidence, create_invite, create_project, create_room,
+    create_work_item, get_project, get_room_snapshot, join_room, list_projects, update_work_item,
 };
 use crate::auth::DevTokenAuthProvider;
 use crate::error::ServerError;
@@ -344,6 +344,76 @@ async fn members_can_edit_and_reviewers_can_sign_only_the_unchanged_scope() -> R
         accepted.snapshot.work_items[0].status,
         WorkItemStatus::Verified
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn work_item_signoffs_are_created_only_during_acceptance() -> Result<()> {
+    let (state, id) = fixture().await?;
+    let user = linked_human(&state, id).await?;
+    let _ = set_member(
+        state.clone(),
+        owner(),
+        Path(id),
+        body(json!({"user_id":user,"role":"member"}))?,
+    )
+    .await?;
+    let Json(created) = create_work_item(
+        state.clone(),
+        guest(),
+        Path(id),
+        body(json!({"title":"Query", "target_outcome":"Fast"}))?,
+    )
+    .await?;
+    let path = (id, created.snapshot.work_items[0].id);
+    let submit = |kind: &str| {
+        body(json!({
+            "kind":kind, "reference":"review", "summary":"Confirmed",
+        }))
+    };
+    for (who, kind) in [(guest(), "human_signoff"), (owner(), " Human_Signoff ")] {
+        let result = add_work_item_evidence(state.clone(), who, Path(path), submit(kind)?).await;
+        assert!(matches!(result, Err(ServerError::InvalidPayload(_))));
+    }
+
+    let Json(updated) =
+        add_work_item_evidence(state.clone(), guest(), Path(path), submit("test_pass")?).await?;
+    let item = &updated.snapshot.work_items[0];
+    assert_eq!(item.status, WorkItemStatus::Backlog);
+    assert_eq!(item.verification_evidences.len(), 1);
+    assert_eq!(item.verification_evidences[0].kind, "test_pass");
+
+    let _ = set_member(
+        state.clone(),
+        owner(),
+        Path(id),
+        body(json!({"user_id":user, "role":"reviewer"}))?,
+    )
+    .await?;
+    let Json(accepted) = update_work_item(
+        state.clone(),
+        guest(),
+        Path(path),
+        body(json!({"status":"verified", "manual_signoff":"Confirmed"}))?,
+    )
+    .await?;
+    let item = &accepted.snapshot.work_items[0];
+    assert_eq!(item.status, WorkItemStatus::Verified);
+    assert_eq!(item.verification_evidences.len(), 2);
+    let signoff = &item.verification_evidences[1];
+    assert_eq!(signoff.kind, "human_signoff");
+    assert!(signoff.reference.contains(&user.to_string()));
+
+    let Json(changed) = set_member(
+        state.clone(),
+        owner(),
+        Path(id),
+        body(json!({"user_id":user, "role":"viewer"}))?,
+    )
+    .await?;
+    assert_eq!(&changed.snapshot.work_items[0], item);
+    let denied = add_work_item_evidence(state, guest(), Path(path), submit("test_pass")?).await;
+    assert!(matches!(denied, Err(ServerError::Forbidden(_))));
     Ok(())
 }
 

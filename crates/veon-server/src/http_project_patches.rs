@@ -20,7 +20,7 @@ use crate::http_projects::{
     find_work_item, invalid_patch, load_owned_project, save_updated_snapshot,
 };
 use crate::work_item_prerequisites::{Prerequisites, set_dependencies};
-use crate::work_item_verification::{require_review, update_scope, validate_status};
+use crate::work_item_verification::{HUMAN_SIGNOFF, require_review, update_scope, validate_status};
 
 pub(crate) async fn add_work_item_evidence(
     State(state): State<Arc<AppState>>,
@@ -36,17 +36,20 @@ pub(crate) async fn add_work_item_evidence(
         crate::project_access::Access::Contribute,
     )
     .await?;
-    if req.kind.trim().is_empty()
-        || req.reference.trim().is_empty()
-        || req.summary.trim().is_empty()
-    {
+    let kind = req.kind.trim();
+    if kind.eq_ignore_ascii_case(HUMAN_SIGNOFF) {
+        return Err(invalid_patch(
+            "use manual_signoff on the work item to record the reviewer and acceptance time",
+        ));
+    }
+    if kind.is_empty() || req.reference.trim().is_empty() || req.summary.trim().is_empty() {
         return Err(invalid_patch(
             "evidence kind, reference, and summary cannot be empty",
         ));
     }
     let evidence = EvidenceRecord {
         id: EvidenceId::new(),
-        kind: req.kind.trim().to_owned(),
+        kind: kind.to_owned(),
         reference: req.reference.trim().to_owned(),
         summary: req.summary.trim().to_owned(),
         verification_status: req
