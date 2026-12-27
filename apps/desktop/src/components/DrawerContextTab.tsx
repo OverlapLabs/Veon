@@ -12,7 +12,7 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
-import { discussionForDraft } from '../utils/round';
+import { activePin, discussionForDraft, latestBoundary } from '../utils/round';
 import { veonClient } from '../api/veonClient';
 import type {
   AiProvenance,
@@ -67,6 +67,8 @@ export function DrawerContextTab({
   const [submitting, setSubmitting] = useState(false);
 
   const discussion = discussionForDraft(snapshot);
+  const currentRound = latestBoundary(checkpoints)?.round_id ?? 0;
+  const [resolving, setResolving] = useState('');
   const handleSynthesizeCheckpoint = async () => {
     if (!discussion.messages.length) return;
     setSynthesizing(true);
@@ -127,12 +129,16 @@ export function DrawerContextTab({
   };
 
   const handleResolve = async (checkpointId: string) => {
+    if (resolving) return;
+    setResolving(checkpointId);
     try {
       const updated = await veonClient.resolveCheckpoint(room.id, checkpointId);
       onCheckpointSaved(updated);
       onToast('success', '已标记钉选信号为已解除');
     } catch (err) {
       onToast('error', `解除钉选失败：${String(err)}`);
+    } finally {
+      setResolving('');
     }
   };
 
@@ -367,7 +373,7 @@ export function DrawerContextTab({
           </div>
         ) : (
           [...checkpoints].reverse().map((cp) => {
-            const isPinned = cp.kind === 'blocked' || cp.kind === 'artifact';
+            const isPinned = activePin(cp, currentRound);
             return (
               <details key={cp.id} className="drawer-card context-detail checkpoint-item-card">
                 <summary>
@@ -388,23 +394,27 @@ export function DrawerContextTab({
                 </summary>
                 <div className="governance-summary-pills" style={{ marginBottom: 6 }}>
                   <span
-                    className={`workflow-pill ${cp.resets_context ? 'blue' : cp.resolved_at ? 'neutral' : 'amber'}`}
+                    className={`workflow-pill ${cp.resets_context ? 'blue' : isPinned ? 'amber' : 'neutral'}`}
                   >
                     {CHECKPOINT_LABELS[cp.kind]}
                   </span>
                   <span className="workflow-pill neutral">R{cp.round_id} · #{cp.boundary_seq}</span>
                   {cp.ai_provenance && <span className="workflow-pill neutral">AI 辅助</span>}
+                  {cp.kind === 'artifact' && !cp.resolved_at && !isPinned && (
+                    <span className="workflow-pill neutral">已随本轮结束</span>
+                  )}
                   {cp.resolved_at && <span className="workflow-pill green">已解除</span>}
                 </div>
                 <p style={{ whiteSpace: 'pre-wrap' }}>{cp.summary}</p>
-                {isPinned && !cp.resolved_at && !isArchived && (
+                {isPinned && !isArchived && (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
+                    disabled={!!resolving}
                     onClick={() => void handleResolve(cp.id)}
                   >
                     <CheckCircle2 size={12} />
-                    <span>标记已解除</span>
+                    <span>{resolving === cp.id ? '处理中…' : cp.kind === 'blocked' ? '标记已解除' : '取消置顶'}</span>
                   </button>
                 )}
               </details>

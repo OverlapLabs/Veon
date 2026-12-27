@@ -185,11 +185,18 @@ impl RoomActor {
                 "checkpoint {checkpoint_id} not found"
             )));
         };
-        if existing.resolved_at.is_none() {
-            existing.resolved_at = Some(Utc::now());
+        if existing.resets_context {
+            return Err(ServerError::InvalidPayload(
+                "only a pinned checkpoint can be resolved".to_owned(),
+            ));
         }
-        let updated = existing.clone();
+        if existing.resolved_at.is_some() {
+            return Ok(existing.clone());
+        }
+        let mut updated = existing.clone();
+        updated.resolved_at = Some(Utc::now());
         self.repo.save_checkpoint(&updated).await?;
+        existing.clone_from(&updated);
         self.emit(WsEvent::CheckpointUpdated(updated.clone()));
         Ok(updated)
     }
@@ -198,9 +205,11 @@ impl RoomActor {
         self.checkpoints
             .iter()
             .filter(|checkpoint| {
-                checkpoint.round_id == round_id
-                    && !checkpoint.resets_context
+                !checkpoint.resets_context
                     && checkpoint.resolved_at.is_none()
+                    && (checkpoint.round_id == round_id
+                        || (checkpoint.kind == CheckpointKind::Blocked
+                            && checkpoint.round_id < round_id))
             })
             .cloned()
             .collect()

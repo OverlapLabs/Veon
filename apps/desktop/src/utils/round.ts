@@ -9,6 +9,22 @@ export function latestBoundary(checkpoints: Checkpoint[]) {
   }, null);
 }
 
+// Blockers remain actionable until resolved. Artifacts belong to one round.
+export function activePin(checkpoint: Checkpoint, round: number) {
+  if (checkpoint.resets_context || checkpoint.resolved_at) return false;
+  return (checkpoint.kind === 'blocked' && checkpoint.round_id <= round)
+    || (checkpoint.kind === 'artifact' && checkpoint.round_id === round);
+}
+
+// Resolutions are final even if a create response or an older snapshot arrives late.
+export function mergeCheckpoints(current: Checkpoint[], received: Checkpoint[]) {
+  const byId = new Map(current.map((cp) => [cp.id, cp]));
+  for (const cp of received) {
+    if (!byId.get(cp.id)?.resolved_at) byId.set(cp.id, cp);
+  }
+  return [...byId.values()];
+}
+
 type Timeline = Pick<RoomSnapshotPayload, 'checkpoints' | 'messages'>;
 
 export function discussionPosition(snapshot: Timeline): DiscussionReview {

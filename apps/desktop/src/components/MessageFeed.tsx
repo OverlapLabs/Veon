@@ -17,7 +17,6 @@ import {
   History,
   Layers,
   PauseCircle,
-  Pin,
   Sparkles,
   X,
   ZoomIn,
@@ -40,7 +39,8 @@ import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
 import { findDecisionForMessage, latestRevision } from '../utils/decisionMessage';
 import { pendingHandoffs } from '../utils/pendingHandoffs';
 import { handoffSignoffs } from '../utils/handoffSignoffs';
-import { draftHistory, latestBoundary, roomHistory } from '../utils/round';
+import { PinnedSignals } from './PinnedSignals';
+import { activePin, draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
 import { MessageActions, SelectionBar } from './MessageActions';
 import { AgentReplyCard } from './AgentReplyCard';
@@ -75,7 +75,7 @@ interface MessageFeedProps {
   onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
   onTake: (messages: RoomMessage[], onDone?: () => void) => void;
   onSelectDecisionSource: (messages: RoomMessage[]) => void;
-  onResolveCheckpoint?: (checkpointId: string) => void;
+  onResolveCheckpoint?: (checkpointId: string) => Promise<void>;
   onStopTurn: (target?: StopTurnTarget) => Promise<void>;
   onDismissPreservedTurn: (turnRunId: string) => void;
 }
@@ -272,9 +272,7 @@ export function MessageFeed({
 
   const latestSealingCheckpoint = useMemo(() => latestBoundary(checkpoints), [checkpoints]);
   const activePinnedCheckpoints = useMemo(
-    () => checkpoints.filter((cp) =>
-      cp.round_id === (latestSealingCheckpoint?.round_id ?? 0) &&
-      (cp.kind === 'blocked' || cp.kind === 'artifact') && !cp.resolved_at),
+    () => checkpoints.filter((cp) => activePin(cp, latestSealingCheckpoint?.round_id ?? 0)),
     [checkpoints, latestSealingCheckpoint],
   );
 
@@ -1417,6 +1415,11 @@ export function MessageFeed({
         </div>
       )}
 
+      {!selectedAgent && activePinnedCheckpoints.length > 0 && (
+        <PinnedSignals key={room.id} pins={activePinnedCheckpoints}
+          onResolve={isArchived ? undefined : onResolveCheckpoint} />
+      )}
+
       <div
         ref={feedRef}
         className={`message-feed${hasWorkingFloat ? ' has-working-float' : ''}`}
@@ -1429,27 +1432,6 @@ export function MessageFeed({
         onTouchStart={cancelAutoScrollOnUserInput}
         onPointerDown={cancelAutoScrollOnUserInput}
       >
-        {activePinnedCheckpoints.length > 0 && !selectedAgent && (
-          <div className="pinned-signals-strip" aria-label="置顶阻塞与关键工件">
-            {activePinnedCheckpoints.map((cp) => (
-              <div key={cp.id} className={`pinned-signal-chip ${cp.kind}`}>
-                <Pin size={12} />
-                <strong>{cp.kind === 'blocked' ? '阻塞' : '工件'}</strong>
-                <span title={cp.summary}>{cp.title}</span>
-                {!isArchived && onResolveCheckpoint && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => onResolveCheckpoint(cp.id)}
-                  >
-                    标记已解除
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
         {historyCount > 0 && (
           <div className="round-history">
             <button
@@ -1554,7 +1536,8 @@ export function MessageFeed({
                     <strong>{item.checkpoint.title}</strong>
                     <span className="workflow-pill neutral">
                       R{item.checkpoint.round_id}
-                      {item.checkpoint.resets_context ? ' · 封口' : ' · 钉选'}
+                      {item.checkpoint.resets_context ? ' · 封口' : item.checkpoint.resolved_at ? ' · 已解除'
+                        : activePin(item.checkpoint, latestSealingCheckpoint?.round_id ?? 0) ? ' · 置顶' : ' · 已结束'}
                     </span>
                     <span className="msg-time">{formatShortTime(item.checkpoint.created_at)}</span>
                   </div>

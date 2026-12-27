@@ -119,12 +119,13 @@ fn render_pinned_checkpoints(out: &mut String, req: &TurnStartPayload) {
     if req.pinned_checkpoints.is_empty() {
         return;
     }
-    out.push_str("## Pinned Round Signals\n");
+    out.push_str("## Open Blockers and Current Round Artifacts\n");
     for checkpoint in &req.pinned_checkpoints {
         let _ = writeln!(
             out,
-            "- [{}] {}",
+            "- [{}] {} — {}",
             checkpoint.kind_label(),
+            checkpoint.title.trim(),
             checkpoint.summary.trim()
         );
     }

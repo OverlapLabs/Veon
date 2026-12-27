@@ -355,14 +355,14 @@ export function App() {
                     setTakeaway({ roomId, sources: messageSources(messages, activeSnapshot.participants, roomId), onDone });
                   }}
                   onSelectDecisionSource={selectDecisionSource}
-                  onResolveCheckpoint={(checkpointId) => {
-                    void veonClient
-                      .resolveCheckpoint(activeSnapshot.room.id, checkpointId)
-                      .then((cp) => {
-                        store.upsertCheckpointInRoom(cp);
-                        store.showToast('success', '已解除置顶信号');
-                      })
-                      .catch((err) => store.showToast('error', `解除失败：${String(err)}`));
+                  onResolveCheckpoint={async (checkpointId) => {
+                    try {
+                      const cp = await veonClient.resolveCheckpoint(activeSnapshot.room.id, checkpointId);
+                      store.upsertCheckpointInRoom(cp);
+                      store.showToast('success', cp.kind === 'blocked' ? '已解除阻塞' : '已取消工件置顶');
+                    } catch (err) {
+                      store.showToast('error', `解除失败：${String(err)}`);
+                    }
                   }}
                   onStopTurn={async (target?: { participantId?: string; turnRunId?: string }) => {
                     try {

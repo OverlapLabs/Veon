@@ -1,5 +1,6 @@
 import type { MentionDraft } from '../utils/draftMentions';
 import { mergeDecision } from '../utils/draftReview';
+import { mergeCheckpoints } from '../utils/round';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type {
@@ -342,6 +343,7 @@ export function useVeonStore() {
             ...snap,
             room: { ...snap.room, updated_at: updatedAt },
             messages: mergedMessages,
+            checkpoints: mergeCheckpoints(existing?.checkpoints ?? [], snap.checkpoints),
           },
         };
       });
@@ -577,7 +579,7 @@ export function useVeonStore() {
           ...prev,
           [checkpoint.room_id]: {
             ...existing,
-            checkpoints: upsertById(existing.checkpoints, checkpoint),
+            checkpoints: mergeCheckpoints(existing.checkpoints, [checkpoint]),
           },
         };
       });

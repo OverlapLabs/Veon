@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canResumeDiscussion, discussionForDraft, discussionPosition, discussionUpdates, draftHistory, roomHistory, unreadMentionsMe } from '../src/utils/round.ts';
+import { activePin, mergeCheckpoints, canResumeDiscussion, discussionForDraft, discussionPosition, discussionUpdates, draftHistory, roomHistory, unreadMentionsMe } from '../src/utils/round.ts';
 
 const old = { id: 'old', kind: 'chat', content: 'text', seq: 1 };
 const last = { id: 'last', boundary_seq: 1, round_id: 2, resets_context: true };
@@ -108,4 +108,25 @@ test('interrupted turns and image-only messages do not qualify as draft text', (
   for (const anchors of [undefined, messages]) {
     assert.deepEqual(discussionForDraft({ messages, checkpoints: [] }, anchors).messages, []);
   }
+});
+
+test('open blockers cross seals while artifacts only stay pinned for their own round', () => {
+  const blocker = { id: 'first', kind: 'blocked', round_id: 1, resets_context: false };
+  const artifact = { ...blocker, id: 'doc', kind: 'artifact' };
+  for (const cp of [blocker, artifact]) {
+    assert.equal(activePin(cp, 0), false);
+    assert.equal(activePin(cp, 1), true);
+    assert.equal(activePin({ ...cp, resolved_at: 'today' }, 1), false);
+  }
+  assert.equal(activePin(artifact, 2), false);
+  assert.equal(activePin(blocker, 4), true);
+  assert.equal(activePin(last, last.round_id), false);
+});
+
+test('late checkpoint events cannot revive a resolved blocker or remove a newer seal', () => {
+  const blocker = { id: 'first', kind: 'blocked', round_id: 1, resets_context: false };
+  const resolved = { ...blocker, resolved_at: 'today' };
+  const completed = mergeCheckpoints([blocker, last], [resolved]);
+  assert.deepEqual(completed, [resolved, last]);
+  assert.deepEqual(mergeCheckpoints(completed, [blocker]), completed);
 });

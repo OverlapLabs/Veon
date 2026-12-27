@@ -419,3 +419,54 @@ async fn followups_during_an_answer_survive_the_reply_and_restart() -> Result<()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn only_open_blockers_survive_seals_and_restart_until_explicitly_resolved() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let token = "dev:lin:Lin";
+    let client = Client::new();
+    let created: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth(token)
+        .json(&json!({"title":"Across rounds"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let id = created.room.id;
+    let post = |kind, title| post_checkpoint(&client, &base, token, id, kind, title, "summary");
+    let blocked = post("blocked", "Open dispute").await?;
+    let _ = post("artifact", "Expired example").await?;
+    let _ = post("manual_checkpoint", "Round one").await?;
+    let seal = post("scope_change", "Round two").await?;
+    let artifact = post("artifact", "New example").await?;
+    let restore = || RoomRegistry::with_repository(Arc::clone(state.rooms.repository()));
+    let room = restore().get_room(id).await?.context("room missing")?;
+    assert!(room.resolve_checkpoint(seal.id).await.is_err());
+    let human = &created.participants[0];
+    let agent = make_late_agent(id, human.owner_user_id);
+    room.upsert_participant(agent.clone()).await?;
+    let mut events = room.subscribe();
+    room.send_human_message(human.id, "Read baseline".into(), vec![agent.id], vec![])
+        .await?;
+    let turn = next_turn_start(&mut events).await?;
+    assert_eq!(turn.pinned_checkpoints, [blocked.clone(), artifact.clone()]);
+    assert_eq!(turn.round_summary, Some(seal.summary));
+    room.manual_stop().await?;
+    let resolved = room.resolve_checkpoint(blocked.id).await?;
+    assert!(resolved.resolved_at.is_some());
+    assert_eq!(room.resolve_checkpoint(blocked.id).await?, resolved);
+
+    let reopened = restore()
+        .get_room(id)
+        .await?
+        .context("missing after resolution")?;
+    let mut events = reopened.subscribe();
+    reopened
+        .send_human_message(human.id, "Anything else?".into(), vec![agent.id], vec![])
+        .await?;
+    let turn = next_turn_start(&mut events).await?;
+    assert_eq!(turn.pinned_checkpoints, [artifact]);
+    Ok(())
+}

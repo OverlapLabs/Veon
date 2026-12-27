@@ -6120,32 +6120,55 @@ code {
 }
 
 .pinned-signals-strip {
+  flex: none;
+  min-width: 0;
+  padding: 0 clamp(12px, 4cqw, 28px);
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+.pinned-signals-toggle, .pinned-signals-list {
+  display: block;
+  width: 100%;
+  max-width: var(--feed-max-w);
+  margin-inline: auto;
+}
+.pinned-signals-toggle {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.pinned-signal-chip {
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: var(--radius-md);
-  font-size: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  gap: 8px;
+  height: 36px;
+  color: var(--text-secondary);
+  text-align: left;
 }
-
-.pinned-signal-chip.blocked {
-  border-color: var(--status-red-border);
-  background: color-mix(in srgb, var(--status-red-bg) 55%, var(--bg-elevated));
-  color: var(--status-red);
+.pinned-signals-toggle:hover { color: var(--accent-primary); }
+.pinned-signals-strip .has-blocker { color: var(--status-amber-text); }
+.pinned-signals-toggle span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
-
-.pinned-signal-chip.artifact {
-  border-color: color-mix(in srgb, var(--accent-primary) 30%, var(--border-subtle));
-  color: var(--text-primary);
+.pinned-signals-toggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.pinned-signals-list[hidden] { display: none; }
+.pinned-signals-list {
+  max-height: min(30vh, 240px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.pinned-signals-list article { padding: 8px 0 12px; border-top: 1px solid var(--border-subtle); }
+.pinned-signals-list header { display: flex; gap: 8px; align-items: center; }
+.pinned-signals-list header strong { flex: 1; min-width: 0; }
+.pinned-signals-list header small { color: var(--text-muted); font-size: 12px; }
+.pinned-signals-list .btn { flex: none; }
+.pinned-signals-list p { margin: 4px 0 0; white-space: pre-wrap; color: var(--text-secondary); line-height: 1.6; }
+@container chat (max-width: 330px) {
+  .pinned-signals-list header { flex-wrap: wrap; gap: 4px; }
+  .pinned-signals-list header strong { order: 1; flex-basis: 100%; }
+  .pinned-signals-list .btn { margin-left: auto; }
 }
 
 .round-history {
