@@ -11,6 +11,7 @@ pub(crate) mod codex_rpc;
 pub(crate) mod codex_stream;
 pub mod process;
 pub mod prompt;
+mod prompt_attachments;
 mod thought;
 
 pub use antigravity::AntigravityAdapter;

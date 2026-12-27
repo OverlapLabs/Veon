@@ -2,6 +2,7 @@ pub mod adapter;
 pub mod discovery;
 pub mod error;
 pub mod extractor;
+mod extractor_parse;
 pub mod git_state;
 pub mod registry;
 pub mod runners;
@@ -9,9 +10,11 @@ pub mod sandbox;
 pub mod scrubber;
 pub mod session;
 pub mod state;
+mod state_prefs;
 pub mod synthesizer;
 pub mod transport;
 pub mod writeback;
+mod writeback_render;
 
 pub use adapter::{
     AdapterCliStatus, AgentAdapter, LocalTurnEvent, OutboundReviewPolicy, WriteBackOutcome,
