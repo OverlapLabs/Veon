@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { localTargets, messageSources, takeawayText, decisionSourceText } from '../src/utils/takeaway.ts';
+import { assignmentChoices, localTargets, messageSources, takeawayText, decisionSourceText } from '../src/utils/takeaway.ts';
 
 const mine = {
   id: 'mine', kind: 'agent', room_id: 'here', display_name: 'A', owner_user_id: 'me', device_id: 'mac',
@@ -43,4 +43,32 @@ test('taking a draft or superseded decision preserves its status and omits recor
   assert.match(draft.content, /offset.*drift/);
   assert.doesNotMatch(JSON.stringify(draft), /private/);
   assert.match(decisionSourceText({ ...decision, status: 'superseded' }).label, /已替代/);
+});
+
+test('private takeaways bundle only my chosen work, including human-only work, without requiring an invitation', () => {
+  const friend = { ...mine, id: 'theirs', owner_user_id: 'you' };
+  const human = { ...mine, id: 'human', kind: 'human' };
+  const action = { participant_id: 'mine', owner_user_id: 'me', title: '前端反馈', target_modules: ['ui'] };
+  const decision = {
+    room_id: 'here', status: 'confirmed', acks: [], agent_actions: [
+      action, { ...action, title: '撤销', boundary: '保持兼容' },
+      { ...action, participant_id: 'theirs', owner_user_id: 'you', target_modules: ['api'], title: '去重' },
+      { ...action, participant_id: null, title: '核对文案', target_modules: ['copy'] },
+      { ...action, participant_id: null, owner_user_id: null, title: '暂缓', target_modules: ['map'] },
+    ],
+  };
+  const members = [mine, friend, human];
+  const [own, agent] = assignmentChoices(decision, members, 'me');
+  assert.equal(own.targetId, null);
+  assert.match(own.content, /核对文案/);
+  assert.doesNotMatch(own.content, /前端反馈|撤销|去重|暂缓|map/);
+  assert.equal(agent.targetId, mine.id);
+  assert.match(agent.label, /2 项分工/);
+  assert.match(agent.content, /前端反馈[\s\S]*撤销[\s\S]*保持兼容/);
+  assert.match(agent.content, /请勿修改其他成员负责的 api/);
+  assert.doesNotMatch(agent.content, /去重|核对文案|暂缓|map/);
+  assert.deepEqual(assignmentChoices(decision, members, 'somebody'), []);
+  for (const status of ['draft', 'superseded']) {
+    assert.deepEqual(assignmentChoices({ ...decision, status }, members, 'me'), []);
+  }
 });

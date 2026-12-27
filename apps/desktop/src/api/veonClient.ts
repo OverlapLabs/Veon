@@ -823,10 +823,11 @@ export const veonClient = {
 
   async sendLocalHandoff(
     roomId: string, participantId: string, expectedSessionId: string, requestId: string, text: string,
+    decisionGuard?: import('../utils/takeaway').DecisionGuard,
   ): Promise<import('../utils/takeaway').LocalDelivery> {
     // Never route a personal prompt through the browser's HTTP/WebSocket fallback.
     if (!isTauriRuntime()) return 'manual';
-    return invoke('send_local_handoff', { roomId, participantId, expectedSessionId, requestId, text });
+    return invoke('send_local_handoff', { roomId, participantId, expectedSessionId, requestId, text, decisionGuard });
   },
 
   async sendMessage(

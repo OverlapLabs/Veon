@@ -459,7 +459,8 @@ export function App() {
                 }
                 void store.unmountSession(activeSnapshot.room.id, agent.id);
               }}
-              onTakeDecision={(decision) => setTakeaway({
+              onTakeDecision={(decision, assignedId) => setTakeaway({
+                decision, assignedId,
                 roomId: activeSnapshot.room.id, sources: [decisionSourceText(decision)],
               })}
               onOpenDraftModal={(decision?: DecisionRecord) => {
@@ -601,7 +602,7 @@ export function App() {
       )}
 
       {takeaway && activeSnapshot && takeaway.roomId === activeSnapshot.room.id && (
-        <TakeawayDialog seed={takeaway} participants={activeSnapshot.participants} userId={currentUser.user_id}
+        <TakeawayDialog seed={takeaway} decisions={activeSnapshot.decisions} participants={activeSnapshot.participants} userId={currentUser.user_id}
           deviceId={store.connection.device_id} sessions={store.localSessions} onToast={store.showToast}
           onClose={() => setTakeaway(null)} />
       )}

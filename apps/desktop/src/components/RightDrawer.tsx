@@ -57,7 +57,7 @@ interface RightDrawerProps {
   onToggleAgentDormant: (agent: ParticipantSummary) => Promise<void>;
   onResetAgentSession: (agent: ParticipantSummary) => Promise<void>;
   onDetachAgent: (agent: ParticipantSummary) => void;
-  onTakeDecision: (decision: DecisionRecord) => void;
+  onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;

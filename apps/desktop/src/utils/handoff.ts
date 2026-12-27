@@ -11,13 +11,14 @@ export function handoffTargets(actions: AgentActionItem[], participants: Partici
   return [...targets.values()];
 }
 
-export function personalActions(actions: AgentActionItem[], agent: ParticipantSummary) {
+export function personalActions(actions: AgentActionItem[], recipient: ParticipantSummary) {
   const assigned: string[] = [];
   const boundaries = new Set<string>();
   for (const action of actions) {
     if (!action.owner_user_id) continue;
     const modules = action.target_modules.join('、');
-    if (action.participant_id === agent.id && action.owner_user_id === agent.owner_user_id) {
+    const targetId = recipient.kind === 'human' ? null : recipient.id;
+    if (action.participant_id === targetId && action.owner_user_id === recipient.owner_user_id) {
       assigned.push([action.title, modules, action.expected_output, action.boundary].filter(Boolean).join(' · '));
     } else if (modules) {
       boundaries.add(`请勿修改其他成员负责的 ${modules}。`);

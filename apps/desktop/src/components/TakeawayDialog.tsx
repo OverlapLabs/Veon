@@ -1,16 +1,18 @@
 import { ChevronRight, Copy, LockKeyhole, Send, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
-import type { DiscoveredSession, ParticipantSummary } from '../types/protocol';
+import type { DecisionRecord, DiscoveredSession, ParticipantSummary } from '../types/protocol';
 import { extractProjectName, sessionDisplayTitle } from '../utils/sessionTree';
 import {
-  localTargets, MAX_TAKEAWAY_LENGTH, takeawayText, type LocalDelivery, type TakeawaySource,
+  assignmentChoices, localTargets, MAX_TAKEAWAY_LENGTH, takeawayText, type LocalDelivery, type TakeawaySource,
 } from '../utils/takeaway';
 import { adapterLabel } from './Avatar';
 
 export interface TakeawaySeed {
   roomId: string;
   sources: TakeawaySource[];
+  decision?: DecisionRecord;
+  assignedId?: string;
   onDone?: () => void;
 }
 
@@ -19,6 +21,7 @@ interface Props {
   userId: string;
   deviceId: string;
   participants: ParticipantSummary[];
+  decisions: DecisionRecord[];
   sessions: DiscoveredSession[];
   onClose: () => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
@@ -31,23 +34,35 @@ const receipt: Record<LocalDelivery, string> = {
   delivered: '已送入原会话',
 };
 
-export function TakeawayDialog({ seed, userId, deviceId, participants, sessions, onClose, onToast }: Props) {
+export function TakeawayDialog({ seed, userId, deviceId, participants, decisions, sessions, onClose, onToast }: Props) {
   const desktop = isTauriRuntime();
-  const candidates = localTargets(participants, seed.roomId, userId, desktop ? deviceId : null);
+  const { decision } = seed;
+  const choices = decision ? assignmentChoices(decision, participants, userId) : [];
+  const [assignmentId, setAssignmentId] = useState(seed.assignedId ?? '');
+  const choice = choices.find((item) => item.id === assignmentId);
+  const [changed, setChanged] = useState(false);
+  const stale = changed || Boolean(assignmentId && !choice) || Boolean(decision && !decisions.some((d) =>
+    d.id === decision.id && d.room_id === seed.roomId && d.version === decision.version &&
+    d.status === decision.status && d.title === decision.title && d.content === decision.content &&
+    JSON.stringify(d.rejected_options) === JSON.stringify(decision.rejected_options) &&
+    JSON.stringify(d.agent_actions) === JSON.stringify(decision.agent_actions)));
+  const local = localTargets(participants, seed.roomId, userId, desktop ? deviceId : null);
+  const candidates = local.filter((p) => !choice?.targetId || p.id === choice.targetId);
   const [sources, setSources] = useState(seed.sources);
   const [destination, setDestination] = useState(candidates.length === 1 ? candidates[0] : null);
   const target = candidates.find((p) => p.id === destination?.id &&
     p.local_session_ref === destination.local_session_ref && p.adapter_kind === destination.adapter_kind);
   const [instruction, setInstruction] = useState('');
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(seed.assignedId));
   const [copyFailed, setCopyFailed] = useState(false);
   const [result, setResult] = useState<LocalDelivery | 'sending' | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const requestId = useRef<string | null>(null);
   const sending = useRef(false);
-  const text = takeawayText(sources, instruction);
+  const text = takeawayText(choice ? [...sources, choice] : sources,
+    instruction.trim() || (choice ? '请复述我的任务和改动边界，指出需要先确认的问题。' : ''));
   const tooLong = text.length > MAX_TAKEAWAY_LENGTH;
-  const locked = result === 'sending' || result === 'unconfirmed';
+  const locked = stale || result === 'sending' || result === 'unconfirmed';
   const canSend = target && !locked && !tooLong && !text.includes('\0') && result !== 'manual';
 
   useEffect(() => {
@@ -77,8 +92,16 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, sessions,
     setResult('sending');
     const status = await veonClient.sendLocalHandoff(
       seed.roomId, target.id, target.local_session_ref, requestId.current, text,
-    ).catch(() => 'unconfirmed' as const);
+      decision && {
+        id: decision.id, version: decision.version, status: decision.status, assigned: Boolean(choice?.targetId),
+      },
+    ).catch((error) => String(error) === 'veon:decision-changed' ? 'changed' as const : 'unconfirmed' as const);
     sending.current = false;
+    if (status === 'changed') {
+      if (dialog.current?.open) { setChanged(true); setResult(null); }
+      else onToast('info', '决策已变化，未发送。');
+      return;
+    }
     if (status === 'delivered') finish(`已送入 ${target.display_name} 的原会话`);
     else if (dialog.current?.open) setResult(status);
     else onToast('info', receipt[status]);
@@ -110,7 +133,24 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, sessions,
           <button type="button" className="icon-btn" aria-label="关闭" title="关闭" onClick={onClose}><X size={17} /></button>
         </header>
         <div className="modal-body">
-          {candidates.length > 0 ? (
+          {choices.length > 0 && (
+            <div className="field">
+              <label htmlFor="take-scope">带回内容</label>
+              <select id="take-scope" className="select" value={assignmentId} disabled={locked}
+                onChange={(e) => {
+                  const next = choices.find((item) => item.id === e.target.value);
+                  const matches = local.filter((p) => !next?.targetId || p.id === next.targetId);
+                  setAssignmentId(e.target.value);
+                  setDestination(matches.length === 1 ? matches[0] : null);
+                  setExpanded(true);
+                  resetAttempt();
+                }}>
+                <option value="">仅结论与否决理由</option>
+                {choices.map((item) => <option key={item.id} value={item.id}>结论与分工 · {item.label}</option>)}
+              </select>
+            </div>
+          )}
+          {stale ? <p role="alert">决策或分工已变化，请关闭后重新查看。</p> : candidates.length > 0 ? (
             <div className="field">
               <label htmlFor="take-target">目标会话</label>
               <select id="take-target" className="select" disabled={locked} value={target?.id ?? ''}
@@ -137,7 +177,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, sessions,
           </div>
           <button className="discussion-preview-toggle" type="button" aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}>
-            <ChevronRight size={15} />预览内容 · {sources.length} 项
+            <ChevronRight size={15} />预览内容 · {choice ? '含本人分工' : `${sources.length} 项`}
             {sources.some((s) => s.hasAttachments) && '（仅文字）'}
           </button>
           {expanded && (
@@ -154,7 +194,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, sessions,
               <textarea readOnly value={text} rows={7} aria-label="完整发送内容" className="textarea" onFocus={(e) => e.target.select()} />
             </div>
           )}
-          <p className="discussion-private"><LockKeyhole size={13} />仅供本人只读讨论，回复不会自动回群。</p>
+          <p className="discussion-private"><LockKeyhole size={13} />{choice ? '仅本人可见，不会签收或回传进度。' : '仅供本人只读讨论，回复不会自动回群。'}</p>
           {tooLong && <p role="alert">内容超过 {MAX_TAKEAWAY_LENGTH} 字符，请缩减选区或复制。</p>}
           {copyFailed && <p role="alert">剪贴板不可用，请在预览中手动复制。</p>}
           {result && <p role="status">{result === 'sending' ? '正在发送，关闭后会继续…' : receipt[result]}</p>}
@@ -162,7 +202,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, sessions,
         <footer className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>{result === 'sending' ? '后台发送' : '取消'}</button>
           <button type="button" className={`btn ${candidates.length && !tooLong ? 'btn-secondary' : 'btn-primary'}`}
-            disabled={result === 'sending'} onClick={copy}><Copy size={14} />复制内容</button>
+            disabled={stale || result === 'sending'} onClick={copy}><Copy size={14} />复制内容</button>
           {candidates.length > 0 && !tooLong && (
             <button type="button" className="btn btn-primary" disabled={!canSend} onClick={deliver}>
               <Send size={14} />{result === 'busy' ? '重试原会话' : result === 'sending' ? '发送中…' : '发送到会话'}

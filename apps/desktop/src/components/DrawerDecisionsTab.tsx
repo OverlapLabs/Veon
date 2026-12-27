@@ -26,11 +26,13 @@ import type {
 import { DecisionProgress, HandoffChip, handoffReceipt, verification } from './DecisionProgress';
 import { formatShortTime } from './Avatar';
 
+type Signoff = HandoffStrategy | 'ack_only';
+
 interface DrawerDecisionsTabProps {
   snapshot: RoomSnapshotPayload;
   focus: { id: string } | null;
   currentUserId: string;
-  onTakeDecision: (decision: DecisionRecord) => void;
+  onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onGenerateRoadmapPatch?: (decision: DecisionRecord) => void;
@@ -66,7 +68,7 @@ export function DrawerDecisionsTab({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [autoWriteback, setAutoWriteback] = useState<boolean | null>(null);
   const [settingsError, setSettingsError] = useState(false);
-  const [strategyByKey, setStrategyByKey] = useState<Record<string, HandoffStrategy>>({});
+  const [strategyByKey, setStrategyByKey] = useState<Record<string, Signoff>>({});
   const [rejectingKey, setRejectingKey] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
@@ -176,13 +178,12 @@ export function DrawerDecisionsTab({
     }
   };
 
-  const strategyFor = (key: string, ack: DecisionAck): HandoffStrategy =>
-    strategyByKey[key] ?? (!desktop || ack.detail === 'veon:no-workspace' ? 'gui_handoff_only' : 'fork_new_session');
+  const strategyFor = (key: string): Signoff => strategyByKey[key] ?? 'ack_only';
 
   const handleAdoptHandoff = async (decision: DecisionRecord, ack: DecisionAck, copyOnly = false) => {
     const participantId = ack.participant_id;
     const key = `${decision.id}::${participantId}`;
-    const strategy = strategyFor(key, ack);
+    const strategy = strategyFor(key);
     const agent = participantById.get(participantId);
     if (!agent || agent.status === 'detached' || agent.owner_user_id !== currentUserId) return;
     setBusyKey(`adopt:${key}`);
@@ -200,6 +201,8 @@ export function DrawerDecisionsTab({
           return;
         }
         detail = '本次仅复制交接指令，请粘贴到会话继续。';
+      } else if (strategy === 'ack_only') {
+        detail = '本人已采纳分工。';
       } else {
         const res = await veonClient.applyLocalDecisionWriteback({
           room_id: room.id,
@@ -215,11 +218,11 @@ export function DrawerDecisionsTab({
         participant_id: participantId,
         status: 'adopted',
         detail,
-        handoff_strategy: strategy,
+        handoff_strategy: strategy === 'ack_only' ? undefined : strategy,
       });
       onDecisionSaved(updated);
       setExpandedAck(null);
-      onToast('success', copied ? '已采纳并复制交接指令' : '已采纳并写入文件，请手动复制下方指令');
+      onToast('success', strategy === 'ack_only' ? '已采纳分工' : copied ? '已采纳并复制交接指令' : '已采纳并写入文件，请手动复制下方指令');
     } catch (err) {
       onToast('error', `采纳交接失败：${String(err)}`);
     } finally {
@@ -305,6 +308,14 @@ export function DrawerDecisionsTab({
           const expanded = expandedId === d.id;
           const overdue = isDraftOverdue(d);
           const assigned = handoffTargets(d.agent_actions, participants, room.id);
+          const assigneeName = (pid: string | null, owner: string | null) => {
+            if (pid) {
+              const agent = assigned.find((p) => p.id === pid);
+              return agent ? decisionAgentName(agent, participants) : '会话不可用';
+            }
+            if (!owner) return '待分配';
+            return participants.find((p) => p.kind === 'human' && p.owner_user_id === owner)?.display_name ?? '原成员';
+          };
           return (
             <div
               key={d.id}
@@ -364,13 +375,9 @@ export function DrawerDecisionsTab({
                     <ul>
                       {d.agent_actions.map((act, idx) => (
                         <li key={idx}>
-                          <b>{act.participant_id
-                            ? assigned.find((p) => p.id === act.participant_id)?.display_name ?? '会话不可用'
-                            : act.owner_user_id
-                              ? participants.find((p) => p.kind === 'human' && p.owner_user_id === act.owner_user_id)?.display_name ?? '原成员'
-                              : '待分配'} · {act.title}</b>
+                          <b>{assigneeName(act.participant_id, act.owner_user_id)} · {act.title || act.expected_output}</b>
                           {act.target_modules.length > 0 && <div>{act.target_modules.join('、')}</div>}
-                          {act.expected_output && <div>交付 · {act.expected_output}</div>}
+                          {act.title && act.expected_output && <div>交付 · {act.expected_output}</div>}
                           {act.boundary && <div>边界 · {act.boundary}</div>}
                         </li>
                       ))}
@@ -534,23 +541,30 @@ export function DrawerDecisionsTab({
                               onFocus={(e) => e.currentTarget.select()} />
                           )}
                           {detailExpanded && canSignOff && (
-                            <div className="handoff-signoff-bar">
-                              {desktop && <select
+                            <div className="handoff-signoff-bar handoff-choices">
+                              <button type="button" className="btn btn-secondary btn-sm"
+                                disabled={Boolean(busyKey)} onClick={() => onTakeDecision(d, ack.participant_id)}>
+                                <ArrowUpRight size={13} />带回分工
+                              </button>
+                              <select
                                 className="select"
                                 aria-label={`${ackAgentName} 的交接方式`}
                                 disabled={Boolean(busyKey)}
-                                value={strategyFor(ackKey, ack)}
+                                value={strategyFor(ackKey)}
                                 onChange={(e) =>
                                   setStrategyByKey((prev) => ({
                                     ...prev,
-                                    [ackKey]: e.target.value as HandoffStrategy,
+                                    [ackKey]: e.target.value as Signoff,
                                   }))
                                 }
                               >
-                                <option value="fork_new_session">分叉会话</option>
-                                <option value="continue_in_place">沿用会话</option>
-                                <option value="gui_handoff_only">仅复制指令</option>
-                              </select>}
+                                <option value="ack_only">仅采纳</option>
+                                <option value="gui_handoff_only">采纳并复制指令</option>
+                                {desktop && <>
+                                  <option value="continue_in_place">写入文件 · 沿用会话</option>
+                                  <option value="fork_new_session">写入文件 · 分叉会话</option>
+                                </>}
+                              </select>
                               <button
                                 type="button"
                                 className="btn btn-primary btn-sm"
@@ -558,7 +572,8 @@ export function DrawerDecisionsTab({
                                 onClick={() => void handleAdoptHandoff(d, ack)}
                               >
                                 {busyKey === `adopt:${ackKey}` ? '签收中…'
-                                  : strategyFor(ackKey, ack) === 'gui_handoff_only' ? '采纳并复制' : '采纳'}
+                                  : strategyFor(ackKey) === 'gui_handoff_only' ? '采纳并复制'
+                                    : strategyFor(ackKey) === 'ack_only' ? '采纳' : '采纳并写入'}
                               </button>
                               <button
                                 type="button"

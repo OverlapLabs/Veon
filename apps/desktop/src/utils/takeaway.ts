@@ -1,5 +1,15 @@
 import type { DecisionRecord, ParticipantSummary, RoomMessage } from '../types/protocol';
 
+import { handoffTargets, personalActions } from './handoff.ts';
+import { decisionAgentName } from './decisionAgent.ts';
+
+export interface DecisionGuard {
+  id: string;
+  version: number;
+  status: DecisionRecord['status'];
+  assigned: boolean;
+}
+
 export interface TakeawaySource {
   id: string;
   label: string;
@@ -46,6 +56,25 @@ export function decisionSourceText(decision: DecisionRecord): TakeawaySource {
       ...decision.rejected_options.map((r) => `否决方案「${r.option}」 ${r.reason}`),
     ].join('\n'),
   };
+}
+
+// Taking something privately never accepts a group invitation or redirects an assigned session.
+export function assignmentChoices(decision: DecisionRecord, participants: ParticipantSummary[], userId: string) {
+  if (decision.status !== 'confirmed') return [];
+  const mine = participants.filter((p) => p.room_id === decision.room_id && p.owner_user_id === userId);
+  const targets = handoffTargets(decision.agent_actions, mine, decision.room_id);
+  const human = mine.find((p) => p.kind === 'human' && p.status !== 'detached');
+  if (human) targets.unshift(human);
+  return targets.flatMap((p) => {
+    const targetId = p.kind === 'agent' ? p.id : null;
+    const actions = decision.agent_actions.filter((a) => a.participant_id === targetId && a.owner_user_id === userId);
+    if (!actions.length) return [];
+    const label = targetId ? decisionAgentName(p, participants) : '我本人';
+    return [{
+      id: p.id, targetId, label: `${label} · ${actions.length} 项分工`,
+      content: personalActions(decision.agent_actions, p),
+    }];
+  });
 }
 
 export function takeawayText(sources: TakeawaySource[], instruction: string) {
