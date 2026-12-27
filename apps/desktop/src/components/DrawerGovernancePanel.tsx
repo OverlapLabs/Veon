@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Shield, Trash2 } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
-import type {
-  CodeownerRule,
-  ParticipantSummary,
-  RoomSummary,
-} from '../types/protocol';
+import type { ParticipantSummary, RoomGovernancePolicy, RoomSummary } from '../types/protocol';
+import { addPathOwner, normalizedPrefix, ruleDraft, ruleReview, type RuleDraft } from '../utils/governance';
+import { useRoomRuleEdit } from './RoomRuleEdits';
 
 interface DrawerGovernancePanelProps {
   room: RoomSummary;
@@ -16,288 +14,224 @@ interface DrawerGovernancePanelProps {
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
 
+interface ReviewersProps {
+  label: string;
+  humans: ParticipantSummary[];
+  selected: string[];
+  onChange: (members: string[]) => void;
+}
+
+function Reviewers({ label, humans, selected, onChange }: ReviewersProps) {
+  return (
+    <div role="group" aria-label={label}>
+      <span>{label}</span>
+      <div className="file-toggle-grid">
+        {humans.map(({ owner_user_id: id, display_name }) => {
+          const on = selected.includes(id);
+          return (
+            <button key={id} type="button" aria-pressed={on} className={`file-toggle${on ? ' selected' : ''}`}
+              onClick={() => onChange(on ? selected.filter((item) => item !== id) : [...selected, id])}>
+              {display_name}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function DrawerGovernancePanel({
-  room,
-  humans,
-  currentUserId,
-  isArchived,
-  onRoomUpdated,
-  onToast,
+  room, humans, currentUserId, isArchived, onRoomUpdated, onToast,
 }: DrawerGovernancePanelProps) {
   const [expanded, setExpanded] = useState(false);
-  const [driUserId, setDriUserId] = useState(room.dri_user_id ?? room.created_by);
-  const [delegateUserId, setDelegateUserId] = useState(
-    room.governance_policy.delegate_user_id ?? '',
-  );
-  const [requiredReviewers, setRequiredReviewers] = useState<string[]>(
-    room.governance_policy.required_reviewer_user_ids,
-  );
-  const [emergencyUsers, setEmergencyUsers] = useState<string[]>(
-    room.governance_policy.emergency_override_user_ids,
-  );
-  const [timeoutMinutes, setTimeoutMinutes] = useState(
-    room.governance_policy.escalation_timeout_minutes
-      ? String(room.governance_policy.escalation_timeout_minutes)
-      : '',
-  );
-  const [codeownerRules, setCodeownerRules] = useState<CodeownerRule[]>(
-    room.governance_policy.codeowner_rules,
-  );
-  const [newPrefix, setNewPrefix] = useState('');
-  const [newOwnerUid, setNewOwnerUid] = useState(humans[0]?.owner_user_id ?? '');
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setDriUserId(room.dri_user_id ?? room.created_by);
-    setDelegateUserId(room.governance_policy.delegate_user_id ?? '');
-    setRequiredReviewers(room.governance_policy.required_reviewer_user_ids);
-    setEmergencyUsers(room.governance_policy.emergency_override_user_ids);
-    setTimeoutMinutes(
-      room.governance_policy.escalation_timeout_minutes
-        ? String(room.governance_policy.escalation_timeout_minutes)
-        : '',
-    );
-    setCodeownerRules(room.governance_policy.codeowner_rules);
-  }, [room]);
-
+  const [edit, setEdit] = useRoomRuleEdit(room.id);
+  const saved = room.governance_policy;
   const activeDri = room.dri_user_id ?? room.created_by;
-  const canEdit =
-    !isArchived && (currentUserId === activeDri || currentUserId === room.created_by);
-  const userName = (uid: string) =>
-    humans.find((h) => h.owner_user_id === uid)?.display_name ?? uid.slice(0, 8);
+  const canEdit = !isArchived && (currentUserId === activeDri || currentUserId === room.created_by);
+  const userName = (uid: string) => humans.find((h) => h.owner_user_id === uid)?.display_name ?? '原成员';
+  const draft = edit && ruleReview(room, edit.draft).changed
+    ? edit.draft : { ...ruleDraft(room), owner: edit?.draft.owner ?? '' };
+  const { policy, prefix } = draft;
+  const { stale, applied, changed, issue, request } = ruleReview(room, draft);
+  const busy = edit?.busy;
+  const owner = draft.owner || humans[0]?.owner_user_id || '';
+  const nextRules = addPathOwner(policy.codeowner_rules, prefix, owner);
+  const duplicate = normalizedPrefix(prefix) && nextRules === policy.codeowner_rules;
+  const options = humans.map((h) =>
+    <option key={h.owner_user_id} value={h.owner_user_id}>{h.display_name}</option>);
 
-  const handleSave = async () => {
-    setSaving(true);
+  function update(patch: Partial<RuleDraft>) {
+    const next = { ...draft, ...patch };
+    setEdit(ruleReview(room, next).changed || next.owner ? { draft: next, error: edit?.error } : undefined);
+  }
+
+  function updatePolicy(patch: Partial<RoomGovernancePolicy>) {
+    update({ policy: { ...policy, ...patch } });
+  }
+
+  function addRule() {
+    if (nextRules === policy.codeowner_rules) return;
+    update({ policy: { ...policy, codeowner_rules: nextRules }, prefix: '' });
+  }
+
+  function finish() {
+    setEdit();
+    setExpanded(false);
+    onToast('success', '已保存决策规则');
+  }
+
+  async function refresh() {
+    if (busy) return;
+    setEdit({ draft, busy: 'refreshing' });
     try {
-      const parsedTimeout = Number.parseInt(timeoutMinutes.trim(), 10);
-      const updated = await veonClient.updateRoomGovernance(room.id, {
-        dri_user_id: driUserId || undefined,
-        governance_policy: {
-          ...room.governance_policy,
-          delegate_user_id: delegateUserId || null,
-          required_reviewer_user_ids: requiredReviewers,
-          codeowner_rules: codeownerRules,
-          escalation_timeout_minutes:
-            Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : null,
-          emergency_override_user_ids: emergencyUsers,
-        },
-      });
-      onRoomUpdated(updated);
-      setExpanded(false);
-      onToast('success', '已更新群治理与 DRI 规则');
-    } catch (err) {
-      onToast('error', `更新治理规则失败：${String(err)}`);
-    } finally {
-      setSaving(false);
+      const latest = await veonClient.getRoomSnapshot(room.id);
+      onRoomUpdated(latest.room);
+      if (ruleReview(latest.room, draft).applied) finish();
+      else setEdit({ draft });
+    } catch {
+      setEdit({ draft, error: '刷新失败，已保留编辑。' });
     }
-  };
+  }
 
-  const addCodeowner = () => {
-    const prefix = newPrefix.trim();
-    if (!prefix || !newOwnerUid) return;
-    setCodeownerRules((prev) => [
-      ...prev,
-      { path_prefix: prefix, required_reviewer_user_ids: [newOwnerUid] },
-    ]);
-    setNewPrefix('');
-  };
+  async function save() {
+    if (!canEdit || busy || !request || edit?.error) return;
+    setEdit({ draft, busy: 'saving' });
+    try {
+      const updated = await veonClient.updateRoomGovernance(room.id, request);
+      onRoomUpdated(updated);
+      if (!ruleReview(updated, draft).applied) {
+        setEdit({ draft, error: '服务端未应用这次修改。' });
+        return;
+      }
+      finish();
+    } catch {
+      setEdit({ draft, error: '未确认保存结果，已保留编辑。' });
+    }
+  }
 
   return (
-    <div className="drawer-card governance-card">
+    <section className="drawer-card governance-card" aria-label="决策规则">
       <div className="workflow-section-head">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <Shield size={13} style={{ color: 'var(--accent-primary)', flex: 'none' }} />
-          <strong style={{ fontSize: 12.5 }}>决策治理 · DRI {userName(activeDri)}</strong>
-        </div>
+        <strong><Shield size={13} />决策规则 · {userName(activeDri)} 拍板</strong>
         {canEdit && (
-          <button
-            type="button"
-            className="drawer-inline-toggle"
-            style={{ margin: 0 }}
-            aria-expanded={expanded}
-            onClick={() => setExpanded((v) => !v)}
-          >
+          <button type="button" className="drawer-inline-toggle" aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}>
             {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            <span>{expanded ? '收起' : '配置'}</span>
+            {expanded ? '收起' : changed ? '继续编辑' : '配置'}
           </button>
         )}
       </div>
-
       <div className="governance-summary-pills">
-        {humans.length <= 1 ? (
-          <span className="workflow-pill green">单人快捷模式（免会签）</span>
-        ) : (
+        {humans.length <= 1 ? <span className="workflow-pill green">单人免会签</span> : (
           <span className="workflow-pill neutral">
-            多人协作 · {requiredReviewers.length} 名默认会签人
+            {saved.required_reviewer_user_ids.length ? `默认 ${saved.required_reviewer_user_ids.length} 人会签` : '按需会签'}
           </span>
         )}
-        {room.governance_policy.codeowner_rules.length > 0 && (
-          <span className="workflow-pill neutral">
-            {room.governance_policy.codeowner_rules.length} 条 Codeowners
-          </span>
+        {saved.delegate_user_id && <span className="workflow-pill neutral">{userName(saved.delegate_user_id)} 代理</span>}
+        {saved.codeowner_rules.length > 0 && <span className="workflow-pill neutral">路径 {saved.codeowner_rules.length}</span>}
+        {saved.escalation_timeout_minutes && (
+          <span className="workflow-pill neutral">{saved.escalation_timeout_minutes} 分钟提醒</span>
         )}
-        {room.governance_policy.escalation_timeout_minutes && (
-          <span className="workflow-pill amber">
-            会签提醒 {room.governance_policy.escalation_timeout_minutes} 分钟
-          </span>
-        )}
+        {changed && canEdit && !expanded && <span className="workflow-pill amber">
+          {busy ? '处理中' : stale ? '需核对' : applied ? '已生效' : '未保存'}
+        </span>}
       </div>
 
       {expanded && canEdit && (
         <div className="governance-editor">
-          <label className="agent-runtime-field">
-            <span>拍板人 (DRI)</span>
-            <select
-              className="select"
-              value={driUserId}
-              onChange={(e) => setDriUserId(e.target.value)}
-            >
-              {humans.map((h) => (
-                <option key={h.owner_user_id} value={h.owner_user_id}>
-                  {h.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="agent-runtime-field">
-            <span>代理 DRI</span>
-            <select
-              className="select"
-              value={delegateUserId}
-              onChange={(e) => setDelegateUserId(e.target.value)}
-            >
-              <option value="">无代理</option>
-              {humans.map((h) => (
-                <option key={h.owner_user_id} value={h.owner_user_id}>
-                  {h.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="agent-runtime-field">
-            <span>草案超时提示（分钟，留空关闭）</span>
-            <input
-              type="number"
-              min={5}
-              className="input"
-              value={timeoutMinutes}
-              onChange={(e) => setTimeoutMinutes(e.target.value)}
-              placeholder="例如 240"
-            />
-          </label>
-
-          {humans.length > 1 && (
-            <>
-              <div className="agent-runtime-field">
-                <span>默认必审会签人</span>
-                <div className="file-toggle-grid">
-                  {humans.map((h) => {
-                    const on = requiredReviewers.includes(h.owner_user_id);
-                    return (
-                      <button
-                        key={h.owner_user_id}
-                        type="button"
-                        className={`file-toggle${on ? ' selected' : ''}`}
-                        onClick={() =>
-                          setRequiredReviewers((prev) =>
-                            on
-                              ? prev.filter((id) => id !== h.owner_user_id)
-                              : [...prev, h.owner_user_id],
-                          )
-                        }
-                      >
-                        {h.display_name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="agent-runtime-field">
-                <span>紧急变更覆盖授权成员</span>
-                <div className="file-toggle-grid">
-                  {humans.map((h) => {
-                    const on = emergencyUsers.includes(h.owner_user_id);
-                    return (
-                      <button
-                        key={h.owner_user_id}
-                        type="button"
-                        className={`file-toggle${on ? ' selected' : ''}`}
-                        onClick={() =>
-                          setEmergencyUsers((prev) =>
-                            on
-                              ? prev.filter((id) => id !== h.owner_user_id)
-                              : [...prev, h.owner_user_id],
-                          )
-                        }
-                      >
-                        {h.display_name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
-          )}
-
-          <div className="agent-runtime-field">
-            <span>Codeowners 路径规则</span>
-            {codeownerRules.map((rule, idx) => (
-              <div key={idx} className="codeowner-rule-row">
-                <code>{rule.path_prefix}</code>
-                <span>→ {rule.required_reviewer_user_ids.map(userName).join('、')}</span>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => setCodeownerRules((prev) => prev.filter((_, i) => i !== idx))}
-                  aria-label="删除规则"
-                >
-                  <Trash2 size={12} />
-                </button>
-              </div>
-            ))}
-            <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-              <input
-                className="input"
-                value={newPrefix}
-                onChange={(e) => setNewPrefix(e.target.value)}
-                placeholder="路径前缀如 crates/veon-server"
-              />
-              <select
-                className="select"
-                style={{ width: 96, flex: 'none' }}
-                value={newOwnerUid}
-                onChange={(e) => setNewOwnerUid(e.target.value)}
-              >
-                {humans.map((h) => (
-                  <option key={h.owner_user_id} value={h.owner_user_id}>
-                    {h.display_name}
-                  </option>
-                ))}
+          <fieldset disabled={!!busy || stale}>
+            <label className="agent-runtime-field">
+              <span>拍板人</span>
+              <select className="select" value={draft.dri} onChange={(e) => update({ dri: e.target.value })}>
+                {options}
               </select>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={addCodeowner}
-                disabled={!newPrefix.trim()}
-              >
-                <Plus size={12} />
-              </button>
-            </div>
-          </div>
+            </label>
+            {humans.length > 1 && (
+              <>
+                <label className="agent-runtime-field">
+                  <span>代理人</span>
+                  <select className="select" value={policy.delegate_user_id ?? ''}
+                    onChange={(e) => updatePolicy({ delegate_user_id: e.target.value || null })}>
+                    <option value="">无代理</option>
+                    {options}
+                  </select>
+                </label>
+                <Reviewers label="默认会签人" humans={humans} selected={policy.required_reviewer_user_ids}
+                  onChange={(ids) => updatePolicy({ required_reviewer_user_ids: ids })} />
+              </>
+            )}
+            <details>
+              <summary>会签提醒、路径与紧急授权</summary>
+              <label className="agent-runtime-field">
+                <span>提醒时间</span>
+                <input className="input" inputMode="numeric" value={draft.timeout} aria-label="会签提醒分钟数"
+                  onChange={(e) => update({ timeout: e.target.value })} placeholder="分钟，留空关闭" />
+              </label>
+              <div className="governance-paths">
+                <span>按文件路径会签</span>
+                {policy.codeowner_rules.map((rule, idx) => (
+                  <div key={idx} className="codeowner-rule-row">
+                    <code>{rule.path_prefix}</code>
+                    <span>→ {rule.required_reviewer_user_ids.map(userName).join('、')}</span>
+                    <button type="button" className="icon-btn" title="移除路径规则"
+                      aria-label={`移除路径规则 ${rule.path_prefix}`}
+                      onClick={() => updatePolicy({ codeowner_rules: policy.codeowner_rules.filter((_, i) => i !== idx) })}>
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+                <div className="governance-path-input">
+                  <input className="input" value={prefix} aria-label="路径前缀" placeholder="如 apps/desktop/"
+                    onChange={(e) => update({ prefix: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        addRule();
+                      }
+                    }} />
+                  <select className="select" aria-label="路径会签人" value={owner}
+                    onChange={(e) => update({ owner: e.target.value })}>
+                    {options}
+                  </select>
+                  <button type="button" className="btn btn-secondary btn-sm" title="添加路径规则"
+                    aria-label="添加路径规则" onClick={addRule} disabled={nextRules === policy.codeowner_rules}>
+                    <Plus size={14} />
+                  </button>
+                </div>
+              </div>
+              {humans.length > 1 && (
+                <Reviewers label="可紧急跳过会签的成员" humans={humans} selected={policy.emergency_override_user_ids}
+                  onChange={(ids) => updatePolicy({ emergency_override_user_ids: ids })} />
+              )}
+            </details>
+          </fieldset>
 
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={saving}
-            onClick={() => void handleSave()}
-          >
-            {saving ? '保存中…' : '保存治理规则'}
-          </button>
+          {busy ? <span role="status">{busy === 'saving' ? '正在保存…' : '正在刷新…'}</span>
+            : stale ? <span role="alert">他人已更新群规则。已保留你的编辑，载入新版会放弃这些修改。</span>
+            : changed && applied ? <span role="status">相同设置已生效，无需重复保存。</span>
+            : edit?.error ? <span role="alert">{edit.error}</span>
+            : issue && <span role="alert">{duplicate ? '该路径已指定此人，请清空输入或更换成员。' : issue}</span>}
+          <div className="governance-actions">
+            {stale || (changed && applied) ? (
+              <button type="button" className="btn btn-secondary btn-sm" disabled={!!busy} onClick={() => setEdit()}>
+                {stale ? '放弃修改，载入新版' : '使用已保存设置'}
+              </button>
+            ) : (
+              <>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy}
+                  onClick={() => { setEdit(); setExpanded(false); }}>{changed ? '放弃修改' : '取消'}</button>
+                {edit?.error || busy === 'refreshing' ? (
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={!!busy}
+                    onClick={() => void refresh()}>刷新规则</button>
+                ) : (
+                  <button type="button" className="btn btn-primary btn-sm" disabled={!!busy || !request}
+                    onClick={() => void save()}>保存规则</button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

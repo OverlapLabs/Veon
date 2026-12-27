@@ -21,6 +21,7 @@ import { RoadmapPatchModal } from './components/RoadmapPatchModal';
 import { RoomInviteDialog } from './components/RoomInviteDialog';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
+import { RoomRuleEdits } from './components/RoomRuleEdits';
 import { TakeawayDialog, type TakeawaySeed } from './components/TakeawayDialog';
 import { decisionSourceText, messageSources } from './utils/takeaway';
 import { localSessionBindings, sessionKey } from './utils/sessionTree';
@@ -234,7 +235,7 @@ export function App() {
     }
   };
 
-  return (
+  const workspace = (
     <div className="workspace-shell">
       <div className="window-drag-strip" data-tauri-drag-region />
 
@@ -668,4 +669,7 @@ export function App() {
       )}
     </div>
   );
+  return <RoomRuleEdits key={JSON.stringify([store.connection.server_url, currentUser.user_id])}>
+    {workspace}
+  </RoomRuleEdits>;
 }

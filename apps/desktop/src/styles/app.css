@@ -6017,6 +6017,15 @@ code {
   flex-direction: column;
   gap: 8px;
 }
+.governance-card .workflow-section-head strong {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.governance-card .workflow-section-head svg { flex: none; color: var(--accent-primary); }
+.governance-card .drawer-inline-toggle { margin: 0; flex: none; }
 
 .governance-summary-pills {
   display: flex;
@@ -6031,7 +6040,33 @@ code {
   gap: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
 }
+.governance-editor fieldset {
+  display: grid;
+  gap: 10px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.governance-editor .file-toggle-grid { margin-top: 5px; }
+.governance-editor .file-toggle { font-family: inherit; }
+.governance-editor summary { cursor: pointer; padding-block: 4px; }
+.governance-editor summary:hover { color: var(--accent-primary); }
+.governance-editor details > :not(summary) { margin-top: 10px; }
+.governance-editor [role="alert"] { color: var(--status-amber-text); }
+.governance-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.governance-paths { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); }
+.governance-path-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 30%) auto;
+  gap: 5px;
+}
+.governance-path-input :is(.select, .input) { padding: 4px 6px; min-width: 0; font-size: 12px; }
 
 .codeowner-rule-row {
   display: flex;
@@ -6041,7 +6076,9 @@ code {
   padding: 3px 6px;
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
+  overflow-wrap: anywhere;
 }
+.codeowner-rule-row code { max-width: 50%; }
 
 .codeowner-rule-row span {
   flex: 1;
