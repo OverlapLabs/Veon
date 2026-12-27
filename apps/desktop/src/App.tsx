@@ -37,6 +37,7 @@ export function App() {
   // The room feed is the primary work surface. Context stays closed until the user asks for it.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
+  const [decisionFocus, setDecisionFocus] = useState<{ id: string } | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
   const [inviteModal, setInviteModal] = useState<{
@@ -78,6 +79,7 @@ export function App() {
     setSelectedAgentId(null);
     setPendingMention(null);
     setDraftModalSeed(null);
+    setDecisionFocus(null);
   }, [store.activeRoomId]);
 
   useEffect(() => {
@@ -299,7 +301,8 @@ export function App() {
                     setDrawerTab('context');
                     setDrawerOpen(true);
                   }}
-                  onInspectDecisions={() => {
+                  onInspectDecisions={(id) => {
+                    setDecisionFocus(id ? { id } : null);
                     setDrawerTab('decisions');
                     setDrawerOpen(true);
                   }}
@@ -357,6 +360,7 @@ export function App() {
                   onOpenInviteModal={openInviteAgentModal}
                   onOpenStructuredDraft={openStructuredDraftFromRound}
                   onOpenDecisions={() => {
+                    setDecisionFocus(null);
                     setDrawerTab('decisions');
                     setDrawerOpen(true);
                   }}
@@ -398,6 +402,7 @@ export function App() {
               snapshot={activeSnapshot}
               currentUserId={currentUser.user_id}
               tab={drawerTab}
+              decisionFocus={decisionFocus}
               selectedAgentId={selectedAgentId}
               stalenessByParticipant={store.activeStaleness}
               onSelectTab={setDrawerTab}

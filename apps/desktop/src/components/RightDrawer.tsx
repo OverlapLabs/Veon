@@ -39,6 +39,7 @@ interface RightDrawerProps {
   snapshot: RoomSnapshotPayload;
   currentUserId: string;
   tab: DrawerTab;
+  decisionFocus: { id: string } | null;
   selectedAgentId: string | null;
   stalenessByParticipant: Record<string, ContextStalenessReport>;
   onSelectTab: (tab: DrawerTab) => void;
@@ -69,6 +70,7 @@ export function RightDrawer({
   snapshot,
   currentUserId,
   tab,
+  decisionFocus,
   selectedAgentId,
   stalenessByParticipant,
   onSelectTab,
@@ -114,6 +116,7 @@ export function RightDrawer({
     const nextKey = `${room.id}::${tab}`;
     activeDrawerKeyRef.current = nextKey;
     const targetTop = tabScrollCacheRef.current.get(nextKey) ?? 0;
+    const targetId = tab === 'decisions' && decisionFocus ? decisionFocus.id : null;
     const el = contentRef.current;
     if (!el) return;
 
@@ -123,7 +126,9 @@ export function RightDrawer({
     const rafId = window.requestAnimationFrame(() => {
       const currentEl = contentRef.current;
       if (currentEl) {
-        currentEl.scrollTop = targetTop;
+        const card = targetId && document.getElementById(`decision-${targetId}`);
+        if (card) card.scrollIntoView({ block: 'start' });
+        else currentEl.scrollTop = targetTop;
       }
       restoringScrollRef.current = false;
     });
@@ -132,7 +137,7 @@ export function RightDrawer({
       window.cancelAnimationFrame(rafId);
       restoringScrollRef.current = false;
     };
-  }, [room.id, tab]);
+  }, [room.id, tab, decisionFocus]);
 
   const handleContentScroll = () => {
     if (restoringScrollRef.current) return;
@@ -518,6 +523,7 @@ export function RightDrawer({
 
         {tab === 'decisions' && (
           <DrawerDecisionsTab
+            focus={decisionFocus}
             snapshot={snapshot}
             currentUserId={currentUserId}
             onOpenDraftModal={onOpenDraftModal}

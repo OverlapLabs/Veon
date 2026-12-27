@@ -23,6 +23,7 @@ import { formatShortTime } from './Avatar';
 
 interface DrawerDecisionsTabProps {
   snapshot: RoomSnapshotPayload;
+  focus: { id: string } | null;
   currentUserId: string;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
@@ -33,6 +34,7 @@ interface DrawerDecisionsTabProps {
 
 export function DrawerDecisionsTab({
   snapshot,
+  focus,
   currentUserId,
   onOpenDraftModal,
   onDecisionSaved,
@@ -49,6 +51,12 @@ export function DrawerDecisionsTab({
   const activeDecisions = decisions.filter(
     (d) => d.status === 'confirmed',
   );
+
+  const [expandedId, setExpandedId] = useState<string | null>(() =>
+    focus?.id ?? [...decisions].reverse().find((d) => d.status !== 'superseded')?.id ?? null);
+  useEffect(() => {
+    if (focus) setExpandedId(focus.id);
+  }, [focus]);
 
   const [autoWriteback, setAutoWriteback] = useState(false);
   const [strategyByKey, setStrategyByKey] = useState<Record<string, HandoffStrategy>>({});
@@ -227,7 +235,7 @@ export function DrawerDecisionsTab({
               onClick={() => onOpenDraftModal()}
             >
               <Plus size={13} />
-              <span>起草结构化决策</span>
+              <span>起草决策</span>
             </button>
             {myAgents.length > 0 && (
               <button
@@ -248,7 +256,7 @@ export function DrawerDecisionsTab({
               checked={autoWriteback}
               onChange={() => void toggleAutoWriteback()}
             />
-            <span>受信任群自动写入本地投影文件（默认手动签收）</span>
+            <span>信任此群，自动写入本地文件</span>
           </label>
         </div>
       )}
@@ -260,28 +268,25 @@ export function DrawerDecisionsTab({
       ) : (
         [...decisions].reverse().map((d) => {
           const isEffective = d.status === 'confirmed';
+          const expanded = expandedId === d.id;
           const overdue = isDraftOverdue(d);
           return (
             <div
               key={d.id}
-              className={`drawer-card decision-card-v2${d.status === 'superseded' ? ' superseded' : ''}`}
+              id={`decision-${d.id}`}
+              className={`drawer-card decision-card-v2 ${d.status}`}
             >
-              <h4>
-                <span
-                  style={{
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    minWidth: 0,
-                  }}
-                  title={d.title || '决策'}
-                >
-                  {d.title || '结构化决策'}
-                </span>
+              <button
+                type="button"
+                className="decision-disclosure"
+                aria-expanded={expanded}
+                onClick={() => setExpandedId(expanded ? null : d.id)}
+              >
+                {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                <strong title={d.title || d.content}>{d.title || d.content}</strong>
                 <span className="msg-time">{formatShortTime(d.created_at)}</span>
-              </h4>
-
-              <div className="governance-summary-pills" style={{ marginBottom: 8 }}>
+              </button>
+              <div className="governance-summary-pills">
                 <DecisionProgress decision={d} />
                 {d.emergency_override && (
                   <span className="workflow-pill red" title={d.emergency_reason ?? ''}>
@@ -302,242 +307,249 @@ export function DrawerDecisionsTab({
                 )}
               </div>
 
-              <p style={{ color: 'var(--text-primary)', whiteSpace: 'pre-wrap' }}>{d.content}</p>
+              <div className="decision-body" hidden={!expanded}>
+                <p>{d.content}</p>
 
-              {d.rejected_options.length > 0 && (
-                <div className="decision-subblock">
-                  <strong>已否决方案</strong>
-                  <ul>
-                    {d.rejected_options.map((o, idx) => (
-                      <li key={idx}>
-                        <b>{o.option}</b>：{o.reason}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {d.agent_actions.length > 0 && (
-                <div className="decision-subblock">
-                  <strong>分 Agent 行动 ({d.agent_actions.length})</strong>
-                  <ul>
-                    {d.agent_actions.map((act, idx) => (
-                      <li key={idx}>
-                        <b>{act.title}</b> → {act.expected_output}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {d.evidences.length > 0 && (
-                <div className="decision-subblock">
-                  <strong>验收证据 ({d.evidences.length})</strong>
-                  <ul>
-                    {d.evidences.map((ev) => (
-                      <li key={ev.id}>
-                        <span className={`verification-result ${ev.verification_status}`}>
-                          {verification[ev.verification_status]}
-                        </span> · {ev.summary} <code>{ev.reference}</code>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="decision-action-row">
-                {d.status === 'draft' && !isArchived && (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => onOpenDraftModal(d)}
-                  >
-                    <FilePenLine size={12} />
-                    <span>审阅 / 拍板</span>
-                  </button>
+                {d.rejected_options.length > 0 && (
+                  <div className="decision-subblock">
+                    <strong>已否决方案</strong>
+                    <ul>
+                      {d.rejected_options.map((o, idx) => (
+                        <li key={idx}>
+                          <b>{o.option}</b>：{o.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
-                {isEffective && !isArchived && (
-                  <>
+
+                {d.agent_actions.length > 0 && (
+                  <div className="decision-subblock">
+                    <strong>分 Agent 行动 ({d.agent_actions.length})</strong>
+                    <ul>
+                      {d.agent_actions.map((act, idx) => (
+                        <li key={idx}>
+                          <b>{act.participant_id
+                            ? participantById.get(act.participant_id)?.display_name ?? '原会话'
+                            : '全体 Agent'} · {act.title}</b>
+                          {act.target_modules.length > 0 && <div>{act.target_modules.join('、')}</div>}
+                          {act.expected_output && <div>交付 · {act.expected_output}</div>}
+                          {act.boundary && <div>边界 · {act.boundary}</div>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {d.evidences.length > 0 && (
+                  <div className="decision-subblock">
+                    <strong>验收证据 ({d.evidences.length})</strong>
+                    <ul>
+                      {d.evidences.map((ev) => (
+                        <li key={ev.id}>
+                          <span className={`verification-result ${ev.verification_status}`}>
+                            {verification[ev.verification_status]}
+                          </span> · {ev.summary} <code>{ev.reference}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="decision-action-row">
+                  {d.status === 'draft' && !isArchived && (
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={busyKey === `amend:${d.id}`}
-                      onClick={() => void handleAmend(d)}
+                      className="btn btn-primary btn-sm"
+                      onClick={() => onOpenDraftModal(d)}
                     >
-                      <GitBranchPlus size={12} />
-                      <span>修订</span>
+                      <FilePenLine size={12} />
+                      <span>审阅草案</span>
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        setEvKind('human_signoff');
-                        setEvRef('');
-                        setEvSummary('');
-                        setPassed(true);
-                        setVerifyingId(verifyingId === d.id ? null : d.id);
-                      }}
-                    >
-                      <ShieldCheck size={12} />
-                      <span>验收</span>
-                    </button>
-                    {room.project_id && onGenerateRoadmapPatch && (
+                  )}
+                  {isEffective && !isArchived && (
+                    <>
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => onGenerateRoadmapPatch(d)}
+                        disabled={busyKey === `amend:${d.id}`}
+                        onClick={() => void handleAmend(d)}
                       >
-                        <FolderGit2 size={12} />
-                        <span>生成路线图补丁</span>
+                        <GitBranchPlus size={12} />
+                        <span>修订</span>
                       </button>
-                    )}
-                  </>
-                )}
-                {isEffective && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => onCopyHandoff(d)}
-                    title="复制给原 GUI 会话的交接指令"
-                  >
-                    <Copy size={12} />
-                    <span>交接指令</span>
-                  </button>
-                )}
-              </div>
-
-              {verifyingId === d.id && isEffective && !isArchived && (
-                <div className="inline-verify-box">
-                  <select className="select" aria-label="验收方式" value={evKind}
-                    onChange={(e) => setEvKind(e.target.value)}>
-                    <option value="human_signoff">人工验收</option>
-                    <option value="test">测试记录</option>
-                    <option value="build">构建记录</option>
-                    <option value="pr">合并请求</option>
-                    <option value="artifact">交付物</option>
-                  </select>
-                  <select className="select" aria-label="验收结果" value={passed ? 'verified' : 'failed'}
-                    onChange={(e) => setPassed(e.target.value === 'verified')}>
-                    <option value="verified">验收通过</option>
-                    <option value="failed">验收失败</option>
-                  </select>
-                  {evKind !== 'human_signoff' && (
-                    <input className="input" value={evRef} onChange={(e) => setEvRef(e.target.value)}
-                      placeholder="链接、命令或提交号" aria-label="证据引用" />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setEvKind('human_signoff');
+                          setEvRef('');
+                          setEvSummary('');
+                          setPassed(true);
+                          setVerifyingId(verifyingId === d.id ? null : d.id);
+                        }}
+                      >
+                        <ShieldCheck size={12} />
+                        <span>验收</span>
+                      </button>
+                      {room.project_id && onGenerateRoadmapPatch && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onGenerateRoadmapPatch(d)}
+                        >
+                          <FolderGit2 size={12} />
+                          <span>更新路线图</span>
+                        </button>
+                      )}
+                    </>
                   )}
-                  <input
-                    className="input"
-                    value={evSummary}
-                    onChange={(e) => setEvSummary(e.target.value)}
-                    aria-label="验收说明"
-                    placeholder={passed ? '说明通过了哪些验收标准' : '记录未通过的原因'}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={Boolean(busyKey) || !evSummary.trim() || (evKind !== 'human_signoff' && !evRef.trim())}
-                    onClick={() => void handleVerify(d.id)}
-                  >
-                    记录验收结果
-                  </button>
+                  {isEffective && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onCopyHandoff(d)}
+                      title="复制给原 GUI 会话的交接指令"
+                    >
+                      <Copy size={12} />
+                      <span>交接指令</span>
+                    </button>
+                  )}
                 </div>
-              )}
 
-              {d.acks.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-                  {d.acks.map((ack) => {
-                    const target = participantById.get(ack.participant_id);
-                    const ackAgentName = target?.display_name ?? 'Agent';
-                    const isOwnedByMe = target?.owner_user_id === currentUserId;
-                    const ackKey = `${d.id}::${ack.participant_id}`;
-                    const detailExpanded = Boolean(expandedAckDetails[ackKey]);
-                    const canSignOff =
-                      isOwnedByMe &&
-                      !isArchived &&
-                      isEffective &&
-                      ack.status !== 'adopted';
-                    return (
-                      <div key={ack.participant_id} className="handoff-ack-row">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <HandoffChip name={ackAgentName} ack={ack} />
-                          {ack.detail && (
-                            <button
-                              type="button"
-                              className="drawer-inline-toggle"
-                              style={{ margin: 0 }}
-                              onClick={() =>
-                                setExpandedAckDetails((prev) => ({
-                                  ...prev,
-                                  [ackKey]: !prev[ackKey],
-                                }))
-                              }
-                            >
-                              {detailExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                              <span>{detailExpanded ? '收起' : '详情'}</span>
-                            </button>
+                {verifyingId === d.id && isEffective && !isArchived && (
+                  <div className="inline-verify-box">
+                    <select className="select" aria-label="验收方式" value={evKind}
+                      onChange={(e) => setEvKind(e.target.value)}>
+                      <option value="human_signoff">人工验收</option>
+                      <option value="test">测试记录</option>
+                      <option value="build">构建记录</option>
+                      <option value="pr">合并请求</option>
+                      <option value="artifact">交付物</option>
+                    </select>
+                    <select className="select" aria-label="验收结果" value={passed ? 'verified' : 'failed'}
+                      onChange={(e) => setPassed(e.target.value === 'verified')}>
+                      <option value="verified">验收通过</option>
+                      <option value="failed">验收失败</option>
+                    </select>
+                    {evKind !== 'human_signoff' && (
+                      <input className="input" value={evRef} onChange={(e) => setEvRef(e.target.value)}
+                        placeholder="链接、命令或提交号" aria-label="证据引用" />
+                    )}
+                    <input
+                      className="input"
+                      value={evSummary}
+                      onChange={(e) => setEvSummary(e.target.value)}
+                      aria-label="验收说明"
+                      placeholder={passed ? '说明通过了哪些验收标准' : '记录未通过的原因'}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={Boolean(busyKey) || !evSummary.trim() || (evKind !== 'human_signoff' && !evRef.trim())}
+                      onClick={() => void handleVerify(d.id)}
+                    >
+                      记录验收结果
+                    </button>
+                  </div>
+                )}
+
+                {d.acks.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                    {d.acks.map((ack) => {
+                      const target = participantById.get(ack.participant_id);
+                      const ackAgentName = target?.display_name ?? 'Agent';
+                      const isOwnedByMe = target?.owner_user_id === currentUserId;
+                      const ackKey = `${d.id}::${ack.participant_id}`;
+                      const detailExpanded = Boolean(expandedAckDetails[ackKey]);
+                      const canSignOff =
+                        isOwnedByMe &&
+                        !isArchived &&
+                        isEffective &&
+                        ack.status !== 'adopted';
+                      return (
+                        <div key={ack.participant_id} className="handoff-ack-row">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <HandoffChip name={ackAgentName} ack={ack} />
+                            {ack.detail && (
+                              <button
+                                type="button"
+                                className="drawer-inline-toggle"
+                                style={{ margin: 0 }}
+                                onClick={() =>
+                                  setExpandedAckDetails((prev) => ({
+                                    ...prev,
+                                    [ackKey]: !prev[ackKey],
+                                  }))
+                                }
+                              >
+                                {detailExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                                <span>{detailExpanded ? '收起' : '详情'}</span>
+                              </button>
+                            )}
+                          </div>
+                          {ack.detail && detailExpanded && (
+                            <div className="drawer-ack-detail">{ack.detail}</div>
+                          )}
+                          {canSignOff && (
+                            <div className="handoff-signoff-bar">
+                              <select
+                                className="select"
+                                value={strategyByKey[ackKey] ?? 'fork_new_session'}
+                                onChange={(e) =>
+                                  setStrategyByKey((prev) => ({
+                                    ...prev,
+                                    [ackKey]: e.target.value as HandoffStrategy,
+                                  }))
+                                }
+                              >
+                                <option value="fork_new_session">Fork 新会话换棒</option>
+                                <option value="continue_in_place">Continue 原会话继续</option>
+                                <option value="gui_handoff_only">仅 GUI 交接</option>
+                              </select>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                disabled={busyKey === `adopt:${ackKey}`}
+                                onClick={() => void handleAdoptHandoff(d, ack.participant_id)}
+                              >
+                                采纳
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger-soft btn-sm"
+                                onClick={() =>
+                                  setRejectingKey(rejectingKey === ackKey ? null : ackKey)
+                                }
+                              >
+                                拒绝
+                              </button>
+                            </div>
+                          )}
+                          {rejectingKey === ackKey && (
+                            <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                              <input
+                                className="input"
+                                value={rejectReason}
+                                onChange={(e) => setRejectReason(e.target.value)}
+                                placeholder="填写拒绝交接原因…"
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                disabled={busyKey === `reject:${ackKey}`}
+                                onClick={() => void handleRejectHandoff(d, ack.participant_id)}
+                              >
+                                提交
+                              </button>
+                            </div>
                           )}
                         </div>
-                        {ack.detail && detailExpanded && (
-                          <div className="drawer-ack-detail">{ack.detail}</div>
-                        )}
-                        {canSignOff && (
-                          <div className="handoff-signoff-bar">
-                            <select
-                              className="select"
-                              value={strategyByKey[ackKey] ?? 'fork_new_session'}
-                              onChange={(e) =>
-                                setStrategyByKey((prev) => ({
-                                  ...prev,
-                                  [ackKey]: e.target.value as HandoffStrategy,
-                                }))
-                              }
-                            >
-                              <option value="fork_new_session">Fork 新会话换棒</option>
-                              <option value="continue_in_place">Continue 原会话继续</option>
-                              <option value="gui_handoff_only">仅 GUI 交接</option>
-                            </select>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={busyKey === `adopt:${ackKey}`}
-                              onClick={() => void handleAdoptHandoff(d, ack.participant_id)}
-                            >
-                              采纳
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger-soft btn-sm"
-                              onClick={() =>
-                                setRejectingKey(rejectingKey === ackKey ? null : ackKey)
-                              }
-                            >
-                              拒绝
-                            </button>
-                          </div>
-                        )}
-                        {rejectingKey === ackKey && (
-                          <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                            <input
-                              className="input"
-                              value={rejectReason}
-                              onChange={(e) => setRejectReason(e.target.value)}
-                              placeholder="填写拒绝交接原因…"
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm"
-                              disabled={busyKey === `reject:${ackKey}`}
-                              onClick={() => void handleRejectHandoff(d, ack.participant_id)}
-                            >
-                              提交
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           );
         })

@@ -62,7 +62,7 @@ interface MessageFeedProps {
   selectedAgentId: string | null;
   onSelectAgent: (agentId: string | null) => void;
   onInspectContext: () => void;
-  onInspectDecisions: () => void;
+  onInspectDecisions: (id?: string) => void;
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
@@ -1205,7 +1205,7 @@ export function MessageFeed({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={onInspectDecisions}
+                  onClick={() => onInspectDecisions(linkedDecision?.id)}
                 >
                   详情
                 </button>
