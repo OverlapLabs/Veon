@@ -107,6 +107,10 @@ impl RoomRepository for PgRoomRepository {
                  project_id = EXCLUDED.project_id,
                  work_item_id = EXCLUDED.work_item_id,
                  updated_at = EXCLUDED.updated_at,
+                 invite_token = CASE WHEN EXCLUDED.archived_at IS NULL AND rooms.archived_at IS NULL
+                                     THEN rooms.invite_token END,
+                 invite_expires_at = CASE WHEN EXCLUDED.archived_at IS NULL AND rooms.archived_at IS NULL
+                                          THEN rooms.invite_expires_at END,
                  archived_at = EXCLUDED.archived_at",
         )
         .bind(room.id.as_uuid())

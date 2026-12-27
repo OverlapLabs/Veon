@@ -630,3 +630,6 @@ mod project_lifecycle;
 
 #[path = "pg_persistence/upstream_reviews.rs"]
 mod upstream_reviews;
+
+#[path = "pg_persistence/invites.rs"]
+mod invites;

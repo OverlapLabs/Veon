@@ -21,7 +21,6 @@ pub const MAX_INVITE_TTL_SECONDS: i64 = 604_800;
 #[derive(Clone)]
 pub struct RoomRegistry {
     rooms: Arc<RwLock<HashMap<RoomId, RoomActorHandle>>>,
-    invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
     bridge_connections: Arc<Mutex<HashMap<DeviceId, usize>>>,
     repo: Arc<dyn RoomRepository>,
     turn_lease: StdDuration,
@@ -41,7 +40,6 @@ impl RoomRegistry {
     pub fn with_repository(repo: Arc<dyn RoomRepository>) -> Self {
         Self {
             rooms: Arc::new(RwLock::new(HashMap::new())),
-            invites: Arc::new(RwLock::new(HashMap::new())),
             bridge_connections: Arc::new(Mutex::new(HashMap::new())),
             repo,
             turn_lease: StdDuration::from_secs(DEFAULT_TURN_LEASE_SECONDS),
@@ -122,13 +120,6 @@ impl RoomRegistry {
         self.repo.list_rooms_for_user(user_id).await
     }
 
-    pub async fn invalidate_room_invites(&self, room_id: RoomId) {
-        self.invites
-            .write()
-            .await
-            .retain(|_, existing| existing.room_id != room_id);
-    }
-
     pub async fn create_invite(
         &self,
         room_id: RoomId,
@@ -148,9 +139,6 @@ impl RoomRegistry {
         };
         self.repo.save_invite(&invite).await?;
 
-        let mut guard = self.invites.write().await;
-        guard.retain(|_, existing| existing.room_id != room_id);
-        guard.insert(invite.invite_token.clone(), invite.clone());
         Ok(invite)
     }
 
@@ -162,21 +150,11 @@ impl RoomRegistry {
             ));
         }
 
-        let cached = self.invites.read().await.get(token).cloned();
-        let invite = if let Some(found) = cached {
-            found
-        } else {
-            let loaded = self
-                .repo
-                .find_invite(token)
-                .await?
-                .ok_or_else(|| ServerError::NotFound("invite token not found".to_owned()))?;
-            self.invites
-                .write()
-                .await
-                .insert(loaded.invite_token.clone(), loaded.clone());
-            loaded
-        };
+        let invite = self
+            .repo
+            .find_invite(token)
+            .await?
+            .ok_or_else(|| ServerError::NotFound("invite token not found".to_owned()))?;
 
         if invite.expires_at <= Utc::now() {
             return Err(ServerError::Forbidden(
