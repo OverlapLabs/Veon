@@ -5611,6 +5611,16 @@ code {
   border: 0;
 }
 
+.draft-footer {
+  flex-wrap: wrap;
+}
+
+.draft-footer > span {
+  margin-right: auto;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
 .draft-fields > p {
   margin: 0 0 12px;
   color: var(--text-muted);

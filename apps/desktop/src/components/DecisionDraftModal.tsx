@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { draftReview } from '../utils/draftReview';
 import { discussionForDraft } from '../utils/round';
 import { veonClient } from '../api/veonClient';
 import type {
@@ -19,6 +20,7 @@ import type {
   RejectedOption,
   RoomMessage,
   RoomSnapshotPayload,
+  UpsertDecisionDraftRequest,
 } from '../types/protocol';
 
 export interface DecisionDraftModalSeed {
@@ -91,7 +93,8 @@ export function DecisionDraftModal({
     return Array.from(new Set(raw));
   }, [contexts, seed.anchorMessage, seed.existingDecision]);
 
-  const [decisionId, setDecisionId] = useState<string | undefined>(seed.existingDecision?.id);
+  const [savedDraft, setSavedDraft] = useState(seed.existingDecision);
+  const decisionId = savedDraft?.id;
   const [title, setTitle] = useState(initialTitle);
   const [content, setContent] = useState(initialContent);
   const [decisionKind, setDecisionKind] = useState<DecisionKind>(initialKind);
@@ -109,9 +112,6 @@ export function DecisionDraftModal({
     seed.existingDecision?.required_approver_user_ids ??
       room.governance_policy.required_reviewer_user_ids ??
       [],
-  );
-  const [approvedBy, setApprovedBy] = useState<string[]>(
-    seed.existingDecision?.approved_by_user_ids ?? [],
   );
   const [aiProvenance, setAiProvenance] = useState<AiProvenance | null>(
     seed.existingDecision?.ai_provenance ?? null,
@@ -138,11 +138,25 @@ export function DecisionDraftModal({
   const isDriOrDelegate =
     currentUserId === driUserId || currentUserId === room.governance_policy.delegate_user_id;
   const canEmergencyOverride =
-    isDriOrDelegate || room.governance_policy.emergency_override_user_ids.includes(currentUserId);
-  const canCoSign =
-    Boolean(decisionId) &&
-    requiredApprovers.includes(currentUserId) &&
-    !approvedBy.includes(currentUserId);
+    currentUserId === driUserId || room.governance_policy.emergency_override_user_ids.includes(currentUserId);
+  const request: UpsertDecisionDraftRequest = {
+    decision_id: decisionId,
+    title: title.trim() || content.trim().split('\n')[0].slice(0, 64),
+    content: content.trim(),
+    decision_kind: decisionKind,
+    source_message_ids: sourceMessageIds,
+    referenced_files: selectedFiles,
+    rejected_options: rejectedOptions.filter((o) => o.option.trim() || o.reason.trim()),
+    agent_actions: agentActions.filter((a) => a.title.trim() || a.expected_output.trim()),
+    required_approver_user_ids: requiredApprovers,
+    ai_provenance: aiProvenance ?? undefined,
+    supersedes_decision_id:
+      seed.supersedesDecisionId ?? seed.existingDecision?.supersedes_decision_id ?? undefined,
+  };
+  const liveDraft = snapshot.decisions.find((decision) => decision.id === decisionId);
+  const { signed, edited, stale, pending, canSign } = draftReview(savedDraft, liveDraft, request, currentUserId);
+  const canConfirm = isSingleHuman || (isDriOrDelegate && pending.length === 0);
+  const disabled = submitting || synthesizing || stale || !content.trim();
   const inferredSet = useMemo(
     () => new Set(aiProvenance?.inferred_fields ?? []),
     [aiProvenance],
@@ -213,23 +227,9 @@ export function DecisionDraftModal({
     if (!content.trim()) {
       throw new Error('决策核心结论不能为空');
     }
-    const saved = await veonClient.upsertDecisionDraft(room.id, {
-      decision_id: decisionId,
-      title: title.trim() || content.trim().split('\n')[0].slice(0, 64),
-      content: content.trim(),
-      decision_kind: decisionKind,
-      source_message_ids: sourceMessageIds,
-      referenced_files: selectedFiles,
-      rejected_options: rejectedOptions.filter((o) => o.option.trim() || o.reason.trim()),
-      agent_actions: agentActions.filter((a) => a.title.trim() || a.expected_output.trim()),
-      required_approver_user_ids: requiredApprovers,
-      ai_provenance: aiProvenance ?? undefined,
-      supersedes_decision_id:
-        seed.supersedesDecisionId ?? seed.existingDecision?.supersedes_decision_id ?? undefined,
-    });
-    setDecisionId(saved.id);
+    const saved = await veonClient.upsertDecisionDraft(room.id, request);
+    setSavedDraft(saved);
     setRequiredApprovers(saved.required_approver_user_ids);
-    setApprovedBy(saved.approved_by_user_ids);
     onDecisionSaved(saved);
     return saved;
   };
@@ -249,12 +249,12 @@ export function DecisionDraftModal({
   };
 
   const handleApprove = async () => {
-    if (!decisionId) return;
+    if (!decisionId || !canSign) return;
     setSubmitting(true);
     setError(null);
     try {
       const updated = await veonClient.approveDecisionDraft(room.id, decisionId);
-      setApprovedBy(updated.approved_by_user_ids);
+      setSavedDraft(updated);
       onDecisionSaved(updated);
       onToast('success', '已完成会签同意');
     } catch (err) {
@@ -273,6 +273,13 @@ export function DecisionDraftModal({
     setError(null);
     try {
       const draft = await saveDraft();
+      if (!override && !isSingleHuman && draft.required_approver_user_ids.some(
+        (id) => id !== currentUserId && !draft.approved_by_user_ids.includes(id),
+      )) {
+        onToast('info', '草案已保存，等待其他成员会签');
+        onClose();
+        return;
+      }
       const confirmed = await veonClient.confirmDecision(room.id, draft.id, {
         emergency_override: override,
         emergency_reason: override ? emergencyReason.trim() : undefined,
@@ -311,7 +318,7 @@ export function DecisionDraftModal({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={synthesizing || submitting || !canSynthesize}
+              disabled={synthesizing || submitting || stale || !canSynthesize}
               onClick={() => void handleSynthesize()}
             >
               <Sparkles size={13} />
@@ -330,7 +337,7 @@ export function DecisionDraftModal({
         </div>
 
         {error && <div className="connect-error" role="alert">{error}</div>}
-        <fieldset className="modal-body modal-body-scroll draft-fields" disabled={synthesizing || submitting}>
+        <fieldset className="modal-body modal-body-scroll draft-fields" disabled={synthesizing || submitting || stale}>
           {synthesizing && <p role="status">正在本地提炼 {discussion.messages.length} 条消息…</p>}
           {!canSynthesize && !decisionId && (
             <p className="draft-empty">本轮暂无讨论，可直接填写决策。</p>
@@ -651,7 +658,7 @@ export function DecisionDraftModal({
               <div className="file-toggle-grid">
                 {humans.map((h) => {
                   const selected = requiredApprovers.includes(h.owner_user_id);
-                  const signed = approvedBy.includes(h.owner_user_id);
+                  const approved = signed.includes(h.owner_user_id);
                   return (
                     <button
                       key={h.owner_user_id}
@@ -666,7 +673,7 @@ export function DecisionDraftModal({
                       }
                     >
                       <span>{h.display_name}</span>
-                      {signed && <span className="workflow-pill green">已会签</span>}
+                      {approved && <span className="workflow-pill green">已会签</span>}
                     </button>
                   );
                 })}
@@ -708,43 +715,48 @@ export function DecisionDraftModal({
 
         </fieldset>
 
-        <div className="modal-footer">
+        <div className="modal-footer draft-footer">
+          {stale ? (
+            <span role="alert">草案已更新，请关闭后重新审阅。</span>
+          ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
+            <span role="status">内容已改动，保存后需重新会签。</span>
+          ) : !isSingleHuman && pending.length > 0 ? (
+            <span role="status" title={pending.map(nameForUser).join('、')}>待 {pending.length} 人会签</span>
+          ) : null}
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             取消
           </button>
           <button
             type="button"
-            className="btn btn-secondary"
-            disabled={submitting || synthesizing || !content.trim()}
+            className={canConfirm || canSign ? 'btn btn-secondary' : 'btn btn-primary'}
+            disabled={disabled}
             onClick={() => void handleSaveDraftOnly()}
           >
             保存草案
           </button>
-          {canCoSign && (
+          {canSign && (
             <button
               type="button"
-              className="btn btn-secondary"
-              disabled={submitting || synthesizing || !content.trim()}
+              className={canConfirm ? 'btn btn-secondary' : 'btn btn-primary'}
+              disabled={disabled}
               onClick={() => void handleApprove()}
             >
               <CheckCircle2 size={14} />
               <span>会签同意</span>
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-decision"
-            disabled={submitting || synthesizing || !content.trim() || (!isSingleHuman && !isDriOrDelegate)}
-            title={
-              !isSingleHuman && !isDriOrDelegate
-                ? '多人协作群仅 DRI 或代理 DRI 可最终拍板'
-                : '拍板确认决策并封口当前讨论轮次'
-            }
-            onClick={() => void handleConfirm(false)}
-          >
-            <CheckCircle2 size={14} />
-            <span>{submitting ? '处理中…' : '确认拍板并下发'}</span>
-          </button>
+          {canConfirm && (
+            <button
+              type="button"
+              className="btn btn-decision"
+              disabled={disabled}
+              title="确认决策并封口当前讨论轮次"
+              onClick={() => void handleConfirm(false)}
+            >
+              <CheckCircle2 size={14} />
+              <span>{submitting ? '处理中…' : '确认拍板并下发'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
