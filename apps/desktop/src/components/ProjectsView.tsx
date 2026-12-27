@@ -86,7 +86,10 @@ export function ProjectsView({
   const [editingWorkItemId, setEditingWorkItemId] = useState<string | null>(null);
   const [selectedRoomToLink, setSelectedRoomToLink] = useState('');
   const [linkingRoom, setLinkingRoom] = useState(false);
-  const [activeView, setActiveView] = useState<'roadmap' | 'decisions'>('roadmap');
+  const [activeView, setActiveView] = useState<'roadmap' | 'decisions' | 'rooms'>('roadmap');
+  const [showProjectForm, setShowProjectForm] = useState(false);
+  const [createForm, setCreateForm] = useState<'milestone' | 'work' | null>(null);
+  const latestLoad = useRef(0);
   const [saving, setSaving] = useState(false);
   const [roomLoadingId, setRoomLoadingId] = useState<string | null>(null);
   const [patchModalDecision, setPatchModalDecision] = useState<DecisionRecord | null>(null);
@@ -109,18 +112,21 @@ export function ProjectsView({
   }, [projects]);
 
   const loadSnapshot = async (projectId: string | null) => {
+    const request = ++latestLoad.current;
     if (!projectId) {
       setSnapshot(null);
+      setSnapshotLoading(false);
       return;
     }
     setSnapshotLoading(true);
     try {
       const result = await veonClient.getProject(projectId);
-      setSnapshot(result.snapshot);
+      if (request === latestLoad.current) setSnapshot(result.snapshot);
     } catch (err) {
+      if (request !== latestLoad.current) return;
       onToast('error', `加载项目详情失败：${String(err)}`);
     } finally {
-      setSnapshotLoading(false);
+      if (request === latestLoad.current) setSnapshotLoading(false);
     }
   };
 
@@ -131,8 +137,8 @@ export function ProjectsView({
         selectedProjectId && list.some((project) => project.id === selectedProjectId)
           ? selectedProjectId
           : list[0]?.id ?? null;
-      onSelectProjectId(nextId);
-      await loadSnapshot(nextId);
+      if (selectedProjectId === nextId) await loadSnapshot(nextId);
+      else onSelectProjectId(nextId);
     } catch (err) {
       onToast('error', `加载项目失败：${String(err)}`);
     }
@@ -154,12 +160,24 @@ export function ProjectsView({
       return;
     }
     if (snapshot?.project.id !== selectedProjectId) {
-      setEditingWorkItemId(null);
-      setSelectedRoomToLink('');
+      setSnapshot(null);
       void loadSnapshot(selectedProjectId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProjectId, projectsLoaded]);
+
+  useEffect(() => {
+    setEditingWorkItemId(null);
+    setSelectedRoomToLink('');
+    setCreateForm(null);
+    setMilestoneTitle('');
+    setMilestoneOutcome('');
+    setMilestoneError(null);
+    setWorkItemTitle('');
+    setWorkItemOutcome('');
+    setWorkItemMilestoneId('');
+    setWorkItemError(null);
+  }, [selectedProjectId]);
 
   const refreshSnapshot = async (projectId = selectedProjectId) => {
     if (!projectId) return;
@@ -205,6 +223,7 @@ export function ProjectsView({
         name: projectName.trim(),
         ...(repository.trim() ? { repository: repository.trim() } : {}),
       });
+      setShowProjectForm(false);
       setProjectName('');
       setRepository('');
       onProjectCreated(result.snapshot.project);
@@ -244,6 +263,7 @@ export function ProjectsView({
       setSnapshot(result.snapshot);
       setMilestoneTitle('');
       setMilestoneOutcome('');
+      setCreateForm(null);
       onToast('success', '里程碑已添加');
     } catch (err) {
       onToast('error', `添加里程碑失败：${String(err)}`);
@@ -286,6 +306,7 @@ export function ProjectsView({
       setWorkItemTitle('');
       setWorkItemOutcome('');
       setWorkItemMilestoneId('');
+      setCreateForm(null);
       onToast('success', '功能工单已添加');
     } catch (err) {
       onToast('error', `添加工单失败：${String(err)}`);
@@ -427,7 +448,6 @@ export function ProjectsView({
       <aside className="project-list-pane" aria-label="项目列表">
         <div className="pane-heading">
           <div>
-            <span className="eyebrow">ROADMAP</span>
             <h2>项目</h2>
           </div>
           <button
@@ -441,36 +461,45 @@ export function ProjectsView({
           </button>
         </div>
 
-        <form className="project-create-form" onSubmit={(event) => void createProject(event)}>
-          <input
-            ref={projectNameInputRef}
-            className={projectError ? 'is-invalid' : ''}
-            value={projectName}
-            onChange={(event) => {
-              setProjectName(event.target.value);
-              if (projectError) setProjectError(null);
-            }}
-            placeholder="项目名称（必填）"
-            aria-label="项目名称"
-            aria-required="true"
-            aria-invalid={Boolean(projectError)}
-          />
-          <input
-            value={repository}
-            onChange={(event) => setRepository(event.target.value)}
-            placeholder="仓库标识（可选）"
-            aria-label="仓库标识"
-          />
-          {projectError && (
-            <div className="form-error-hint compact" role="alert">
-              <AlertCircle size={13} />
-              <span>{projectError}</span>
-            </div>
-          )}
-          <button className="btn btn-primary btn-sm" type="submit" disabled={saving}>
-            <Plus size={14} /> 新建项目
+        {projects.length > 0 && (
+          <button className="btn btn-ghost btn-sm project-new" type="button"
+            aria-expanded={showProjectForm} onClick={() => setShowProjectForm((open) => !open)}>
+            {showProjectForm ? '收起' : <><Plus size={15} />新建项目</>}
           </button>
-        </form>
+        )}
+        {(showProjectForm || (!isListLoading && projects.length === 0)) && (
+          <form className="project-create-form" onSubmit={(event) => void createProject(event)}>
+            <input
+              autoFocus={showProjectForm}
+              ref={projectNameInputRef}
+              className={projectError ? 'is-invalid' : ''}
+              value={projectName}
+              onChange={(event) => {
+                setProjectName(event.target.value);
+                if (projectError) setProjectError(null);
+              }}
+              placeholder="项目名称（必填）"
+              aria-label="项目名称"
+              aria-required="true"
+              aria-invalid={Boolean(projectError)}
+            />
+            <input
+              value={repository}
+              onChange={(event) => setRepository(event.target.value)}
+              placeholder="仓库标识（可选）"
+              aria-label="仓库标识"
+            />
+            {projectError && (
+              <div className="form-error-hint compact" role="alert">
+                <AlertCircle size={13} />
+                <span>{projectError}</span>
+              </div>
+            )}
+            <button className="btn btn-primary btn-sm" type="submit" disabled={saving}>
+              创建项目
+            </button>
+          </form>
+        )}
 
         <div className="project-list">
           {projects.map((project) => {
@@ -480,10 +509,8 @@ export function ProjectsView({
                 key={project.id}
                 type="button"
                 className={`project-list-item${project.id === selectedProjectId ? ' active' : ''}`}
-                onClick={() => {
-                  onSelectProjectId(project.id);
-                  void loadSnapshot(project.id);
-                }}
+                disabled={saving || linkingRoom || !!roomLoadingId || !!rollingBackPatchId}
+                onClick={() => onSelectProjectId(project.id)}
               >
                 <FolderKanban size={16} />
                 <span>
@@ -508,7 +535,7 @@ export function ProjectsView({
         </div>
       </aside>
 
-      <main className="project-main">
+      <main key={selectedProjectId} className="project-main">
         {(isListLoading || snapshotLoading) && !snapshot ? (
           <div className="empty-state">
             <RefreshCw size={26} className="spin" />
@@ -519,10 +546,9 @@ export function ProjectsView({
           <>
             <header className="project-header">
               <div>
-                <span className="eyebrow">PROJECT WORKSPACE</span>
                 <h1>{snapshot.project.name}</h1>
                 <p>
-                  {snapshot.project.repository ?? '独立项目容器'} · 已关联 {linkedRooms.length} 个群聊
+                  {snapshot.project.repository ?? '未关联仓库'} · 已关联 {linkedRooms.length} 个群聊
                 </p>
               </div>
               <button
@@ -538,6 +564,7 @@ export function ProjectsView({
               <button
                 type="button"
                 className={activeView === 'roadmap' ? 'active' : ''}
+                aria-pressed={activeView === 'roadmap'}
                 onClick={() => setActiveView('roadmap')}
               >
                 路线图与工单
@@ -545,9 +572,18 @@ export function ProjectsView({
               <button
                 type="button"
                 className={activeView === 'decisions' ? 'active' : ''}
+                aria-pressed={activeView === 'decisions'}
                 onClick={() => setActiveView('decisions')}
               >
                 决策账本 <span>{snapshot.decisions.length}</span>
+              </button>
+              <button
+                type="button"
+                className={activeView === 'rooms' ? 'active' : ''}
+                aria-pressed={activeView === 'rooms'}
+                onClick={() => setActiveView('rooms')}
+              >
+                关联群聊 <span>{linkedRooms.length}</span>
               </button>
             </nav>
 
@@ -568,14 +604,233 @@ export function ProjectsView({
                       tone="green"
                     />
                   </section>
-                ) : (
-                  <div className="section-empty-hint">{workItemCountLabel(progress)}</div>
-                )}
+                ) : null}
 
                 <section className="project-section">
                   <div className="section-heading">
+                    <h2>里程碑 <small>{snapshot.milestones.length}</small></h2>
+                    <button type="button" className="btn btn-sm btn-secondary"
+                      aria-expanded={createForm === 'milestone'}
+                      onClick={() => setCreateForm(createForm === 'milestone' ? null : 'milestone')}>
+                      {createForm === 'milestone' ? '收起' : <><Plus size={14} />新建里程碑</>}
+                    </button>
+                  </div>
+                  {createForm === 'milestone' && (
+                    <form
+                      className="roadmap-create-form"
+                      noValidate
+                      onSubmit={(event) => void createMilestone(event)}
+                    >
+                      <div className="roadmap-create-fields">
+                        <label className="form-field">
+                          <span className="form-field-label">
+                            里程碑标题 <span className="required-mark">*</span>
+                          </span>
+                          <input
+                            autoFocus
+                            ref={milestoneTitleInputRef}
+                            className={milestoneError?.field === 'title' ? 'is-invalid' : ''}
+                            value={milestoneTitle}
+                            onChange={(event) => {
+                              setMilestoneTitle(event.target.value);
+                              if (milestoneError?.field === 'title') setMilestoneError(null);
+                            }}
+                            placeholder="例如：首版联调完成"
+                            aria-label="里程碑标题"
+                            aria-required="true"
+                            aria-invalid={milestoneError?.field === 'title'}
+                          />
+                        </label>
+                        <label className="form-field">
+                          <span className="form-field-label">
+                            目标结果 <span className="required-mark">*</span>
+                            <span className="field-required-tag">必填</span>
+                          </span>
+                          <input
+                            ref={milestoneOutcomeInputRef}
+                            className={milestoneError?.field === 'outcome' ? 'is-invalid' : ''}
+                            value={milestoneOutcome}
+                            onChange={(event) => {
+                              setMilestoneOutcome(event.target.value);
+                              if (milestoneError?.field === 'outcome') setMilestoneError(null);
+                            }}
+                            placeholder="必填：描述该阶段可验收的交付结果"
+                            aria-label="里程碑目标结果"
+                            aria-required="true"
+                            aria-invalid={milestoneError?.field === 'outcome'}
+                          />
+                        </label>
+                        <button
+                          className="btn btn-primary btn-sm roadmap-submit-btn"
+                          type="submit"
+                          disabled={saving}
+                        >
+                          <Plus size={14} /> 添加里程碑
+                        </button>
+                      </div>
+                      {milestoneError && (
+                        <div className="form-error-hint" role="alert">
+                          <AlertCircle size={14} />
+                          <span>{milestoneError.message}</span>
+                        </div>
+                      )}
+                    </form>
+                  )}
+
+                  {snapshot.milestones.map((milestone) => {
+                    const stats = workItemsByMilestone.get(milestone.id);
+                    const execPct = stats ? progressPercent(stats.executed, stats.total) : 0;
+                    const verifyPct = stats ? progressPercent(stats.verified, stats.total) : 0;
+                    return (
+                      <article className="roadmap-card" key={milestone.id}>
+                        <div className="roadmap-card-head">
+                          <strong>{milestone.title}</strong>
+                          <span className="work-meta-badge milestone">
+                            <Flag size={11} />
+                            <span>{workItemCountLabel(stats)}</span>
+                          </span>
+                        </div>
+                        <p>{milestone.target_outcome}</p>
+                        {stats && stats.total > 0 && (
+                          <div className="milestone-dual-bars">
+                            <div className="milestone-bar-row">
+                              <span>执行 {execPct}%</span>
+                              <div className="progress-track blue">
+                                <i style={{ width: `${execPct}%` }} />
+                              </div>
+                            </div>
+                            <div className="milestone-bar-row">
+                              <span>验收 {verifyPct}%</span>
+                              <div className="progress-track green">
+                                <i style={{ width: `${verifyPct}%` }} />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </section>
+
+                <section className="project-section">
+                  <div className="section-heading">
+                    <h2>工单 <small>{workItemCountLabel(progress)}</small></h2>
+                    <button type="button" className="btn btn-sm btn-secondary"
+                      aria-expanded={createForm === 'work'}
+                      onClick={() => setCreateForm(createForm === 'work' ? null : 'work')}>
+                      {createForm === 'work' ? '收起' : <><Plus size={14} />新建工单</>}
+                    </button>
+                  </div>
+                  {createForm === 'work' && (
+                    <form
+                      className="roadmap-create-form"
+                      noValidate
+                      onSubmit={(event) => void createWorkItem(event)}
+                    >
+                      <div className="roadmap-create-fields work-item-fields">
+                        <label className="form-field">
+                          <span className="form-field-label">
+                            工单标题 <span className="required-mark">*</span>
+                          </span>
+                          <input
+                            autoFocus
+                            ref={workItemTitleInputRef}
+                            className={workItemError?.field === 'title' ? 'is-invalid' : ''}
+                            value={workItemTitle}
+                            onChange={(event) => {
+                              setWorkItemTitle(event.target.value);
+                              if (workItemError?.field === 'title') setWorkItemError(null);
+                            }}
+                            placeholder="例如：支持群聊关联项目"
+                            aria-label="工单标题"
+                            aria-required="true"
+                            aria-invalid={workItemError?.field === 'title'}
+                          />
+                        </label>
+                        <label className="form-field">
+                          <span className="form-field-label">
+                            可验收目标结果 <span className="required-mark">*</span>
+                            <span className="field-required-tag">必填</span>
+                          </span>
+                          <input
+                            ref={workItemOutcomeInputRef}
+                            className={workItemError?.field === 'outcome' ? 'is-invalid' : ''}
+                            value={workItemOutcome}
+                            onChange={(event) => {
+                              setWorkItemOutcome(event.target.value);
+                              if (workItemError?.field === 'outcome') setWorkItemError(null);
+                            }}
+                            placeholder="必填：明确完成标准或验收结果"
+                            aria-label="工单目标结果"
+                            aria-required="true"
+                            aria-invalid={workItemError?.field === 'outcome'}
+                          />
+                        </label>
+                        <label className="form-field work-item-milestone-field">
+                          <span className="form-field-label">所属里程碑</span>
+                          <select
+                            value={workItemMilestoneId}
+                            onChange={(event) => setWorkItemMilestoneId(event.target.value)}
+                            aria-label="所属里程碑"
+                          >
+                            <option value="">未分配阶段</option>
+                            {snapshot.milestones.map((milestone) => (
+                              <option key={milestone.id} value={milestone.id}>
+                                {milestone.title}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <button
+                          className="btn btn-primary btn-sm roadmap-submit-btn"
+                          type="submit"
+                          disabled={saving}
+                        >
+                          <Plus size={14} /> 添加工单
+                        </button>
+                      </div>
+                      {workItemError && (
+                        <div className="form-error-hint" role="alert">
+                          <AlertCircle size={14} />
+                          <span>{workItemError.message}</span>
+                        </div>
+                      )}
+                    </form>
+                  )}
+
+                  {!snapshot.work_items.length && !createForm && (
+                    <div className="section-empty-hint">新建工单，或从决策账本选择已确认的决策来更新路线图。</div>
+                  )}
+                  <div className="work-item-list">
+                    {snapshot.work_items.map((item) => (
+                      <WorkItemCard
+                        key={item.id}
+                        item={item}
+                        allWorkItems={snapshot.work_items}
+                        milestones={snapshot.milestones}
+                        rooms={rooms}
+                        projectNameById={projectNameById}
+                        isEditing={editingWorkItemId === item.id}
+                        saving={saving}
+                        roomBusy={roomLoadingId === item.id}
+                        onToggleEdit={() =>
+                          setEditingWorkItemId((current) => (current === item.id ? null : item.id))
+                        }
+                        onUpdate={handleUpdateWorkItem}
+                        onAddEvidence={handleAddWorkItemEvidence}
+                        onOpenOrCreateRoom={openWorkItemRoom}
+                        onLinkExistingRoom={handleLinkWorkItemRoom}
+                        onUnlinkRoom={handleUnlinkWorkItemRoom}
+                        onOpenRoom={onOpenRoom}
+                      />
+                    ))}
+                  </div>
+                </section>
+              </>
+            ) : activeView === 'rooms' ? (
+                <section className="project-section">
+                  <div className="section-heading">
                     <div>
-                      <span className="eyebrow">LINKED CHATS</span>
                       <h2>关联群聊</h2>
                     </div>
                     <span className="muted">{linkedRooms.length} 个群聊</span>
@@ -671,229 +926,15 @@ export function ProjectsView({
                     </button>
                   </form>
                 </section>
-
-                <section className="project-section">
-                  <div className="section-heading">
-                    <div>
-                      <span className="eyebrow">MILESTONES</span>
-                      <h2>里程碑</h2>
-                    </div>
-                    <span className="muted">{snapshot.milestones.length} 个阶段</span>
-                  </div>
-
-                  {snapshot.milestones.map((milestone) => {
-                    const stats = workItemsByMilestone.get(milestone.id);
-                    const execPct = stats ? progressPercent(stats.executed, stats.total) : 0;
-                    const verifyPct = stats ? progressPercent(stats.verified, stats.total) : 0;
-                    return (
-                      <article className="roadmap-card" key={milestone.id}>
-                        <div className="roadmap-card-head">
-                          <strong>{milestone.title}</strong>
-                          <span className="work-meta-badge milestone">
-                            <Flag size={11} />
-                            <span>{workItemCountLabel(stats)}</span>
-                          </span>
-                        </div>
-                        <p>{milestone.target_outcome}</p>
-                        {stats && stats.total > 0 && (
-                          <div className="milestone-dual-bars">
-                            <div className="milestone-bar-row">
-                              <span>执行 {execPct}%</span>
-                              <div className="progress-track blue">
-                                <i style={{ width: `${execPct}%` }} />
-                              </div>
-                            </div>
-                            <div className="milestone-bar-row">
-                              <span>验收 {verifyPct}%</span>
-                              <div className="progress-track green">
-                                <i style={{ width: `${verifyPct}%` }} />
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-
-                  <form
-                    className="roadmap-create-form"
-                    noValidate
-                    onSubmit={(event) => void createMilestone(event)}
-                  >
-                    <div className="roadmap-create-fields">
-                      <label className="form-field">
-                        <span className="form-field-label">
-                          里程碑标题 <span className="required-mark">*</span>
-                        </span>
-                        <input
-                          ref={milestoneTitleInputRef}
-                          className={milestoneError?.field === 'title' ? 'is-invalid' : ''}
-                          value={milestoneTitle}
-                          onChange={(event) => {
-                            setMilestoneTitle(event.target.value);
-                            if (milestoneError?.field === 'title') setMilestoneError(null);
-                          }}
-                          placeholder="例如：首版联调完成"
-                          aria-label="里程碑标题"
-                          aria-required="true"
-                          aria-invalid={milestoneError?.field === 'title'}
-                        />
-                      </label>
-                      <label className="form-field">
-                        <span className="form-field-label">
-                          目标结果 <span className="required-mark">*</span>
-                          <span className="field-required-tag">必填</span>
-                        </span>
-                        <input
-                          ref={milestoneOutcomeInputRef}
-                          className={milestoneError?.field === 'outcome' ? 'is-invalid' : ''}
-                          value={milestoneOutcome}
-                          onChange={(event) => {
-                            setMilestoneOutcome(event.target.value);
-                            if (milestoneError?.field === 'outcome') setMilestoneError(null);
-                          }}
-                          placeholder="必填：描述该阶段可验收的交付结果"
-                          aria-label="里程碑目标结果"
-                          aria-required="true"
-                          aria-invalid={milestoneError?.field === 'outcome'}
-                        />
-                      </label>
-                      <button
-                        className="btn btn-secondary btn-sm roadmap-submit-btn"
-                        type="submit"
-                        disabled={saving}
-                      >
-                        <Plus size={14} /> 添加里程碑
-                      </button>
-                    </div>
-                    {milestoneError && (
-                      <div className="form-error-hint" role="alert">
-                        <AlertCircle size={14} />
-                        <span>{milestoneError.message}</span>
-                      </div>
-                    )}
-                  </form>
-                </section>
-
-                <section className="project-section">
-                  <div className="section-heading">
-                    <div>
-                      <span className="eyebrow">WORK ITEMS</span>
-                      <h2>功能工单</h2>
-                    </div>
-                    <span className="muted">{workItemCountLabel(progress)}</span>
-                  </div>
-
-                  <div className="work-item-list">
-                    {snapshot.work_items.map((item) => (
-                      <WorkItemCard
-                        key={item.id}
-                        item={item}
-                        allWorkItems={snapshot.work_items}
-                        milestones={snapshot.milestones}
-                        rooms={rooms}
-                        projectNameById={projectNameById}
-                        isEditing={editingWorkItemId === item.id}
-                        saving={saving}
-                        roomBusy={roomLoadingId === item.id}
-                        onToggleEdit={() =>
-                          setEditingWorkItemId((current) => (current === item.id ? null : item.id))
-                        }
-                        onUpdate={handleUpdateWorkItem}
-                        onAddEvidence={handleAddWorkItemEvidence}
-                        onOpenOrCreateRoom={openWorkItemRoom}
-                        onLinkExistingRoom={handleLinkWorkItemRoom}
-                        onUnlinkRoom={handleUnlinkWorkItemRoom}
-                        onOpenRoom={onOpenRoom}
-                      />
-                    ))}
-                  </div>
-
-                  <form
-                    className="roadmap-create-form"
-                    noValidate
-                    onSubmit={(event) => void createWorkItem(event)}
-                  >
-                    <div className="roadmap-create-fields work-item-fields">
-                      <label className="form-field">
-                        <span className="form-field-label">
-                          工单标题 <span className="required-mark">*</span>
-                        </span>
-                        <input
-                          ref={workItemTitleInputRef}
-                          className={workItemError?.field === 'title' ? 'is-invalid' : ''}
-                          value={workItemTitle}
-                          onChange={(event) => {
-                            setWorkItemTitle(event.target.value);
-                            if (workItemError?.field === 'title') setWorkItemError(null);
-                          }}
-                          placeholder="例如：支持群聊关联项目"
-                          aria-label="工单标题"
-                          aria-required="true"
-                          aria-invalid={workItemError?.field === 'title'}
-                        />
-                      </label>
-                      <label className="form-field">
-                        <span className="form-field-label">
-                          可验收目标结果 <span className="required-mark">*</span>
-                          <span className="field-required-tag">必填</span>
-                        </span>
-                        <input
-                          ref={workItemOutcomeInputRef}
-                          className={workItemError?.field === 'outcome' ? 'is-invalid' : ''}
-                          value={workItemOutcome}
-                          onChange={(event) => {
-                            setWorkItemOutcome(event.target.value);
-                            if (workItemError?.field === 'outcome') setWorkItemError(null);
-                          }}
-                          placeholder="必填：明确完成标准或验收结果"
-                          aria-label="工单目标结果"
-                          aria-required="true"
-                          aria-invalid={workItemError?.field === 'outcome'}
-                        />
-                      </label>
-                      <label className="form-field work-item-milestone-field">
-                        <span className="form-field-label">所属里程碑</span>
-                        <select
-                          value={workItemMilestoneId}
-                          onChange={(event) => setWorkItemMilestoneId(event.target.value)}
-                          aria-label="所属里程碑"
-                        >
-                          <option value="">未分配阶段</option>
-                          {snapshot.milestones.map((milestone) => (
-                            <option key={milestone.id} value={milestone.id}>
-                              {milestone.title}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <button
-                        className="btn btn-secondary btn-sm roadmap-submit-btn"
-                        type="submit"
-                        disabled={saving}
-                      >
-                        <Plus size={14} /> 添加工单
-                      </button>
-                    </div>
-                    {workItemError && (
-                      <div className="form-error-hint" role="alert">
-                        <AlertCircle size={14} />
-                        <span>{workItemError.message}</span>
-                      </div>
-                    )}
-                  </form>
-                </section>
-              </>
             ) : (
               <>
                 <section className="project-section">
                   <div className="section-heading">
                     <div>
-                      <span className="eyebrow">DECISION LEDGER</span>
                       <h2>项目决策账本</h2>
                     </div>
                     <span className="muted">
-                      汇聚所有关联群聊的生效与历史决策（共 {snapshot.decisions.length} 条）
+                      {snapshot.decisions.length} 条
                     </span>
                   </div>
                   {snapshot.decisions.length === 0 ? (
@@ -948,7 +989,7 @@ export function ProjectsView({
                                     onClick={() => setPatchModalDecision(dec)}
                                   >
                                     <Sparkles size={12} />
-                                    <span>生成路线图补丁</span>
+                                    <span>更新路线图</span>
                                   </button>
                                 )}
                               </div>
@@ -963,7 +1004,6 @@ export function ProjectsView({
                 <section className="project-section">
                   <div className="section-heading">
                     <div>
-                      <span className="eyebrow">ROADMAP PATCHES</span>
                       <h2>路线图变更与回滚记录</h2>
                     </div>
                     <span className="muted">{snapshot.patches.length} 条补丁</span>
@@ -972,7 +1012,7 @@ export function ProjectsView({
                     <div className="empty-state compact">
                       <FileDiff size={24} />
                       <h3>还没有应用过路线图补丁</h3>
-                      <p>点击上方任意生效决策的「生成路线图补丁」，经 Diff 审阅后应用。</p>
+                      <p>点击上方任意生效决策的「更新路线图」，审阅变更后再应用。</p>
                     </div>
                   ) : (
                     <div className="patch-list">
