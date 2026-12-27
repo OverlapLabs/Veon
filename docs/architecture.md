@@ -9,7 +9,7 @@ This document defines the v1 system architecture, server/client capability bound
 ## 1. Non-Negotiable Architecture Guardrails
 
 1. **Data sovereignty & minimal cloud footprint**: Source repositories, local credentials, and full private AI chat histories **never leave the user's machine**. The server stores only room metadata, human-approved L0 context packets, public group messages (L1), and team decisions.
-2. **Absolute human priority**: Whenever any human sends a message or triggers stop, the server immediately aborts active and queued agent turns (`turn.abort`), and the local bridge kills the entire child process group.
+2. **Human priority**. When a person sends a regular chat message or triggers a stop, the server immediately aborts active and queued agent turns (`turn.abort`), and the local bridge kills the entire child process group.
 3. **Read-only group turns**. Local agents run in a read-only sandbox during group A2A turns, including on-demand L2 code inspection. Only the owner can authorize code changes in their local workspace. A discussion may end without a decision or handoff.
 4. **Single-source protocol truth**: All wire frames, domain IDs, and deterministic room state transitions live in `crates/veon-protocol` and export TypeScript bindings via `ts-rs`.
 
@@ -80,7 +80,7 @@ Dependency rules:
 | **Turn Orchestration** | Sole authority: Floor Lock, `@mention` baton, 2-turn circuit breaker, `turn.abort` | Executes `turn.start` on command, streams deltas, kills process group on abort | Shows `1/2`, interrupt input, Stop / Continue +2 | Client never self-schedules public turns |
 | **Agent Adapters** | Tool-agnostic (`participant_id`, `adapter_kind`, `capability_mode`) | Implements registered Active adapters and the supported Antigravity read-only shadow path | Shows ownership badges ("Lin's agent") & live/offline dots | Server never couples to local CLI flags or paths |
 | **Message Ordering** | Monotonic room `seq`, persistence, `sync_since(last_seq)` | Reconnect backoff, incremental catch-up, local SQLite cache | Renders timeline, tool progress, unread state | Client never invents authoritative `seq` |
-| **Decision Write-back** | Stores versioned decisions, emits `DecisionSync` and records participant acknowledgments | Builds local contract and handoff files and attempts session delivery when authorized | Separates human confirmation, file creation, session receipts and verification | Write-back never auto-edits repository source code |
+| **Decision Write-back** | Stores versioned decisions and emits `DecisionSync` only for invited participants | Builds local contract and handoff files and attempts session delivery when authorized | Separates human confirmation, file creation, session receipts and verification | Write-back never auto-edits repository source code |
 
 ---
 
@@ -92,7 +92,7 @@ Dependency rules:
 3. **`RoomActor` Orchestrator**: One lightweight Tokio task per active room consuming `mpsc::Receiver<RoomCommand>`, wrapping the pure deterministic `RoomEngine` in `veon-protocol`:
    - Strict single-speaker **Floor Lock** with lease timeout.
    - **Zero-randomness scheduling**: explicit `@mention` handoff (baton passing) + default 2-turn budget circuit breaker (`AWAITING_HUMAN`).
-   - **Instant human preemption**: any human message aborts the active turn and clears queued turns.
+   - **Instant human preemption**. Human chat interrupts the active turn and clears queued turns. The [summary endpoint](../crates/veon-server/src/actor/checkpoints.rs) appends a reviewed note with source sequence numbers without interrupting the current speaker, scheduling mentions or sealing the round.
 4. **Timeline & L1 Feed**: 4 message kinds (`chat`, `context_card`, `decision`, `system`), `referenced_files`, monotonic `(room_id, seq)` index, lazy delta injection to agents only when granted the floor.
 5. **Context & Decision Sync**. The server maintains versioned L0 packets, decision checkpoints and per-participant acknowledgments (`pending`, `delivered`, `adopted`, `rejected` or `failed`).
 6. **Unified WS Gateway**: Heartbeats, bounded outbound channels, in-memory streaming relay (`turn.status` / `turn.delta`), atomic persistence on `turn.done`.
@@ -110,13 +110,17 @@ Dependency rules:
 
 **Current behavior.** A draft can reference human or Agent messages and remains editable until an authorized human confirms it. The server retains the proposal, source message IDs, bounded discussion summary, Agent conclusions and file references. A revision supersedes the effective contract only after confirmation. Consensus, participant acknowledgments and verification have separate [protocol fields](../crates/veon-protocol/src/domain/decision.rs).
 
-On confirmation the [room actor](../crates/veon-server/src/actor/decisions.rs) closes the round and emits a sync event for every live or offline Agent, even when the decision contains no assignments. Creating a project work item requires a separate action.
+**Private follow-up.** A user can leave a conversation, save a summary, or take selected messages, a note or a decision to their own session. The [desktop command](../apps/desktop/src-tauri/src/commands_handoff.rs) rechecks the room and any referenced decision. The [Bridge](../crates/veon-bridge/src/transport/local_handoff.rs) checks the local binding and records a per-request receipt. It attempts a single read-only turn on the original Codex or Claude Code thread. This path creates no team acknowledgment, workspace projection or work item. When delivery is uncertain, check the original conversation before retrying. The browser offers manual copying.
 
-The [manual projection command](../apps/desktop/src-tauri/src/commands_local_ops.rs) writes files. With automatic write-back enabled locally for the room, the [Bridge](../crates/veon-bridge/src/transport/executor.rs) invokes the bound adapter. A `delivered` acknowledgment confirms file creation. The adapter receipt distinguishes the original session, a runtime session, a new conversation and unconfirmed delivery. Adoption is a separate human action. Neither receipt establishes that code changed.
+**Decision synthesis.** The first Agent to join is the default. A room owner or DRI can change the choice. When the selected Agent is a locally bound, available Codex, the [synthesizer](../crates/veon-bridge/src/synthesizer/runner.rs) uses an isolated read-only process with [scoped inputs](../crates/veon-bridge/src/synthesizer/sources.rs). Otherwise, or if the attempt fails, local rules generate the draft. The recorded provenance identifies the method used.
 
-Codex and Claude Code can resume an existing thread for a follow-up. [Antigravity](../crates/veon-bridge/src/runners/antigravity_followup.rs) uses distinct GUI and CLI identifiers. For a GUI binding, it tries to create a new GUI conversation and can fall back to a CLI shadow or a file handoff.
+**Confirmation and invitations.** The [room actor](../crates/veon-server/src/actor/decisions.rs) validates every requested participant and assignment owner before superseding a version or sealing the round. An omitted or empty `handoff_participant_ids` list means zero invitations. Each distinct invited Agent gets one acknowledgment and one `DecisionSync` covering its assignments. A confirmed revision becomes part of the room baseline regardless of invitation count. Project work items require a separate action.
 
-**Proposed workflow.** The [v2 design](decision-driven-workflow.zh-CN.md#45-按需投递与跟踪) makes dispatch explicit. A user can send selected messages once to their own session without creating a shared decision, acknowledgment or workspace file. A confirmed decision can have zero recipients. Team handoffs require an explicit target and the owner's authorization. Only selected assignments participate in delivery tracking. The [acceptance scenarios](decision-driven-workflow.zh-CN.md#8-按用户任务安排交付) cover both one-off discussions and tracked work.
+**Local delivery.** Manual acceptance records the person's choice. Copying, [writing local files](../apps/desktop/src-tauri/src/commands_local_ops.rs) and sending to a session are separate operations. If the owner enables automatic write-back for the room, a [fresh invitation](../crates/veon-bridge/src/transport/automatic.rs) triggers file creation and an attempt to deliver to the original session. Reconnecting can restore files without replaying a turn. A `delivered` receipt confirms file creation. The detail code identifies the session outcome. Older codes for runtime or new sessions remain readable. Delivery, adoption and verification are independent.
+
+**Upgrade order.** Upgrade the server and apply [migration 0013](../migrations/0013_message_decision_id.sql) before rolling out the desktop and Bridge. Earlier servers may still invite all Agents. New decision messages reference the exact revision with a room-scoped foreign key. Older messages retain a null reference.
+
+**Planned work.** The [v2 design](decision-driven-workflow.zh-CN.md#45-按需投递与跟踪) describes independent permissions for workspace files and target sessions, optional revision subscriptions and per-assignment tracking. The [acceptance scenarios](decision-driven-workflow.zh-CN.md#8-按用户任务安排交付) distinguish one-off discussions, directed handoffs and tracked work.
 
 ---
 
