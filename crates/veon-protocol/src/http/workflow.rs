@@ -153,6 +153,17 @@ pub enum DecisionAgentChoice {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct UpdateRoomGovernanceRequest {
+    // Agent selection and the rules form are independent edits. Clients supply
+    // only the baseline of the settings that they actually reviewed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_decision_agent: Option<DecisionAgentChoice>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_dri_user_id: Option<UserId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_governance_policy: Option<RoomGovernancePolicy>,
     #[serde(default)]
     #[ts(optional)]
     pub decision_agent: Option<DecisionAgentChoice>,

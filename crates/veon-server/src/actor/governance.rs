@@ -103,6 +103,39 @@ pub(super) fn check_confirm_authorization(
     Ok(())
 }
 
+fn check_governance_revision(
+    room: &RoomSummary,
+    req: &UpdateRoomGovernanceRequest,
+) -> Result<(), ServerError> {
+    let policy = &room.governance_policy;
+    let assigned = policy
+        .decision_agent_id
+        .map_or(DecisionAgentChoice::Auto, DecisionAgentChoice::Participant);
+    if req.expected_decision_agent.is_some_and(|v| v != assigned) {
+        return Err(ServerError::Conflict(
+            "决策 Agent 已变更，请核对最新设置后再选择。".to_owned(),
+        ));
+    }
+    let changed = req
+        .expected_governance_policy
+        .as_ref()
+        .is_some_and(|expected| {
+            let mut current = policy.clone();
+            current.decision_agent_id = expected.decision_agent_id;
+            &current != expected
+        });
+    if changed
+        || req
+            .expected_dri_user_id
+            .is_some_and(|v| v != room.effective_dri())
+    {
+        return Err(ServerError::Conflict(
+            "群规则已变更，请核对最新设置后再保存。".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 impl RoomActor {
     pub(super) async fn on_update_governance(
         &mut self,
@@ -118,6 +151,7 @@ impl RoomActor {
                 "only the current DRI or room creator can update governance policy".to_owned(),
             ));
         }
+        check_governance_revision(&self.summary, &req)?;
         let mut next = self.summary.clone();
         if let Some(next_dri) = req.dri_user_id {
             let is_member = self
