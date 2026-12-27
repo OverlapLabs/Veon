@@ -1,0 +1,266 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use veon_protocol::RoomId;
+
+use super::*;
+use crate::{AgentAdapter, CodexAdapter};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn target(
+    root: &Path,
+    adapter: Arc<dyn AgentAdapter>,
+) -> (ParticipantSummary, LocalParticipantBinding) {
+    let p = ParticipantSummary {
+        id: ParticipantId::new(),
+        room_id: RoomId::new(),
+        kind: ParticipantKind::Agent,
+        display_name: "Test".to_owned(),
+        owner_user_id: UserId::new(),
+        device_id: Some(DeviceId::new()),
+        adapter_kind: Some(adapter.kind()),
+        capability_mode: Some(AdapterCapabilityMode::Active),
+        attach_mode: Some(veon_protocol::SessionAttachMode::ForkNewSession),
+        local_session_ref: Some("original".to_owned()),
+        role_tag: None,
+        model: None,
+        reasoning_effort: None,
+        status: ParticipantStatus::Live,
+        has_approved_context: false,
+    };
+    let binding = LocalParticipantBinding {
+        room_id: p.room_id,
+        participant_id: p.id,
+        workspace_root: root.to_path_buf(),
+        adapter,
+    };
+    (p, binding)
+}
+
+#[test]
+fn requires_the_same_owner_device_room_and_original_session() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (mut p, mut binding) = target(
+        dir.path(),
+        Arc::new(CodexAdapter::with_home(dir.path().to_path_buf())),
+    );
+    let device = p.device_id.ok_or("missing test device")?;
+    let owner = p.owner_user_id;
+    assert!(valid_target(&p, &binding, owner, device, "original"));
+    assert!(!valid_target(
+        &p,
+        &binding,
+        UserId::new(),
+        device,
+        "original"
+    ));
+    assert!(!valid_target(
+        &p,
+        &binding,
+        owner,
+        DeviceId::new(),
+        "original"
+    ));
+    assert!(!valid_target(&p, &binding, owner, device, "runtime"));
+    for status in [
+        ParticipantStatus::Offline,
+        ParticipantStatus::Dormant,
+        ParticipantStatus::Detached,
+    ] {
+        p.status = status;
+        assert!(!valid_target(&p, &binding, owner, device, "original"));
+    }
+    p.status = ParticipantStatus::Live;
+    binding.room_id = RoomId::new();
+    assert!(!valid_target(&p, &binding, owner, device, "original"));
+    let id = p.id.to_string();
+    assert!(!valid_input("", "x"));
+    assert!(!valid_input(&id, "  "));
+    assert!(!valid_input(&id, "a\0b"));
+    assert!(valid_input(&id, &"🌱".repeat(MAX_TEXT_UNITS / 2)));
+    assert!(!valid_input(&id, &"🌱".repeat(MAX_TEXT_UNITS / 2 + 1)));
+    Ok(())
+}
+
+#[test]
+fn locks_each_original_session_independently() -> TestResult {
+    let lease = SessionLease::acquire(AdapterKind::Codex, "shared").ok_or("busy")?;
+    assert!(SessionLease::acquire(AdapterKind::Codex, "shared").is_none());
+    assert!(SessionLease::acquire(AdapterKind::ClaudeCode, "shared").is_some());
+    drop(lease);
+    assert!(SessionLease::acquire(AdapterKind::Codex, "shared").is_some());
+    Ok(())
+}
+
+#[test]
+fn crash_or_uncertain_delivery_never_replays_but_busy_can_retry() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (p, _) = target(
+        dir.path(),
+        Arc::new(CodexAdapter::with_home(dir.path().to_path_buf())),
+    );
+    let path = dir.path().join("state.db");
+    let db = LocalStateStore::open(path.clone())?;
+    let id = p.id.to_string();
+    let receipt = Receipt::new(&db, &id, &p, "private text");
+    assert!(receipt.reserve());
+    assert_eq!(
+        receipt.finish(LocalHandoffStatus::Busy),
+        LocalHandoffStatus::Busy
+    );
+    assert!(receipt.reserve());
+    let reopened = LocalStateStore::open(path)?;
+    let retry = Receipt::new(&reopened, &id, &p, "private text");
+    assert_eq!(retry.previous(), Some(LocalHandoffStatus::Unconfirmed));
+    assert!(!retry.reserve());
+    assert_eq!(
+        receipt.finish(LocalHandoffStatus::Delivered),
+        LocalHandoffStatus::Delivered
+    );
+    assert_eq!(retry.previous(), Some(LocalHandoffStatus::Delivered));
+    let edited = Receipt::new(&reopened, &id, &p, "other text");
+    assert_eq!(edited.previous(), Some(LocalHandoffStatus::Unconfirmed));
+    assert!(!edited.reserve());
+    let stored: String = reopened.connect()?.query_row(
+        "SELECT value FROM bridge_meta WHERE key = ?1",
+        [&receipt.key],
+        |row| row.get(0),
+    )?;
+    assert!(!stored.contains("private text"));
+    assert!(!stored.contains("original"));
+    Ok(())
+}
+
+#[cfg(unix)]
+mod cli {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::ClaudeCodeAdapter;
+
+    fn install_fake(dir: &Path, adapter: &dyn AgentAdapter, script: &str) -> TestResult {
+        let file = dir.join("fake-cli");
+        fs::write(&file, script)?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o700))?;
+        adapter.set_binary_override(Some(file.clone()));
+        assert_eq!(adapter.cli_status().resolved_path.as_deref(), file.to_str());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn codex_checks_thread_before_exactly_one_private_read_only_turn() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let adapter = CodexAdapter::with_home(root.to_path_buf());
+        install_fake(
+            root,
+            &adapter,
+            r"#!/usr/bin/env python3
+import json, sys
+def send(message):
+    print(json.dumps(message), flush=True)
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, params = msg['method'], msg['params']
+    if method == 'initialize':
+        send({'id':1, 'result':{}})
+    elif method == 'thread/resume':
+        sid = params['threadId']
+        assert params['sandbox'] == 'read-only' and params['approvalPolicy'] == 'never'
+        with open('resumed','a') as log: log.write(sid+'\n')
+        if sid == 'busy':
+            send({'id':2, 'error':{'message':'thread-store conflict: already has an active writer'}})
+        else:
+            send({'id':2, 'result':{'thread':{'id':'original'}}})
+    elif method == 'thread/fork':
+        open('forked','w').close()
+    elif method == 'turn/start':
+        assert params['threadId'] == sid == 'original'
+        assert params['sandboxPolicy']['type'] == 'readOnly' and params['approvalPolicy'] == 'never'
+        with open('sent','a') as log: log.write(params['input'][0]['text'])
+        send({'id':3,'result':{'turn':{'id':'turn-1'}}})
+        send({'method':'item/agentMessage/delta','params':{'delta':'Private answer'}})
+        send({'method':'turn/completed','params':{'turn':{'id':'turn-1','status':'completed'}}})
+",
+        )?;
+        let text = "保留原文\n二次确认  ";
+        for (session, expected) in [
+            ("busy", LocalHandoffStatus::Busy),
+            ("changed", LocalHandoffStatus::Manual),
+            ("original", LocalHandoffStatus::Delivered),
+        ] {
+            assert_eq!(
+                adapter.send_local_handoff(root, session, text).await,
+                expected
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("resumed"))?,
+            "busy\nchanged\noriginal\n"
+        );
+        assert_eq!(fs::read_to_string(root.join("sent"))?, text);
+        assert!(!root.join("forked").exists());
+        assert!(!root.join(".veon").exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn claude_uses_stdin_and_requires_an_exact_receipt_without_replaying() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let adapter = Arc::new(ClaudeCodeAdapter::with_home(root.to_path_buf()));
+        install_fake(
+            root,
+            adapter.as_ref(),
+            r"#!/usr/bin/env python3
+import sys, json
+args = sys.argv
+assert '--fork-session' not in args and '--print' in args
+assert args[args.index('--permission-mode')+1] == 'plan'
+assert args[args.index('--tools')+1] == ''
+sid = args[args.index('--resume')+1]
+text = sys.stdin.read()
+assert text not in args
+with open('sent','a') as log: log.write(text)
+print(json.dumps({'type':'result','subtype':'success','is_error':False,'session_id':'original'}))
+",
+        )?;
+        let sessions = root.join(".claude/projects/test");
+        fs::create_dir_all(&sessions)?;
+        fs::write(
+            sessions.join("original.jsonl"),
+            serde_json::json!({
+                "sessionId":"original", "cwd":root
+            })
+            .to_string(),
+        )?;
+        let (p, binding) = target(root, adapter.clone());
+        let db = LocalStateStore::open(root.join("bridge.db"))?;
+        db.set_runtime_session_id(p.room_id, p.id, "runtime")?;
+        let text = "私密内容\n  --no-trim  ";
+        let receipt = Receipt::new(&db, &p.id.to_string(), &p, text);
+        assert_eq!(
+            deliver(&binding, "missing", text, &receipt).await,
+            LocalHandoffStatus::Manual
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                deliver(&binding, "original", text, &receipt).await,
+                LocalHandoffStatus::Delivered
+            );
+        }
+        assert_eq!(fs::read_to_string(root.join("sent"))?, text);
+        assert!(!root.join(".veon").exists());
+        assert_eq!(
+            db.get_runtime_session_id(p.room_id, p.id)?.as_deref(),
+            Some("runtime")
+        );
+        assert_eq!(
+            adapter.send_local_handoff(root, "mismatch", text).await,
+            LocalHandoffStatus::Unconfirmed
+        );
+        Ok(())
+    }
+}

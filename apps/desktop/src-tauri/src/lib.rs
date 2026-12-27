@@ -1,4 +1,5 @@
 mod commands_bridge;
+mod commands_handoff;
 mod commands_local_ops;
 mod commands_projects;
 mod commands_rooms;
@@ -38,6 +39,7 @@ pub fn run() {
             commands_bridge::extract_l0_draft,
             commands_bridge::mount_local_session,
             commands_bridge::unmount_local_session,
+            commands_handoff::send_local_handoff,
             commands_rooms::check_health,
             commands_rooms::list_rooms,
             commands_rooms::create_room,

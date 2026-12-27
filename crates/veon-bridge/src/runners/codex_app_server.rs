@@ -21,6 +21,7 @@ use crate::runners::process::{ParsedStreamState, finish_stream_state, spawn_stde
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadAttachStrategy {
     ResumeAndBind,
+    ResumeExact,
     PersistentForkAndBind,
     EphemeralReadOnlyFork,
 }
@@ -33,7 +34,7 @@ pub(super) struct CodexTurnInput<'a> {
 
 impl ThreadAttachStrategy {
     const fn persists_runtime_id(self) -> bool {
-        !matches!(self, Self::EphemeralReadOnlyFork)
+        matches!(self, Self::ResumeAndBind | Self::PersistentForkAndBind)
     }
 }
 
@@ -84,7 +85,7 @@ async fn initialize_and_attach_thread(
             )
         })?;
     let thread_request = match strategy {
-        ThreadAttachStrategy::ResumeAndBind => {
+        ThreadAttachStrategy::ResumeAndBind | ThreadAttachStrategy::ResumeExact => {
             CodexAdapter::build_app_server_resume_rpc(2, source_ref)
         }
         ThreadAttachStrategy::PersistentForkAndBind => {
@@ -95,10 +96,25 @@ async fn initialize_and_attach_thread(
         }
     };
     send_app_server_message(&mut io.stdin, thread_request).await?;
-    let thread_result = read_app_server_response(&mut io.lines, cancel, 2).await?;
-    app_server_thread_id(&thread_result).ok_or_else(|| {
+    let thread_result = match read_app_server_response(&mut io.lines, cancel, 2).await {
+        // Only a refusal before turn/start is safe to retry as busy.
+        Err(BridgeError::Internal(message))
+            if strategy == ThreadAttachStrategy::ResumeExact
+                && is_codex_writer_lock_error(&message) =>
+        {
+            return Err(BridgeError::ActiveWriterConflict("session busy".to_owned()));
+        }
+        result => result?,
+    };
+    let thread_id = app_server_thread_id(&thread_result).ok_or_else(|| {
         BridgeError::Internal("Codex app-server did not return a thread id".to_owned())
-    })
+    })?;
+    if strategy == ThreadAttachStrategy::ResumeExact && thread_id != source_ref {
+        return Err(BridgeError::SessionNotFound(
+            "original thread mismatch".to_owned(),
+        ));
+    }
+    Ok(thread_id)
 }
 
 async fn execute_attached_turn(

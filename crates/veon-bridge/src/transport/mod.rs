@@ -1,6 +1,7 @@
 mod bindings;
 mod client;
 mod executor;
+mod local_handoff;
 mod types;
 
 pub use client::BridgeClient;
