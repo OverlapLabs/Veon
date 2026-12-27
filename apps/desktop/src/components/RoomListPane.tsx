@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Archive,
   ChevronDown,
@@ -12,7 +12,7 @@ import {
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
 import { unreadMentionsMe } from '../utils/round';
-import { groupedRoomTitle } from '../utils/roomList';
+import { groupedRoomTitle, nextRoomId } from '../utils/roomList';
 
 interface RoomListPaneProps {
   rooms: RoomSummary[];
@@ -53,7 +53,9 @@ export function RoomListPane({
   const [query, setQuery] = useState('');
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
-  const [highlightedIdx, setHighlightedIdx] = useState(-1);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const firstMatch = useRef(false);
+  const resultsId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const roomItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -132,68 +134,45 @@ export function RoomListPane({
     return list;
   }, [archivedRooms, collapsedProjects, isArchivedExpanded, projectGroups, query, standaloneRooms]);
 
-  useEffect(() => {
-    if (visibleRooms.length === 0) {
-      setHighlightedIdx(-1);
-      return;
-    }
-    setHighlightedIdx((prev) => {
-      if (prev < 0) return -1;
-      return Math.min(prev, visibleRooms.length - 1);
-    });
-  }, [visibleRooms.length]);
+  // New queries start at the first match. Later messages can reorder that same result set.
+  useLayoutEffect(() => {
+    if (!firstMatch.current || !visibleRooms.length) return;
+    firstMatch.current = false;
+    setHighlightedId(visibleRooms[0].id);
+  }, [visibleRooms]);
 
-  const highlightedRoom =
-    highlightedIdx >= 0 && highlightedIdx < visibleRooms.length
-      ? visibleRooms[highlightedIdx]
-      : null;
+  const highlightedRoom = visibleRooms.find((room) => room.id === highlightedId);
 
   useEffect(() => {
     if (!highlightedRoom) return;
     roomItemRefs.current[highlightedRoom.id]?.scrollIntoView({ block: 'nearest' });
-  }, [highlightedRoom]);
+  }, [highlightedRoom, visibleRooms]);
 
   const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.key === 'Process') return;
 
     if (e.key === 'Escape') {
-      if (query || highlightedIdx !== -1) {
+      if (query || highlightedId) {
         e.preventDefault();
         setQuery('');
-        setHighlightedIdx(-1);
+        firstMatch.current = false;
+        setHighlightedId(null);
       }
       return;
     }
 
     if (visibleRooms.length === 0) return;
 
-    if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      setHighlightedIdx((prev) => (prev < 0 ? 0 : (prev + 1) % visibleRooms.length));
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      setHighlightedId((prev) => nextRoomId(visibleRooms, prev, step));
       return;
     }
 
-    if (e.key === 'ArrowUp') {
+    if (e.key === 'Enter' && highlightedRoom) {
       e.preventDefault();
-      setHighlightedIdx((prev) =>
-        prev < 0
-          ? visibleRooms.length - 1
-          : (prev - 1 + visibleRooms.length) % visibleRooms.length,
-      );
-      return;
-    }
-
-    if (e.key === 'Enter') {
-      const target =
-        highlightedIdx >= 0 && highlightedIdx < visibleRooms.length
-          ? visibleRooms[highlightedIdx]
-          : query.trim()
-            ? visibleRooms[0]
-            : null;
-      if (target) {
-        e.preventDefault();
-        onSelectRoom(target.id);
-      }
+      onSelectRoom(highlightedRoom.id);
     }
   };
 
@@ -337,18 +316,21 @@ export function RoomListPane({
             onChange={(e) => {
               const next = e.target.value;
               setQuery(next);
-              setHighlightedIdx(next.trim() ? 0 : -1);
+              firstMatch.current = !!next.trim();
+              setHighlightedId(null);
             }}
             onKeyDown={handleSearchKeyDown}
-            onBlur={() => setHighlightedIdx(-1)}
+            onFocus={() => { if (query.trim()) setHighlightedId(visibleRooms[0]?.id ?? null); }}
+            onBlur={() => { firstMatch.current = false; setHighlightedId(null); }}
             placeholder="搜索群聊"
             aria-label="搜索群聊"
+            aria-controls={resultsId}
             aria-activedescendant={highlightedRoom ? `room-item-${highlightedRoom.id}` : undefined}
           />
         </div>
       </div>
 
-      <div className="room-list-scroll">
+      <div className="room-list-scroll" id={resultsId}>
         {projectGroups.map((group) => {
           const isOpen = Boolean(query.trim()) || !collapsedProjects[group.projectId];
           return (
@@ -376,7 +358,7 @@ export function RoomListPane({
           );
         })}
 
-        <div className="room-list-section">
+        {(standaloneRooms.length > 0 || filtered.length === 0) && <div className="room-list-section">
           <div className="room-list-section-head">
             <span>{projectGroups.length > 0 ? '独立快速群' : '进行中'}</span>
             <span className="room-list-section-count">{standaloneRooms.length}</span>
@@ -384,9 +366,9 @@ export function RoomListPane({
           {standaloneRooms.length > 0 ? (
             standaloneRooms.map(renderRoom)
           ) : projectGroups.length === 0 ? (
-            <div className="room-list-empty">{query ? '没有匹配的群聊' : '暂无群聊'}</div>
+            <div className="room-list-empty">{query.trim() ? '没有匹配的群聊' : '暂无群聊'}</div>
           ) : null}
-        </div>
+        </div>}
 
         {archivedRooms.length > 0 && (
           <div className="room-list-section archived-section">
