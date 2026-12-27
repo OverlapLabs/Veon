@@ -1,0 +1,120 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::domain::decision::{AiProvenance, EvidenceRecord};
+use crate::ids::{
+    ArtifactId, DecisionId, MilestoneId, ProjectId, RoadmapPatchId, RoomId, UserId, WorkItemId,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Project {
+    pub id: ProjectId,
+    pub name: String,
+    pub repository: Option<String>,
+    pub created_by: UserId,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectSnapshot {
+    pub project: Project,
+    pub milestones: Vec<Milestone>,
+    pub work_items: Vec<WorkItem>,
+    pub patches: Vec<RoadmapPatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Milestone {
+    pub id: MilestoneId,
+    pub project_id: ProjectId,
+    pub title: String,
+    pub target_outcome: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum WorkItemStatus {
+    Backlog,
+    Ready,
+    InProgress,
+    InReview,
+    Blocked,
+    Verified,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum UncertaintyLevel {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkItem {
+    pub id: WorkItemId,
+    pub project_id: ProjectId,
+    pub milestone_id: Option<MilestoneId>,
+    pub title: String,
+    pub target_outcome: String,
+    pub acceptance_criteria: Vec<String>,
+    pub status: WorkItemStatus,
+    pub owner_user_id: Option<UserId>,
+    pub linked_decision_ids: Vec<DecisionId>,
+    pub task_room_id: Option<RoomId>,
+    pub depends_on_work_item_ids: Vec<WorkItemId>,
+    pub deliverables: Vec<ArtifactId>,
+    pub verification_evidences: Vec<EvidenceRecord>,
+    pub effort_estimate: Option<String>,
+    pub uncertainty: UncertaintyLevel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum RoadmapPatchOp {
+    CreateMilestone(Milestone),
+    CreateWorkItem(WorkItem),
+    UpdateWorkItemScope {
+        work_item_id: WorkItemId,
+        target_outcome: String,
+        acceptance_criteria: Vec<String>,
+    },
+    UpdateDependencies {
+        work_item_id: WorkItemId,
+        depends_on_work_item_ids: Vec<WorkItemId>,
+    },
+    ReassignOwner {
+        work_item_id: WorkItemId,
+        owner_user_id: Option<UserId>,
+    },
+    MarkBlocked {
+        work_item_id: WorkItemId,
+        reason: String,
+    },
+    CloseOrCancelWorkItem {
+        work_item_id: WorkItemId,
+        cancelled: bool,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoadmapPatch {
+    pub id: RoadmapPatchId,
+    pub project_id: ProjectId,
+    pub source_decision_id: DecisionId,
+    pub operations: Vec<RoadmapPatchOp>,
+    pub ai_provenance: Option<AiProvenance>,
+    pub created_at: DateTime<Utc>,
+}
