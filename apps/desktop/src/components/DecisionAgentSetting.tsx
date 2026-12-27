@@ -8,7 +8,7 @@ interface DecisionAgentSettingProps {
   snapshot: RoomSnapshotPayload;
   choice: DecisionAgent;
   currentUserId: string;
-  onRoomUpdated: (room: RoomSummary) => void;
+  onRoomUpdated: (room: RoomSummary) => RoomSummary | void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
 
@@ -22,17 +22,29 @@ export function DecisionAgentSetting({
   const save = async (id: string) => {
     if (!canEdit || pending !== null || id === pinnedId) return;
     setPending(id);
+    const before = room.governance_policy.decision_agent_id;
     try {
-      const updated = await veonClient.updateRoomGovernance(room.id, {
+      const saved = await veonClient.updateRoomGovernance(room.id, {
+        expected_decision_agent: before ? { participant: before } : 'auto',
         decision_agent: id ? { participant: id } : 'auto',
       });
-      if (updated.governance_policy.decision_agent_id !== (id || null)) {
-        throw new Error('服务端未应用设置，请检查版本后重试');
+      const current = onRoomUpdated(saved) ?? saved;
+      if (current.governance_policy.decision_agent_id !== (id || null)) {
+        onToast('info', '决策 Agent 已变化，请核对当前选择。');
+        return;
       }
-      onRoomUpdated(updated);
       onToast('success', id ? '已更新本群决策 Agent' : '已恢复按入群顺序自动选择');
-    } catch (err) {
-      onToast('error', `设置决策 Agent 失败：${err instanceof Error ? err.message : String(err)}`);
+    } catch {
+      try {
+        const latest = await veonClient.getRoomSnapshot(room.id);
+        const current = onRoomUpdated(latest.room) ?? latest.room;
+        const selected = current.governance_policy.decision_agent_id;
+        if (selected === (id || null)) onToast('success', '已核对，决策 Agent 设置已生效');
+        else if (selected !== before) onToast('info', '他人已更换决策 Agent，已显示最新选择。');
+        else onToast('error', '未能更换决策 Agent，已保留原设置。');
+      } catch {
+        onToast('error', '未确认决策 Agent 的保存结果，请重新打开群聊核对。');
+      }
     } finally {
       setPending(null);
     }

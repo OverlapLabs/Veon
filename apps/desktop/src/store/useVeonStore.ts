@@ -1,6 +1,8 @@
 import type { MentionDraft } from '../utils/draftMentions';
 import type { RoomOpenState } from '../utils/roomEntry';
 import { mergeRoomDecisions } from '../utils/draftReview';
+import { applyRules, latestRules } from '../utils/governance';
+import { later } from '../utils/timestamp';
 import { mergeCheckpoints, preserveRoundActivity, queueAfterCheckpoint } from '../utils/round';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
@@ -148,6 +150,7 @@ export function useVeonStore() {
   activeRoomRef.current = activeRoomId;
 
   const snapshotsRef = useRef<Record<string, RoomSnapshotPayload>>({});
+  const rulesByRoom = useRef<Record<string, RoomSummary>>({});
   const streamingByRoomRef = useRef<Record<string, RoomStreamingMap>>({});
   const preservedTurnsRef = useRef<Record<string, PreservedTurn[]>>({});
   const pendingMessagesByRoomRef = useRef<Record<string, RoomMessage[]>>({});
@@ -322,6 +325,8 @@ export function useVeonStore() {
     (incoming: RoomSnapshotPayload) => {
       const roomId = incoming.room.id;
       const snap = preserveRoundActivity(snapshotsRef.current[roomId], incoming);
+      const rules = latestRules(rulesByRoom.current[roomId], incoming.room);
+      rulesByRoom.current[roomId] = rules;
       const buffered = pendingMessagesByRoomRef.current[roomId];
       if (buffered) {
         delete pendingMessagesByRoomRef.current[roomId];
@@ -338,14 +343,14 @@ export function useVeonStore() {
         }
         const latestMessageAt = mergedMessages[mergedMessages.length - 1]?.created_at;
         const updatedAt =
-          latestMessageAt && latestMessageAt > snap.room.updated_at
+          latestMessageAt && later(latestMessageAt, snap.room.updated_at)
             ? latestMessageAt
             : snap.room.updated_at;
         return {
           ...prev,
           [roomId]: {
             ...snap,
-            room: { ...snap.room, updated_at: updatedAt },
+            room: applyRules({ ...snap.room, updated_at: updatedAt }, rules),
             messages: mergedMessages,
             decisions: mergeRoomDecisions(roomId, existing?.decisions ?? [], snap.decisions),
             checkpoints: mergeCheckpoints(existing?.checkpoints ?? [], snap.checkpoints),
@@ -594,15 +599,19 @@ export function useVeonStore() {
 
   const applyRoomSummaryUpdate = useCallback(
     (room: RoomSummary) => {
-      setRooms((prev) => upsertById(prev, room));
+      if (!snapshotsRef.current[room.id]) return;
+      const rules = latestRules(rulesByRoom.current[room.id], room);
+      rulesByRoom.current[room.id] = rules;
+      setRooms((prev) => prev.map((r) => applyRules(r, rules)));
       updateSnapshots((prev) => {
         const existing = prev[room.id];
         if (!existing) return prev;
         return {
           ...prev,
-          [room.id]: { ...existing, room },
+          [room.id]: { ...existing, room: applyRules(existing.room, rules) },
         };
       });
+      return rules;
     },
     [updateSnapshots],
   );
@@ -1108,6 +1117,7 @@ export function useVeonStore() {
     );
     pendingMessagesByRoomRef.current = {};
     snapshotsRef.current = {};
+    rulesByRoom.current = {};
     streamingByRoomRef.current = {};
     preservedTurnsRef.current = {};
     setRooms([]);

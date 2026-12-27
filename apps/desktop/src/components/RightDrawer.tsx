@@ -66,7 +66,7 @@ interface RightDrawerProps {
   onDecisionSaved: (decision: DecisionRecord) => void;
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
-  onRoomGovernanceUpdated: (room: RoomSummary) => void;
+  onRoomGovernanceUpdated: (room: RoomSummary) => RoomSummary | void;
   onRefreshStaleness: () => void;
   onGenerateRoadmapPatch?: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;

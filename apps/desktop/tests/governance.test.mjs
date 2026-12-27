@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addPathOwner, reconcileRules, ruleDraft, ruleReview } from '../src/utils/governance.ts';
+import { addPathOwner, applyRules, latestRules, reconcileRules, ruleDraft, ruleReview } from '../src/utils/governance.ts';
 
 const policy = {
   decision_agent_id: null, required_reviewer_user_ids: [], delegate_user_id: null,
@@ -87,4 +87,20 @@ test('reconciling two edits carries over only my changes, preserves other review
   assert.equal(request.governance_policy.decision_agent_id, 'new');
   assert.equal(request.governance_policy.escalation_timeout_minutes, 12);
   assert.equal(ruleReview({ ...latest, dri_user_id: 'z' }, next).stale, true);
+});
+
+test('delayed settings responses preserve a newer selection, room state, messages and project links', () => {
+  const saved = { ...room, id: 'r', updated_at: '2026-06-01T12:10:00.000111Z',
+    governance_policy: { ...policy, decision_agent_id: 'a' } };
+  const latest = { ...saved, updated_at: '2026-06-01T12:10:00.000112Z',
+    governance_policy: { ...policy, decision_agent_id: 'b' } };
+  const current = { ...saved, state: 'archived', project_id: 'team', updated_at: '2026-06-01T12:10:01Z' };
+  assert.equal(latestRules(saved, latest), latest);
+  assert.equal(latestRules(latest, saved), latest);
+  assert.equal(latestRules({ ...latest, id: 'other' }, saved), saved);
+  assert.deepEqual(applyRules(current, latest), { ...current, governance_policy: latest.governance_policy });
+  assert.equal(applyRules(current, { ...latest, id: 'other' }), current);
+  const detached = { ...saved, governance_policy: policy };
+  assert.equal(latestRules(detached, saved), detached);
+  assert.equal(latestRules(saved, detached), detached);
 });

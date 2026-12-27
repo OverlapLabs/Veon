@@ -10,7 +10,7 @@ interface DrawerGovernancePanelProps {
   humans: ParticipantSummary[];
   currentUserId: string;
   isArchived: boolean;
-  onRoomUpdated: (room: RoomSummary) => void;
+  onRoomUpdated: (room: RoomSummary) => RoomSummary | void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
 
@@ -86,8 +86,8 @@ export function DrawerGovernancePanel({
     setEdit({ draft, busy: 'refreshing' });
     try {
       const latest = await veonClient.getRoomSnapshot(room.id);
-      onRoomUpdated(latest.room);
-      if (ruleReview(latest.room, draft).applied) finish();
+      const current = onRoomUpdated(latest.room) ?? latest.room;
+      if (ruleReview(current, draft).applied) finish();
       else setEdit({ draft });
     } catch {
       setEdit({ draft, error: '刷新失败，已保留编辑。' });
@@ -99,8 +99,8 @@ export function DrawerGovernancePanel({
     setEdit({ draft, busy: 'saving' });
     try {
       const updated = await veonClient.updateRoomGovernance(room.id, request);
-      onRoomUpdated(updated);
-      if (!ruleReview(updated, draft).applied) {
+      const current = onRoomUpdated(updated) ?? updated;
+      if (!ruleReview(current, draft).applied) {
         setEdit({ draft, error: '服务端未应用这次修改。' });
         return;
       }
