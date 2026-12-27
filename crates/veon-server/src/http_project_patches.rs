@@ -1,3 +1,5 @@
+mod rollback;
+
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -124,6 +126,8 @@ pub(crate) async fn rollback_roadmap_patch(
         .ok_or_else(|| {
             invalid_patch("rollback snapshot is not available for this roadmap patch")
         })?;
+
+    rollback::check_rollback(&snapshot, patch, &prev_milestones, &prev_work_items)?;
 
     // Restoring a roadmap must never restore an old room permission.
     let mut links: std::collections::HashMap<_, _> = snapshot

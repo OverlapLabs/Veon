@@ -779,22 +779,141 @@ async fn roadmap_patch_rollback_cycle_guard_and_upstream_inheritance() -> Result
     assert_eq!(downstream_room.messages.len(), 0);
     assert_eq!(downstream_room.checkpoints.len(), 1);
 
-    let rolled_back: ProjectResponse = server
+    let response = server
+        .client
+        .post(server.url(&format!(
+            "/api/v1/projects/{project_id}/patches/{patch_id}/rollback"
+        )))
+        .bearer_auth(owner)
+        .json(&json!({}))
+        .send()
+        .await?;
+    assert_eq!(response.status(), reqwest::StatusCode::CONFLICT);
+    let retained: ProjectResponse = server
+        .get(&format!("/api/v1/projects/{project_id}"), owner)
+        .await?;
+    assert_eq!(
+        retained.snapshot.work_items[0].verification_evidences.len(),
+        1
+    );
+    assert!(retained.snapshot.patches[0].rolled_back_at.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rollback_respects_newer_patches_and_preserves_live_room_bindings() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Rollback"}))
+        .await?;
+    let id = created.snapshot.project.id;
+    let project = format!("/api/v1/projects/{id}");
+    let path = format!("{project}/patches");
+    let decision = create_confirmed_upstream_decision(&server, owner, id).await?;
+    let item = WorkItemId::new();
+    let first: ProjectResponse = server
         .post(
-            &format!("/api/v1/projects/{project_id}/patches/{patch_id}/rollback"),
+            &path,
+            owner,
+            json!({
+                "source_decision_id":decision.id,
+                "operations":[build_work_item_op(item,id,"Feed","Render feed",&[])]
+            }),
+        )
+        .await?;
+    let first_rollback = format!("{path}/{}/rollback", first.snapshot.patches[0].id);
+    let second: ProjectResponse = server
+        .post(
+            &path,
+            owner,
+            json!({
+                "source_decision_id":decision.id,
+                "operations":[{"MarkBlocked":{"work_item_id":item,"reason":"API pending"}}]
+            }),
+        )
+        .await?;
+    let room: RoomSnapshotPayload = server
+        .post(
+            &format!("{project}/work-items/{item}/room"),
             owner,
             json!({}),
         )
         .await?;
+    let denied = server
+        .client
+        .post(server.url(&first_rollback))
+        .bearer_auth(owner)
+        .json(&json!({}))
+        .send()
+        .await?;
+    assert_eq!(denied.status(), reqwest::StatusCode::CONFLICT);
+
+    let second_rollback = format!("{path}/{}/rollback", second.snapshot.patches[1].id);
+    let restored: ProjectResponse = server.post(&second_rollback, owner, json!({})).await?;
+    assert_eq!(
+        restored.snapshot.work_items[0].status,
+        WorkItemStatus::Ready
+    );
+    assert_eq!(
+        restored.snapshot.work_items[0].task_room_id,
+        Some(room.room.id)
+    );
+    let rolled_back: ProjectResponse = server.post(&first_rollback, owner, json!({})).await?;
     assert_eq!(rolled_back.snapshot.work_items.len(), 0);
     assert!(rolled_back.snapshot.patches[0].rolled_back_at.is_some());
     let detached: RoomSnapshotPayload = server
-        .get(&format!("/api/v1/rooms/{}", downstream_room.room.id), owner)
+        .get(&format!("/api/v1/rooms/{}", room.room.id), owner)
         .await?;
     assert_eq!(detached.room.work_item_id, None);
-    assert_eq!(detached.room.project_id, Some(project_id));
+    assert_eq!(detached.room.project_id, Some(id));
     assert_eq!(detached.inherited_decisions.len(), 0);
     assert_eq!(detached.upstream_evidences.len(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn rollback_never_overwrites_later_manual_edits_or_acceptance() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Edits"}))
+        .await?;
+    let id = created.snapshot.project.id;
+    let project = format!("/api/v1/projects/{id}");
+    let decision = create_confirmed_upstream_decision(&server, owner, id).await?;
+    let item = WorkItemId::new();
+    let initial: ProjectResponse = server
+        .post(
+            &format!("{project}/patches"),
+            owner,
+            json!({
+                "source_decision_id": decision.id,
+                "operations":[build_work_item_op(item,id,"Feed","Render feed",&[])]
+            }),
+        )
+        .await?;
+    let rollback = format!(
+        "{project}/patches/{}/rollback",
+        initial.snapshot.patches[0].id
+    );
+    let item_path = format!("{project}/work-items/{item}");
+    for change in [
+        json!({"title":"Revised feed"}),
+        json!({"title":"Feed", "status":"verified", "manual_signoff":"Checked feed"}),
+    ] {
+        let edited: ProjectResponse = server.patch(&item_path, owner, change).await?;
+        let denied = server
+            .client
+            .post(server.url(&rollback))
+            .bearer_auth(owner)
+            .json(&json!({}))
+            .send()
+            .await?;
+        assert_eq!(denied.status(), reqwest::StatusCode::CONFLICT);
+        let current: ProjectResponse = server.get(&project, owner).await?;
+        assert_eq!(current.snapshot, edited.snapshot);
+    }
     Ok(())
 }
 
