@@ -114,6 +114,7 @@ export function DrawerGovernancePanel({
             type="button"
             className="drawer-inline-toggle"
             style={{ margin: 0 }}
+            aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
           >
             {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}

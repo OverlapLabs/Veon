@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   AtSign,
   Bot,
-  ChevronDown,
-  ChevronRight,
   Eye,
   EyeOff,
   GitFork,
@@ -231,15 +229,6 @@ export function RightDrawer({
               </div>
             )}
 
-            <DrawerGovernancePanel
-              room={room}
-              humans={humans}
-              currentUserId={currentUserId}
-              isArchived={isArchived}
-              onRoomUpdated={onRoomGovernanceUpdated}
-              onToast={onToast}
-            />
-
             <div>
               <div className="drawer-section-title">群成员 ({humans.length})</div>
               {humans.map((h) => (
@@ -292,31 +281,15 @@ export function RightDrawer({
                   const tone = stableOwnerTone(a.owner_user_id, currentUserId);
                   const isExpanded = expandedAgentId === a.id;
                   const stale = stalenessByParticipant[a.id]?.is_stale;
-                  const runtimeSummaryText = `${a.model ?? '默认模型'} · ${a.reasoning_effort ?? '官方默认思考'}`;
-                  const memberSubText = `${adapterLabel(a.adapter_kind)}${a.role_tag ? ` · ${a.role_tag}` : ''} · ${a.attach_mode === 'fork_new_session' ? 'Fork' : 'Continue'}`;
+                  const memberSubText = [adapterLabel(a.adapter_kind) !== a.display_name && adapterLabel(a.adapter_kind), a.role_tag,
+                    a.attach_mode === 'fork_new_session' ? '分叉会话' : '沿用会话'].filter(Boolean).join(' · ');
                   const isDirty =
                     draftModel.trim() !== (a.model ?? '').trim() ||
                     draftEffort !== (a.reasoning_effort ?? '');
                   return (
                     <div
                       key={a.id}
-                      className={`member-card${canConfigure ? ' agent-member-card' : ''}${isFiltered ? ' selected-agent-filter' : ''}${isDormant ? ' dormant-member' : ''}`}
-                      onClick={canConfigure ? () => toggleAgentSettings(a) : undefined}
-                      onKeyDown={
-                        canConfigure
-                          ? (event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault();
-                                toggleAgentSettings(a);
-                              }
-                            }
-                          : undefined
-                      }
-                      role={canConfigure ? 'button' : undefined}
-                      tabIndex={canConfigure ? 0 : undefined}
-                      aria-expanded={canConfigure ? isExpanded : undefined}
-                      title={canConfigure ? '点击配置模型和思考强度' : undefined}
-                    >
+                      className={`member-card${isFiltered ? ' selected-agent-filter' : ''}${isDormant ? ' dormant-member' : ''}`}>
                       <Avatar
                         name={a.display_name}
                         kind="agent"
@@ -344,47 +317,7 @@ export function RightDrawer({
                         <div className="member-sub" title={memberSubText}>
                           {memberSubText}
                         </div>
-                        {isMine && (
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: 6,
-                              marginTop: 4,
-                            }}
-                          >
-                            <div
-                              className="member-runtime-summary"
-                              style={{ marginTop: 0, flex: 1, minWidth: 0 }}
-                              title={runtimeSummaryText}
-                            >
-                              {runtimeSummaryText}
-                            </div>
-                            {canConfigure && (
-                              <button
-                                type="button"
-                                className={`btn btn-sm member-config-btn ${isExpanded ? 'btn-filter-active' : 'btn-secondary'}`}
-                                style={{ height: 23, padding: '0 7px', fontSize: 11, flex: 'none' }}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  toggleAgentSettings(a);
-                                }}
-                                onKeyDown={(event) => event.stopPropagation()}
-                                aria-expanded={isExpanded}
-                              >
-                                <SlidersHorizontal size={11} />
-                                <span>配置</span>
-                                {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                              </button>
-                            )}
-                          </div>
-                        )}
-                        <div
-                          className="member-actions"
-                          onClick={(event) => event.stopPropagation()}
-                          onKeyDown={(event) => event.stopPropagation()}
-                        >
+                        <div className="member-actions">
                           <button
                             type="button"
                             className={`btn btn-sm ${isFiltered ? 'btn-filter-active' : 'btn-secondary'}`}
@@ -405,58 +338,61 @@ export function RightDrawer({
                                   <span>提及</span>
                                 </button>
                               )}
-                              {isMine && (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => onUpdateAgentContext(a)}
-                                    title="更新共享摘要 L0"
-                                  >
-                                    <RefreshCw size={12} />
-                                    <span>L0</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => void onToggleAgentDormant(a)}
-                                    title={
-                                      isDormant
-                                        ? '唤醒 Agent（恢复参与自动对齐）'
-                                        : '设为休眠（移出自动对齐轮询但保留历史归属）'
-                                    }
-                                  >
-                                    {isDormant ? <Sun size={12} /> : <Moon size={12} />}
-                                    <span>{isDormant ? '唤醒' : '休眠'}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => void onResetAgentSession(a)}
-                                    aria-label={`重置 ${a.display_name} 的运行会话`}
-                                    title="重置运行会话。分叉可能继承原会话历史"
-                                  >
-                                    <GitFork size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-danger-soft btn-sm member-detach-btn"
-                                    onClick={() => onDetachAgent(a)}
-                                    aria-label={`移出 ${a.display_name}`}
-                                    title="移出群聊"
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
-                                </>
+                              {canConfigure && (
+                                <button type="button" className="btn btn-ghost btn-sm member-config-btn"
+                                  aria-label={`${isExpanded ? '收起' : '配置'} ${a.display_name} 会话`}
+                                  onClick={() => toggleAgentSettings(a)} aria-expanded={isExpanded}>
+                                  <SlidersHorizontal size={12} />
+                                  <span>{isExpanded ? '收起' : '配置'}</span>
+                                </button>
                               )}
                             </>
                           )}
                         </div>
                         {isMine && isExpanded && !isArchived && (
-                          <div
-                            className="agent-runtime-settings"
-                            onClick={(event) => event.stopPropagation()}
-                          >
+                          <div className="agent-runtime-settings">
+                            <div className="member-actions agent-maintenance">
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => onUpdateAgentContext(a)}
+                                title="更新共享摘要 L0"
+                              >
+                                <RefreshCw size={12} />
+                                <span>更新 L0</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => void onToggleAgentDormant(a)}
+                                title={
+                                  isDormant
+                                    ? '唤醒 Agent（恢复参与自动对齐）'
+                                    : '设为休眠（移出自动对齐轮询但保留历史归属）'
+                                }
+                              >
+                                {isDormant ? <Sun size={12} /> : <Moon size={12} />}
+                                <span>{isDormant ? '唤醒' : '休眠'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => void onResetAgentSession(a)}
+                                aria-label={`重置 ${a.display_name} 的运行会话`}
+                                title="重置运行会话。分叉可能继承原会话历史"
+                              >
+                                <GitFork size={12} /> 重置
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger-soft btn-sm member-detach-btn"
+                                onClick={() => onDetachAgent(a)}
+                                aria-label={`移出 ${a.display_name}`}
+                                title="移出群聊"
+                              >
+                                <Trash2 size={13} /> 移出
+                              </button>
+                            </div>
                             <div className="agent-runtime-settings-title">运行配置</div>
                             <label className="agent-runtime-field">
                               <span>模型</span>
@@ -505,11 +441,19 @@ export function RightDrawer({
                 })
               )}
             </div>
+            <DrawerGovernancePanel key={room.id}
+              room={room}
+              humans={humans}
+              currentUserId={currentUserId}
+              isArchived={isArchived}
+              onRoomUpdated={onRoomGovernanceUpdated}
+              onToast={onToast}
+            />
           </>
         )}
 
         {tab === 'context' && (
-          <DrawerContextTab
+          <DrawerContextTab key={room.id}
             snapshot={snapshot}
             currentUserId={currentUserId}
             stalenessByParticipant={stalenessByParticipant}
@@ -521,7 +465,7 @@ export function RightDrawer({
         )}
 
         {tab === 'decisions' && (
-          <DrawerDecisionsTab
+          <DrawerDecisionsTab key={room.id}
             focus={decisionFocus}
             snapshot={snapshot}
             currentUserId={currentUserId}

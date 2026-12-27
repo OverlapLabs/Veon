@@ -141,26 +141,26 @@ export function DrawerContextTab({
       {(inherited_decisions.length > 0 || upstream_evidences.length > 0) && (
         <div>
           <div className="drawer-section-title">
-            上游继承契约与证据 ({inherited_decisions.length + upstream_evidences.length})
+            上游契约与证据 ({inherited_decisions.length + upstream_evidences.length})
           </div>
           {inherited_decisions.map((dec) => (
-            <div key={dec.id} className="drawer-card inherited-card">
-              <h4>
+            <details key={dec.id} className="drawer-card context-detail inherited-card">
+              <summary>
                 <span>{dec.title || '上游决策契约'}</span>
                 <span className="workflow-pill green">v{dec.version}</span>
-              </h4>
+              </summary>
               <p style={{ whiteSpace: 'pre-wrap' }}>{dec.content}</p>
-            </div>
+            </details>
           ))}
           {upstream_evidences.map((ev) => (
-            <div key={ev.id} className="drawer-card inherited-card">
-              <h4>
+            <details key={ev.id} className="drawer-card context-detail inherited-card">
+              <summary>
                 <span>前置证据 · {ev.kind}</span>
                 <span className="workflow-pill green">{ev.verification_status}</span>
-              </h4>
+              </summary>
               <p>{ev.summary}</p>
               <code style={{ fontSize: 11 }}>{ev.reference}</code>
-            </div>
+            </details>
           ))}
         </div>
       )}
@@ -190,8 +190,8 @@ export function DrawerContextTab({
             const stale = stalenessByParticipant[ctx.participant_id];
             const isMine = agent?.owner_user_id === currentUserId;
             return (
-              <div key={ctx.id} className="drawer-card">
-                <h4>
+              <details key={ctx.id} className="drawer-card context-detail">
+                <summary>
                   <span
                     title={contextTitle}
                     style={{
@@ -215,7 +215,7 @@ export function DrawerContextTab({
                     )}
                     <span className="role-tag">v{ctx.version}</span>
                   </span>
-                </h4>
+                </summary>
 
                 {stale?.is_stale && isMine && agent && !isArchived && (
                   <div className="stale-l0-banner">
@@ -288,7 +288,7 @@ export function DrawerContextTab({
                     ))}
                   </div>
                 )}
-              </div>
+              </details>
             );
           })
         )}
@@ -301,6 +301,7 @@ export function DrawerContextTab({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              aria-expanded={cpFormOpen}
               onClick={() => setCpFormOpen((v) => !v)}
             >
               <Plus size={12} />
@@ -314,7 +315,7 @@ export function DrawerContextTab({
             <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
               <select
                 className="select"
-                disabled={synthesizing || submitting} value={cpKind}
+                aria-label="检查点类型" disabled={synthesizing || submitting} value={cpKind}
                 onChange={(e) => setCpKind(e.target.value as CheckpointKind)}
               >
                 <option value="manual_checkpoint">阶段摘要（封口）</option>
@@ -339,14 +340,14 @@ export function DrawerContextTab({
               style={{ marginBottom: 6 }}
               disabled={synthesizing || submitting} value={cpTitle}
               onChange={(e) => setCpTitle(e.target.value)}
-              placeholder="检查点标题"
+              aria-label="检查点标题" placeholder="检查点标题"
             />
             <textarea
               className="textarea"
               style={{ minHeight: 68, marginBottom: 8 }}
               disabled={synthesizing || submitting} value={cpSummary}
               onChange={(e) => setCpSummary(e.target.value)}
-              placeholder="记录当前轮次已收敛结论或阻塞说明…"
+              aria-label="检查点摘要" placeholder="记录当前轮次已收敛结论或阻塞说明…"
             />
             <button
               type="button"
@@ -368,8 +369,8 @@ export function DrawerContextTab({
           [...checkpoints].reverse().map((cp) => {
             const isPinned = cp.kind === 'blocked' || cp.kind === 'artifact';
             return (
-              <div key={cp.id} className="drawer-card checkpoint-item-card">
-                <h4>
+              <details key={cp.id} className="drawer-card context-detail checkpoint-item-card">
+                <summary>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
                     {isPinned ? <Pin size={12} /> : <BookmarkCheck size={12} />}
                     <span
@@ -384,7 +385,7 @@ export function DrawerContextTab({
                     </span>
                   </span>
                   <span className="msg-time">{formatShortTime(cp.created_at)}</span>
-                </h4>
+                </summary>
                 <div className="governance-summary-pills" style={{ marginBottom: 6 }}>
                   <span
                     className={`workflow-pill ${cp.resets_context ? 'blue' : cp.resolved_at ? 'neutral' : 'amber'}`}
@@ -406,7 +407,7 @@ export function DrawerContextTab({
                     <span>标记已解除</span>
                   </button>
                 )}
-              </div>
+              </details>
             );
           })
         )}
