@@ -2,8 +2,24 @@ use crate::error::ServerError;
 use crate::repo::DecisionConfirmation;
 use veon_protocol::{
     Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, RoomMessage,
-    RoomSnapshotPayload,
+    RoomSnapshotPayload, RoomSummary,
 };
+
+pub(super) fn new_snapshot(room: &RoomSummary) -> RoomSnapshotPayload {
+    RoomSnapshotPayload {
+        room: room.clone(),
+        participants: Vec::new(),
+        contexts: Vec::new(),
+        messages: Vec::new(),
+        active_turn: None,
+        active_turns: Vec::new(),
+        queued_turns: Vec::new(),
+        decisions: Vec::new(),
+        checkpoints: Vec::new(),
+        inherited_decisions: Vec::new(),
+        upstream_evidences: Vec::new(),
+    }
+}
 
 pub(super) fn checkpoint(snap: &mut RoomSnapshotPayload, checkpoint: &Checkpoint) {
     if let Some(existing) = snap

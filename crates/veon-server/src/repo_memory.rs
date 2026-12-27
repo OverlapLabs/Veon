@@ -50,19 +50,7 @@ impl RoomRepository for InMemoryRoomRepository {
         guard
             .entry(room.id)
             .and_modify(|snap| snap.room = room.clone())
-            .or_insert_with(|| RoomSnapshotPayload {
-                room: room.clone(),
-                participants: Vec::new(),
-                contexts: Vec::new(),
-                messages: Vec::new(),
-                active_turn: None,
-                active_turns: Vec::new(),
-                queued_turns: Vec::new(),
-                decisions: Vec::new(),
-                checkpoints: Vec::new(),
-                inherited_decisions: Vec::new(),
-                upstream_evidences: Vec::new(),
-            });
+            .or_insert_with(|| room_writes::new_snapshot(room));
         Ok(())
     }
 
