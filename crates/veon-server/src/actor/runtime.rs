@@ -68,6 +68,13 @@ impl RoomActor {
                     .await;
                 let _ = reply.send(res);
             }
+            RoomCommand::PublishSummary {
+                author,
+                request,
+                reply,
+            } => {
+                let _ = reply.send(self.on_publish_summary(author, request).await);
+            }
             RoomCommand::StartAlignment { reply } => {
                 let _ = reply.send(
                     self.dispatch_alignment_input(EngineInput::StartAlignment)

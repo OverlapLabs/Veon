@@ -9,6 +9,20 @@ use crate::http_proxy::{patch_json, post_empty, post_json};
 use crate::state::DesktopState;
 
 #[tauri::command]
+pub async fn publish_summary(
+    state: State<'_, DesktopState>,
+    room_id: RoomId,
+    request: veon_protocol::PublishSummaryRequest,
+) -> Result<veon_protocol::RoomMessage, String> {
+    post_json(
+        &state,
+        &format!("/api/v1/rooms/{room_id}/summaries"),
+        &request,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn create_checkpoint(
     state: State<'_, DesktopState>,
     room_id: RoomId,

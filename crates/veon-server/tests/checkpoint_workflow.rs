@@ -268,3 +268,80 @@ async fn dormant_agent_stays_excluded_across_disconnect_and_reconnect() -> Resul
     assert!(room.start_alignment().await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn reviewed_summary_keeps_the_round_open_without_triggering_mentions() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let token = "dev:lin:Lin";
+    let created: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth(token)
+        .json(&json!({ "title": "Ideas" }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let room = state
+        .rooms
+        .get_room(created.room.id)
+        .await?
+        .context("room actor missing")?;
+    let sender = created.participants[0].id;
+    let m = room
+        .send_human_message(sender, "Maybe a map?".into(), vec![], vec![])
+        .await?;
+    room.upsert_participant(make_late_agent(created.room.id, created.room.created_by))
+        .await?;
+    let url = format!("{base}/api/v1/rooms/{}/summaries", created.room.id);
+    let body = json!({"summary": "@LateCodex map or list?", "source_message_ids": [m.id, m.id]});
+    let outsider = client
+        .post(&url)
+        .bearer_auth("dev:other:Other")
+        .json(&body)
+        .send()
+        .await?;
+    assert_eq!(outsider.status(), reqwest::StatusCode::FORBIDDEN);
+    let foreign = client
+        .post(&url)
+        .bearer_auth(token)
+        .json(&json!({"summary":"unknown", "source_message_ids":[veon_protocol::MessageId::new()]}))
+        .send()
+        .await?;
+    assert_eq!(foreign.status(), reqwest::StatusCode::BAD_REQUEST);
+    let mut events = room.subscribe();
+    let result: veon_protocol::RoomMessage = client
+        .post(&url)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(result.sender_participant_id, Some(sender));
+    assert_eq!(result.kind, veon_protocol::MessageKind::Chat);
+    assert!(result.content.ends_with("来源消息 · #1"));
+    assert_eq!(result.mentions, Vec::<ParticipantId>::new());
+    assert!(
+        matches!(events.try_recv()?.event, WsEvent::MessageCreated(message) if message.id == result.id)
+    );
+    assert!(events.is_empty());
+    let after = room.snapshot(None).await?;
+    assert!(after.decisions.is_empty() && after.checkpoints.is_empty());
+    assert!(after.active_turns.is_empty() && after.queued_turns.is_empty());
+    assert_eq!(after.messages.len(), 2);
+    room.archive_room().await?;
+    assert!(
+        !client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await?
+            .status()
+            .is_success()
+    );
+    Ok(())
+}

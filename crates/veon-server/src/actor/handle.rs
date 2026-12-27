@@ -148,6 +148,19 @@ impl RoomActorHandle {
             .await
     }
 
+    pub async fn publish_summary(
+        &self,
+        author: UserId,
+        request: veon_protocol::PublishSummaryRequest,
+    ) -> Result<RoomMessage, ServerError> {
+        self.call(|reply| RoomCommand::PublishSummary {
+            author,
+            request,
+            reply,
+        })
+        .await
+    }
+
     pub async fn create_checkpoint(
         &self,
         request: CreateCheckpointRequest,

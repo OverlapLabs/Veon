@@ -75,6 +75,7 @@ pub fn run() {
             commands_projects::add_work_item_evidence,
             commands_projects::rollback_roadmap_patch,
             commands_workflow::create_checkpoint,
+            commands_workflow::publish_summary,
             commands_workflow::resolve_checkpoint,
             commands_workflow::upsert_decision_draft,
             commands_workflow::approve_decision_draft,

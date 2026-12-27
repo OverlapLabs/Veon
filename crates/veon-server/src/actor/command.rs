@@ -59,6 +59,11 @@ pub enum RoomCommand {
     RefreshUpstream {
         reply: Reply<()>,
     },
+    PublishSummary {
+        author: UserId,
+        request: veon_protocol::PublishSummaryRequest,
+        reply: Reply<RoomMessage>,
+    },
     CreateCheckpoint {
         request: CreateCheckpointRequest,
         reply: Reply<Checkpoint>,

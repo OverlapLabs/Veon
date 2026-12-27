@@ -8,6 +8,61 @@ use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
 impl RoomActor {
+    /// Share a reviewed note as ordinary Markdown. Quoted mentions must neither
+    /// schedule turns nor interrupt work already in progress.
+    pub(super) async fn on_publish_summary(
+        &mut self,
+        author: veon_protocol::UserId,
+        request: veon_protocol::PublishSummaryRequest,
+    ) -> Result<veon_protocol::RoomMessage, ServerError> {
+        use veon_protocol::{MessageKind, ParticipantKind, ParticipantStatus};
+
+        let author = self
+            .participants
+            .iter()
+            .find(|p| {
+                p.kind == ParticipantKind::Human
+                    && p.owner_user_id == author
+                    && p.status != ParticipantStatus::Detached
+            })
+            .ok_or_else(|| ServerError::Forbidden("room membership required".to_owned()))?;
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
+        }
+        let summary = request.summary.trim();
+        if summary.is_empty() || summary.contains('\0') || summary.chars().count() > 8000 {
+            return Err(ServerError::InvalidPayload(
+                "invalid discussion summary".to_owned(),
+            ));
+        }
+        let ids: std::collections::HashSet<_> = request.source_message_ids.into_iter().collect();
+        let refs: Vec<_> = self
+            .messages
+            .iter()
+            .filter(|m| ids.contains(&m.id) && m.kind == MessageKind::Chat && !m.is_interrupted)
+            .map(|m| format!("#{}", m.seq))
+            .collect();
+        if refs.is_empty() || refs.len() != ids.len() || refs.len() > 96 {
+            return Err(ServerError::InvalidPayload(
+                "invalid discussion sources".to_owned(),
+            ));
+        }
+        self.append_message(super::command::AppendMessageInput {
+            sender_participant_id: Some(author.id),
+            kind: MessageKind::Chat,
+            content: format!(
+                "**讨论小结**\n\n{summary}\n\n来源消息 · {}",
+                refs.join("、")
+            ),
+            attachments: Vec::new(),
+            referenced_files: Vec::new(),
+            mentions: Vec::new(),
+            turn_run_id: None,
+            reply_to_seq: None,
+        })
+        .await
+    }
+
     pub(super) fn latest_reset_checkpoint(&self) -> Option<&Checkpoint> {
         self.checkpoints
             .iter()

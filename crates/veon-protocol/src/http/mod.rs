@@ -23,6 +23,14 @@ pub struct HealthResponse {
     pub database_connected: bool,
 }
 
+/// Reviewed text for the room timeline. A summary never advances the round.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PublishSummaryRequest {
+    pub summary: String,
+    pub source_message_ids: Vec<crate::ids::MessageId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CreateRoomRequest {

@@ -16,7 +16,7 @@ use veon_protocol::{
 use crate::actor::RoomRegistry;
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
-use crate::http_checkpoints::{create_checkpoint, resolve_checkpoint};
+use crate::http_checkpoints::{create_checkpoint, publish_summary, resolve_checkpoint};
 use crate::http_decisions::{
     amend_decision, approve_decision_draft, confirm_decision, report_handoff_ack,
     update_room_governance, upsert_decision_draft, verify_decision,
@@ -64,6 +64,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(detach_participant),
         )
         .route("/api/v1/rooms/{room_id}/context", post(publish_context))
+        .route("/api/v1/rooms/{room_id}/summaries", post(publish_summary))
         .route(
             "/api/v1/rooms/{room_id}/checkpoints",
             post(create_checkpoint),
