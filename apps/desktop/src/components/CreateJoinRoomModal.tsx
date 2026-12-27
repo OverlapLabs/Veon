@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import type { CreateRoomRequest, Project } from '../types/protocol';
-import { roomEntryError } from '../utils/roomEntry';
+import { roomEntryError, type CreationRetry } from '../utils/roomEntry';
 
 interface CreateJoinRoomModalProps {
   initialTab: 'create' | 'join';
   projects?: Project[];
-  onCreate: (request: CreateRoomRequest) => Promise<void>;
+  onCreate: (request: CreateRoomRequest, retry?: CreationRetry) => Promise<CreationRetry | null>;
+  onReload: () => void;
   onJoin: (inviteToken: string) => Promise<void>;
   onClose: () => void;
 }
 
 export function CreateJoinRoomModal({
-  initialTab, projects = [], onCreate, onJoin, onClose,
+  initialTab, projects = [], onCreate, onJoin, onReload, onClose,
 }: CreateJoinRoomModalProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const entry = useRef<HTMLInputElement>(null);
@@ -24,10 +25,21 @@ export function CreateJoinRoomModal({
   const [inviteToken, setInviteToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [retries, setRetries] = useState<Record<string, CreationRetry>>({});
   const creating = tab === 'create';
+  const formKey = JSON.stringify([title.trim(), projectId, limit]);
+  const retry = creating ? retries[formKey] : undefined;
+  const checking = retry?.status === 'unknown';
   const project = projects.find((p) => p.id === projectId);
   const missing = creating && !!projectId && !project;
-  const canSubmit = !submitting && !missing && !!(creating ? title : inviteToken).trim();
+  const canSubmit = !submitting && (!missing || checking) && !!(creating ? title : inviteToken).trim();
+  const action = !creating ? '加入' : checking ? '核对创建结果' : retry ? '重试创建' : '创建';
+
+  function cancel() {
+    if (submitting) return;
+    if (Object.keys(retries).length) onReload();
+    onClose();
+  }
 
   useEffect(() => {
     const modal = dialog.current!;
@@ -44,9 +56,14 @@ export function CreateJoinRoomModal({
     setError('');
     try {
       if (creating) {
-        await onCreate({
-          title: title.trim(), mode: 'standalone', default_turn_limit: limit, project_id: project?.id,
-        });
+        const next = await onCreate({
+          title: title.trim(), mode: 'standalone', default_turn_limit: limit, project_id: projectId || undefined,
+        }, retry);
+        if (next) {
+          setRetries((prev) => ({ ...prev, [formKey]: next }));
+          setSubmitting(false);
+          return;
+        }
       } else {
         await onJoin(inviteToken.trim());
       }
@@ -59,7 +76,7 @@ export function CreateJoinRoomModal({
 
   return (
     <dialog ref={dialog} className="discussion-dialog room-entry-dialog" aria-label={creating ? '新建群聊' : '邀请码加入'}
-      onCancel={(e) => { e.preventDefault(); if (!submitting) onClose(); }}>
+      onCancel={(e) => { e.preventDefault(); cancel(); }}>
       <form className="modal-card" onSubmit={handleSubmit} aria-busy={submitting}>
         <div className="modal-head">
           <div className="room-entry-tabs">
@@ -71,7 +88,7 @@ export function CreateJoinRoomModal({
               </button>
             ))}
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} disabled={submitting}
+          <button type="button" className="icon-btn" onClick={cancel} disabled={submitting}
             aria-label="关闭" title="关闭 (Esc)">
             <X size={18} />
           </button>
@@ -124,14 +141,18 @@ export function CreateJoinRoomModal({
                 onChange={(e) => { setInviteToken(e.target.value); setError(''); }} />
             </div>
           )}
-          {missing ? <div role="alert">项目已不可用，请在更多设置中重新选择。</div>
-            : error && <div role="alert">{error}</div>}
+          {checking ? <div role="alert">暂时无法确认创建结果。可再次核对，或返回群聊列表查看。</div>
+            : missing ? <div role="alert">项目已不可用，请在更多设置中重新选择。</div>
+            : error ? <div role="alert">{error}</div>
+            : retry && <div role="status">还没查到这个群。重试不会重复建群。</div>}
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={submitting}>取消</button>
+          <button type="button" className="btn btn-ghost" onClick={cancel} disabled={submitting}>
+            {checking ? '查看群聊列表' : '取消'}
+          </button>
           <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
-            {submitting ? '处理中…' : creating ? '创建' : '加入'}
+            {submitting ? (checking ? '核对中…' : '处理中…') : action}
           </button>
         </div>
       </form>

@@ -46,6 +46,7 @@ import type {
   RoomMessage,
   ReportHandoffAckRequest,
   RoadmapSynthesisInput,
+  RoomCreationId,
   RoomInvite,
   RoomListResponse,
   RoomSnapshotPayload,
@@ -132,7 +133,7 @@ async function browserFetch<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(httpErrorMessage(res.status, text));
+  if (!res.ok) throw Object.assign(new Error(httpErrorMessage(res.status, text)), { status: res.status });
   return JSON.parse(text) as T;
 }
 
@@ -282,6 +283,13 @@ export const veonClient = {
       method: 'POST',
       body: JSON.stringify(request),
     });
+  },
+
+  async getCreatedRoom(creationId: RoomCreationId): Promise<RoomSnapshotPayload | null> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSnapshotPayload | null>('get_created_room', { creationId });
+    }
+    return browserFetch<RoomSnapshotPayload | null>(`/api/v1/rooms/creations/${creationId}`, { cache: 'no-store' });
   },
 
   async getRoomSnapshot(roomId: string): Promise<RoomSnapshotPayload> {

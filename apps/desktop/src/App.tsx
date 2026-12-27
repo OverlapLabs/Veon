@@ -567,11 +567,14 @@ export function App() {
         <CreateJoinRoomModal
           initialTab={roomModal}
           projects={managedProjects}
-          onCreate={async (request) => {
-            await store.createRoom(request);
+          onReload={reloadRooms}
+          onCreate={async (request, retry) => {
+            const pending = await store.createRoom(request, retry);
+            if (pending) return pending;
             setDrawerOpen(false);
             setSelectedAgentId(null);
             setSection('chats');
+            return null;
           }}
           onJoin={async (token) => {
             await store.joinRoomByInvite(token);

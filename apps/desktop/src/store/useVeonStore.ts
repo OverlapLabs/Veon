@@ -1,5 +1,5 @@
 import type { MentionDraft } from '../utils/draftMentions';
-import type { RoomOpenState } from '../utils/roomEntry';
+import { submitDiscussion, type CreationRetry, type RoomOpenState } from '../utils/roomEntry';
 import { mergeRoomDecisions } from '../utils/draftReview';
 import { applyRules, latestRules } from '../utils/governance';
 import { later } from '../utils/timestamp';
@@ -1206,11 +1206,14 @@ export function useVeonStore() {
   }, [setRooms]);
 
   const createRoom = useCallback(
-    async (request: CreateRoomRequest) => {
-      const snap = await veonClient.createRoom(request);
+    async (request: CreateRoomRequest, retry?: CreationRetry) => {
+      const result = await submitDiscussion(request, retry, veonClient);
+      if (!('snapshot' in result)) return result;
+      const snap = result.snapshot;
       void openRoom(snap.room.id, snap);
-      showToast('success', `已创建群聊「${snap.room.title}」`);
-      return snap;
+      const action = result.status === 'created' ? '已创建' : '已找回';
+      showToast('success', `${action}群聊「${snap.room.title}」`);
+      return null;
     },
     [openRoom, showToast],
   );

@@ -44,6 +44,7 @@ pub fn run() {
             commands_rooms::check_health,
             commands_rooms::list_rooms,
             commands_rooms::create_room,
+            commands_rooms::get_created_room,
             commands_rooms::get_room_snapshot,
             commands_rooms::archive_room,
             commands_rooms::unarchive_room,

@@ -20,6 +20,7 @@ export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindi
 export type { CreateMilestoneRequest } from '../../../../crates/veon-protocol/bindings/CreateMilestoneRequest';
 export type { CreateProjectRequest } from '../../../../crates/veon-protocol/bindings/CreateProjectRequest';
 export type { CreateRoomRequest } from '../../../../crates/veon-protocol/bindings/CreateRoomRequest';
+export type { RoomCreationId } from '../../../../crates/veon-protocol/bindings/RoomCreationId';
 export type { CreateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/CreateWorkItemRequest';
 export type { DecisionAck } from '../../../../crates/veon-protocol/bindings/DecisionAck';
 export type { DecisionDelivery } from '../../../../crates/veon-protocol/bindings/DecisionDelivery';
