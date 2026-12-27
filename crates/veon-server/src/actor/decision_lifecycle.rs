@@ -1,6 +1,6 @@
 use chrono::Utc;
 use veon_protocol::{
-    AmendDecisionRequest, CheckpointKind, DecisionAck, DecisionAckPayload,
+    AmendDecisionRequest, DecisionAck, DecisionAckPayload,
     DecisionAckStatus::{Adopted, Rejected},
     DecisionId, DecisionKind, DecisionRecord, DecisionStatusPayload, DecisionSyncPayload,
     EvidenceId, EvidenceRecord, HandoffStatusUpdatedPayload, MessageKind, OrchestratorError,
@@ -38,37 +38,16 @@ impl RoomActor {
             ));
         }
 
-        let anchor_title = req
+        // The legacy amend endpoint saves a draft. Only confirmation seals the round.
+        let title = req
             .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(
-                || format!("修订决策 v{}: {}", old.version.max(1), old.title),
-                ToOwned::to_owned,
-            );
-        let anchor_summary = req
-            .summary
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(
-                || format!("基于决策 {} 发起新一轮修订讨论。", old.id),
-                ToOwned::to_owned,
-            );
-        self.create_checkpoint(
-            CheckpointKind::ScopeChange,
-            anchor_title,
-            anchor_summary,
-            old.source_message_ids.clone(),
-        )
-        .await?;
-
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(old.title);
         self.on_upsert_decision_draft(
             author_user_id,
             UpsertDecisionDraftRequest {
                 decision_id: None,
-                title: old.title,
+                title,
                 content: old.content,
                 decision_kind: Some(old.decision_kind),
                 source_message_ids: old.source_message_ids,
@@ -274,6 +253,11 @@ impl RoomActor {
             .iter()
             .find(|d| d.id == old_id)
             .ok_or_else(|| ServerError::NotFound(format!("decision {old_id} not found")))?;
+        if !old.status.is_effective_baseline() {
+            return Err(ServerError::InvalidPayload(
+                "amend the latest confirmed version of the decision".to_owned(),
+            ));
+        }
         Ok(old.version.max(1).saturating_add(1))
     }
 }

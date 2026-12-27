@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { decisionAgentName, decisionSource } from '../utils/decisionAgent';
+import { pendingAmendment } from '../utils/draftReview';
 import { handoffInstruction } from '../utils/handoff';
 import { handoffSignoffs } from '../utils/handoffSignoffs';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
@@ -118,22 +119,6 @@ export function DrawerDecisionsTab({
       } else {
         onToast('success', `已为 ${results.length} 个 Agent 重建生效决策与交接文件`);
       }
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleAmend = async (decision: DecisionRecord) => {
-    setBusyKey(`amend:${decision.id}`);
-    try {
-      const nextDraft = await veonClient.amendDecision(room.id, decision.id, {
-        title: `${decision.title || '决策'}（修订 v${decision.version + 1}）`,
-      });
-      onDecisionSaved(nextDraft);
-      onOpenDraftModal(nextDraft);
-      onToast('info', '已创建范围变更锚点与新版本修订草案');
-    } catch (err) {
-      onToast('error', `发起修订失败：${String(err)}`);
     } finally {
       setBusyKey(null);
     }
@@ -306,6 +291,7 @@ export function DrawerDecisionsTab({
       ) : (
         [...decisions].reverse().map((d) => {
           const isEffective = d.status === 'confirmed';
+          const amendment = isEffective && pendingAmendment(d, decisions);
           const signoffs = handoffSignoffs(d, participants);
           const myChoices = signoffs.choices.filter((p) => p.owner_user_id === currentUserId);
           const expanded = expandedId === d.id;
@@ -423,10 +409,10 @@ export function DrawerDecisionsTab({
                         type="button"
                         className="btn btn-secondary btn-sm"
                         disabled={Boolean(busyKey)}
-                        onClick={() => void handleAmend(d)}
+                        onClick={() => onOpenDraftModal(amendment || d)}
                       >
                         <GitBranchPlus size={12} />
-                        <span>修订</span>
+                        <span>{amendment ? '继续修订' : '修订'}</span>
                       </button>
                       <button
                         type="button"

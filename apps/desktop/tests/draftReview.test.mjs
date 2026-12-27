@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftReview } from '../src/utils/draftReview.ts';
+import { draftOrigin, draftReview, pendingAmendment } from '../src/utils/draftReview.ts';
 
 const draft = {
   status: 'draft', title: 'Pagination', content: 'Cursor',
@@ -24,4 +24,16 @@ test('remote changes block signing a different or closed draft', () => {
     assert.equal(state.stale, true);
     assert.equal(state.canSign, false);
   }
+});
+
+test('opening an amendment starts locally and resumes an existing draft for that revision only', () => {
+  const base = { ...draft, room_id: 'r', id: 'v2', supersedes_decision_id: 'v1',
+    status: 'confirmed', approved_by_user_ids: ['zhou'] };
+  const pending = { ...draft, room_id: 'r', id: 'next', supersedes_decision_id: 'v2' };
+  assert.deepEqual(draftOrigin(base), { saved: undefined, baseId: 'v2' });
+  assert.equal(pendingAmendment(base, [base]), undefined);
+  const found = pendingAmendment(base, [pending, base, { ...pending, room_id: 'x' },
+    { ...pending, supersedes_decision_id: 'v1' }, { ...pending, status: 'confirmed' }]);
+  assert.deepEqual(draftOrigin(found), { saved: pending, baseId: 'v2' });
+  assert.deepEqual(draftOrigin(), { saved: undefined, baseId: undefined });
 });

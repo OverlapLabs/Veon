@@ -12,7 +12,7 @@ import {
 import { decisionSource, type DecisionAgent } from '../utils/decisionAgent';
 import { DecisionAssignments } from './DecisionAssignments';
 import { handoffTargets } from '../utils/handoff';
-import { draftReview } from '../utils/draftReview';
+import { draftReview, draftOrigin } from '../utils/draftReview';
 import { discussionForDraft } from '../utils/round';
 import { veonClient } from '../api/veonClient';
 import type {
@@ -32,7 +32,6 @@ export interface DecisionDraftModalSeed {
   roomId: string;
   autoSynthesize?: boolean;
   text?: string;
-  supersedesDecisionId?: string;
 }
 
 interface DecisionDraftModalProps {
@@ -74,6 +73,9 @@ export function DecisionDraftModal({
   );
   const canSynthesize = discussion.messages.length > 0;
 
+  const { saved, baseId } = draftOrigin(seed.existingDecision);
+  const base = baseId ? snapshot.decisions.find((d) => d.id === baseId) : undefined;
+  const baseChanged = Boolean(baseId && base?.status !== 'confirmed');
   const initialTitle =
     seed.existingDecision?.title ??
     (seed.anchors?.[0]?.content.split('\n')[0].slice(0, 64) ?? '');
@@ -99,7 +101,7 @@ export function DecisionDraftModal({
     return Array.from(new Set(raw));
   }, [discussion.messages, seed.existingDecision]);
 
-  const [savedDraft, setSavedDraft] = useState(seed.existingDecision);
+  const [savedDraft, setSavedDraft] = useState(saved);
   const decisionId = savedDraft?.id;
   const [title, setTitle] = useState(initialTitle);
   const [content, setContent] = useState(initialContent);
@@ -121,7 +123,7 @@ export function DecisionDraftModal({
       [],
   );
   const [aiProvenance, setAiProvenance] = useState<AiProvenance | null>(
-    seed.existingDecision?.ai_provenance ?? null,
+    saved?.ai_provenance ?? null,
   );
   const progress = `正在用 ${target} 提炼 ${discussion.messages.length} 条消息…`;
   const [progressText, setProgressText] = useState(seed.autoSynthesize && canSynthesize ? progress : '');
@@ -159,13 +161,15 @@ export function DecisionDraftModal({
     })),
     required_approver_user_ids: requiredApprovers,
     ai_provenance: aiProvenance ?? undefined,
-    supersedes_decision_id:
-      seed.supersedesDecisionId ?? seed.existingDecision?.supersedes_decision_id ?? undefined,
+    supersedes_decision_id: baseId,
   };
   const targets = handoffTargets(request.agent_actions, participants, room.id);
   const invited = targets.filter((p) => invitations.includes(p.id)).map((p) => p.id);
   const liveDraft = snapshot.decisions.find((decision) => decision.id === decisionId);
-  const { signed, edited, stale, pending, canSign } = draftReview(savedDraft, liveDraft, request, currentUserId);
+  const review = draftReview(savedDraft, liveDraft, request, currentUserId);
+  const { signed, edited, pending } = review;
+  const stale = review.stale || baseChanged;
+  const canSign = !stale && review.canSign;
   const canConfirm = isSingleHuman || (isDriOrDelegate && pending.length === 0);
   const incomplete = agentActions.findIndex((a) => !a.title.trim() && !a.expected_output.trim() &&
     (a.boundary?.trim() || a.target_modules.some((name) => name.trim())));
@@ -335,7 +339,7 @@ export function DecisionDraftModal({
     >
       <div className="modal-card modal-card-wide">
         <div className="modal-head">
-          <h3 id="draft-title">{decisionId ? '审阅决策' : '起草决策'}</h3>
+          <h3 id="draft-title">{baseId ? '修订决策' : decisionId ? '审阅决策' : '起草决策'}</h3>
           <div className="draft-tools">
             <button
               type="button"
@@ -364,7 +368,10 @@ export function DecisionDraftModal({
         {error && <div className="connect-error" role="alert">{error}</div>}
         <fieldset className="modal-body modal-body-scroll draft-fields" disabled={synthesizing || submitting || stale}>
           {synthesizing && <p role="status">{progressText}</p>}
-          {!canSynthesize && !decisionId && (
+          {base && !baseChanged && (
+            <p className="draft-empty">v{base.version} 仍生效，确认后由 v{base.version + 1} 替代。</p>
+          )}
+          {!canSynthesize && !decisionId && !baseId && (
             <p className="draft-empty">本轮暂无讨论，可直接填写决策。</p>
           )}
           {!synthesizing && aiProvenance && (
@@ -602,7 +609,7 @@ export function DecisionDraftModal({
             </div>
           )}
           {stale ? (
-            <span role="alert">草案已更新，请关闭后重新审阅。</span>
+            <span role="alert">{baseChanged ? '原版本已失效，请从最新结论发起修订。' : '草案已更新，请关闭后重新审阅。'}</span>
           ) : incomplete >= 0 ? (
             <span role="alert">请补充分工 {incomplete + 1} 的任务或预期产出。</span>
           ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (

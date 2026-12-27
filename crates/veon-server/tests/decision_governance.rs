@@ -256,14 +256,13 @@ async fn structured_decision_governance_handoff_and_verification() -> Result<()>
     Ok(())
 }
 
-#[tokio::test]
-async fn amend_and_emergency_override_supersede_old_decision_from_baseline() -> Result<()> {
-    let (base, state, _task) = spawn_server().await?;
-    let client = Client::new();
-    let (joined, _zhou_id, agent) = setup_governed_room_with_agent(&client, &base).await?;
-    let room_id = joined.room.id;
-
-    let draft = create_protocol_draft(&client, &base, room_id, &agent).await?;
+async fn confirmed_contract(
+    client: &Client,
+    base: &str,
+    room_id: RoomId,
+    agent: &ParticipantSummary,
+) -> Result<DecisionRecord> {
+    let draft = create_protocol_draft(client, base, room_id, agent).await?;
     client
         .post(format!(
             "{base}/api/v1/rooms/{room_id}/decisions/{}/approve",
@@ -285,7 +284,24 @@ async fn amend_and_emergency_override_supersede_old_decision_from_baseline() -> 
         .json()
         .await?;
 
+    Ok(v1)
+}
+
+#[tokio::test]
+async fn amend_and_emergency_override_supersede_old_decision_from_baseline() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let (joined, _zhou_id, agent) = setup_governed_room_with_agent(&client, &base).await?;
+    let room_id = joined.room.id;
+
+    let v1 = confirmed_contract(&client, &base, room_id, &agent).await?;
     assert_eq!(v1.acks.len(), 0);
+    let room = state
+        .rooms
+        .get_room(room_id)
+        .await?
+        .context("room missing")?;
+    let before = room.snapshot(None).await?;
     let amend_draft: DecisionRecord = client
         .post(format!(
             "{base}/api/v1/rooms/{room_id}/decisions/{}/amend",
@@ -299,6 +315,10 @@ async fn amend_and_emergency_override_supersede_old_decision_from_baseline() -> 
         .await?;
     assert_eq!(amend_draft.version, 2);
     assert_eq!(amend_draft.supersedes_decision_id, Some(v1.id));
+    let editing = room.snapshot(None).await?;
+    assert_eq!(editing.checkpoints, before.checkpoints);
+    assert_eq!(editing.messages, before.messages);
+    assert!(editing.decisions.contains(&v1));
 
     let v2: DecisionRecord = client
         .post(format!(
@@ -318,11 +338,16 @@ async fn amend_and_emergency_override_supersede_old_decision_from_baseline() -> 
     assert!(v2.emergency_override);
     assert_eq!(v2.acks.len(), 0);
 
-    let room = state
-        .rooms
-        .get_room(room_id)
-        .await?
-        .context("room missing")?;
+    let after = room.snapshot(None).await?;
+    assert_eq!(after.checkpoints.len(), before.checkpoints.len() + 1);
+    let obsolete = client
+        .post(format!("{base}/api/v1/rooms/{room_id}/decisions/draft"))
+        .bearer_auth("dev:zhou:Zhou")
+        .json(&json!({"content":"obsolete change", "supersedes_decision_id":v1.id}))
+        .send()
+        .await?;
+    assert_eq!(obsolete.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(room.snapshot(None).await?.decisions, after.decisions);
     let mut rx = room.subscribe();
     let lin_human = joined
         .participants

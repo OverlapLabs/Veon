@@ -1,5 +1,17 @@
 import type { DecisionRecord, UpsertDecisionDraftRequest } from '../types/protocol';
 
+/** A confirmed revision supplies the form fields, never the ID or signatures of a draft. */
+export function draftOrigin(seed?: DecisionRecord) {
+  const saved = seed?.status === 'draft' ? seed : undefined;
+  const baseId = seed?.status === 'confirmed' ? seed.id : saved?.supersedes_decision_id ?? undefined;
+  return { saved, baseId };
+}
+
+export function pendingAmendment(base: DecisionRecord, decisions: DecisionRecord[]) {
+  return [...decisions].reverse().find((d) => d.room_id === base.room_id &&
+    d.status === 'draft' && d.supersedes_decision_id === base.id);
+}
+
 // Match the reviewable terms in veon-server's governance::same_review_terms.
 // Ignore changes to the room summary and newly received signatures.
 function reviewTerms(draft: DecisionRecord | UpsertDecisionDraftRequest) {
