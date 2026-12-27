@@ -2883,6 +2883,18 @@ code {
   background: var(--border-subtle);
 }
 
+.decision-boundary {
+  padding-block: 4px;
+  letter-spacing: 0.1em;
+}
+
+.decision-boundary::before,
+.decision-boundary::after {
+  max-width: none;
+  background: none;
+  border-top: 1px dashed var(--border-strong);
+}
+
 /* Short agent responses share the message typography. */
 .agent-reply-card {
   margin-top: 6px;

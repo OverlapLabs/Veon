@@ -76,6 +76,7 @@ interface MessageFeedProps {
 
 const NEAR_BOTTOM_THRESHOLD_PX = 64;
 const SCROLL_TO_BOTTOM_SHOW_PX = 120;
+const DECISION_BOUNDARY_LABEL = '本轮讨论结束';
 const LIGHTBOX_MIN_ZOOM = 0.5;
 const LIGHTBOX_MAX_ZOOM = 3;
 const LIGHTBOX_ZOOM_STEP = 0.25;
@@ -114,6 +115,10 @@ type TimelineItem =
       msg: RoomMessage;
       isAnchored: boolean;
       isCompact: boolean;
+    }
+  | {
+      kind: 'decision-boundary';
+      key: string;
     }
   | {
       kind: 'checkpoint';
@@ -542,6 +547,9 @@ export function MessageFeed({
         isAnchored,
         isCompact,
       });
+      if (msg.kind === 'decision') {
+        items.push({ kind: 'decision-boundary', key: `boundary-${msg.id}` });
+      }
 
       if (!isAnchored) {
         prevNonAnchoredMsg = msg;
@@ -1499,6 +1507,18 @@ export function MessageFeed({
           switch (item.kind) {
             case 'message':
               return renderMessage(item.msg, item.isAnchored, item.isCompact, item.key);
+            case 'decision-boundary':
+              return (
+                <div
+                  key={item.key}
+                  data-timeline-key={item.key}
+                  className="system-divider decision-boundary"
+                  role="separator"
+                  aria-label={DECISION_BOUNDARY_LABEL}
+                >
+                  {DECISION_BOUNDARY_LABEL}
+                </div>
+              );
             case 'checkpoint':
               return (
                 <div
