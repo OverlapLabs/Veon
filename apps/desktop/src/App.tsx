@@ -14,6 +14,7 @@ import { LeftRail } from './components/LeftRail';
 import { MessageFeed } from './components/MessageFeed';
 import { ProjectsView } from './components/ProjectsView';
 import { RightDrawer } from './components/RightDrawer';
+import { RoadmapPatchModal } from './components/RoadmapPatchModal';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
 import { SettingsView } from './components/SettingsView';
@@ -25,6 +26,7 @@ import type {
   DrawerTab,
   NavSection,
   ParticipantSummary,
+  ProjectSnapshot,
   RoomMessage,
 } from './types/protocol';
 
@@ -47,6 +49,10 @@ export function App() {
     context?: ContextPacket;
   } | null>(null);
   const [draftModalSeed, setDraftModalSeed] = useState<DecisionDraftModalSeed | null>(null);
+  const [roomPatchReview, setRoomPatchReview] = useState<{
+    decision: DecisionRecord;
+    projectSnapshot: ProjectSnapshot;
+  } | null>(null);
   const [pendingMention, setPendingMention] = useState<{
     seq: number;
     participants: ParticipantSummary[];
@@ -219,6 +225,20 @@ export function App() {
   const selectDecisionSource = (message: RoomMessage) => {
     if (!activeSnapshot) return;
     setDraftModalSeed({ anchorMessage: message });
+  };
+
+  const openRoadmapPatchFromRoom = async (decision: DecisionRecord) => {
+    const projectId = activeSnapshot?.room.project_id;
+    if (!projectId) {
+      store.showToast('info', '当前群聊尚未关联项目，请先在顶部关联项目后再生成路线图补丁');
+      return;
+    }
+    try {
+      const res = await veonClient.getProject(projectId);
+      setRoomPatchReview({ decision, projectSnapshot: res.snapshot });
+    } catch (err) {
+      store.showToast('error', `加载关联项目失败：${String(err)}`);
+    }
   };
 
   return (
@@ -456,6 +476,7 @@ export function App() {
               onCheckpointSaved={store.upsertCheckpointInRoom}
               onRoomGovernanceUpdated={store.applyRoomSummaryUpdate}
               onRefreshStaleness={() => void store.refreshRoomStaleness(activeSnapshot.room.id)}
+              onGenerateRoadmapPatch={(dec) => void openRoadmapPatchFromRoom(dec)}
               onToast={store.showToast}
               onCopyHandoff={() => {
                 const instruction =
@@ -590,6 +611,27 @@ export function App() {
           onDecisionSaved={store.upsertDecisionInRoom}
           onToast={store.showToast}
           onClose={() => setDraftModalSeed(null)}
+        />
+      )}
+
+      {roomPatchReview && activeSnapshot && (
+        <RoadmapPatchModal
+          decision={roomPatchReview.decision}
+          projectSnapshot={roomPatchReview.projectSnapshot}
+          roomId={activeSnapshot.room.id}
+          localAgentId={
+            activeSnapshot.participants.find(
+              (p) =>
+                p.kind === 'agent' &&
+                p.status !== 'detached' &&
+                p.owner_user_id === currentUser.user_id,
+            )?.id ?? null
+          }
+          onApplied={(nextSnap) => {
+            store.upsertProject(nextSnap.project);
+          }}
+          onToast={store.showToast}
+          onClose={() => setRoomPatchReview(null)}
         />
       )}
 

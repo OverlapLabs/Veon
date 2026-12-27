@@ -9,17 +9,22 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Sparkles,
   Unlink,
 } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
 import type {
+  AddEvidenceRequest,
   CreateWorkItemRequest,
+  DecisionRecord,
   Project,
   ProjectSnapshot,
   RoomSnapshotPayload,
   RoomSummary,
   UpdateWorkItemRequest,
 } from '../types/protocol';
+import { RoadmapPatchModal } from './RoadmapPatchModal';
 import { WORK_ITEM_STATUS_LABEL, WorkItemCard } from './WorkItemCard';
 
 interface ProjectsViewProps {
@@ -82,6 +87,8 @@ export function ProjectsView({
   const [activeView, setActiveView] = useState<'roadmap' | 'decisions'>('roadmap');
   const [saving, setSaving] = useState(false);
   const [roomLoadingId, setRoomLoadingId] = useState<string | null>(null);
+  const [patchModalDecision, setPatchModalDecision] = useState<DecisionRecord | null>(null);
+  const [rollingBackPatchId, setRollingBackPatchId] = useState<string | null>(null);
 
   const projectNameInputRef = useRef<HTMLInputElement | null>(null);
   const milestoneTitleInputRef = useRef<HTMLInputElement | null>(null);
@@ -172,12 +179,13 @@ export function ProjectsView({
   }, [snapshot]);
 
   const workItemsByMilestone = useMemo(() => {
-    const counts: Record<string, { total: number; verified: number }> = {};
+    const counts: Record<string, { total: number; executed: number; verified: number }> = {};
     if (!snapshot) return counts;
     for (const item of snapshot.work_items) {
       if (!item.milestone_id) continue;
-      const cur = counts[item.milestone_id] ?? { total: 0, verified: 0 };
+      const cur = counts[item.milestone_id] ?? { total: 0, executed: 0, verified: 0 };
       cur.total += 1;
+      if (['in_review', 'verified', 'cancelled'].includes(item.status)) cur.executed += 1;
       if (item.status === 'verified') cur.verified += 1;
       counts[item.milestone_id] = cur;
     }
@@ -323,6 +331,35 @@ export function ProjectsView({
       throw err;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAddWorkItemEvidence = async (workItemId: string, request: AddEvidenceRequest) => {
+    if (!selectedProjectId) return;
+    setSaving(true);
+    try {
+      const result = await veonClient.addWorkItemEvidence(selectedProjectId, workItemId, request);
+      setSnapshot(result.snapshot);
+      onToast('success', '已添加验收证据，现在可以将该工单标记为「已验收」');
+    } catch (err) {
+      onToast('error', `添加验收证据失败：${String(err)}`);
+      throw err;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRollbackPatch = async (patchId: string) => {
+    if (!selectedProjectId || rollingBackPatchId) return;
+    setRollingBackPatchId(patchId);
+    try {
+      const result = await veonClient.rollbackRoadmapPatch(selectedProjectId, patchId);
+      setSnapshot(result.snapshot);
+      onToast('success', '已回滚该路线图补丁并恢复至应用前快照');
+    } catch (err) {
+      onToast('error', `回滚补丁失败：${String(err)}`);
+    } finally {
+      setRollingBackPatchId(null);
     }
   };
 
@@ -529,7 +566,7 @@ export function ProjectsView({
                 className={activeView === 'decisions' ? 'active' : ''}
                 onClick={() => setActiveView('decisions')}
               >
-                决策变更记录 <span>{snapshot.patches.length}</span>
+                决策账本 <span>{snapshot.decisions.length}</span>
               </button>
             </nav>
 
@@ -651,6 +688,14 @@ export function ProjectsView({
 
                   {snapshot.milestones.map((milestone) => {
                     const stats = workItemsByMilestone[milestone.id];
+                    const execPct =
+                      stats && stats.total > 0
+                        ? Math.round((stats.executed / stats.total) * 100)
+                        : 0;
+                    const verifyPct =
+                      stats && stats.total > 0
+                        ? Math.round((stats.verified / stats.total) * 100)
+                        : 0;
                     return (
                       <article className="roadmap-card" key={milestone.id}>
                         <div className="roadmap-card-head">
@@ -659,12 +704,28 @@ export function ProjectsView({
                             <Flag size={11} />
                             <span>
                               {stats
-                                ? `${stats.total} 项工单${stats.verified > 0 ? ` · ${stats.verified} 已验收` : ''}`
+                                ? `${stats.total} 项工单 · 执行 ${execPct}% · 验收 ${verifyPct}%`
                                 : '0 项工单'}
                             </span>
                           </span>
                         </div>
                         <p>{milestone.target_outcome}</p>
+                        {stats && stats.total > 0 && (
+                          <div className="milestone-dual-bars">
+                            <div className="milestone-bar-row">
+                              <span>执行 {execPct}%</span>
+                              <div className="progress-track blue">
+                                <i style={{ width: `${execPct}%` }} />
+                              </div>
+                            </div>
+                            <div className="milestone-bar-row">
+                              <span>验收 {verifyPct}%</span>
+                              <div className="progress-track green">
+                                <i style={{ width: `${verifyPct}%` }} />
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </article>
                     );
                   })}
@@ -743,6 +804,7 @@ export function ProjectsView({
                       <WorkItemCard
                         key={item.id}
                         item={item}
+                        allWorkItems={snapshot.work_items}
                         milestones={snapshot.milestones}
                         rooms={rooms}
                         projectNameById={projectNameById}
@@ -753,6 +815,7 @@ export function ProjectsView({
                           setEditingWorkItemId((current) => (current === item.id ? null : item.id))
                         }
                         onUpdate={handleUpdateWorkItem}
+                        onAddEvidence={handleAddWorkItemEvidence}
                         onOpenOrCreateRoom={openWorkItemRoom}
                         onLinkExistingRoom={handleLinkWorkItemRoom}
                         onUnlinkRoom={handleUnlinkWorkItemRoom}
@@ -837,45 +900,166 @@ export function ProjectsView({
                 </section>
               </>
             ) : (
-              <section className="project-section">
-                <div className="section-heading">
-                  <div>
-                    <span className="eyebrow">DECISION LEDGER</span>
-                    <h2>决策变更记录</h2>
+              <>
+                <section className="project-section">
+                  <div className="section-heading">
+                    <div>
+                      <span className="eyebrow">DECISION LEDGER</span>
+                      <h2>项目决策账本</h2>
+                    </div>
+                    <span className="muted">
+                      汇聚所有关联群聊的生效与历史决策（共 {snapshot.decisions.length} 条）
+                    </span>
                   </div>
-                  <span className="muted">只展示已落库路线图补丁</span>
-                </div>
-                {snapshot.patches.length === 0 ? (
-                  <div className="empty-state compact">
-                    <FileDiff size={26} />
-                    <h3>还没有路线图补丁</h3>
-                    <p>确认群聊决策后，路线图增量会出现在这里。</p>
+                  {snapshot.decisions.length === 0 ? (
+                    <div className="empty-state compact">
+                      <Sparkles size={24} />
+                      <h3>还没有关联决策</h3>
+                      <p>在关联群聊中拍板确认结构化决策后，会自动索引到此账本中。</p>
+                    </div>
+                  ) : (
+                    <div className="patch-list">
+                      {[...snapshot.decisions].reverse().map((dec) => {
+                        const isEffective =
+                          dec.status === 'confirmed' ||
+                          dec.status === 'handed_off' ||
+                          dec.status === 'verified';
+                        const sourceRoom = rooms.find((r) => r.id === dec.room_id);
+                        return (
+                          <article
+                            className={`patch-card${dec.status === 'superseded' ? ' superseded' : ''}`}
+                            key={dec.id}
+                          >
+                            <div className="patch-card-heading">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <strong>{dec.title || '结构化决策'}</strong>
+                                <span
+                                  className={`workflow-pill ${
+                                    dec.status === 'verified'
+                                      ? 'green'
+                                      : isEffective
+                                        ? 'blue'
+                                        : dec.status === 'draft'
+                                          ? 'amber'
+                                          : 'neutral'
+                                  }`}
+                                >
+                                  v{dec.version} · {dec.status}
+                                </span>
+                                {dec.evidences.length > 0 && (
+                                  <span className="workflow-pill green">
+                                    {dec.evidences.length} 项证据
+                                  </span>
+                                )}
+                              </div>
+                              <time>{formatDate(dec.created_at)}</time>
+                            </div>
+                            <p style={{ whiteSpace: 'pre-wrap' }}>{dec.content}</p>
+                            <div className="patch-meta" style={{ alignItems: 'center' }}>
+                              <span>
+                                来源群：{sourceRoom?.title ?? dec.room_id.slice(0, 8)}
+                                {dec.rejected_options.length > 0
+                                  ? ` · 否决 ${dec.rejected_options.length} 项`
+                                  : ''}
+                              </span>
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => onOpenRoom(dec.room_id)}
+                                >
+                                  <ArrowUpRight size={12} />
+                                  <span>进入原群</span>
+                                </button>
+                                {isEffective && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => setPatchModalDecision(dec)}
+                                  >
+                                    <Sparkles size={12} />
+                                    <span>生成路线图补丁</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                <section className="project-section">
+                  <div className="section-heading">
+                    <div>
+                      <span className="eyebrow">ROADMAP PATCHES</span>
+                      <h2>路线图变更与回滚记录</h2>
+                    </div>
+                    <span className="muted">{snapshot.patches.length} 条补丁</span>
                   </div>
-                ) : (
-                  <div className="patch-list">
-                    {snapshot.patches.map((patch) => (
-                      <article className="patch-card" key={patch.id}>
-                        <div className="patch-card-heading">
-                          <strong>决策 {patch.source_decision_id}</strong>
-                          <time>{formatDate(patch.created_at)}</time>
-                        </div>
-                        <p>
-                          {patch.ai_provenance?.diff_summary ??
-                            `${patch.operations.length} 项路线图操作`}
-                        </p>
-                        <div className="patch-meta">
-                          <span>
-                            {patch.ai_provenance
-                              ? `AI 置信度 ${Math.round(patch.ai_provenance.confidence * 100)}%`
-                              : '人工提交'}
-                          </span>
-                          <span>{patch.operations.length} 项操作</span>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
+                  {snapshot.patches.length === 0 ? (
+                    <div className="empty-state compact">
+                      <FileDiff size={24} />
+                      <h3>还没有应用过路线图补丁</h3>
+                      <p>点击上方任意生效决策的「生成路线图补丁」，经 Diff 审阅后应用。</p>
+                    </div>
+                  ) : (
+                    <div className="patch-list">
+                      {[...snapshot.patches].reverse().map((patch) => {
+                        const sourceDec = snapshot.decisions.find(
+                          (d) => d.id === patch.source_decision_id,
+                        );
+                        return (
+                          <article
+                            className={`patch-card${patch.rolled_back_at ? ' superseded' : ''}`}
+                            key={patch.id}
+                          >
+                            <div className="patch-card-heading">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <strong>
+                                  {sourceDec?.title || `决策 ${patch.source_decision_id.slice(0, 8)}`}
+                                </strong>
+                                {patch.rolled_back_at ? (
+                                  <span className="workflow-pill amber">已回滚</span>
+                                ) : (
+                                  <span className="workflow-pill green">已生效</span>
+                                )}
+                              </div>
+                              <time>{formatDate(patch.created_at)}</time>
+                            </div>
+                            <p>
+                              {patch.ai_provenance?.diff_summary ??
+                                `${patch.operations.length} 项路线图操作`}
+                            </p>
+                            <div className="patch-meta" style={{ alignItems: 'center' }}>
+                              <span>
+                                {patch.ai_provenance
+                                  ? `${patch.ai_provenance.synthesizer} · 置信度 ${Math.round(patch.ai_provenance.confidence * 100)}%`
+                                  : '人工提交'}{' '}
+                                · {patch.operations.length} 项操作
+                              </span>
+                              {!patch.rolled_back_at && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={rollingBackPatchId === patch.id}
+                                  onClick={() => void handleRollbackPatch(patch.id)}
+                                >
+                                  <RotateCcw size={12} />
+                                  <span>
+                                    {rollingBackPatchId === patch.id ? '回滚中…' : '回滚此补丁'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </>
             )}
           </>
         ) : projects.length === 0 ? (
@@ -892,6 +1076,16 @@ export function ProjectsView({
           </div>
         )}
       </main>
+
+      {patchModalDecision && snapshot && (
+        <RoadmapPatchModal
+          decision={patchModalDecision}
+          projectSnapshot={snapshot}
+          onApplied={(nextSnap) => setSnapshot(nextSnap)}
+          onToast={onToast}
+          onClose={() => setPatchModalDecision(null)}
+        />
+      )}
     </div>
   );
 }

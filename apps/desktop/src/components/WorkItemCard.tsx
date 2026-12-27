@@ -7,16 +7,21 @@ import {
   ChevronDown,
   ChevronUp,
   Flag,
+  GitFork,
   Link2,
   MessageSquare,
   MessageSquarePlus,
   Pencil,
+  Plus,
   RefreshCw,
+  ShieldCheck,
   Unlink,
 } from 'lucide-react';
 import type {
+  AddEvidenceRequest,
   Milestone,
   RoomSummary,
+  UncertaintyLevel,
   UpdateWorkItemRequest,
   WorkItem,
   WorkItemStatus,
@@ -44,6 +49,7 @@ export const WORK_ITEM_STATUS_LABEL: Record<WorkItemStatus, string> = {
 
 interface WorkItemCardProps {
   item: WorkItem;
+  allWorkItems: WorkItem[];
   milestones: Milestone[];
   rooms: RoomSummary[];
   projectNameById: Record<string, string>;
@@ -52,14 +58,22 @@ interface WorkItemCardProps {
   roomBusy: boolean;
   onToggleEdit: () => void;
   onUpdate: (workItemId: string, request: UpdateWorkItemRequest) => Promise<void>;
+  onAddEvidence: (workItemId: string, request: AddEvidenceRequest) => Promise<void>;
   onOpenOrCreateRoom: (workItemId: string) => Promise<void>;
   onLinkExistingRoom: (workItemId: string, roomId: string) => Promise<void>;
   onUnlinkRoom: (workItemId: string) => Promise<void>;
   onOpenRoom: (roomId: string) => void;
 }
 
+const UNCERTAINTY_LABELS: Record<UncertaintyLevel, string> = {
+  low: '低不确定性',
+  medium: '中不确定性',
+  high: '高不确定性',
+};
+
 export function WorkItemCard({
   item,
+  allWorkItems,
   milestones,
   rooms,
   projectNameById,
@@ -68,6 +82,7 @@ export function WorkItemCard({
   roomBusy,
   onToggleEdit,
   onUpdate,
+  onAddEvidence,
   onOpenOrCreateRoom,
   onLinkExistingRoom,
   onUnlinkRoom,
@@ -77,7 +92,16 @@ export function WorkItemCard({
   const [draftOutcome, setDraftOutcome] = useState(item.target_outcome);
   const [draftMilestoneId, setDraftMilestoneId] = useState(item.milestone_id ?? '');
   const [draftStatus, setDraftStatus] = useState<WorkItemStatus>(item.status);
+  const [draftCriteriaText, setDraftCriteriaText] = useState(item.acceptance_criteria.join('\n'));
+  const [draftUncertainty, setDraftUncertainty] = useState<UncertaintyLevel>(item.uncertainty);
+  const [draftEffort, setDraftEffort] = useState(item.effort_estimate ?? '');
+  const [draftDeps, setDraftDeps] = useState<string[]>(item.depends_on_work_item_ids);
   const [selectedRoomId, setSelectedRoomId] = useState('');
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [evKind, setEvKind] = useState('test_pass');
+  const [evRef, setEvRef] = useState('');
+  const [evSummary, setEvSummary] = useState('');
+  const [evSubmitting, setEvSubmitting] = useState(false);
   const [editError, setEditError] = useState<{ field: 'title' | 'outcome'; message: string } | null>(
     null,
   );
@@ -92,9 +116,29 @@ export function WorkItemCard({
     setDraftOutcome(item.target_outcome);
     setDraftMilestoneId(item.milestone_id ?? '');
     setDraftStatus(item.status);
+    setDraftCriteriaText(item.acceptance_criteria.join('\n'));
+    setDraftUncertainty(item.uncertainty);
+    setDraftEffort(item.effort_estimate ?? '');
+    setDraftDeps(item.depends_on_work_item_ids);
     setSelectedRoomId('');
     setEditError(null);
-  }, [isEditing, item.milestone_id, item.status, item.target_outcome, item.title]);
+  }, [
+    isEditing,
+    item.acceptance_criteria,
+    item.depends_on_work_item_ids,
+    item.effort_estimate,
+    item.milestone_id,
+    item.status,
+    item.target_outcome,
+    item.title,
+    item.uncertainty,
+  ]);
+
+  const hasVerifiedEvidence = item.verification_evidences.some(
+    (ev) => ev.verification_status === 'verified',
+  );
+  const otherWorkItems = allWorkItems.filter((w) => w.id !== item.id);
+  const workItemTitleMap = new Map(allWorkItems.map((w) => [w.id, w.title]));
 
   const milestone = item.milestone_id
     ? milestones.find((entry) => entry.id === item.milestone_id) ?? null
@@ -111,6 +155,24 @@ export function WorkItemCard({
       await onUpdate(item.id, { status: nextStatus });
     } finally {
       setStatusSaving(false);
+    }
+  };
+
+  const handleAddEvidenceSubmit = async () => {
+    if (!evRef.trim() || !evSummary.trim() || evSubmitting) return;
+    setEvSubmitting(true);
+    try {
+      await onAddEvidence(item.id, {
+        kind: evKind,
+        reference: evRef.trim(),
+        summary: evSummary.trim(),
+        verification_status: 'verified',
+      });
+      setEvRef('');
+      setEvSummary('');
+      setEvidenceOpen(false);
+    } finally {
+      setEvSubmitting(false);
     }
   };
 
@@ -132,7 +194,14 @@ export function WorkItemCard({
     await onUpdate(item.id, {
       title: trimmedTitle,
       target_outcome: trimmedOutcome,
+      acceptance_criteria: draftCriteriaText
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean),
       status: draftStatus,
+      uncertainty: draftUncertainty,
+      effort_estimate: draftEffort.trim() || undefined,
+      depends_on_work_item_ids: draftDeps,
       ...(draftMilestoneId ? { milestone_id: draftMilestoneId } : { clear_milestone: true }),
     });
     onToggleEdit();
@@ -171,7 +240,43 @@ export function WorkItemCard({
                 <span>{linkedRoom ? `群聊：${linkedRoom.title}` : '已关联任务群'}</span>
               </span>
             )}
+            <span className="work-meta-badge">
+              <span>{UNCERTAINTY_LABELS[item.uncertainty]}</span>
+            </span>
+            {item.effort_estimate && (
+              <span className="work-meta-badge">
+                <span>估量：{item.effort_estimate}</span>
+              </span>
+            )}
+            {item.depends_on_work_item_ids.length > 0 && (
+              <span className="work-meta-badge">
+                <GitFork size={11} />
+                <span>
+                  前置：{item.depends_on_work_item_ids
+                    .map((id) => workItemTitleMap.get(id) ?? id.slice(0, 6))
+                    .join('、')}
+                </span>
+              </span>
+            )}
+            <span
+              className={`work-meta-badge${hasVerifiedEvidence ? ' verified-pill' : ''}`}
+              title="已绑定验收证据数"
+            >
+              <ShieldCheck size={11} />
+              <span>
+                {item.verification_evidences.length > 0
+                  ? `${item.verification_evidences.length} 条验收证据`
+                  : '待补验收证据'}
+              </span>
+            </span>
           </div>
+          {item.acceptance_criteria.length > 0 && (
+            <ul className="work-item-criteria-list">
+              {item.acceptance_criteria.map((c, idx) => (
+                <li key={idx}>{c}</li>
+              ))}
+            </ul>
+          )}
         </div>
 
         <div
@@ -189,13 +294,29 @@ export function WorkItemCard({
               onChange={(event) => void handleQuickStatusChange(event.target.value as WorkItemStatus)}
             >
               {WORK_ITEM_STATUSES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
+                <option
+                  key={option.value}
+                  value={option.value}
+                  disabled={option.value === 'verified' && !hasVerifiedEvidence && item.status !== 'verified'}
+                >
+                  {option.value === 'verified' && !hasVerifiedEvidence && item.status !== 'verified'
+                    ? `${option.label}（需先添证据）`
+                    : option.label}
                 </option>
               ))}
             </select>
             <ChevronDown size={12} className="work-status-caret" aria-hidden="true" />
           </div>
+
+          <button
+            type="button"
+            className={`btn btn-sm ${evidenceOpen ? 'btn-filter-active' : 'btn-secondary'}`}
+            onClick={() => setEvidenceOpen((v) => !v)}
+            title="查看或添加验收证据"
+          >
+            <ShieldCheck size={12} />
+            <span>证据</span>
+          </button>
 
           <button
             type="button"
@@ -226,6 +347,65 @@ export function WorkItemCard({
           </button>
         </div>
       </div>
+
+      {evidenceOpen && (
+        <div className="work-item-evidence-panel">
+          <div className="workflow-section-head" style={{ marginBottom: 6 }}>
+            <strong style={{ fontSize: 12.5 }}>
+              验收证据 ({item.verification_evidences.length})
+            </strong>
+            <span className="muted" style={{ fontSize: 11.5 }}>
+              须至少绑定 1 条已验证证据才可将工单标记为「已验收」
+            </span>
+          </div>
+          {item.verification_evidences.length > 0 && (
+            <ul className="evidence-list-v2">
+              {item.verification_evidences.map((ev) => (
+                <li key={ev.id}>
+                  <span className="workflow-pill green">{ev.kind}</span>
+                  <strong>{ev.summary}</strong>
+                  <code>{ev.reference}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="evidence-inline-form">
+            <select
+              className="select"
+              value={evKind}
+              onChange={(e) => setEvKind(e.target.value)}
+            >
+              <option value="test_pass">测试通过 (test_pass)</option>
+              <option value="build_pass">构建通过 (build_pass)</option>
+              <option value="pr_merged">PR 已合并 (pr_merged)</option>
+              <option value="artifact">关键工件 (artifact)</option>
+              <option value="human_signoff">人工验收 (human_signoff)</option>
+              <option value="prod_verified">线上验证 (prod_verified)</option>
+            </select>
+            <input
+              className="input"
+              value={evRef}
+              onChange={(e) => setEvRef(e.target.value)}
+              placeholder="证据引用（测试命令 / PR / Commit）"
+            />
+            <input
+              className="input"
+              value={evSummary}
+              onChange={(e) => setEvSummary(e.target.value)}
+              placeholder="验收结果说明"
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={evSubmitting || !evRef.trim() || !evSummary.trim()}
+              onClick={() => void handleAddEvidenceSubmit()}
+            >
+              <Plus size={12} />
+              <span>{evSubmitting ? '提交中…' : '添加证据'}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {isEditing && (
         <form className="work-item-editor" onSubmit={(event) => void handleSaveEdit(event)}>
@@ -293,6 +473,62 @@ export function WorkItemCard({
                 }}
               />
             </label>
+
+            <label className="form-field">
+              <span className="form-field-label">不确定性</span>
+              <select
+                value={draftUncertainty}
+                onChange={(e) => setDraftUncertainty(e.target.value as UncertaintyLevel)}
+              >
+                <option value="low">低不确定性</option>
+                <option value="medium">中不确定性</option>
+                <option value="high">高不确定性</option>
+              </select>
+            </label>
+
+            <label className="form-field">
+              <span className="form-field-label">估量（可选，如 S / M / L / 2d）</span>
+              <input
+                value={draftEffort}
+                onChange={(e) => setDraftEffort(e.target.value)}
+                placeholder="例如 M / 1d"
+              />
+            </label>
+
+            <label className="form-field form-field-wide">
+              <span className="form-field-label">验收标准（每行一条）</span>
+              <textarea
+                className="textarea"
+                style={{ minHeight: 54 }}
+                value={draftCriteriaText}
+                onChange={(e) => setDraftCriteriaText(e.target.value)}
+              />
+            </label>
+
+            {otherWorkItems.length > 0 && (
+              <div className="form-field form-field-wide">
+                <span className="form-field-label">前置依赖工单（服务端自动拦截循环依赖）</span>
+                <div className="file-toggle-grid">
+                  {otherWorkItems.map((other) => {
+                    const on = draftDeps.includes(other.id);
+                    return (
+                      <button
+                        key={other.id}
+                        type="button"
+                        className={`file-toggle${on ? ' selected' : ''}`}
+                        onClick={() =>
+                          setDraftDeps((prev) =>
+                            on ? prev.filter((id) => id !== other.id) : [...prev, other.id],
+                          )
+                        }
+                      >
+                        {other.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {editError && (
