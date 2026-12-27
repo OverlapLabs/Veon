@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { pendingHandoffs } from '../src/utils/pendingHandoffs.ts';
+
+const room = { id: 'r', state: 'idle' };
+const agent = {
+  id: 'codex', kind: 'agent', display_name: 'Codex', owner_user_id: 'me',
+  room_id: 'r', status: 'live',
+};
+const action = { participant_id: agent.id, owner_user_id: 'me' };
+const receipt = { participant_id: agent.id, status: 'pending' };
+const decision = {
+  id: 'd', room_id: 'r', title: '分页方案', version: 2, status: 'confirmed',
+  agent_actions: [action], acks: [receipt],
+};
+const summary = (overrides = {}, target = agent) =>
+  pendingHandoffs(room, [{ ...decision, ...overrides }], [target], 'me');
+
+test('a pending, delivered or failed invitation is actionable until the owner responds', () => {
+  for (const status of ['pending', 'delivered', 'failed']) {
+    assert.equal(summary({ acks: [{ ...receipt, status }] })[0].count, 1);
+  }
+  for (const status of ['adopted', 'rejected', 'unknown']) {
+    assert.deepEqual(summary({ acks: [{ ...receipt, status }] }), []);
+  }
+  assert.deepEqual(summary({ acks: [receipt, { ...receipt, status: 'adopted' }] }), []);
+  assert.deepEqual(summary({ acks: [] }), []);
+  assert.deepEqual(summary({ acks: [{ ...receipt, participant_id: 'other' }] }), []);
+});
+
+test('archive, inactive versions, unrelated rooms and invalid assignments stay silent', () => {
+  assert.deepEqual(pendingHandoffs({ ...room, state: 'archived' }, [decision], [agent], 'me'), []);
+  for (const status of ['draft', 'superseded']) assert.deepEqual(summary({ status }), []);
+  const superseding = { ...decision, id: 'new', supersedes_decision_id: decision.id, acks: [] };
+  assert.deepEqual(pendingHandoffs(room, [decision, superseding], [agent], 'me'), []);
+  assert.deepEqual(summary({ room_id: 'another' }), []);
+  for (const override of [{ status: 'dormant' }, { status: 'detached' }, { kind: 'human' },
+    { room_id: 'another' }, { owner_user_id: 'another' }]) {
+    assert.deepEqual(summary({}, { ...agent, ...override }), []);
+  }
+  const wrong = { ...action, owner_user_id: 'another' };
+  for (const agent_actions of [[], [{}], [{ participant_id: agent.id }], [{ owner_user_id: 'me' }],
+    [wrong], [action, wrong]]) assert.deepEqual(summary({ agent_actions }), []);
+});
+
+test('one decision row counts only my invited work across live and offline sessions', () => {
+  const team = [agent, { ...agent, id: 'b', display_name: 'Claude', status: 'offline' },
+    { ...agent, id: 'c', owner_user_id: 'other' }];
+  const draft = {
+    ...decision,
+    agent_actions: [action, action, { ...action, participant_id: 'b' },
+      { participant_id: 'c', owner_user_id: 'other' }, { participant_id: null, owner_user_id: null }],
+    acks: [receipt, { ...receipt, participant_id: 'b' }, { ...receipt, participant_id: 'c' }],
+  };
+  assert.deepEqual(pendingHandoffs(room, [draft], team, 'me'), [{
+    decisionId: 'd', title: '分页方案', version: 2, agents: ['Codex', 'Claude'], count: 3,
+  }]);
+});

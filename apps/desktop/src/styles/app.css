@@ -6638,3 +6638,42 @@ code {
 .summary-dialog .msg-text { max-height: 44vh; overflow-y: auto; padding-right: 8px; }
 .summary-dialog .msg-text h3 { font-size: 14px; }
 .summary-dialog .msg-text li { margin-bottom: 6px; }
+
+/* A shared floating row for active turns and explicit personal handoffs. */
+.activity-row {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+.activity-row .turn-activity + .turn-activity { flex: none; }
+.turn-activity-pill .activity-inbox { color: var(--accent-primary); }
+.activity-row .turn-activity-pill > span { overflow: hidden; }
+.activity-row .turn-activity-panel { overflow-y: auto; overscroll-behavior: contain; }
+.activity-row .turn-activity-panel > :is(header, ul) { flex: none; overflow: visible; }
+.activity-row .turn-activity-panel ul + header {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.turn-activity-panel .activity-handoffs li { padding: 0; }
+.activity-handoffs button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.activity-handoffs button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.activity-handoffs button > span { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.activity-handoffs button > span > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.activity-handoffs small { font-size: 12px; color: var(--accent-primary); }
+@container chat (max-width: 360px) {
+  .activity-row .turn-activity-pill { gap: 5px; padding-inline: 9px; font-size: 12px; }
+}

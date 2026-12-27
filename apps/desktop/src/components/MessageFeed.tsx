@@ -37,6 +37,7 @@ import type {
   TurnAbortReason,
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
+import { pendingHandoffs } from '../utils/pendingHandoffs';
 import { draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
 import { MessageActions, SelectionBar } from './MessageActions';
@@ -857,7 +858,13 @@ export function MessageFeed({
     return () => observer.disconnect();
   }, []);
 
-  const hasWorkingFloat = streamingTurns.length > 0 || allQueuedTurns.length > 0;
+  const handoffs = useMemo(
+    () => pendingHandoffs(room, decisions, participants, currentUserId),
+    [room, decisions, participants, currentUserId],
+  );
+  const hasWorkingFloat = !selectedIds && (
+    streamingTurns.length > 0 || allQueuedTurns.length > 0 || handoffs.length > 0
+  );
   // Revealing a sealed round is a reading action, not a new incoming message.
   const lastVisibleMessage = history.current.at(-1);
   const lastVisibleMessageId = lastVisibleMessage?.id ?? null;
@@ -1593,6 +1600,8 @@ export function MessageFeed({
               key={room.id}
               streaming={streamingTurns}
               queued={allQueuedTurns}
+              handoffs={handoffs}
+              onInspectDecision={onInspectDecisions}
               participants={participants}
               selectedAgentId={selectedAgentId}
               stoppingKeys={stoppingKeys}
