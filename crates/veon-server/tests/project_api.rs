@@ -542,12 +542,17 @@ async fn room_contracts_hide_private_fields_and_require_review_after_replacement
         .await?;
 
     let item_id = WorkItemId::new();
+    let private_message_id = veon_protocol::MessageId::new();
     let project: ProjectResponse = server
         .post(
             &format!("/api/v1/projects/{project_id}/patches"),
             owner,
             json!({
                 "source_decision_id": source.id,
+                "ai_provenance": {
+                    "synthesizer": "local_runner", "confidence": 0.8, "diff_summary": "Add work item",
+                    "source_message_ids": [private_message_id], "evidence_refs": ["private path"]
+                },
                 "operations":[build_work_item_op(item_id, project_id,"Feed","Render feed",&[])]
             }),
         )
@@ -561,6 +566,14 @@ async fn room_contracts_hide_private_fields_and_require_review_after_replacement
     assert_eq!(published.source_checkpoint_id, source.source_checkpoint_id);
     assert!(published.evidences.is_empty() && published.evidence_refs.is_empty());
     assert!(!serde_json::to_string(&project)?.contains("private"));
+
+    let provenance = project.snapshot.patches[0]
+        .ai_provenance
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("missing patch provenance"))?;
+    assert_eq!(provenance.source_message_ids.len(), 0);
+    assert_eq!(provenance.evidence_refs.len(), 0);
+    assert_eq!(provenance.diff_summary, "Add work item");
 
     let room_path = format!("/api/v1/projects/{project_id}/work-items/{item_id}/room");
     let target: RoomSnapshotPayload = server.post(&room_path, owner, json!({})).await?;

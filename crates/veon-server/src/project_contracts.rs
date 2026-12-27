@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use uuid::Uuid;
 use veon_protocol::{
-    ApplyRoadmapPatchRequest, DecisionId, DecisionRecord, DecisionStatus, EvidenceRecord,
-    ProjectSnapshot, RoadmapPatchOp, RoomId, UserId, WorkItemId,
+    AiProvenance, ApplyRoadmapPatchRequest, DecisionId, DecisionRecord, DecisionStatus,
+    EvidenceRecord, ProjectSnapshot, RoadmapPatchOp, RoomId, UserId, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -60,6 +60,13 @@ pub(crate) fn verification_receipt(ev: &EvidenceRecord) -> EvidenceRecord {
     }
 }
 
+/// A reviewed patch may publish its operations and diff, but not the private
+/// message references and file paths used by the local synthesizer.
+pub(crate) fn project_provenance(provenance: &mut AiProvenance) {
+    provenance.source_message_ids.clear();
+    provenance.evidence_refs.clear();
+}
+
 pub(crate) async fn publish_ledger(
     repo: &dyn RoomRepository,
     project: &mut ProjectSnapshot,
@@ -70,6 +77,11 @@ pub(crate) async fn publish_ledger(
         .filter(|room| room.project_id == Some(project.project.id))
         .map(|room| room.id)
         .collect();
+    for patch in &mut project.patches {
+        if let Some(provenance) = &mut patch.ai_provenance {
+            project_provenance(provenance);
+        }
+    }
     // Older servers copied room evidence into the corresponding work item.
     let private_ids: HashSet<_> = project
         .decisions

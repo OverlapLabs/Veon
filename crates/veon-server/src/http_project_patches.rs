@@ -59,7 +59,7 @@ pub(crate) async fn apply_roadmap_patch(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(project_id): Path<ProjectId>,
-    Json(req): Json<ApplyRoadmapPatchRequest>,
+    Json(mut req): Json<ApplyRoadmapPatchRequest>,
 ) -> Result<Json<ProjectResponse>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let snapshot = load_owned_project(&state, project_id, user.user_id).await?;
@@ -70,6 +70,9 @@ pub(crate) async fn apply_roadmap_patch(
     }
 
     crate::project_contracts::validate_patch_sources(&snapshot, &req)?;
+    if let Some(provenance) = &mut req.ai_provenance {
+        crate::project_contracts::project_provenance(provenance);
+    }
     let backup = (snapshot.milestones.clone(), snapshot.work_items.clone());
     let mut staged = snapshot;
     for operation in &req.operations {
