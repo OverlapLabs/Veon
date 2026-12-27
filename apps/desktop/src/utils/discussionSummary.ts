@@ -5,6 +5,22 @@ export function summaryMessages(messages: RoomMessage[]) {
     .sort((a, b) => a.seq - b.seq);
 }
 
+// Only unwrap a complete note created by the room summary endpoint.
+export function publishedNote(text: string) {
+  const note = /^\*\*讨论小结\*\*\n\n([\s\S]+)\n\n来源消息 · #\d+(?:、#\d+)*$/u.exec(text)?.[1];
+  return note?.trim() ? note : undefined;
+}
+
+export function noteLead(note: string) {
+  for (const raw of note.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('```') || /^### (讨论要点|分歧|待确认)$/.test(line)) continue;
+    const lead = line.replace(/^- \*\*.+?\*\*（#\d+）\s*/, '');
+    if (lead) return lead;
+  }
+  return '';
+}
+
 function literal(text: string) {
   return text.replace(/[\\*_`\[\]<>~|]/g, '\\$&');
 }
@@ -18,14 +34,17 @@ export function discussionSummary(input: CheckpointSynthesisInput): SynthesizedC
   for (const m of sources) {
     const sender = input.participants.find((p) => p.room_id === m.room_id && p.id === m.sender_participant_id);
     const name = sender?.display_name.replace(/\s+/g, ' ') || '成员';
-    const chars = Array.from(m.content.trim().replace(/\s+/g, ' '));
+    const note = publishedNote(m.content);
+    const excerpt = note ? noteLead(note) : m.content;
+    const chars = Array.from(excerpt.trim().replace(/\s+/g, ' '));
     const body = chars.slice(0, 160).join('') + (chars.length > 160 ? '…' : '');
     const group = /[?？]|待确认|待讨论|尚未确定|未决|待定/.test(body) ? 2
       : /不同意|不赞成|反对|有分歧|disagree/i.test(body) ? 1 : 0;
     groups[group].push(`- **${literal(name)}**（#${m.seq}） ${literal(body)}`);
   }
   const ids = sources.map((m) => m.id);
-  const summary = groups.map((lines, i) => lines.length ? `### ${titles[i]}\n${lines.join('\n')}` : '')
+  const original = sources.length === 1 ? publishedNote(sources[0].content) : undefined;
+  const summary = original ?? groups.map((lines, i) => lines.length ? `### ${titles[i]}\n${lines.join('\n')}` : '')
     .filter(Boolean).join('\n\n');
   return {
     kind: input.kind, title: '讨论小结', summary, source_message_ids: ids,

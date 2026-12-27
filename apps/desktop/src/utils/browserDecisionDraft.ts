@@ -1,19 +1,9 @@
 import type { DecisionSynthesisInput, SynthesizedDecisionDraft } from '../types/protocol';
-import { summaryMessages } from './discussionSummary.ts';
+import { noteLead, publishedNote, summaryMessages } from './discussionSummary.ts';
 
-// Only unwrap a complete note created by the room summary endpoint.
-function readNote(body: string) {
-  return /^\*\*讨论小结\*\*\n\n([\s\S]+)\n\n来源消息 · #\d+(?:、#\d+)*$/u.exec(body)?.[1];
-}
-
-function headline(text: string, note: boolean) {
-  for (const raw of text.split('\n')) {
-    const line = raw.trim();
-    if (!line || line.startsWith('```') || (note && /^### (讨论要点|分歧|待确认)$/.test(line))) continue;
-    const value = note ? line.replace(/^- \*\*.+?\*\*（#\d+）\s*/, '') : line;
-    return Array.from(value.replace(/^#{1,6}\s+/, '').replace(/^\*\*(.+)\*\*$/, '$1')).slice(0, 64).join('');
-  }
-  return '';
+function headline(text: string) {
+  const lead = text.split('\n').map((line) => line.trim()).find((line) => line && !line.startsWith('```'));
+  return Array.from((lead ?? '').replace(/^#{1,6}\s+/, '').replace(/^\*\*(.+)\*\*$/, '$1')).slice(0, 64).join('');
 }
 
 export function browserDecisionDraft(input: DecisionSynthesisInput): SynthesizedDecisionDraft {
@@ -24,22 +14,22 @@ export function browserDecisionDraft(input: DecisionSynthesisInput): Synthesized
   let truncated = false;
   for (const message of discussion.slice(-96).reverse()) {
     if (!remaining) break;
-    const chars = Array.from(message.content.trim());
+    const note = publishedNote(message.content);
+    const chars = Array.from(note ?? message.content.trim());
     truncated ||= chars.length > remaining;
     const content = chars.slice(0, remaining).join('');
     remaining -= Math.min(remaining, chars.length);
-    messages.push({ ...message, content });
+    messages.push({ ...message, content, isNote: note !== undefined });
   }
   messages.reverse();
-  const note = messages.length === 1 ? readNote(messages[0].content) : undefined;
-  const latest = messages.at(-1)?.content ?? '';
-  const title = headline(note ?? latest, Boolean(note)) || `${input.room_title} 决策草案`;
+  const title = messages.map((m) => headline(m.isNote ? noteLead(m.content) : m.content))
+    .find(Boolean) || `${input.room_title} 决策草案`;
   const files = [...new Set(messages.flatMap((m) => m.referenced_files ?? []))].slice(0, 24);
   const sources = messages.map((m) => m.id);
   const omitted = discussion.length - messages.length;
   return {
     title,
-    content: note ?? messages.map((m) => m.content).join('\n\n'),
+    content: messages.map((m) => m.content).join('\n\n'),
     decision_kind: 'implementation',
     source_message_ids: sources,
     referenced_files: files,
