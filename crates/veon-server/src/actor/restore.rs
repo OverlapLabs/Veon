@@ -119,6 +119,9 @@ impl RoomActor {
             warn!(error = %err, "failed to append unarchive system message");
         }
 
+        if let Err(err) = self.refresh_upstream().await {
+            warn!(error = %err, "failed to refresh upstream after unarchive");
+        }
         Ok(self.summary.clone())
     }
 
@@ -220,7 +223,11 @@ impl RoomActor {
                 if recovered_speaking && let Err(err) = actor.repo.save_room(&actor.summary).await {
                     warn!(error = %err, "failed to persist recovered room state");
                 }
-                if actor.summary.work_item_id.is_some()
+                if (actor.summary.work_item_id.is_some()
+                    || actor
+                        .checkpoints
+                        .iter()
+                        .any(|cp| cp.upstream_review_for.is_some()))
                     && let Err(err) = actor.refresh_upstream().await
                 {
                     warn!(error = %err, "failed to restore upstream contracts");

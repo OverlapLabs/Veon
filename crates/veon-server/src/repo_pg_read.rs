@@ -234,7 +234,7 @@ pub(crate) async fn load_checkpoints(
 ) -> Result<Vec<Checkpoint>, ServerError> {
     let rows = sqlx::query(
         "SELECT id, room_id, round_id, kind, title, summary, source_message_ids,
-                boundary_seq, resets_context, ai_provenance, resolved_at, created_at
+                boundary_seq, resets_context, ai_provenance, resolved_at, upstream_review_for, created_at
          FROM checkpoints
          WHERE room_id = $1
          ORDER BY created_at ASC, id ASC",
@@ -261,6 +261,9 @@ pub(crate) async fn load_checkpoints(
                     .try_get::<Option<Json<AiProvenance>>, _>("ai_provenance")?
                     .map(|value| value.0),
                 resolved_at: row.try_get("resolved_at")?,
+                upstream_review_for: row
+                    .try_get::<Option<Uuid>, _>("upstream_review_for")?
+                    .map(DecisionId::from_uuid),
                 created_at: row.try_get("created_at")?,
             })
         })

@@ -240,6 +240,10 @@ pub struct Checkpoint {
     pub ai_provenance: Option<AiProvenance>,
     #[serde(default)]
     pub resolved_at: Option<DateTime<Utc>>,
+    // Server-managed link for the current review cycle. A closed cycle clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub upstream_review_for: Option<DecisionId>,
     pub created_at: DateTime<Utc>,
 }
 

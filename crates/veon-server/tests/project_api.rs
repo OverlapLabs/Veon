@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use reqwest::Client;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -609,7 +609,8 @@ async fn room_contracts_hide_private_fields_and_require_review_after_replacement
         .iter()
         .find(|cp| cp.kind == veon_protocol::CheckpointKind::Blocked)
         .ok_or_else(|| anyhow::anyhow!("missing review after upstream replacement"))?;
-    assert!(review.summary.contains(&source.id.to_string()));
+    assert_eq!(review.upstream_review_for, Some(source.id));
+    assert!(!review.summary.contains(&source.id.to_string()));
     let reopened: RoomSnapshotPayload = server.post(&room_path, owner, json!({})).await?;
     assert_eq!(reopened.checkpoints, updated.checkpoints);
     assert_eq!(reopened.inherited_decisions.len(), 0);
@@ -626,6 +627,22 @@ async fn assert_linked_revision(
 ) -> Result<()> {
     let owner = "dev:lin:Lin";
     let guest = "dev:chen:Chen";
+    let before: RoomSnapshotPayload = server.get(target_path, guest).await?;
+    let automatic = before
+        .checkpoints
+        .iter()
+        .find(|cp| cp.upstream_review_for.is_some())
+        .context("missing upstream review")?;
+    // Even copying a system-generated title and summary must produce an independent manual pin.
+    let manual: veon_protocol::Checkpoint = server
+        .post(
+            &format!("{target_path}/checkpoints"),
+            guest,
+            json!({"kind":"blocked", "title":automatic.title, "summary":automatic.summary,
+               "upstream_review_for":automatic.upstream_review_for}),
+        )
+        .await?;
+    assert!(manual.upstream_review_for.is_none());
     // v2 was confirmed but never applied to the v1 work item. Applying
     // v3 must replace v1 without creating a duplicate or inheriting v2.
     let decisions = format!("/api/v1/rooms/{}/decisions", amendment.room_id);
@@ -664,6 +681,46 @@ async fn assert_linked_revision(
     let live: RoomSnapshotPayload = server.get(target_path, guest).await?;
     assert_eq!(live.inherited_decisions.len(), 1);
     assert_eq!(live.inherited_decisions[0].id, amendment.id);
+    let closed = live
+        .checkpoints
+        .iter()
+        .find(|cp| cp.id == automatic.id)
+        .context("missing history")?;
+    assert!(closed.resolved_at.is_some());
+    assert_eq!(
+        live.checkpoints
+            .iter()
+            .filter(
+                |cp| cp.kind == veon_protocol::CheckpointKind::Blocked && cp.resolved_at.is_none()
+            )
+            .collect::<Vec<_>>(),
+        [&manual]
+    );
+
+    let patch_id = revised
+        .snapshot
+        .patches
+        .last()
+        .context("missing revision")?
+        .id;
+    let _: ProjectResponse = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/patches/{patch_id}/rollback"),
+            owner,
+            json!({}),
+        )
+        .await?;
+    let rolled_back: RoomSnapshotPayload = server.get(target_path, guest).await?;
+    assert_eq!(rolled_back.inherited_decisions.len(), 0);
+    let active: Vec<_> = rolled_back
+        .checkpoints
+        .iter()
+        .filter(|cp| cp.upstream_review_for.is_some())
+        .collect();
+    assert_eq!(active.len(), 1);
+    assert_ne!(active[0].id, automatic.id);
+    assert!(active[0].resolved_at.is_none());
+    assert_eq!(active[0].upstream_review_for, automatic.upstream_review_for);
     Ok(())
 }
 

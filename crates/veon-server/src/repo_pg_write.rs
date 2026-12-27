@@ -176,13 +176,14 @@ pub(crate) async fn save_checkpoint(
     sqlx::query(
         "INSERT INTO checkpoints (
              id, room_id, round_id, kind, title, summary, source_message_ids,
-             boundary_seq, resets_context, ai_provenance, resolved_at, created_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             boundary_seq, resets_context, ai_provenance, resolved_at, created_at, upstream_review_for
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT (id) DO UPDATE SET
              title = EXCLUDED.title,
              summary = EXCLUDED.summary,
              boundary_seq = EXCLUDED.boundary_seq,
-             resolved_at = EXCLUDED.resolved_at",
+             resolved_at = EXCLUDED.resolved_at,
+             upstream_review_for = EXCLUDED.upstream_review_for",
     )
     .bind(checkpoint.id.as_uuid())
     .bind(checkpoint.room_id.as_uuid())
@@ -202,6 +203,7 @@ pub(crate) async fn save_checkpoint(
     .bind(checkpoint.ai_provenance.as_ref().map(Json))
     .bind(checkpoint.resolved_at)
     .bind(checkpoint.created_at)
+    .bind(checkpoint.upstream_review_for.map(DecisionId::as_uuid))
     .execute(pool)
     .await?;
     Ok(())

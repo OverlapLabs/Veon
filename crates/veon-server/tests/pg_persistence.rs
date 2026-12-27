@@ -624,3 +624,6 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
 
 #[path = "pg_persistence/project_lifecycle.rs"]
 mod project_lifecycle;
+
+#[path = "pg_persistence/upstream_reviews.rs"]
+mod upstream_reviews;
