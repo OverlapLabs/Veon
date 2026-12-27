@@ -231,6 +231,7 @@ async fn structured_decision_governance_handoff_and_verification() -> Result<()>
         .await?;
     assert!(snap.contexts[0].last_handoff_at.is_none());
     assert!(adopted.acks[0].delivery.is_none());
+    verify_stale_answer(&client, &base, &adopted, snap.messages.len()).await?;
 
     let verified: DecisionRecord = client
         .post(format!(
@@ -373,6 +374,44 @@ async fn amend_and_emergency_override_supersede_old_decision_from_baseline() -> 
     .await??;
     assert_eq!(turn.baseline_decisions.len(), 1);
     assert_eq!(turn.baseline_decisions[0].id, v2.id);
+    Ok(())
+}
+
+async fn verify_stale_answer(
+    client: &Client,
+    base: &str,
+    decision: &DecisionRecord,
+    before: usize,
+) -> Result<()> {
+    let room = format!("{base}/api/v1/rooms/{}", decision.room_id);
+    let endpoint = format!("{room}/decisions/{}/handoff-ack", decision.id);
+    let agent = decision.acks[0].participant_id;
+    let stale = client
+        .post(&endpoint)
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({"participant_id": agent, "status": "rejected", "detail": "Stale window"}))
+        .send()
+        .await?;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let retry: DecisionRecord = client
+        .post(&endpoint)
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({"participant_id": agent, "status": "adopted", "handoff_strategy": "fork_new_session"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(retry.acks, decision.acks);
+    let snap: RoomSnapshotPayload = client
+        .get(room)
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(snap.messages.len(), before);
     Ok(())
 }
 

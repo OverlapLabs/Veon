@@ -21,6 +21,17 @@ fn merge_receipt(
     file_written: bool,
     now: DateTime<Utc>,
 ) -> Result<DecisionAck, ServerError> {
+    // Two windows can answer the same invitation. A retry may read the first
+    // answer, but must never reverse it or repeat a rejection announcement.
+    if matches!(existing.status, Adopted | Rejected) && matches!(payload.status, Adopted | Rejected)
+    {
+        if existing.status == payload.status && existing.detail == payload.detail {
+            return Ok(existing.clone());
+        }
+        return Err(ServerError::Conflict(
+            "该会话已回应本版分工，请核对交接记录。".into(),
+        ));
+    }
     let mut next = existing.clone();
     match payload.status {
         Pending => {
@@ -167,6 +178,45 @@ impl RoomActor {
 mod tests {
     use super::*;
     use veon_protocol::{DecisionId, ParticipantId, RoomId};
+
+    #[test]
+    fn explicit_answers_are_idempotent_and_cannot_be_reversed() -> Result<(), ServerError> {
+        let now = Utc::now();
+        for (first, late) in [(Adopted, Rejected), (Rejected, Adopted)] {
+            let signed = DecisionAck {
+                participant_id: ParticipantId::new(),
+                status: first,
+                detail: Some("Original response".into()),
+                updated_at: now,
+                delivery: None,
+            };
+            let mut retry = DecisionAckPayload {
+                participant_id: signed.participant_id,
+                decision_id: DecisionId::new(),
+                room_id: RoomId::new(),
+                status: first,
+                detail: signed.detail.clone(),
+            };
+            let later = now + chrono::Duration::seconds(1);
+            assert_eq!(merge_receipt(&signed, &retry, false, later)?, signed);
+            retry.detail = Some("Another window".into());
+            for status in [first, late] {
+                retry.status = status;
+                assert!(matches!(
+                    merge_receipt(&signed, &retry, false, later),
+                    Err(ServerError::Conflict(_))
+                ));
+            }
+            retry.status = Delivered;
+            retry.detail = Some("veon:original".into());
+            let delivered = merge_receipt(&signed, &retry, false, later)?;
+            assert_eq!(delivered.status, first);
+            assert_eq!(delivered.detail, signed.detail);
+            assert_eq!(delivered.updated_at, now);
+            assert_eq!(delivered.delivery.map(|d| d.updated_at), Some(later));
+        }
+        Ok(())
+    }
 
     #[test]
     fn signing_keeps_the_latest_delivery_and_does_not_invent_a_session_update()
