@@ -2,6 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(test)]
+pub(super) mod tests;
+
 use chrono::Utc;
 use futures_util::StreamExt;
 use tokio::sync::{RwLock, broadcast, mpsc, watch};
@@ -15,6 +18,7 @@ use veon_protocol::{
 
 use crate::error::BridgeError;
 use crate::state::LocalStateStore;
+use crate::transport::automatic::LiveInvitations;
 use crate::transport::executor::{handle_decision_sync, spawn_turn_execution};
 use crate::transport::types::{
     BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding, read_next_envelope,
@@ -38,6 +42,7 @@ pub struct BridgeClient {
     pub(super) owned_participants: Arc<RwLock<HashSet<(RoomId, ParticipantId)>>>,
     pub(super) active_turns: Arc<Mutex<HashMap<TurnRunId, CancellationToken>>>,
     pub(super) subscribed_rooms: Arc<RwLock<HashSet<RoomId>>>,
+    pub(super) invitations: Arc<Mutex<LiveInvitations>>,
     outbound_tx: Arc<RwLock<Option<mpsc::Sender<WsEnvelope>>>>,
     incoming_tx: broadcast::Sender<WsEnvelope>,
     status_tx: watch::Sender<BridgeConnectionStatus>,
@@ -54,6 +59,7 @@ impl BridgeClient {
             owned_participants: Arc::new(RwLock::new(HashSet::new())),
             active_turns: Arc::new(Mutex::new(HashMap::new())),
             subscribed_rooms: Arc::new(RwLock::new(HashSet::new())),
+            invitations: Arc::default(),
             outbound_tx: Arc::new(RwLock::new(None)),
             incoming_tx,
             status_tx,
@@ -206,9 +212,8 @@ impl BridgeClient {
                     device_id = %ack.device_id,
                     "connected to veon-server"
                 );
-                let _ = self
-                    .status_tx
-                    .send(BridgeConnectionStatus::Connected { ack });
+                self.status_tx
+                    .send_replace(BridgeConnectionStatus::Connected { ack });
             }
             WsEvent::Error(err) => {
                 return Err(BridgeError::Internal(format!(
@@ -273,12 +278,20 @@ impl BridgeClient {
         };
 
         *self.outbound_tx.write().await = None;
+        self.status_tx
+            .send_replace(BridgeConnectionStatus::Disconnected);
+        if let Ok(mut invitations) = self.invitations.lock() {
+            *invitations = LiveInvitations::default();
+        }
         self.cancel_all_active_turns();
         writer.abort();
         loop_res
     }
 
     async fn handle_incoming_event(&self, event: WsEvent, out_tx: &mpsc::Sender<WsEnvelope>) {
+        if let Ok(mut invitations) = self.invitations.lock() {
+            invitations.observe(&event, &self.connection_status());
+        }
         match event {
             WsEvent::Ping { timestamp_ms } => {
                 let _ = out_tx

@@ -67,6 +67,9 @@ impl BridgeClient {
     }
 
     pub async fn unregister_binding(&self, room_id: RoomId, participant_id: ParticipantId) {
+        if let Ok(mut invitations) = self.invitations.lock() {
+            invitations.remove(participant_id);
+        }
         self.bindings
             .write()
             .await
@@ -145,10 +148,10 @@ impl BridgeClient {
         }
         let mut targets = Vec::new();
         for participant in snapshot.participants {
-            if self.is_owned_participant(room_id, participant.id).await
-                && let Some(root) = self.workspace_root_for(room_id, participant.id).await
+            if participant.room_id == room_id
+                && let Some(binding) = self.verified_binding(&participant).await
             {
-                targets.push((participant, root));
+                targets.push((participant, binding.workspace_root));
             }
         }
         if targets.is_empty() {
@@ -159,12 +162,17 @@ impl BridgeClient {
             let mut records = snapshot.decisions;
             records.extend(snapshot.inherited_decisions);
             for (participant, root) in targets {
-                if records.is_empty()
-                    && !root
-                        .join(".veon/rooms")
-                        .join(room_id.to_string())
-                        .join("current.md")
-                        .exists()
+                if !matches!(state.get_room_auto_writeback(room_id), Ok(Some(true))) {
+                    break;
+                }
+                let existing = root
+                    .join(".veon/rooms")
+                    .join(room_id.to_string())
+                    .join("current.md");
+                if !existing.is_file()
+                    && !records
+                        .iter()
+                        .any(|d| crate::writeback::handoff_invitation(d, &participant).is_some())
                 {
                     continue;
                 }

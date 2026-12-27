@@ -78,7 +78,7 @@ impl BridgeClient {
         {
             return LocalHandoffStatus::Busy;
         }
-        deliver(&binding, expected_session_id, text, &receipt).await
+        deliver(&binding, expected_session_id, text, &receipt, || true).await
     }
 }
 
@@ -116,11 +116,12 @@ fn valid_target(
         && p.local_session_ref.as_deref() == Some(expected_session_id)
 }
 
-async fn deliver(
+pub(super) async fn deliver(
     binding: &LocalParticipantBinding,
     session_id: &str,
     text: &str,
     receipt: &Receipt<'_>,
+    still_allowed: impl Fn() -> bool,
 ) -> LocalHandoffStatus {
     let adapter = &binding.adapter;
     let Some(_lease) = SessionLease::acquire(adapter.kind(), session_id) else {
@@ -139,7 +140,9 @@ async fn deliver(
     if target.active_writer_detected {
         return LocalHandoffStatus::Busy;
     }
-    if target.workspace.canonicalize().ok().as_deref() != Some(policy.workspace_root()) {
+    if target.workspace.canonicalize().ok().as_deref() != Some(policy.workspace_root())
+        || !still_allowed()
+    {
         return LocalHandoffStatus::Manual;
     }
     if !receipt.reserve() {
@@ -179,14 +182,19 @@ impl Drop for SessionLease {
 
 /// Reserve before launching a CLI. If the app crashes, the ambiguous attempt must
 /// survive restart. Store neither the prompt nor session identifiers.
-struct Receipt<'a> {
+pub(super) struct Receipt<'a> {
     store: &'a LocalStateStore,
     key: String,
     delivered: String,
 }
 
 impl<'a> Receipt<'a> {
-    fn new(store: &'a LocalStateStore, id: &str, p: &ParticipantSummary, text: &str) -> Self {
+    pub(super) fn new(
+        store: &'a LocalStateStore,
+        id: &str,
+        p: &ParticipantSummary,
+        text: &str,
+    ) -> Self {
         let key = format!("private_handoff:{}", id.to_ascii_lowercase());
         // A changed target or preview must not reuse a previous success indication.
         let mut hash = DefaultHasher::new();

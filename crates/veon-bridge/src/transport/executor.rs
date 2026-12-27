@@ -100,6 +100,14 @@ pub(super) async fn handle_decision_sync(
     payload: DecisionSyncPayload,
     out_tx: mpsc::Sender<WsEnvelope>,
 ) {
+    let Some(participant) = client
+        .invitations
+        .lock()
+        .ok()
+        .and_then(|mut state| state.claim(&payload))
+    else {
+        return;
+    };
     if !matches!(
         client.state.get_room_auto_writeback(payload.room_id),
         Ok(Some(true))
@@ -107,9 +115,7 @@ pub(super) async fn handle_decision_sync(
         debug!(room_id = %payload.room_id, "waiting for manual decision sign-off");
         return;
     }
-    let key = (payload.room_id, payload.participant_id);
-    let binding = { client.bindings.read().await.get(&key).cloned() };
-    let Some(binding) = binding else {
+    let Some(binding) = client.verified_binding(&participant).await else {
         if client
             .is_owned_participant(payload.room_id, payload.participant_id)
             .await
@@ -127,26 +133,16 @@ pub(super) async fn handle_decision_sync(
         return;
     };
 
-    let mut writeback_payload = payload.clone();
-    if writeback_payload.runtime_session_ref.is_none() {
-        writeback_payload.runtime_session_ref = client
-            .state
-            .get_runtime_session_id(payload.room_id, payload.participant_id)
-            .ok()
-            .flatten();
-    }
-
-    let ack = match binding
-        .adapter
-        .write_back_decision(&binding.workspace_root, &writeback_payload)
+    let ack = match client
+        .automatic_writeback(&binding, &participant, &payload)
         .await
     {
-        Ok(outcome) => DecisionAckPayload {
+        Ok(delivery) => DecisionAckPayload {
             decision_id: payload.decision_id,
             room_id: payload.room_id,
             participant_id: payload.participant_id,
             status: DecisionAckStatus::Delivered,
-            detail: Some(outcome.session_delivery.receipt().to_owned()),
+            detail: Some(delivery.receipt().to_owned()),
         },
         Err(err) => {
             // Keep absolute workspace paths, local session refs and CLI output on this device.

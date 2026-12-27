@@ -202,7 +202,7 @@ for line in sys.stdin:
         let store = LocalStateStore::open(root.join("bridge.db"))?;
         let receipt = Receipt::new(&store, &p.id.to_string(), &p, "once");
         assert_eq!(
-            deliver(&binding, "original", "once", &receipt).await,
+            deliver(&binding, "original", "once", &receipt, || true).await,
             LocalHandoffStatus::Busy
         );
         assert!(receipt.previous().is_none());
@@ -210,7 +210,7 @@ for line in sys.stdin:
         writer.execute("DELETE FROM active_chat_turns", [])?;
         for _ in 0..2 {
             assert_eq!(
-                deliver(&binding, "original", "once", &receipt).await,
+                deliver(&binding, "original", "once", &receipt, || true).await,
                 LocalHandoffStatus::Unconfirmed
             );
         }
@@ -313,12 +313,12 @@ print(json.dumps({'type':'result','subtype':'success','is_error':False,'session_
         let text = "私密内容\n  --no-trim  ";
         let receipt = Receipt::new(&db, &p.id.to_string(), &p, text);
         assert_eq!(
-            deliver(&binding, "missing", text, &receipt).await,
+            deliver(&binding, "missing", text, &receipt, || true).await,
             LocalHandoffStatus::Manual
         );
         for _ in 0..2 {
             assert_eq!(
-                deliver(&binding, "original", text, &receipt).await,
+                deliver(&binding, "original", text, &receipt, || true).await,
                 LocalHandoffStatus::Delivered
             );
         }
