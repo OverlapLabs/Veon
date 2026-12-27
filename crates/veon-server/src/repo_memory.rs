@@ -9,8 +9,8 @@ use tokio::sync::RwLock;
 use veon_protocol::{
     Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, EvidenceId, EvidenceRecord,
     ParticipantKind, ParticipantSummary, Project, ProjectId, ProjectMemberCandidate,
-    ProjectSnapshot, RoadmapPatchId, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnRun, UserId,
+    ProjectSnapshot, RoadmapPatchId, RoomCreationId, RoomId, RoomMessage, RoomSnapshotPayload,
+    RoomSummary, TurnRun, UserId,
 };
 
 use crate::actor::RoomInvite;
@@ -18,13 +18,16 @@ use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
 use crate::repo::{
-    Assessment, DecisionConfirmation, DeviceRecord, RoadmapPatchBackup, RoomRepository,
-    TaskRoomCreation,
+    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, RoadmapPatchBackup,
+    RoomRepository, TaskRoomCreation,
 };
+
+type Creations = HashMap<(UserId, RoomCreationId), RoomId>;
 
 #[derive(Clone, Default)]
 pub struct InMemoryRoomRepository {
     rooms: Arc<RwLock<HashMap<RoomId, RoomSnapshotPayload>>>,
+    creations: Arc<RwLock<Creations>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
     projects: Arc<RwLock<HashMap<ProjectId, ProjectSnapshot>>>,
     evidences: Arc<RwLock<HashMap<EvidenceId, EvidenceRecord>>>,
@@ -60,6 +63,29 @@ impl RoomRepository for InMemoryRoomRepository {
             .and_modify(|snap| snap.room = room.clone())
             .or_insert_with(|| room_writes::new_snapshot(room));
         Ok(())
+    }
+
+    async fn create_discussion(
+        &self,
+        change: DiscussionCreation<'_>,
+    ) -> Result<RoomId, ServerError> {
+        change.validate()?;
+        let mut rooms = self.rooms.write().await;
+        let mut creations = self.creations.write().await;
+        Ok(room_writes::discussion(&mut rooms, &mut creations, change))
+    }
+
+    async fn created_room(
+        &self,
+        user_id: UserId,
+        creation_id: RoomCreationId,
+    ) -> Result<Option<RoomId>, ServerError> {
+        Ok(self
+            .creations
+            .read()
+            .await
+            .get(&(user_id, creation_id))
+            .copied())
     }
 
     async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError> {

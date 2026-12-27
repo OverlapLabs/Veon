@@ -12,7 +12,7 @@ use crate::domain::{
     AdapterCapabilityMode, AdapterKind, DEFAULT_TURN_LIMIT, ParticipantStatus, RoomMode,
     RoomSummary, SessionAttachMode,
 };
-use crate::ids::{DeviceId, ParticipantId, ProjectId, RoomId, WorkItemId};
+use crate::ids::{DeviceId, ParticipantId, ProjectId, RoomCreationId, RoomId, WorkItemId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -34,6 +34,10 @@ pub struct PublishSummaryRequest {
 #[ts(export)]
 pub struct CreateRoomRequest {
     pub title: String,
+    // Stable across retries of one discussion. Task rooms are keyed by work item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub creation_id: Option<RoomCreationId>,
     #[serde(default = "default_room_mode")]
     pub mode: RoomMode,
     #[serde(default = "default_turn_limit")]

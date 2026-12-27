@@ -8,8 +8,8 @@ use uuid::Uuid;
 use veon_protocol::{
     Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, EvidenceRecord,
     ParticipantSummary, Project, ProjectId, ProjectMemberCandidate, ProjectSnapshot,
-    RoadmapPatchId, RoomGovernancePolicy, RoomId, RoomMessage, RoomSnapshotPayload, RoomState,
-    RoomSummary, TurnRun, UserId, WorkItemId,
+    RoadmapPatchId, RoomCreationId, RoomGovernancePolicy, RoomId, RoomMessage, RoomSnapshotPayload,
+    RoomState, RoomSummary, TurnRun, UserId, WorkItemId,
 };
 
 use crate::actor::RoomInvite;
@@ -17,8 +17,8 @@ use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
 use crate::repo::{
-    Assessment, DecisionConfirmation, DeviceRecord, RoadmapPatchBackup, RoomRepository,
-    TaskRoomCreation,
+    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, RoadmapPatchBackup,
+    RoomRepository, TaskRoomCreation,
 };
 use crate::repo_pg_codec::{auth_mode_str, capability_str, parse_room_mode, parse_room_state};
 use crate::repo_pg_read::{
@@ -90,6 +90,21 @@ impl RoomRepository for PgRoomRepository {
 
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
         rooms::save_room(&self.pool, room).await
+    }
+
+    async fn create_discussion(
+        &self,
+        change: DiscussionCreation<'_>,
+    ) -> Result<RoomId, ServerError> {
+        rooms::create_discussion(&self.pool, change).await
+    }
+
+    async fn created_room(
+        &self,
+        user_id: UserId,
+        creation_id: RoomCreationId,
+    ) -> Result<Option<RoomId>, ServerError> {
+        rooms::created_room(&self.pool, user_id, creation_id).await
     }
 
     async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError> {

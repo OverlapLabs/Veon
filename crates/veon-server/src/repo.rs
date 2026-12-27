@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use veon_protocol::{
     Checkpoint, ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
     EvidenceRecord, Milestone, ParticipantSummary, Project, ProjectId, ProjectMemberCandidate,
-    ProjectSnapshot, RoadmapPatchId, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnRun, UserId, WorkItem,
+    ProjectSnapshot, RoadmapPatchId, RoomCreationId, RoomId, RoomMessage, RoomSnapshotPayload,
+    RoomSummary, TurnRun, UserId, WorkItem,
 };
 
 use crate::actor::RoomInvite;
@@ -23,6 +23,29 @@ pub struct DeviceRecord {
 }
 
 pub type RoadmapPatchBackup = (Vec<Milestone>, Vec<WorkItem>);
+
+/// A discussion and its initial human membership must be visible together.
+#[derive(Clone, Copy)]
+pub struct DiscussionCreation<'a> {
+    pub room: &'a RoomSummary,
+    pub creator: &'a ParticipantSummary,
+    pub creation_id: Option<RoomCreationId>,
+}
+
+impl DiscussionCreation<'_> {
+    pub(crate) fn validate(self) -> Result<(), ServerError> {
+        if self.room.work_item_id.is_some()
+            || self.creator.room_id != self.room.id
+            || self.creator.kind != veon_protocol::ParticipantKind::Human
+            || self.creator.owner_user_id != self.room.created_by
+        {
+            return Err(ServerError::InvalidPayload(
+                "invalid discussion creator".into(),
+            ));
+        }
+        Ok(())
+    }
+}
 
 /// The room, its creator and both directions of the work item link are one write.
 #[derive(Clone, Copy)]
@@ -135,6 +158,15 @@ pub trait RoomRepository: Send + Sync {
     ) -> Result<(), ServerError>;
     async fn upsert_device(&self, device: &DeviceRecord) -> Result<(), ServerError>;
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError>;
+    async fn create_discussion(
+        &self,
+        change: DiscussionCreation<'_>,
+    ) -> Result<RoomId, ServerError>;
+    async fn created_room(
+        &self,
+        user_id: UserId,
+        creation_id: RoomCreationId,
+    ) -> Result<Option<RoomId>, ServerError>;
     async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError>;
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError>;
     async fn list_rooms_for_user(&self, user_id: UserId) -> Result<Vec<RoomSummary>, ServerError>;

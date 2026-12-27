@@ -636,3 +636,6 @@ mod invites;
 
 #[path = "pg_persistence/task_rooms.rs"]
 mod task_rooms;
+
+#[path = "pg_persistence/discussions.rs"]
+mod discussions;

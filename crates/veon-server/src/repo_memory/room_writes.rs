@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::error::ServerError;
-use crate::repo::{DecisionConfirmation, TaskRoomCreation};
+use crate::repo::{DecisionConfirmation, DiscussionCreation, TaskRoomCreation};
 use veon_protocol::{
     Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, ParticipantKind,
     ParticipantStatus, ParticipantSummary, ProjectId, ProjectSnapshot, RoomId, RoomInvite,
@@ -39,6 +39,24 @@ pub(super) fn new_snapshot(room: &RoomSummary) -> RoomSnapshotPayload {
         inherited_decisions: Vec::new(),
         upstream_evidences: Vec::new(),
     }
+}
+
+pub(super) fn discussion(
+    rooms: &mut HashMap<RoomId, RoomSnapshotPayload>,
+    creations: &mut super::Creations,
+    change: DiscussionCreation<'_>,
+) -> RoomId {
+    if let Some(id) = change.creation_id {
+        let key = (change.room.created_by, id);
+        if let Some(existing) = creations.get(&key) {
+            return *existing;
+        }
+        creations.insert(key, change.room.id);
+    }
+    let mut snapshot = new_snapshot(change.room);
+    snapshot.participants.push(change.creator.clone());
+    rooms.insert(change.room.id, snapshot);
+    change.room.id
 }
 
 pub(super) fn task_room(

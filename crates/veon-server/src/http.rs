@@ -10,7 +10,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use veon_protocol::{
     CreateRoomRequest, HealthResponse, PROTOCOL_VERSION, ParticipantId, ParticipantKind,
-    ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload,
+    ParticipantStatus, ParticipantSummary, RoomCreationId, RoomId, RoomMode, RoomSnapshotPayload,
 };
 
 use crate::actor::RoomRegistry;
@@ -50,6 +50,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/rooms", get(list_rooms).post(create_room))
+        .route(
+            "/api/v1/rooms/creations/{creation_id}",
+            get(get_created_room),
+        )
         .route("/api/v1/rooms/join", post(join_room))
         .route("/api/v1/rooms/{room_id}", get(get_room_snapshot))
         .route("/api/v1/rooms/{room_id}/archive", post(archive_room))
@@ -202,6 +206,11 @@ async fn create_room(
     }
 
     if let Some(item_id) = req.work_item_id {
+        if req.creation_id.is_some() {
+            return Err(ServerError::InvalidPayload(
+                "task rooms use the work item as their key".into(),
+            ));
+        }
         let project_id = req.project_id.ok_or_else(|| {
             ServerError::InvalidPayload("work item requires a project".to_owned())
         })?;
@@ -218,25 +227,58 @@ async fn create_room(
     if let Some(project_id) = req.project_id {
         crate::http_projects::load_owned_project(&state, project_id, user.user_id).await?;
     }
-    let handle = state
-        .rooms
-        .create_room(
-            req.title.trim().to_owned(),
-            req.mode,
-            req.default_turn_limit,
-            user.user_id,
-        )
-        .await?;
+    let mut room = RoomRegistry::new_summary(
+        req.title.trim().to_owned(),
+        req.mode,
+        req.default_turn_limit,
+        user.user_id,
+    );
     if req.project_id.is_some() {
-        handle.link_project(req.project_id, None).await?;
+        room.mode = RoomMode::Standalone;
+        room.project_id = req.project_id;
     }
-
-    handle
-        .upsert_participant(room_creator(handle.room_id(), user))
+    let id = state
+        .rooms
+        .repository()
+        .create_discussion(crate::repo::DiscussionCreation {
+            room: &room,
+            creator: &room_creator(room.id, user),
+            creation_id: req.creation_id,
+        })
         .await?;
-
-    let snapshot = handle.snapshot(None).await?;
+    let snapshot = require_room(&state, id).await?.snapshot(None).await?;
+    require_human_member(&snapshot.participants, room.created_by)?;
+    if snapshot.room.created_by != room.created_by
+        || snapshot.room.title != room.title
+        || snapshot.room.mode != room.mode
+        || snapshot.room.default_turn_limit != room.default_turn_limit
+        || snapshot.room.project_id != room.project_id
+        || snapshot.room.work_item_id.is_some()
+    {
+        return Err(ServerError::Conflict(
+            "创建请求对应的群聊信息已变化，请核对群聊列表。".into(),
+        ));
+    }
     Ok(Json(snapshot))
+}
+
+async fn get_created_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(creation_id): Path<RoomCreationId>,
+) -> Result<Json<Option<RoomSnapshotPayload>>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let Some(id) = state
+        .rooms
+        .repository()
+        .created_room(user.user_id, creation_id)
+        .await?
+    else {
+        return Ok(Json(None));
+    };
+    let snapshot = require_room(&state, id).await?.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+    Ok(Json(Some(snapshot)))
 }
 
 pub(crate) fn room_creator(room_id: RoomId, user: AuthenticatedUser) -> ParticipantSummary {
