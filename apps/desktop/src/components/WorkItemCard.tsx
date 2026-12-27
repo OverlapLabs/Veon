@@ -1,4 +1,5 @@
 import { WorkItemRevisions } from './WorkItemRevisions';
+import { EvidenceList } from './EvidenceList';
 import type { QueueEntry } from '../utils/projectQueue';
 import type { ProjectAccess } from '../utils/projectAccess';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -449,21 +450,7 @@ export function WorkItemCard({
             </span>
           </div>
           {item.verification_evidences.length > 0 && (
-            <ul className="evidence-list-v2">
-              {item.verification_evidences.map((ev) => (
-                <li key={ev.id}>
-                  <span className={`workflow-pill ${isVerifiedEvidence(ev) ? 'green' : 'neutral'}`}>
-                    {ev.kind === 'human_signoff' ? '人工验收' : ev.kind}
-                    {!isVerifiedEvidence(ev) && (ev.verification_status === 'failed' ? ' · 未通过' : ' · 待复核')}
-                  </span>
-                  <strong>{ev.summary}</strong>
-                  <code>{ev.reference}</code>
-                  <time className="muted" dateTime={ev.created_at}>
-                    {new Date(ev.created_at).toLocaleString('zh-CN')}
-                  </time>
-                </li>
-              ))}
-            </ul>
+            <EvidenceList records={item.verification_evidences} people={members} workItem />
           )}
           {access.review && canAdvance && hasEvidence && item.status !== 'cancelled' && item.status !== 'verified' && (
             <button className="btn btn-secondary btn-sm" type="button" disabled={statusSaving || saving}

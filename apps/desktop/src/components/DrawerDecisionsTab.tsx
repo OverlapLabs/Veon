@@ -24,7 +24,8 @@ import type {
   DecisionRecord,
   RoomSnapshotPayload,
 } from '../types/protocol';
-import { DecisionProgress, verification } from './DecisionProgress';
+import { DecisionProgress } from './DecisionProgress';
+import { EvidenceList } from './EvidenceList';
 import { formatShortTime } from './Avatar';
 
 interface DrawerDecisionsTabProps {
@@ -246,15 +247,7 @@ export function DrawerDecisionsTab({
                 {d.evidences.length > 0 && (
                   <details className="decision-subblock">
                     <summary>验收证据 ({d.evidences.length})</summary>
-                    <ul>
-                      {d.evidences.map((ev) => (
-                        <li key={ev.id}>
-                          <span className={`verification-result ${ev.verification_status}`}>
-                            {verification[ev.verification_status]}
-                          </span> · {ev.summary} <code>{ev.reference}</code>
-                        </li>
-                      ))}
-                    </ul>
+                    <EvidenceList records={d.evidences} people={participants} />
                   </details>
                 )}
 
