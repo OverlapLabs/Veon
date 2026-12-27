@@ -1,7 +1,10 @@
+import { projectQueue } from '../utils/projectQueue';
+import { NextActions, WorkQueue } from './ProjectQueue';
 import { DecisionProgress } from './DecisionProgress';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowUpRight,
   FileDiff,
   Flag,
@@ -28,6 +31,9 @@ import type {
 import { progressPercent, workItemProgress, type ProgressCounts } from '../utils/workItemProgress';
 import { RoadmapPatchModal } from './RoadmapPatchModal';
 import { WORK_ITEM_STATUS_LABEL, WorkItemCard } from './WorkItemCard';
+
+const views = { overview: '概览', roadmap: '路线图', work: '工单', decisions: '决策', rooms: '群聊' };
+type View = keyof typeof views;
 
 interface ProjectsViewProps {
   projects: Project[];
@@ -86,7 +92,19 @@ export function ProjectsView({
   const [editingWorkItemId, setEditingWorkItemId] = useState<string | null>(null);
   const [selectedRoomToLink, setSelectedRoomToLink] = useState('');
   const [linkingRoom, setLinkingRoom] = useState(false);
-  const [activeView, setActiveView] = useState<'roadmap' | 'decisions' | 'rooms'>('roadmap');
+  const [activeView, setActiveView] = useState<View>('overview');
+  const [openedId, setOpenedId] = useState<string | null>(null);
+  const main = useRef<HTMLElement | null>(null);
+  const queue = useMemo(() => snapshot ? projectQueue(snapshot) : [], [snapshot]);
+  const opened = queue.find((entry) => entry.item.id === openedId);
+  function showView(view: View, itemId: string | null = null) {
+    setActiveView(view);
+    setOpenedId(itemId);
+    setEditingWorkItemId(null);
+    setCreateForm(null);
+    setConfirmRollback(null);
+    if (main.current) main.current.scrollTop = 0;
+  }
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [createForm, setCreateForm] = useState<'milestone' | 'work' | null>(null);
   const latestLoad = useRef(0);
@@ -169,8 +187,7 @@ export function ProjectsView({
   }, [selectedProjectId, projectsLoaded]);
 
   useEffect(() => {
-    setConfirmRollback(null);
-    setEditingWorkItemId(null);
+    showView('overview');
     setSelectedRoomToLink('');
     setCreateForm(null);
     setMilestoneTitle('');
@@ -540,7 +557,7 @@ export function ProjectsView({
         </div>
       </aside>
 
-      <main key={selectedProjectId} className="project-main">
+      <main ref={main} key={selectedProjectId} className="project-main">
         {(isListLoading || snapshotLoading) && !snapshot ? (
           <div className="empty-state">
             <RefreshCw size={26} className="spin" />
@@ -566,33 +583,15 @@ export function ProjectsView({
             </header>
 
             <nav className="project-tabs" aria-label="项目工作区">
-              <button
-                type="button"
-                className={activeView === 'roadmap' ? 'active' : ''}
-                aria-pressed={activeView === 'roadmap'}
-                onClick={() => setActiveView('roadmap')}
-              >
-                路线图与工单
-              </button>
-              <button
-                type="button"
-                className={activeView === 'decisions' ? 'active' : ''}
-                aria-pressed={activeView === 'decisions'}
-                onClick={() => setActiveView('decisions')}
-              >
-                决策账本 <span>{snapshot.decisions.length}</span>
-              </button>
-              <button
-                type="button"
-                className={activeView === 'rooms' ? 'active' : ''}
-                aria-pressed={activeView === 'rooms'}
-                onClick={() => setActiveView('rooms')}
-              >
-                关联群聊 <span>{linkedRooms.length}</span>
-              </button>
+              {(Object.keys(views) as View[]).map((view) => (
+                <button key={view} type="button" className={activeView === view ? 'active' : ''}
+                  aria-pressed={activeView === view} onClick={() => showView(view)}>
+                  {views[view]}
+                </button>
+              ))}
             </nav>
 
-            {activeView === 'roadmap' ? (
+            {activeView === 'overview' ? (
               <>
                 {progress.total > 0 ? (
                   <section className="project-progress-grid" aria-label="项目进度">
@@ -610,7 +609,21 @@ export function ProjectsView({
                     />
                   </section>
                 ) : null}
-
+                {queue.length ? (
+                  <NextActions entries={queue} onOpen={(id) => showView('work', id)} onViewAll={() => showView('work')} />
+                ) : (
+                  <div className="empty-state compact">
+                    <Flag size={24} />
+                    <h3>还没有工单</h3>
+                    <p>创建第一张工单，或从已确认的决策更新路线图。</p>
+                    <button type="button" className="btn btn-primary btn-sm"
+                      onClick={() => { showView('work'); setCreateForm('work'); }}>
+                      <Plus size={14} /> 新建工单
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : activeView === 'roadmap' ? (
                 <section className="project-section">
                   <div className="section-heading">
                     <h2>里程碑 <small>{snapshot.milestones.length}</small></h2>
@@ -682,6 +695,9 @@ export function ProjectsView({
                     </form>
                   )}
 
+                  {!snapshot.milestones.length && !createForm && (
+                    <p className="muted">还没有里程碑，工单也可以独立推进。</p>
+                  )}
                   {snapshot.milestones.map((milestone) => {
                     const stats = workItemsByMilestone.get(milestone.id);
                     const execPct = stats ? progressPercent(stats.executed, stats.total) : 0;
@@ -712,12 +728,24 @@ export function ProjectsView({
                             </div>
                           </div>
                         )}
+                        {stats && stats.total > 0 && (
+                          <details className="milestone-tasks">
+                            <summary>{verifyPct === 100 ? '全部已验收' : `已验收 ${stats.verified}/${stats.total}`}</summary>
+                            {queue.filter((e) => e.item.milestone_id === milestone.id).map((e) => (
+                              <button type="button" className="btn btn-ghost btn-sm" key={e.item.id}
+                                onClick={() => showView('work', e.item.id)}>
+                                {e.item.title} · {WORK_ITEM_STATUS_LABEL[e.item.status]}
+                              </button>
+                            ))}
+                          </details>
+                        )}
                       </article>
                     );
                   })}
                 </section>
-
-                <section className="project-section">
+            ) : activeView === 'work' ? (
+              <>
+                <section className="project-section" hidden={!!opened}>
                   <div className="section-heading">
                     <h2>工单 <small>{workItemCountLabel(progress)}</small></h2>
                     <button type="button" className="btn btn-sm btn-secondary"
@@ -806,20 +834,24 @@ export function ProjectsView({
                   {!snapshot.work_items.length && !createForm && (
                     <div className="section-empty-hint">新建工单，或从决策账本选择已确认的决策来更新路线图。</div>
                   )}
-                  <div className="work-item-list">
-                    {snapshot.work_items.map((item) => (
+                  {queue.length > 0 && <WorkQueue entries={queue} onOpen={(id) => showView('work', id)} />}
+                </section>
+                {opened && (
+                  <section className="work-detail">
+                    <button type="button" className="btn btn-ghost btn-sm" autoFocus
+                      onClick={() => showView('work')}><ArrowLeft size={14} /> 返回工单</button>
                       <WorkItemCard
-                        key={item.id}
-                        item={item}
+                        key={opened.item.id}
+                        item={opened.item}
                         allWorkItems={snapshot.work_items}
                         milestones={snapshot.milestones}
                         rooms={rooms}
                         projectNameById={projectNameById}
-                        isEditing={editingWorkItemId === item.id}
+                        isEditing={editingWorkItemId === opened.item.id}
                         saving={saving}
-                        roomBusy={roomLoadingId === item.id}
+                        roomBusy={roomLoadingId === opened.item.id}
                         onToggleEdit={() =>
-                          setEditingWorkItemId((current) => (current === item.id ? null : item.id))
+                          setEditingWorkItemId((current) => (current === opened.item.id ? null : opened.item.id))
                         }
                         onUpdate={handleUpdateWorkItem}
                         onAddEvidence={handleAddWorkItemEvidence}
@@ -828,9 +860,8 @@ export function ProjectsView({
                         onUnlinkRoom={handleUnlinkWorkItemRoom}
                         onOpenRoom={onOpenRoom}
                       />
-                    ))}
-                  </div>
-                </section>
+                  </section>
+                )}
               </>
             ) : activeView === 'rooms' ? (
                 <section className="project-section">
@@ -1006,13 +1037,8 @@ export function ProjectsView({
                   )}
                 </section>
 
-                <section className="project-section">
-                  <div className="section-heading">
-                    <div>
-                      <h2>路线图变更与回滚记录</h2>
-                    </div>
-                    <span className="muted">{snapshot.patches.length} 条补丁</span>
-                  </div>
+                <details className="project-section milestone-tasks">
+                  <summary>变更与回滚记录 · {snapshot.patches.length}</summary>
                   {snapshot.patches.length === 0 ? (
                     <div className="empty-state compact">
                       <FileDiff size={24} />
@@ -1077,7 +1103,7 @@ export function ProjectsView({
                       })}
                     </div>
                   )}
-                </section>
+                </details>
               </>
             )}
           </>
