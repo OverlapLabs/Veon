@@ -59,6 +59,7 @@ pub(crate) async fn add_work_item_evidence(
     };
     let prerequisites = Prerequisites::new(&snapshot.work_items);
     let item = find_work_item(&mut snapshot, work_item_id)?;
+    crate::work_item_verification::require_open(item)?;
     if evidence.verification_status == VerificationStatus::Verified {
         prerequisites.require(item)?;
     }
@@ -283,12 +284,7 @@ fn apply_operation(
             reason,
         } => {
             let item = find_work_item(snapshot, *work_item_id)?;
-            crate::project_lifecycle::set_blocked_reason(
-                item,
-                Some(WorkItemStatus::Blocked),
-                Some(reason.clone()),
-            )?;
-            item.status = WorkItemStatus::Blocked;
+            crate::project_lifecycle::mark_blocked_from_patch(item, reason)?;
         }
         RoadmapPatchOp::CloseOrCancelWorkItem {
             work_item_id,

@@ -1397,3 +1397,80 @@ async fn open_rooms_drop_withdrawn_dependencies_and_unlinked_contracts() -> Resu
     assert_eq!(unlinked.inherited_decisions.len(), 0);
     Ok(())
 }
+
+#[tokio::test]
+async fn cancelled_items_keep_history_but_need_reopening_before_review() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Backlog"}))
+        .await?;
+    let id = created.snapshot.project.id;
+    let decision = create_confirmed_upstream_decision(&server, owner, id).await?;
+    let project = format!("/api/v1/projects/{id}");
+    let items = format!("{project}/work-items");
+    let initial: ProjectResponse = server
+        .post(
+            &items,
+            owner,
+            json!({"title":"Search", "target_outcome":"Filter room messages"}),
+        )
+        .await?;
+    let item = initial.snapshot.work_items[0].id;
+    let path = format!("{items}/{item}");
+    let note = json!({"status":"verified", "manual_signoff":"Filter verified"});
+    let _: ProjectResponse = server.patch(&path, owner, note.clone()).await?;
+    let previous: ProjectResponse = server
+        .patch(&path, owner, json!({"status":"cancelled"}))
+        .await?;
+    let close =
+        json!({"CloseOrCancelWorkItem":{"work_item_id":item, "cancelled":false, "reason":"Done"}});
+    let block = json!({"MarkBlocked":{"work_item_id":item, "reason":"Need sign-off"}});
+    let evidence = format!("{path}/evidences");
+    let patches = format!("{project}/patches");
+    let base = json!({"kind":"test_pass","summary":"Search", "reference":"test"});
+    let mut failed = base.clone();
+    failed["verification_status"] = json!("failed");
+    for (request, body) in [
+        (server.client.patch(server.url(&path)), note),
+        (
+            server.client.patch(server.url(&path)),
+            json!({"status":"verified"}),
+        ),
+        (server.client.post(server.url(&evidence)), base),
+        (server.client.post(server.url(&evidence)), failed),
+        (
+            server.client.post(server.url(&patches)),
+            json!({"source_decision_id":decision.id,"operations":[close]}),
+        ),
+        (
+            server.client.post(server.url(&patches)),
+            json!({"source_decision_id":decision.id,"operations":[block,close]}),
+        ),
+    ] {
+        let response = request.bearer_auth(owner).json(&body).send().await?;
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::BAD_REQUEST,
+            "unexpected result for {body}"
+        );
+    }
+    let current: ProjectResponse = server.get(&project, owner).await?;
+    assert_eq!(current.snapshot.work_items, previous.snapshot.work_items);
+    assert_eq!(current.snapshot.patches, previous.snapshot.patches);
+    let _: ProjectResponse = server
+        .patch(&path, owner, json!({"status":"in_review"}))
+        .await?;
+    let restored: ProjectResponse = server
+        .patch(&path, owner, json!({"status":"verified"}))
+        .await?;
+    assert_eq!(
+        restored.snapshot.work_items[0].status,
+        WorkItemStatus::Verified
+    );
+    assert_eq!(
+        restored.snapshot.work_items[0].verification_evidences.len(),
+        1
+    );
+    Ok(())
+}

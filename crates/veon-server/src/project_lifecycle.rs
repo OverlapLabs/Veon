@@ -49,6 +49,17 @@ pub(crate) fn validate_project(snapshot: &ProjectSnapshot) -> Result<(), ServerE
     Ok(())
 }
 
+// Marking a task blocked in a patch must not implicitly reopen it for a later close.
+pub(crate) fn mark_blocked_from_patch(
+    item: &mut WorkItem,
+    reason: &str,
+) -> Result<(), ServerError> {
+    crate::work_item_verification::require_open(item)?;
+    set_blocked_reason(item, Some(WorkItemStatus::Blocked), Some(reason.to_owned()))?;
+    item.status = WorkItemStatus::Blocked;
+    Ok(())
+}
+
 pub(crate) fn set_blocked_reason(
     item: &mut WorkItem,
     status: Option<WorkItemStatus>,

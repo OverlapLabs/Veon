@@ -169,7 +169,7 @@ export function WorkItemCard({
   const canAdd = canAdvance && access.evidence && item.status !== 'cancelled' && !isEditing;
   const showForm = canAdd && (!accepted || addingEvidence);
   const allowStatus = (value: WorkItemStatus) => {
-    if (value === 'verified') return access.review && canAdvance && hasEvidence;
+    if (value === 'verified') return item.status !== 'cancelled' && access.review && canAdvance && hasEvidence;
     if (!access.edit) return false;
     return canAdvance || !['in_progress', 'in_review'].includes(value);
   };
@@ -178,6 +178,16 @@ export function WorkItemCard({
     draftDeps.some((id) => !item.depends_on_work_item_ids.includes(id));
   const needsReview = isEditing && (scopeChanged(item, draftOutcome, criteria) || dependenciesChanged);
   const canVerify = hasEvidence && !needsReview;
+  function statusLabel(value: WorkItemStatus) {
+    const label = WORK_ITEM_STATUS_LABEL[value];
+    if (item.status === 'cancelled' && value !== 'cancelled') {
+      return value === 'verified' ? '已验收（需先恢复）' : `恢复为${label}`;
+    }
+    if (value === 'verified' && !canVerify) {
+      return item.status === 'verified' && !hasEvidence ? '待复核' : '已验收（需有效证据）';
+    }
+    return label;
+  }
   const editedStatus = draftStatus === 'verified' && !canVerify ? 'in_review' : draftStatus;
   const canSubmitEvidence = showForm && !evSubmitting && !saving && !statusSaving && !!evSummary.trim() &&
     (manual || (evKind !== 'human_signoff' && !!evRef.trim()));
@@ -335,10 +345,10 @@ export function WorkItemCard({
               </span>
             )}
             <span
-              className={`work-meta-badge${hasEvidence ? ' verified-pill' : ''}`}
-              title="已绑定验收证据数"
+              className={`work-meta-badge${item.status !== 'cancelled' && hasEvidence ? ' verified-pill' : ''}`}
+              title={item.status === 'cancelled' ? '取消的工单不计入进度' : '已绑定验收证据数'}
             >
-              <ShieldCheck size={11} />
+              {item.status !== 'cancelled' && <ShieldCheck size={11} />}
               <span>
                 {item.status === 'cancelled' ? '不计入进度' : hasEvidence
                   ? `${verifiedCount} 条有效证据`
@@ -374,9 +384,7 @@ export function WorkItemCard({
                   value={option.value}
                   disabled={!allowStatus(option.value)}
                 >
-                  {option.value === 'verified' && !hasEvidence
-                    ? item.status === 'verified' ? '待复核' : '已验收（需有效证据）'
-                    : option.label}
+                  {statusLabel(option.value)}
                 </option>
               ))}
             </select>
@@ -408,7 +416,7 @@ export function WorkItemCard({
             <span>{isEditing ? '收起' : '编辑'}</span>
           </button>}
 
-          {(linkedRoom || (!item.task_room_id && access.manage)) && <button
+          {(linkedRoom || (!item.task_room_id && access.manage && item.status !== 'cancelled')) && <button
             className="btn btn-ghost btn-sm work-room-btn"
             type="button"
             disabled={roomBusy}
@@ -561,7 +569,7 @@ export function WorkItemCard({
                     value={option.value}
                     disabled={!allowStatus(option.value) || (option.value === 'verified' && !canVerify)}
                   >
-                    {option.value === 'verified' && !canVerify ? '已验收（需有效证据）' : option.label}
+                    {statusLabel(option.value)}
                   </option>
                 ))}
               </select>
@@ -672,7 +680,7 @@ export function WorkItemCard({
             </div>
           )}
 
-          {access.manage && <div className="work-editor-room-bar">
+          {access.manage && item.status !== 'cancelled' && <div className="work-editor-room-bar">
             <div className="work-editor-room-info">
               <span className="form-field-label">任务群聊</span>
               {item.task_room_id ? (

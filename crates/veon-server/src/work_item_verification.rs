@@ -15,10 +15,21 @@ pub(crate) fn is_verified_evidence(record: &EvidenceRecord) -> bool {
         && !record.summary.trim().is_empty()
 }
 
+pub(crate) fn require_open(item: &WorkItem) -> Result<(), ServerError> {
+    if item.status == WorkItemStatus::Cancelled {
+        return Err(ServerError::InvalidPayload(
+            "工单已取消，请先恢复工单。".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_status(item: &WorkItem, status: WorkItemStatus) -> Result<(), ServerError> {
-    if status == WorkItemStatus::Verified
-        && !item.verification_evidences.iter().any(is_verified_evidence)
-    {
+    if status != WorkItemStatus::Verified {
+        return Ok(());
+    }
+    require_open(item)?;
+    if !item.verification_evidences.iter().any(is_verified_evidence) {
         return Err(ServerError::InvalidPayload(
             "a work item needs verified evidence for its current scope".to_owned(),
         ));

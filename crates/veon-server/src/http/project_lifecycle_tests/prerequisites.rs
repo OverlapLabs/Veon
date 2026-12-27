@@ -157,6 +157,9 @@ async fn prerequisites_gate_progress_and_receipts_but_keep_negative_reports() ->
     );
     project.evidence(ui, "failed").await?;
     project.evidence(ui, "pending").await?;
+    rejected(project.sign(api).await);
+    project.edit(api, json!({"status":"in_review"})).await?;
+    rejected(project.sign(ui).await);
     project.sign(api).await?;
     project.edit(ui, json!({"status":"in_progress"})).await?;
     project.edit(ui, json!({"status":"in_review"})).await?;
