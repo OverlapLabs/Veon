@@ -60,19 +60,7 @@ impl RoomActor {
         };
 
         let record = if let Some(existing_id) = req.decision_id {
-            let existing = self
-                .decisions
-                .iter_mut()
-                .find(|d| d.id == existing_id)
-                .ok_or_else(|| {
-                    ServerError::NotFound(format!("decision {existing_id} not found"))
-                })?;
-            if existing.status != DecisionStatus::Draft {
-                return Err(ServerError::InvalidPayload(
-                    "only draft decisions can be edited in place; start an amendment instead"
-                        .to_owned(),
-                ));
-            }
+            let existing = self.reviewed_draft(existing_id, req.expected_revision)?;
             let mut next = existing.clone();
             next.title = title;
             next.content = req.content;
@@ -89,12 +77,14 @@ impl RoomActor {
             next.supersedes_decision_id = req.supersedes_decision_id;
             next.version = version.max(next.version);
             if !super::governance::same_review_terms(existing, &next) {
+                next.draft_revision = next.draft_revision.checked_add(1).ok_or_else(|| {
+                    ServerError::Conflict("草案修订次数已达上限，请另存新草案。".to_owned())
+                })?;
                 next.approved_by_user_ids.clear();
             }
-            existing.clone_from(&next);
             next
         } else {
-            let created = DecisionRecord {
+            DecisionRecord {
                 id: DecisionId::new(),
                 room_id: self.summary.id,
                 author_user_id,
@@ -107,6 +97,7 @@ impl RoomActor {
                 agent_conclusions: handoff.agent_conclusions,
                 referenced_files,
                 version,
+                draft_revision: 1,
                 status: DecisionStatus::Draft,
                 rejected_options: req.rejected_options,
                 agent_actions: req.agent_actions,
@@ -124,12 +115,41 @@ impl RoomActor {
                 verification_status: VerificationStatus::Unknown,
                 created_at: Utc::now(),
                 acks: Vec::new(),
-            };
-            self.decisions.push(created.clone());
-            created
+            }
         };
+        self.save_draft(record).await
+    }
 
+    pub(super) fn reviewed_draft(
+        &self,
+        decision_id: DecisionId,
+        expected_revision: Option<u32>,
+    ) -> Result<&DecisionRecord, ServerError> {
+        let draft = self
+            .decisions
+            .iter()
+            .find(|d| d.id == decision_id)
+            .ok_or_else(|| ServerError::NotFound(format!("decision {decision_id} not found")))?;
+        if draft.status != DecisionStatus::Draft {
+            return Err(ServerError::InvalidPayload(
+                "草案已确认或被替代，请查看最新结论。".to_owned(),
+            ));
+        }
+        if expected_revision.is_some_and(|revision| revision != draft.draft_revision) {
+            return Err(ServerError::Conflict(
+                "其他成员已修改草案，请重新审阅后再提交。".to_owned(),
+            ));
+        }
+        Ok(draft)
+    }
+
+    async fn save_draft(&mut self, record: DecisionRecord) -> Result<DecisionRecord, ServerError> {
         self.repo.save_decision(&record).await?;
+        if let Some(current) = self.decisions.iter_mut().find(|d| d.id == record.id) {
+            current.clone_from(&record);
+        } else {
+            self.decisions.push(record.clone());
+        }
         self.emit(WsEvent::DecisionDraftUpdated(record.clone()));
         Ok(record)
     }
@@ -138,26 +158,17 @@ impl RoomActor {
         &mut self,
         approver_user_id: UserId,
         decision_id: DecisionId,
+        request: veon_protocol::ApproveDecisionDraftRequest,
     ) -> Result<DecisionRecord, ServerError> {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
-        let record = self
-            .decisions
-            .iter_mut()
-            .find(|d| d.id == decision_id)
-            .ok_or_else(|| ServerError::NotFound(format!("decision {decision_id} not found")))?;
-        if record.status != DecisionStatus::Draft {
-            return Err(ServerError::InvalidPayload(
-                "only draft decisions accept co-sign approvals".to_owned(),
-            ));
-        }
+        let mut record = self
+            .reviewed_draft(decision_id, request.expected_revision)?
+            .clone();
         if !record.approved_by_user_ids.contains(&approver_user_id) {
             record.approved_by_user_ids.push(approver_user_id);
         }
-        let updated = record.clone();
-        self.repo.save_decision(&updated).await?;
-        self.emit(WsEvent::DecisionDraftUpdated(updated.clone()));
-        Ok(updated)
+        self.save_draft(record).await
     }
 }

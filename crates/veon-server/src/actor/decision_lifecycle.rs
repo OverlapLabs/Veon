@@ -46,6 +46,7 @@ impl RoomActor {
         self.on_upsert_decision_draft(
             author_user_id,
             UpsertDecisionDraftRequest {
+                expected_revision: None,
                 decision_id: None,
                 title,
                 content: old.content,

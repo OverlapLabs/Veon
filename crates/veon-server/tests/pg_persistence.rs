@@ -538,6 +538,7 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
     assert_eq!(joined.room.state, RoomState::AwaitingHuman);
     assert_eq!(joined.contexts.len(), 1);
     assert_revision_links(&joined);
+    assert!(joined.decisions.iter().all(|d| d.draft_revision == 1));
     assert!(
         joined.decisions[0]
             .acks

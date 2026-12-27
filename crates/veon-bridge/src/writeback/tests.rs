@@ -302,6 +302,7 @@ fn record(room_id: RoomId, version: u32, title: &str, status: DecisionStatus) ->
         agent_conclusions: Vec::new(),
         referenced_files: Vec::new(),
         version,
+        draft_revision: 1,
         status,
         rejected_options: Vec::new(),
         agent_actions: Vec::new(),

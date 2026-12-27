@@ -189,11 +189,12 @@ impl RoomActor {
             }
             RoomCommand::ApproveDecisionDraft {
                 approver_user_id,
+                request,
                 decision_id,
                 reply,
             } => {
                 let res = self
-                    .on_approve_decision_draft(approver_user_id, decision_id)
+                    .on_approve_decision_draft(approver_user_id, decision_id, request)
                     .await;
                 let _ = reply.send(res);
             }

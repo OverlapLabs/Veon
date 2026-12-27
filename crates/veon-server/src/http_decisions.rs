@@ -33,14 +33,22 @@ pub(crate) async fn approve_decision_draft(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
+    body: axum::body::Bytes,
 ) -> Result<Json<DecisionRecord>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
     let snapshot = handle.snapshot(None).await?;
     require_human_member(&snapshot.participants, user.user_id)?;
 
+    let request = if body.is_empty() {
+        veon_protocol::ApproveDecisionDraftRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|err| {
+            ServerError::InvalidPayload(format!("invalid approval request: {err}"))
+        })?
+    };
     let updated = handle
-        .approve_decision_draft(user.user_id, decision_id)
+        .approve_decision_draft(user.user_id, decision_id, request)
         .await?;
     Ok(Json(updated))
 }

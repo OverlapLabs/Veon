@@ -150,6 +150,7 @@ export function DecisionDraftModal({
     currentUserId === driUserId || room.governance_policy.emergency_override_user_ids.includes(currentUserId);
   const request: UpsertDecisionDraftRequest = {
     decision_id: decisionId,
+    expected_revision: savedDraft?.draft_revision,
     title: title.trim() || content.trim().split('\n')[0].slice(0, 64),
     content: content.trim(),
     decision_kind: decisionKind,
@@ -272,7 +273,9 @@ export function DecisionDraftModal({
     setSubmitting(true);
     setError(null);
     try {
-      const updated = await veonClient.approveDecisionDraft(room.id, decisionId);
+      const updated = await veonClient.approveDecisionDraft(room.id, decisionId, {
+        expected_revision: savedDraft?.draft_revision,
+      });
       setSavedDraft(updated);
       onDecisionSaved(updated);
       onToast('success', '已完成会签同意');
@@ -304,6 +307,7 @@ export function DecisionDraftModal({
         throw new Error('分工已变化，请重新核对收件人。');
       }
       const confirmed = await veonClient.confirmDecision(room.id, draft.id, {
+        expected_revision: draft.draft_revision,
         handoff_participant_ids: invited,
         emergency_override: override,
         emergency_reason: override ? emergencyReason.trim() : undefined,

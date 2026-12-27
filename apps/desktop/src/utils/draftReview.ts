@@ -12,6 +12,19 @@ export function pendingAmendment(base: DecisionRecord, decisions: DecisionRecord
     d.status === 'draft' && d.supersedes_decision_id === base.id);
 }
 
+/** HTTP responses and live events for the same draft can arrive out of order. */
+export function mergeDecision(current: DecisionRecord | undefined, incoming: DecisionRecord) {
+  if (!current) return incoming;
+  if (current.status === 'superseded' && incoming.status !== 'superseded') return current;
+  if (incoming.status !== 'draft') return incoming;
+  if (current.status !== 'draft' || current.draft_revision > incoming.draft_revision) return current;
+  if (current.draft_revision === incoming.draft_revision && reviewTerms(current) === reviewTerms(incoming)) {
+    const approved = new Set([...current.approved_by_user_ids, ...incoming.approved_by_user_ids]);
+    return { ...incoming, approved_by_user_ids: [...approved] };
+  }
+  return incoming;
+}
+
 // Match the reviewable terms in veon-server's governance::same_review_terms.
 // Ignore changes to the room summary and newly received signatures.
 function reviewTerms(draft: DecisionRecord | UpsertDecisionDraftRequest) {
@@ -37,7 +50,8 @@ export function draftReview(
   userId: string,
 ) {
   const baseline = saved && reviewTerms(saved);
-  const stale = Boolean(live && (live.status !== 'draft' || reviewTerms(live) !== baseline));
+  const stale = Boolean(live && (live.status !== 'draft' ||
+    live.draft_revision !== saved?.draft_revision || reviewTerms(live) !== baseline));
   const edited = Boolean(saved && reviewTerms(input) !== baseline);
   const received = (live ?? saved)?.approved_by_user_ids ?? [];
   const signed = edited || stale ? [] : received;

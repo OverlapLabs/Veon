@@ -1,4 +1,5 @@
 import type { MentionDraft } from '../utils/draftMentions';
+import { mergeDecision } from '../utils/draftReview';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type {
@@ -552,11 +553,14 @@ export function useVeonStore() {
       updateSnapshots((prev) => {
         const existing = prev[decision.room_id];
         if (!existing) return prev;
+        const current = existing.decisions.find((d) => d.id === decision.id);
+        const next = mergeDecision(current, decision);
+        if (current === next) return prev;
         return {
           ...prev,
           [decision.room_id]: {
             ...existing,
-            decisions: upsertById(existing.decisions, decision),
+            decisions: upsertById(existing.decisions, next),
           },
         };
       });

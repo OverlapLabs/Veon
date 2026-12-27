@@ -8,6 +8,7 @@ import type {
   AdapterKind,
   AddEvidenceRequest,
   AmendDecisionRequest,
+  ApproveDecisionDraftRequest,
   ApplyRoadmapPatchRequest,
   BridgeConnectionStatus,
   Checkpoint,
@@ -571,12 +572,17 @@ export const veonClient = {
     });
   },
 
-  async approveDecisionDraft(roomId: string, decisionId: string): Promise<DecisionRecord> {
+  async approveDecisionDraft(
+    roomId: string,
+    decisionId: string,
+    request: ApproveDecisionDraftRequest,
+  ): Promise<DecisionRecord> {
     if (isTauriRuntime()) {
-      return invoke<DecisionRecord>('approve_decision_draft', { roomId, decisionId });
+      return invoke<DecisionRecord>('approve_decision_draft', { roomId, decisionId, request });
     }
     return browserFetch<DecisionRecord>(`/api/v1/rooms/${roomId}/decisions/${decisionId}/approve`, {
       method: 'POST',
+      body: JSON.stringify(request),
     });
   },
 

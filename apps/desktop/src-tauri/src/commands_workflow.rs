@@ -68,10 +68,12 @@ pub async fn approve_decision_draft(
     state: State<'_, DesktopState>,
     room_id: RoomId,
     decision_id: DecisionId,
+    request: Option<veon_protocol::ApproveDecisionDraftRequest>,
 ) -> Result<DecisionRecord, String> {
-    post_empty(
+    post_json(
         &state,
         &format!("/api/v1/rooms/{room_id}/decisions/{decision_id}/approve"),
+        &request.unwrap_or_default(),
     )
     .await
 }

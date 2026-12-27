@@ -235,9 +235,11 @@ impl RoomActorHandle {
         &self,
         approver_user_id: UserId,
         decision_id: DecisionId,
+        request: veon_protocol::ApproveDecisionDraftRequest,
     ) -> Result<DecisionRecord, ServerError> {
         self.call(|reply| RoomCommand::ApproveDecisionDraft {
             approver_user_id,
+            request,
             decision_id,
             reply,
         })

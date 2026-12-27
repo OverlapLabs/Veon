@@ -24,17 +24,9 @@ impl RoomActor {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
-        let index = self
-            .decisions
-            .iter()
-            .position(|d| d.id == decision_id)
-            .ok_or_else(|| ServerError::NotFound(format!("decision {decision_id} not found")))?;
-        let mut confirmed = self.decisions[index].clone();
-        if confirmed.status != DecisionStatus::Draft {
-            return Err(ServerError::InvalidPayload(
-                "decision has already been confirmed or superseded".to_owned(),
-            ));
-        }
+        let mut confirmed = self
+            .reviewed_draft(decision_id, req.expected_revision)?
+            .clone();
         check_confirm_authorization(
             &self.summary,
             &self.participants,
@@ -85,7 +77,9 @@ impl RoomActor {
             confirmed.approved_by_user_ids.push(actor_user_id);
         }
         self.repo.save_decision(&confirmed).await?;
-        self.decisions[index] = confirmed.clone();
+        if let Some(draft) = self.decisions.iter_mut().find(|d| d.id == decision_id) {
+            draft.clone_from(&confirmed);
+        }
         self.broadcast_confirmed_decision(actor_user_id, &confirmed, &target_agents)
             .await?;
         Ok(confirmed)

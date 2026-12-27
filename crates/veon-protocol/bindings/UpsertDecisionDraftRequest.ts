@@ -11,4 +11,4 @@ export type UpsertDecisionDraftRequest = { decision_id?: DecisionId, title: stri
 /**
  * When provided, overrides auto-collected referenced files so humans can exclude unrelated ones.
  */
-referenced_files?: Array<string>, rejected_options: Array<RejectedOption>, agent_actions: Array<AgentActionItem>, required_approver_user_ids: Array<UserId>, ai_provenance?: AiProvenance, supersedes_decision_id?: DecisionId, };
+referenced_files?: Array<string>, expected_revision?: number, rejected_options: Array<RejectedOption>, agent_actions: Array<AgentActionItem>, required_approver_user_ids: Array<UserId>, ai_provenance?: AiProvenance, supersedes_decision_id?: DecisionId, };

@@ -101,6 +101,7 @@ pub enum RoomCommand {
     },
     ApproveDecisionDraft {
         approver_user_id: UserId,
+        request: veon_protocol::ApproveDecisionDraftRequest,
         decision_id: DecisionId,
         reply: Reply<DecisionRecord>,
     },

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftOrigin, draftReview, pendingAmendment } from '../src/utils/draftReview.ts';
+import { draftOrigin, draftReview, mergeDecision, pendingAmendment } from '../src/utils/draftReview.ts';
 
 const draft = {
   status: 'draft', title: 'Pagination', content: 'Cursor',
@@ -19,11 +19,24 @@ test('signatures apply to the reviewed terms, including agent boundaries', () =>
 });
 
 test('remote changes block signing a different or closed draft', () => {
-  for (const change of [{ content: 'Offset' }, { status: 'confirmed' }]) {
+  for (const change of [{ content: 'Offset' }, { status: 'confirmed' }, { draft_revision: 3 }]) {
     const state = draftReview(draft, { ...draft, ...change }, draft, 'zhou');
     assert.equal(state.stale, true);
     assert.equal(state.canSign, false);
   }
+});
+
+test('late saves cannot undo signatures, restore older terms or reopen a closed draft', () => {
+  const before = { ...draft, draft_revision: 1, approved_by_user_ids: ['zhou'] };
+  const edited = { ...draft, draft_revision: 2, content: 'new terms' };
+  assert.equal(mergeDecision(edited, before), edited);
+  assert.deepEqual(mergeDecision(before, edited).approved_by_user_ids, []);
+  const same = { ...before, approved_by_user_ids: ['lin'] };
+  assert.deepEqual(mergeDecision(before, same).approved_by_user_ids, ['zhou', 'lin']);
+  const confirmed = { ...edited, status: 'confirmed' };
+  const retired = { ...confirmed, status: 'superseded' };
+  assert.equal(mergeDecision(confirmed, edited), confirmed);
+  assert.equal(mergeDecision(retired, confirmed), retired);
 });
 
 test('opening an amendment starts locally and resumes an existing draft for that revision only', () => {

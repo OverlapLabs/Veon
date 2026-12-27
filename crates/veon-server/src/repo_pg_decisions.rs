@@ -19,7 +19,7 @@ const DECISION_SELECT_COLUMNS: &str = "id, room_id, author_user_id, title, conte
     referenced_files, version, status, rejected_options, agent_actions, source_checkpoint_id,
     evidence_refs, evidences, ai_provenance, supersedes_decision_id, required_approver_user_ids,
     approved_by_user_ids, confirmed_by_user_id, confirmed_at, emergency_override,
-    emergency_reason, verification_status, created_at";
+    emergency_reason, verification_status, created_at, draft_revision";
 
 pub(crate) async fn load_decisions(
     pool: &PgPool,
@@ -47,7 +47,7 @@ pub(crate) async fn list_decisions_for_project(
                 d.agent_actions, d.source_checkpoint_id, d.evidence_refs, d.evidences, d.ai_provenance,
                 d.supersedes_decision_id, d.required_approver_user_ids, d.approved_by_user_ids,
                 d.confirmed_by_user_id, d.confirmed_at, d.emergency_override, d.emergency_reason,
-                d.verification_status, d.created_at
+                d.verification_status, d.created_at, d.draft_revision
          FROM decisions d
          INNER JOIN rooms r ON r.id = d.room_id
          WHERE r.project_id = $1
@@ -107,8 +107,8 @@ async fn upsert_decision_row(
              status, rejected_options, agent_actions, source_checkpoint_id, evidence_refs,
              evidences, ai_provenance, supersedes_decision_id, required_approver_user_ids,
              approved_by_user_ids, confirmed_by_user_id, confirmed_at, emergency_override,
-             emergency_reason, verification_status, created_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+             emergency_reason, verification_status, created_at, draft_revision
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
          ON CONFLICT (id) DO UPDATE SET
              title = EXCLUDED.title, content = EXCLUDED.content,
              decision_kind = EXCLUDED.decision_kind, source_message_ids = EXCLUDED.source_message_ids,
@@ -123,7 +123,7 @@ async fn upsert_decision_row(
              approved_by_user_ids = EXCLUDED.approved_by_user_ids,
              confirmed_by_user_id = EXCLUDED.confirmed_by_user_id, confirmed_at = EXCLUDED.confirmed_at,
              emergency_override = EXCLUDED.emergency_override, emergency_reason = EXCLUDED.emergency_reason,
-             verification_status = EXCLUDED.verification_status",
+             verification_status = EXCLUDED.verification_status, draft_revision = EXCLUDED.draft_revision",
     )
     .bind(d.id.as_uuid())
     .bind(d.room_id.as_uuid())
@@ -153,6 +153,7 @@ async fn upsert_decision_row(
     .bind(&d.emergency_reason)
     .bind(verification_status_str(d.verification_status))
     .bind(d.created_at)
+    .bind(i64::from(d.draft_revision))
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -283,6 +284,7 @@ fn decode_decision_row(
         discussion_summary: row.try_get("discussion_summary")?,
         agent_conclusions: row.try_get::<Json<Vec<String>>, _>("agent_conclusions")?.0,
         referenced_files: row.try_get::<Json<Vec<String>>, _>("referenced_files")?.0,
+        draft_revision: u32::try_from(row.try_get::<i64, _>("draft_revision")?).unwrap_or(0),
         version: u32::try_from(row.try_get::<i32, _>("version")?).unwrap_or(1),
         status: parse_decision_status(row.try_get::<String, _>("status")?.as_str())?,
         rejected_options: row

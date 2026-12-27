@@ -39,6 +39,9 @@ pub struct UpsertDecisionDraftRequest {
     #[ts(optional)]
     pub referenced_files: Option<Vec<String>>,
     #[serde(default)]
+    #[ts(optional)]
+    pub expected_revision: Option<u32>,
+    #[serde(default)]
     pub rejected_options: Vec<RejectedOption>,
     #[serde(default)]
     pub agent_actions: Vec<AgentActionItem>,
@@ -54,7 +57,18 @@ pub struct UpsertDecisionDraftRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct ApproveDecisionDraftRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_revision: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct ConfirmDecisionRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_revision: Option<u32>,
     // Only these explicitly assigned room agents receive a handoff on confirmation.
     #[serde(default)]
     #[ts(optional)]

@@ -27,6 +27,7 @@ fn published_contract(source: &DecisionRecord) -> DecisionRecord {
         agent_conclusions: Vec::new(),
         referenced_files: Vec::new(),
         version: source.version,
+        draft_revision: 0,
         status: source.status,
         rejected_options: source.rejected_options.clone(),
         agent_actions: Vec::new(),

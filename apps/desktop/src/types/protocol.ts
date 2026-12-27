@@ -6,6 +6,7 @@ export type { AgentActionItem } from '../../../../crates/veon-protocol/bindings/
 export type { AgentQueueState } from '../../../../crates/veon-protocol/bindings/AgentQueueState';
 export type { AiProvenance } from '../../../../crates/veon-protocol/bindings/AiProvenance';
 export type { AmendDecisionRequest } from '../../../../crates/veon-protocol/bindings/AmendDecisionRequest';
+export type { ApproveDecisionDraftRequest } from '../../../../crates/veon-protocol/bindings/ApproveDecisionDraftRequest';
 export type { ApplyRoadmapPatchRequest } from '../../../../crates/veon-protocol/bindings/ApplyRoadmapPatchRequest';
 export type { Checkpoint } from '../../../../crates/veon-protocol/bindings/Checkpoint';
 export type { CheckpointKind } from '../../../../crates/veon-protocol/bindings/CheckpointKind';

@@ -154,6 +154,9 @@ pub struct DecisionRecord {
     pub referenced_files: Vec<String>,
     #[serde(default)]
     pub version: u32,
+    // Increments on changes to reviewable terms, independently of the published version.
+    #[serde(default)]
+    pub draft_revision: u32,
     #[serde(default)]
     pub status: DecisionStatus,
     #[serde(default)]

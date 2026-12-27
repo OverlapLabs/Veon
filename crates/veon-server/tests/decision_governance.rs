@@ -451,6 +451,8 @@ async fn cosignatures_survive_resave_but_not_changed_agent_boundaries() -> Resul
         .json()
         .await?;
     assert!(unchanged.approved_by_user_ids.contains(&zhou_id));
+    assert_eq!(unchanged.draft_revision, draft.draft_revision);
+    fields["expected_revision"] = json!(draft.draft_revision);
     fields["agent_actions"][0]["boundary"] = json!("May also modify frontend");
     let edited: DecisionRecord = save(&fields)
         .send()
@@ -459,11 +461,36 @@ async fn cosignatures_survive_resave_but_not_changed_agent_boundaries() -> Resul
         .json()
         .await?;
     assert_eq!(edited.approved_by_user_ids.len(), 0);
+    assert_eq!(edited.draft_revision, draft.draft_revision + 1);
+    assert_eq!(edited.version, draft.version);
+    fields["content"] = json!("stale edit");
+    assert_eq!(save(&fields).send().await?.status(), StatusCode::CONFLICT);
+    for (action, token) in [("approve", "dev:zhou:Zhou"), ("confirm", "dev:lin:Lin")] {
+        let conflict = client
+            .post(format!("{path}/{}/{action}", draft.id))
+            .bearer_auth(token)
+            .json(&json!({"expected_revision": draft.draft_revision}))
+            .send()
+            .await?;
+        assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    }
     let rejected = client
         .post(format!("{path}/{}/confirm", draft.id))
         .bearer_auth("dev:lin:Lin")
         .send()
         .await?;
     assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
+    let signed: DecisionRecord = client
+        .post(format!("{path}/{}/approve", draft.id))
+        .bearer_auth("dev:zhou:Zhou")
+        .json(&json!({"expected_revision": edited.draft_revision}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(signed.content, edited.content);
+    assert!(signed.approved_by_user_ids.contains(&zhou_id));
+    assert_eq!(signed.draft_revision, edited.draft_revision);
     Ok(())
 }
