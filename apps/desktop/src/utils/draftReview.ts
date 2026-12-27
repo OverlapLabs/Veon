@@ -57,7 +57,7 @@ export function mergeRoomDecisions(roomId: string, current: DecisionRecord[], re
 
 // Match the reviewable terms in veon-server's governance::same_review_terms.
 // Ignore changes to the room summary and newly received signatures.
-function reviewTerms(draft: DecisionRecord | UpsertDecisionDraftRequest) {
+export function reviewTerms(draft: DecisionRecord | UpsertDecisionDraftRequest) {
   return JSON.stringify([
     draft.title,
     draft.content,

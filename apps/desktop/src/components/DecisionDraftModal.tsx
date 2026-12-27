@@ -16,6 +16,8 @@ import { decisionReviewers } from '../utils/decisionReviewers';
 import { draftReview, draftOrigin } from '../utils/draftReview';
 import { draftEditKey, draftInputIssue, unavailableAssignee } from '../utils/draftEdits';
 import { DiscardChanges, useDiscardChanges } from './DiscardChanges';
+import { useDraftRecovery } from './useDraftRecovery';
+import { newCreationId } from '../utils/writeRecovery';
 import { discussionForDraft, discussionPosition, discussionUpdates } from '../utils/round';
 import { DraftUpdates } from './DraftUpdates';
 import { veonClient } from '../api/veonClient';
@@ -113,6 +115,7 @@ export function DecisionDraftModal({
   }, [discussion.messages, seed.existingDecision]);
 
   const [savedDraft, setSavedDraft] = useState(saved);
+  const [creationId] = useState(newCreationId);
   const decisionId = savedDraft?.id;
   const [title, setTitle] = useState(initialTitle);
   const [content, setContent] = useState(initialContent);
@@ -145,6 +148,7 @@ export function DecisionDraftModal({
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [emergencyReason, setEmergencyReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
   const editKey = draftEditKey({
     title, content, decision_kind: decisionKind, referenced_files: selectedFiles,
     rejected_options: rejectedOptions, agent_actions: agentActions,
@@ -169,6 +173,7 @@ export function DecisionDraftModal({
   const canEmergencyOverride =
     currentUserId === driUserId || room.governance_policy.emergency_override_user_ids.includes(currentUserId);
   const request: UpsertDecisionDraftRequest = {
+    creation_id: decisionId ? undefined : creationId,
     decision_id: decisionId,
     expected_revision: savedDraft?.draft_revision,
     discussion_review: reviewed,
@@ -195,7 +200,11 @@ export function DecisionDraftModal({
   const canConfirm = isSingleHuman || (isDriOrDelegate && pending.length === 0);
   const issue = draftInputIssue(agentActions, newFileInput);
   const unavailable = unavailableAssignee(agentActions, participants);
-  const disabled = submitting || synthesizing || stale || !!issue || !content.trim();
+  const recovery = useDraftRecovery({
+    roomId: room.id, userId: currentUserId, onRefresh, onClose, onToast,
+    onSaved: acceptDraft, onError: setError, onNotice: setNotice,
+  });
+  const disabled = submitting || !!recovery.pending || synthesizing || stale || !!issue || !content.trim();
   const reviewDisabled = disabled || unavailable >= 0 || updates.pending || replacePrompt;
   const confirmDisabled = reviewDisabled || answering;
   const inferredSet = useMemo(
@@ -273,6 +282,11 @@ export function DecisionDraftModal({
   const refreshReview = async () => {
     setSubmitting(true);
     try {
+      if (recovery.pending) {
+        setError(null);
+        await recovery.check(recovery.pending);
+        return;
+      }
       onRefresh(await veonClient.getRoomSnapshot(room.id));
       setError(null);
     } catch {
@@ -282,23 +296,28 @@ export function DecisionDraftModal({
     }
   };
 
-  const saveDraft = async (): Promise<DecisionRecord> => {
-    if (!content.trim()) {
-      throw new Error('决策核心结论不能为空');
-    }
-    const saved = await veonClient.upsertDecisionDraft(room.id, request);
+  function acceptDraft(saved: DecisionRecord) {
     setSavedDraft(saved);
     setChosenReviewers(saved.required_approver_user_ids);
     setOriginal({ editKey, reviewers: saved.required_approver_user_ids });
     onDecisionSaved(saved);
-    return saved;
+  }
+
+  const saveDraft = async (forConfirmation: boolean) => {
+    if (!content.trim()) throw new Error('决策核心结论不能为空');
+    const draft = await recovery.submit({
+      kind: 'save', request, forConfirmation, known: new Set(snapshot.decisions.map((d) => d.id)),
+    }, () => veonClient.upsertDecisionDraft(room.id, request));
+    if (draft) acceptDraft(draft);
+    return draft;
   };
 
   const handleSaveDraftOnly = async () => {
     setSubmitting(true);
     setError(null);
     try {
-      const draft = await saveDraft();
+      const draft = await saveDraft(false);
+      if (!draft) return;
       onToast('success', '已保存结构化决策草案');
       onClose(draft.id);
     } catch (err) {
@@ -309,17 +328,19 @@ export function DecisionDraftModal({
   };
 
   const handleApprove = async () => {
-    if (!decisionId || !canSign || reviewDisabled) return;
+    if (!savedDraft || !canSign || reviewDisabled) return;
     setSubmitting(true);
     setError(null);
     try {
-      const updated = await veonClient.approveDecisionDraft(room.id, decisionId, {
-        expected_revision: savedDraft?.draft_revision,
-        discussion_review: reviewed,
-      });
+      const updated = await recovery.submit({ kind: 'approve', draft: savedDraft },
+        () => veonClient.approveDecisionDraft(room.id, savedDraft.id, {
+          expected_revision: savedDraft.draft_revision,
+          discussion_review: reviewed,
+        }));
+      if (!updated) return;
       setSavedDraft(updated);
       onDecisionSaved(updated);
-      onToast('success', '已完成会签同意');
+      setNotice('已完成会签同意。');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -336,7 +357,8 @@ export function DecisionDraftModal({
     setSubmitting(true);
     setError(null);
     try {
-      const draft = await saveDraft();
+      const draft = await saveDraft(true);
+      if (!draft) return;
       if (!override && !isSingleHuman && draft.required_approver_user_ids.some(
         (id) => id !== currentUserId && !draft.approved_by_user_ids.includes(id),
       )) {
@@ -348,13 +370,16 @@ export function DecisionDraftModal({
       if (invited.some((id) => !eligible.some((agent) => agent.id === id))) {
         throw new Error('分工已变化，请重新核对收件人。');
       }
-      const confirmed = await veonClient.confirmDecision(room.id, draft.id, {
+      const publication = {
         expected_revision: draft.draft_revision,
         discussion_review: reviewed,
         handoff_participant_ids: invited,
         emergency_override: override,
         emergency_reason: override ? emergencyReason.trim() : undefined,
-      });
+      };
+      const confirmed = await recovery.submit({ kind: 'confirm', draft, request: publication },
+        () => veonClient.confirmDecision(room.id, draft.id, publication));
+      if (!confirmed) return;
       onDecisionSaved(confirmed);
       onToast(
         'success',
@@ -392,7 +417,7 @@ export function DecisionDraftModal({
               type="button"
               className="btn btn-secondary btn-sm"
               title={reason ? `${reason}，使用本地规则` : `使用 ${target} 只读提炼，可在群信息的成员页更换`}
-              disabled={synthesizing || submitting || stale || replacePrompt || !canSynthesize}
+              disabled={synthesizing || submitting || !!recovery.pending || stale || replacePrompt || !canSynthesize}
               onClick={() => {
                 if (changed || title.trim() || content.trim() || agentActions.length || rejectedOptions.length || decisionId) {
                   setReplacePrompt(true);
@@ -418,7 +443,7 @@ export function DecisionDraftModal({
           </div>
         </div>
 
-        {error && (
+        {error && !recovery.pending && (
           <div className="connect-error" role="alert" inert={close.confirming}>
             {error}
             <button type="button" className="btn btn-ghost btn-sm" disabled={submitting}
@@ -434,12 +459,13 @@ export function DecisionDraftModal({
               onClick={() => void handleSynthesize()}>替换并重新提炼</button>
           </div>
         )}
-        {updates.pending && !stale && !replacePrompt && (
+        {updates.pending && !stale && !replacePrompt && !recovery.pending && (
           <DraftUpdates updates={updates} snapshot={snapshot} disabled={synthesizing || submitting || close.confirming}
             onReviewed={() => { setReviewed(discussionPosition(snapshot)); setError(null); }} />
         )}
         <fieldset className="modal-body modal-body-scroll draft-fields" inert={close.confirming}
-          onFocusCapture={close.rememberField} disabled={synthesizing || submitting || stale || replacePrompt}>
+          onChangeCapture={() => setNotice('')}
+          onFocusCapture={close.rememberField} disabled={synthesizing || submitting || !!recovery.pending || stale || replacePrompt}>
           {synthesizing && <p role="status">{progressText}</p>}
           {base && !baseChanged && (
             <p className="draft-empty">v{base.version} 仍生效，确认后由 v{base.version + 1} 替代。</p>
@@ -675,8 +701,17 @@ export function DecisionDraftModal({
           {!isSingleHuman && !isDriOrDelegate && <p>由 {nameForUser(driUserId)} 或代理人确认</p>}
         </fieldset>
 
-        {close.confirming ? <DiscardChanges onResume={close.resume} onDiscard={() => onClose()} /> : (
+        {close.confirming ? <DiscardChanges onResume={close.resume} onDiscard={() => onClose()} /> : recovery.pending ? (
           <div className="modal-footer draft-footer">
+            <span role="alert">{error}</span>
+            <button type="button" className="btn btn-secondary" disabled={submitting}
+              onClick={close.requestClose}>取消</button>
+            <button type="button" className="btn btn-primary" disabled={submitting}
+              onClick={() => void refreshReview()}>{submitting ? '核对中…' : recovery.label}</button>
+          </div>
+        ) : (
+          <div className="modal-footer draft-footer">
+            {notice && !stale && !error && <span role="status">{notice}</span>}
             {canConfirm && !stale && !issue && unavailable < 0 && !answering && !updates.pending && (
               <div className="draft-impact">
                 确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
