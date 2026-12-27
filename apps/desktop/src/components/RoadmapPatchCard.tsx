@@ -36,6 +36,8 @@ export function RoadmapPatchCard({
             onChange={onToggle}
           />
           <span className={`workflow-pill ${badge.cls}`}>{badge.label}</span>
+          {!included && 'CreateMilestone' in op && <strong>{op.CreateMilestone.title || '未命名里程碑'}</strong>}
+          {!included && 'CreateWorkItem' in op && <strong>{op.CreateWorkItem.title || '未命名工单'}</strong>}
           {'UpdateWorkItemScope' in op && (
             <strong>{workItemTitleById.get(op.UpdateWorkItemScope.work_item_id) ??
               op.UpdateWorkItemScope.work_item_id}</strong>
@@ -46,10 +48,11 @@ export function RoadmapPatchCard({
         </span>
       </div>
 
-      {'CreateMilestone' in op && (
-        <div className="patch-diff-fields">
+      {included && 'CreateMilestone' in op && (
+        <fieldset className="patch-diff-fields" disabled={applying}>
           <input
             className="input"
+            aria-label="里程碑标题"
             value={op.CreateMilestone.title}
             onChange={(e) =>
               onChange({
@@ -60,6 +63,7 @@ export function RoadmapPatchCard({
           />
           <input
             className="input"
+            aria-label="里程碑目标结果"
             value={op.CreateMilestone.target_outcome}
             onChange={(e) =>
               onChange({
@@ -71,15 +75,16 @@ export function RoadmapPatchCard({
             }
             placeholder="里程碑目标结果"
           />
-        </div>
+        </fieldset>
       )}
 
-      {'CreateWorkItem' in op && (
-        <div className="patch-diff-fields">
+      {included && 'CreateWorkItem' in op && (
+        <fieldset className="patch-diff-fields" disabled={applying}>
           <div className="field-row">
             <input
               className="input"
               style={{ flex: 2 }}
+              aria-label="功能工单标题"
               value={op.CreateWorkItem.title}
               onChange={(e) =>
                 onChange({
@@ -91,6 +96,7 @@ export function RoadmapPatchCard({
             <select
               className="select"
               style={{ flex: 1 }}
+              aria-label="工单不确定性"
               value={op.CreateWorkItem.uncertainty}
               onChange={(e) =>
                 onChange({
@@ -108,6 +114,7 @@ export function RoadmapPatchCard({
           </div>
           <input
             className="input"
+            aria-label="可验收目标结果"
             value={op.CreateWorkItem.target_outcome}
             onChange={(e) =>
               onChange({
@@ -121,26 +128,24 @@ export function RoadmapPatchCard({
           />
           <textarea
             className="textarea"
-            style={{ minHeight: 52 }}
+            rows={Math.min(6, Math.max(2, op.CreateWorkItem.acceptance_criteria.length))}
+            aria-label="验收标准"
             value={op.CreateWorkItem.acceptance_criteria.join('\n')}
             onChange={(e) =>
               onChange({
                 CreateWorkItem: {
                   ...op.CreateWorkItem,
-                  acceptance_criteria: e.target.value
-                    .split('\n')
-                    .map((l) => l.trim())
-                    .filter(Boolean),
+                  acceptance_criteria: e.target.value.split('\n'),
                 },
               })
             }
             placeholder="验收标准（每行一条）"
           />
-        </div>
+        </fieldset>
       )}
 
-      {'UpdateWorkItemScope' in op && (
-        <div className="patch-diff-fields">
+      {included && 'UpdateWorkItemScope' in op && (
+        <fieldset className="patch-diff-fields" disabled={applying}>
           {decision.supersedes_decision_id && (
             <span className="muted">应用后将关联 v{decision.version}，原验收记录需复核。</span>
           )}
@@ -160,23 +165,20 @@ export function RoadmapPatchCard({
           />
           <textarea
             className="textarea"
-            style={{ minHeight: 48 }}
+            rows={Math.min(6, Math.max(2, op.UpdateWorkItemScope.acceptance_criteria.length))}
             aria-label="更新后的验收标准"
             value={op.UpdateWorkItemScope.acceptance_criteria.join('\n')}
             onChange={(e) =>
               onChange({
                 UpdateWorkItemScope: {
                   ...op.UpdateWorkItemScope,
-                  acceptance_criteria: e.target.value
-                    .split('\n')
-                    .map((l) => l.trim())
-                    .filter(Boolean),
+                  acceptance_criteria: e.target.value.split('\n'),
                 },
               })
             }
             placeholder="更新后的验收标准（每行一条）"
           />
-        </div>
+        </fieldset>
       )}
 
       {'UpdateDependencies' in op && (

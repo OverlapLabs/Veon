@@ -76,6 +76,26 @@ export function reviewOperations(operations: RoadmapPatchOp[], workItemId?: stri
   return [...focused, ...entries.filter((entry) => !entry.included)];
 }
 
+/** Keep editable text intact until review. Blank lines carry no acceptance condition. */
+export function submittedOperation(op: RoadmapPatchOp): RoadmapPatchOp {
+  const lines = (criteria: string[]) => criteria.map((line) => line.trim()).filter(Boolean);
+  if ('CreateMilestone' in op) {
+    const m = op.CreateMilestone;
+    return { CreateMilestone: { ...m, title: m.title.trim(), target_outcome: m.target_outcome.trim() } };
+  }
+  if ('CreateWorkItem' in op) {
+    const w = op.CreateWorkItem;
+    return { CreateWorkItem: { ...w, title: w.title.trim(), target_outcome: w.target_outcome.trim(),
+      acceptance_criteria: lines(w.acceptance_criteria) } };
+  }
+  if ('UpdateWorkItemScope' in op) {
+    const w = op.UpdateWorkItemScope;
+    return { UpdateWorkItemScope: { ...w, target_outcome: w.target_outcome.trim(),
+      acceptance_criteria: lines(w.acceptance_criteria) } };
+  }
+  return op;
+}
+
 export function selectionIssue(project: ProjectSnapshot, selected: RoadmapPatchOp[]): string | null {
   const milestones = new Set(project.milestones.map((m) => m.id));
   const items = new Set(project.work_items.map((w) => w.id));
@@ -84,6 +104,14 @@ export function selectionIssue(project: ProjectSnapshot, selected: RoadmapPatchO
     if ('CreateWorkItem' in op) items.add(op.CreateWorkItem.id);
   }
   for (const op of selected) {
+    const fields = 'CreateMilestone' in op ? op.CreateMilestone : 'CreateWorkItem' in op ? op.CreateWorkItem
+      : 'UpdateWorkItemScope' in op ? op.UpdateWorkItemScope : null;
+    if (fields && 'title' in fields && !fields.title.trim()) {
+      return 'CreateMilestone' in op ? '请填写里程碑标题。' : '请填写工单标题。';
+    }
+    if (fields && !fields.target_outcome.trim()) {
+      return 'CreateMilestone' in op ? '请填写里程碑目标。' : '请填写工单的可验收目标。';
+    }
     if ('CreateWorkItem' in op) {
       const item = op.CreateWorkItem;
       if (item.milestone_id && !milestones.has(item.milestone_id)) {

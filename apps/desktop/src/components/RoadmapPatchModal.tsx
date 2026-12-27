@@ -1,11 +1,10 @@
 import { RoadmapPatchCard } from './RoadmapPatchCard';
-import { reviewOperations, selectionIssue } from '../utils/roadmapPatch';
-import { useEffect, useRef, useState } from 'react';
+import { reviewOperations, selectionIssue, submittedOperation } from '../utils/roadmapPatch';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   FileDiff,
   RefreshCw,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
@@ -48,14 +47,16 @@ export function RoadmapPatchModal({
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [prompt, setPrompt] = useState<'close' | 'replace' | null>(null);
+  const original = useRef<EditableOpEntry[]>([]);
+  const dialog = useRef<HTMLDialogElement>(null);
   const synthesisId = useRef(0);
   const workItemTitleById = new Map(projectSnapshot.work_items.map((w) => [w.id, w.title]));
 
   const runSynthesis = async () => {
     const id = ++synthesisId.current;
     setSynthesizing(true);
-    setEntries([]);
-    setProvenance(null);
+    setPrompt(null);
     setError(null);
     try {
       const synth = await veonClient.synthesizeRoadmapPatch(
@@ -72,6 +73,7 @@ export function RoadmapPatchModal({
         setError('未找到这张工单对应的变更，请刷新项目后重新核对。');
         return;
       }
+      original.current = review;
       setEntries(review);
       setProvenance(synth.ai_provenance);
     } catch (err) {
@@ -81,25 +83,50 @@ export function RoadmapPatchModal({
     }
   };
 
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
   useEffect(() => {
+    setEntries([]);
+    original.current = [];
+    setProvenance(null);
     void runSynthesis();
     return () => { synthesisId.current += 1; };
     // Synthesize once on open for this decision & project snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [decision.id, projectSnapshot.project.id, workItemId]);
 
+  const requestAction = (action: 'close' | 'replace') => {
+    if (applying || prompt) return;
+    const edited = entries.some(({ op, included }, index) => {
+      if (action === 'replace' && included !== original.current[index]?.included) return true;
+      const initial = original.current[index]?.op;
+      return op !== initial && JSON.stringify(op) !== JSON.stringify(initial);
+    });
+    if (edited) setPrompt(action);
+    else if (action === 'close') onClose();
+    else void runSynthesis();
+  };
+
+  // A native dialog's cancel event can be non-cancelable after repeated Escape.
+  // Intercept the key before the browser dismisses an in-flight edit.
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!applying && event.key === 'Escape' && !event.isComposing) {
-        onClose();
-      }
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || !dialog.current?.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (prompt) setPrompt(null);
+      else requestAction('close');
     };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose, applying]);
+    document.addEventListener('keydown', handleEscape, true);
+    return () => document.removeEventListener('keydown', handleEscape, true);
+  });
 
-  const selectedOps = entries.filter((e) => e.included).map((e) => e.op);
-
+  const selectedOps = entries.filter((e) => e.included).map((e) => submittedOperation(e.op));
   const issue = selectionIssue(projectSnapshot, selectedOps);
 
   const updateOp = (index: number, nextOp: RoadmapPatchOp) => {
@@ -122,7 +149,7 @@ export function RoadmapPatchModal({
       index={index}
       op={entry.op}
       included={entry.included}
-      applying={applying}
+      applying={applying || !!prompt}
       decision={decision}
       workItemTitleById={workItemTitleById}
       onToggle={() => toggleInclude(index)}
@@ -131,7 +158,7 @@ export function RoadmapPatchModal({
   );
 
   const handleApply = async () => {
-    if (issue || applying || synthesizing) return;
+    if (issue || prompt || applying || synthesizing) return;
     if (selectedOps.length === 0) {
       setError('请至少勾选一项路线图变更后再应用');
       return;
@@ -158,25 +185,28 @@ export function RoadmapPatchModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={applying ? undefined : onClose}>
-      <div
-        className="modal-card modal-card-wide"
-        role="dialog"
-        aria-modal="true"
-        aria-label="审阅路线图变更"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <dialog
+      ref={dialog}
+      className="draft-dialog patch-dialog"
+      aria-label="审阅路线图变更"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (prompt) setPrompt(null);
+        else requestAction('close');
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) requestAction('close');
+      }}
+    >
+      <div className="modal-card modal-card-wide">
         <div className="modal-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <FileDiff size={17} style={{ color: 'var(--accent-primary)' }} />
-            <h3>审阅路线图 · {projectSnapshot.project.name}</h3>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <h3><FileDiff size={17} />审阅路线图 · {projectSnapshot.project.name}</h3>
+          <div className="draft-tools">
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={synthesizing || applying}
-              onClick={() => void runSynthesis()}
+              disabled={synthesizing || applying || !!prompt}
+              onClick={() => requestAction('replace')}
             >
               <RefreshCw size={12} className={synthesizing ? 'spin' : ''} />
               <span>重新提炼</span>
@@ -184,8 +214,8 @@ export function RoadmapPatchModal({
             <button
               type="button"
               className="icon-btn"
-              onClick={onClose}
-              disabled={applying}
+              onClick={() => requestAction('close')}
+              disabled={applying || !!prompt}
               aria-label="关闭"
               title="关闭 (Esc)"
             >
@@ -203,37 +233,19 @@ export function RoadmapPatchModal({
           </div>
 
           {decision.supersedes_decision_id && <p>{decision.content}</p>}
-          {provenance && entries.length > 0 && (
-            <div className="ai-provenance-box">
-              <div className="ai-provenance-head">
-                <span className="ai-provenance-badge">
-                  <Sparkles size={12} />
-                  {provenance.synthesizer === 'local_runner' ? '本地规则' : provenance.synthesizer}
-                </span>
-                {provenance.synthesizer !== 'local_runner' && (
-                  <span className="workflow-pill neutral">
-                    置信度 {Math.round(provenance.confidence * 100)}%
-                  </span>
-                )}
-                <span className="workflow-pill neutral">
-                  引用 {provenance.source_message_ids.length} 条消息 ·{' '}
-                  {provenance.evidence_refs.length} 项文件/证据
-                </span>
-              </div>
-              {provenance.diff_summary && (
-                <p className="ai-provenance-summary">{provenance.diff_summary}</p>
-              )}
-              {provenance.inferred_fields.length > 0 && (
-                <div className="ai-inferred-row">
-                  <span>请核对推断字段</span>
-                  {provenance.inferred_fields.map((field) => (
-                    <span key={field} className="workflow-pill amber">
-                      {field}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+          {provenance && entries.length > 0 && !synthesizing && (
+            <details className="patch-origin">
+              <summary>
+                {provenance.synthesizer === 'local_runner' ? '本地规则' : provenance.synthesizer}
+                {provenance.inferred_fields.length > 0 && ` · 请核对 ${provenance.inferred_fields.length} 项推断`}
+                {' · 查看依据'}
+              </summary>
+              {provenance.diff_summary && <p>{provenance.diff_summary}</p>}
+              {provenance.source_message_ids.length > 0 && <p>引用 {provenance.source_message_ids.length} 条消息</p>}
+              {provenance.evidence_refs.length > 0 && <p>引用 {provenance.evidence_refs.length} 项文件或证据</p>}
+              {provenance.synthesizer !== 'local_runner' && <p>置信度 {Math.round(provenance.confidence * 100)}%</p>}
+              {provenance.inferred_fields.map((field) => <p key={field}>{inferredLabel(field)}</p>)}
+            </details>
           )}
 
           {synthesizing ? (
@@ -260,27 +272,44 @@ export function RoadmapPatchModal({
               ) : entries.map(renderCard)}
             </div>
           )}
-
-          {(issue || error) && <div role="alert" className="connect-error">{issue || error}</div>}
         </div>
-
-        <div className="modal-footer">
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={applying}>
-            {synthesizing || error ? '关闭' : '保持路线图不变'}
-          </button>
-          {entries.length > 0 && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={synthesizing || applying || !!issue || selectedOps.length === 0}
-              onClick={() => void handleApply()}
-            >
-              <CheckCircle2 size={14} />
-              <span>{applying ? '应用中…' : `应用 ${selectedOps.length} 项变更`}</span>
+        {!synthesizing && (issue || error) && (
+          <div role="alert" className="connect-error patch-error">{issue || error}</div>
+        )}
+        {prompt ? (
+          <div className="modal-footer draft-replace" role="group" aria-label="确认放弃修改">
+            <span>{prompt === 'close' ? '关闭会丢失未应用的修改。' : '重新提炼会替换你的修改。'}</span>
+            <button type="button" className="btn btn-secondary" autoFocus onClick={() => setPrompt(null)}>继续编辑</button>
+            <button type="button" className="btn btn-primary"
+              onClick={() => prompt === 'close' ? onClose() : void runSynthesis()}>
+              {prompt === 'close' ? '放弃修改' : '替换并重新提炼'}
             </button>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={() => requestAction('close')} disabled={applying}>
+              {synthesizing || (error && !entries.length) ? '关闭' : '保持路线图不变'}
+            </button>
+            {entries.length > 0 && !synthesizing && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={applying || !!issue || selectedOps.length === 0}
+                onClick={() => void handleApply()}
+              >
+                <CheckCircle2 size={14} />
+                <span>{applying ? '应用中…' : `应用 ${selectedOps.length} 项变更`}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
-    </div>
+    </dialog>
   );
+}
+
+function inferredLabel(field: string) {
+  const match = field.match(/^work_items\[(\d+)\]\.(uncertainty|depends_on_work_item_ids)$/);
+  if (match) return `工单 ${Number(match[1]) + 1} · ${match[2] === 'uncertainty' ? '不确定性' : '前置依赖'}`;
+  return /^milestones\[\d+\]$/.test(field) ? '新增里程碑' : field;
 }

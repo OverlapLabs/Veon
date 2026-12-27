@@ -6279,6 +6279,26 @@ code {
   margin-left: auto;
 }
 
+.patch-dialog .modal-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.patch-dialog .modal-head h3 svg { flex: none; color: var(--accent-primary); }
+.patch-dialog .modal-footer { flex-wrap: wrap; }
+.patch-dialog .patch-error { margin: 0 24px 12px; max-height: 16vh; overflow: auto; overflow-wrap: anywhere; }
+.patch-origin { color: var(--text-secondary); font-size: 12px; }
+.patch-origin summary { cursor: pointer; }
+.patch-origin summary:hover { color: var(--accent-primary); }
+.patch-origin p { margin: 5px 0 0 14px; }
+@media (max-width: 600px) {
+  .patch-dialog :is(.modal-head, .modal-footer, .roadmap-review) { padding: 12px; gap: 8px; }
+  .patch-dialog .modal-head h3 { font-size: 14px; }
+  .patch-dialog .modal-head .draft-tools { flex-shrink: 0; }
+  .patch-dialog .patch-error { margin: 0 12px 8px; }
+  .patch-dialog .patch-diff-fields .field-row { display: grid; grid-template-columns: minmax(0, 1fr); }
+}
 .roadmap-review {
   overflow-wrap: anywhere;
 }
@@ -6329,9 +6349,10 @@ code {
   gap: 8px;
 }
 
-.patch-diff-card.excluded {
-  opacity: 0.52;
-}
+.patch-diff-card.excluded { background: var(--bg-subtle); color: var(--text-secondary); }
+.patch-diff-head > .muted { white-space: nowrap; }
+.patch-diff-check { min-width: 0; }
+.patch-diff-check input { flex: none; }
 
 .patch-diff-head {
   display: flex;
@@ -6348,6 +6369,10 @@ code {
 }
 
 .patch-diff-fields {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
