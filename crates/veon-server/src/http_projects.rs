@@ -5,14 +5,14 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use chrono::Utc;
 use veon_protocol::{
-    ApplyRoadmapPatchRequest, CreateMilestoneRequest, CreateProjectRequest, CreateWorkItemRequest,
-    Milestone, MilestoneId, Project, ProjectId, ProjectResponse, ProjectSnapshot, RoadmapPatch,
-    RoadmapPatchId, RoadmapPatchOp, UncertaintyLevel, UpdateWorkItemRequest, WorkItem, WorkItemId,
-    WorkItemStatus,
+    CreateMilestoneRequest, CreateProjectRequest, CreateWorkItemRequest, Milestone, MilestoneId,
+    Project, ProjectId, ProjectResponse, ProjectSnapshot, UncertaintyLevel, UpdateWorkItemRequest,
+    WorkItem, WorkItemId, WorkItemStatus,
 };
 
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
+use crate::http_project_patches::{has_verified_evidence, validate_dependencies};
 
 pub(crate) async fn list_projects(
     State(state): State<Arc<AppState>>,
@@ -148,7 +148,19 @@ pub(crate) async fn update_work_item(
     if req.clear_milestone != Some(true) {
         validate_milestone(&snapshot, req.milestone_id)?;
     }
+    if let Some(ref deps) = req.depends_on_work_item_ids {
+        validate_dependencies(&snapshot, Some(work_item_id), deps)?;
+    }
     let item = find_work_item(&mut snapshot, work_item_id)?;
+    apply_work_item_updates(item, req)?;
+    save_updated_snapshot(&state, &mut snapshot).await?;
+    Ok(Json(snapshot.into()))
+}
+
+fn apply_work_item_updates(
+    item: &mut WorkItem,
+    req: UpdateWorkItemRequest,
+) -> Result<(), ServerError> {
     if let Some(title) = req.title {
         let trimmed = title.trim().to_owned();
         if trimmed.is_empty() {
@@ -163,41 +175,37 @@ pub(crate) async fn update_work_item(
         }
         item.target_outcome = trimmed;
     }
+    if let Some(criteria) = req.acceptance_criteria {
+        item.acceptance_criteria = criteria;
+    }
     if req.clear_milestone == Some(true) {
         item.milestone_id = None;
     } else if let Some(milestone_id) = req.milestone_id {
         item.milestone_id = Some(milestone_id);
     }
+    if req.clear_owner == Some(true) {
+        item.owner_user_id = None;
+    } else if let Some(owner) = req.owner_user_id {
+        item.owner_user_id = Some(owner);
+    }
+    if let Some(deps) = req.depends_on_work_item_ids {
+        item.depends_on_work_item_ids = deps;
+    }
+    if let Some(effort) = req.effort_estimate {
+        item.effort_estimate = trim(Some(effort));
+    }
+    if let Some(uncertainty) = req.uncertainty {
+        item.uncertainty = uncertainty;
+    }
     if let Some(status) = req.status {
+        if status == WorkItemStatus::Verified && !has_verified_evidence(item) {
+            return Err(invalid_patch(
+                "a work item needs at least one verified evidence before it can be marked verified",
+            ));
+        }
         item.status = status;
     }
-    save_updated_snapshot(&state, &mut snapshot).await?;
-    Ok(Json(snapshot.into()))
-}
-
-pub(crate) async fn apply_roadmap_patch(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(project_id): Path<ProjectId>,
-    Json(req): Json<ApplyRoadmapPatchRequest>,
-) -> Result<Json<ProjectResponse>, ServerError> {
-    let user = authenticate_headers(&state, &headers).await?;
-    let mut snapshot = load_owned_project(&state, project_id, user.user_id).await?;
-    for operation in &req.operations {
-        apply_operation(&mut snapshot, operation)?;
-    }
-    let patch = RoadmapPatch {
-        id: RoadmapPatchId::new(),
-        project_id,
-        source_decision_id: req.source_decision_id,
-        operations: req.operations,
-        ai_provenance: req.ai_provenance,
-        rolled_back_at: None,
-        created_at: Utc::now(),
-    };
-    snapshot.patches.push(patch);
-    save_updated_snapshot(&state, &mut snapshot).await?;
-    Ok(Json(snapshot.into()))
+    Ok(())
 }
 
 pub(crate) async fn load_owned_project(
@@ -231,79 +239,7 @@ pub(crate) async fn save_updated_snapshot(
         .await
 }
 
-fn apply_operation(
-    snapshot: &mut ProjectSnapshot,
-    operation: &RoadmapPatchOp,
-) -> Result<(), ServerError> {
-    match operation {
-        RoadmapPatchOp::CreateMilestone(milestone) => {
-            if milestone.project_id != snapshot.project.id {
-                return Err(invalid_patch("milestone belongs to another project"));
-            }
-            snapshot.milestones.push(milestone.clone());
-        }
-        RoadmapPatchOp::CreateWorkItem(item) => {
-            if item.project_id != snapshot.project.id {
-                return Err(invalid_patch("work item belongs to another project"));
-            }
-            validate_dependencies(snapshot, None, &item.depends_on_work_item_ids)?;
-            snapshot.work_items.push(item.clone());
-        }
-        RoadmapPatchOp::UpdateWorkItemScope {
-            work_item_id,
-            target_outcome,
-            acceptance_criteria,
-        } => {
-            let item = find_work_item(snapshot, *work_item_id)?;
-            item.target_outcome.clone_from(target_outcome);
-            item.acceptance_criteria.clone_from(acceptance_criteria);
-        }
-        RoadmapPatchOp::UpdateDependencies {
-            work_item_id,
-            depends_on_work_item_ids,
-        } => {
-            validate_dependencies(snapshot, Some(*work_item_id), depends_on_work_item_ids)?;
-            find_work_item(snapshot, *work_item_id)?
-                .depends_on_work_item_ids
-                .clone_from(depends_on_work_item_ids);
-        }
-        RoadmapPatchOp::ReassignOwner {
-            work_item_id,
-            owner_user_id,
-        } => {
-            find_work_item(snapshot, *work_item_id)?.owner_user_id = *owner_user_id;
-        }
-        RoadmapPatchOp::MarkBlocked {
-            work_item_id,
-            reason,
-        } => {
-            if reason.trim().is_empty() {
-                return Err(invalid_patch("blocked reason cannot be empty"));
-            }
-            find_work_item(snapshot, *work_item_id)?.status = WorkItemStatus::Blocked;
-        }
-        RoadmapPatchOp::CloseOrCancelWorkItem {
-            work_item_id,
-            cancelled,
-            ..
-        } => {
-            let item = find_work_item(snapshot, *work_item_id)?;
-            if !cancelled && item.verification_evidences.is_empty() {
-                return Err(invalid_patch(
-                    "a work item needs verification evidence before it can be verified",
-                ));
-            }
-            item.status = if *cancelled {
-                WorkItemStatus::Cancelled
-            } else {
-                WorkItemStatus::Verified
-            };
-        }
-    }
-    Ok(())
-}
-
-fn find_work_item(
+pub(crate) fn find_work_item(
     snapshot: &mut ProjectSnapshot,
     id: WorkItemId,
 ) -> Result<&mut WorkItem, ServerError> {
@@ -322,19 +258,6 @@ fn validate_milestone(
         && !snapshot.milestones.iter().any(|item| item.id == id)
     {
         return Err(invalid_patch(format!("milestone {id} not found")));
-    }
-    Ok(())
-}
-
-fn validate_dependencies(
-    snapshot: &ProjectSnapshot,
-    current: Option<WorkItemId>,
-    ids: &[WorkItemId],
-) -> Result<(), ServerError> {
-    for id in ids {
-        if current == Some(*id) || !snapshot.work_items.iter().any(|item| item.id == *id) {
-            return Err(invalid_patch(format!("invalid work item dependency {id}")));
-        }
     }
     Ok(())
 }

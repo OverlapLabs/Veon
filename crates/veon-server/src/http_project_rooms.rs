@@ -4,9 +4,10 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use veon_protocol::{
-    DEFAULT_TURN_LIMIT, LinkProjectRoomRequest, LinkWorkItemRoomRequest, ParticipantId,
-    ParticipantKind, ParticipantStatus, ParticipantSummary, ProjectId, ProjectResponse, RoomId,
-    RoomMode, RoomSnapshotPayload, UserId, WorkItemId,
+    CheckpointKind, CreateCheckpointRequest, DEFAULT_TURN_LIMIT, DecisionId, DecisionRecord,
+    EvidenceRecord, LinkProjectRoomRequest, LinkWorkItemRoomRequest, ParticipantId,
+    ParticipantKind, ParticipantStatus, ParticipantSummary, ProjectId, ProjectResponse,
+    ProjectSnapshot, RoomId, RoomMode, RoomSnapshotPayload, UserId, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -25,7 +26,12 @@ pub(crate) async fn create_work_item_room(
         .work_items
         .iter()
         .find(|item| item.id == work_item_id)
+        .cloned()
         .ok_or_else(|| invalid_patch(format!("work item {work_item_id} not found")))?;
+
+    let (inherited_decisions, upstream_evidences) =
+        collect_upstream_context(&state, &project, work_item_id).await?;
+
     if let Some(room_id) = item.task_room_id {
         let handle = require_room(&state, room_id).await?;
         let snap = handle.snapshot(None).await?;
@@ -35,9 +41,11 @@ pub(crate) async fn create_work_item_room(
             handle
                 .link_project(Some(project_id), Some(work_item_id))
                 .await?;
-            return Ok(Json(handle.snapshot(None).await?));
         }
-        return Ok(Json(snap));
+        handle
+            .set_upstream_context(inherited_decisions, upstream_evidences)
+            .await?;
+        return Ok(Json(handle.snapshot(None).await?));
     }
 
     let title = format!("{} · {}", project.project.name, item.title);
@@ -64,16 +72,37 @@ pub(crate) async fn create_work_item_room(
             has_approved_context: false,
         })
         .await?;
-    let item = project
+    let item_mut = project
         .work_items
         .iter_mut()
         .find(|item| item.id == work_item_id)
         .ok_or_else(|| invalid_patch(format!("work item {work_item_id} not found")))?;
-    item.task_room_id = Some(handle.room_id());
+    item_mut.task_room_id = Some(handle.room_id());
     save_updated_snapshot(&state, &mut project).await?;
     handle
         .link_project(Some(project_id), Some(work_item_id))
         .await?;
+
+    if !inherited_decisions.is_empty() || !upstream_evidences.is_empty() {
+        let summary = format!(
+            "预载 {} 条上游生效决策与 {} 条前置验收证据（不复制上游原始聊天记录）。",
+            inherited_decisions.len(),
+            upstream_evidences.len()
+        );
+        handle
+            .set_upstream_context(inherited_decisions, upstream_evidences)
+            .await?;
+        let _ = handle
+            .create_checkpoint(CreateCheckpointRequest {
+                kind: CheckpointKind::Artifact,
+                title: "上游契约已预载".to_owned(),
+                summary,
+                source_message_ids: Vec::new(),
+                ai_provenance: None,
+            })
+            .await;
+    }
+
     Ok(Json(handle.snapshot(None).await?))
 }
 
@@ -171,8 +200,13 @@ pub(crate) async fn link_work_item_room(
         }
     }
 
+    let (inherited_decisions, upstream_evidences) =
+        collect_upstream_context(&state, &project, work_item_id).await?;
     handle
         .link_project(Some(project_id), Some(work_item_id))
+        .await?;
+    handle
+        .set_upstream_context(inherited_decisions, upstream_evidences)
         .await?;
     Ok(Json(handle.snapshot(None).await?))
 }
@@ -198,9 +232,62 @@ pub(crate) async fn unlink_work_item_room(
         let snap = handle.snapshot(None).await?;
         if snap.room.work_item_id == Some(work_item_id) {
             handle.link_project(snap.room.project_id, None).await?;
+            handle.set_upstream_context(Vec::new(), Vec::new()).await?;
         }
     }
     Ok(Json(project.into()))
+}
+
+async fn collect_upstream_context(
+    state: &AppState,
+    project: &ProjectSnapshot,
+    work_item_id: WorkItemId,
+) -> Result<(Vec<DecisionRecord>, Vec<EvidenceRecord>), ServerError> {
+    let Some(item) = project.work_items.iter().find(|w| w.id == work_item_id) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let mut decision_ids: Vec<DecisionId> = item.linked_decision_ids.clone();
+    let mut evidences = Vec::new();
+    let mut dep_room_ids = Vec::new();
+
+    for dep_id in &item.depends_on_work_item_ids {
+        if let Some(dep) = project.work_items.iter().find(|w| w.id == *dep_id) {
+            for &did in &dep.linked_decision_ids {
+                if !decision_ids.contains(&did) {
+                    decision_ids.push(did);
+                }
+            }
+            for ev in &dep.verification_evidences {
+                if !evidences.iter().any(|e: &EvidenceRecord| e.id == ev.id) {
+                    evidences.push(ev.clone());
+                }
+            }
+            if let Some(dep_room) = dep.task_room_id {
+                dep_room_ids.push(dep_room);
+            }
+        }
+    }
+
+    let mut inherited: Vec<DecisionRecord> = state
+        .rooms
+        .repository()
+        .load_decisions_by_ids(&decision_ids)
+        .await?
+        .into_iter()
+        .filter(|d| d.status.is_effective_baseline())
+        .collect();
+
+    for dep_room_id in dep_room_ids {
+        if let Some(dep_handle) = state.rooms.get_room(dep_room_id).await? {
+            let dep_snap = dep_handle.snapshot(None).await?;
+            for d in dep_snap.decisions {
+                if d.status.is_effective_baseline() && !inherited.iter().any(|x| x.id == d.id) {
+                    inherited.push(d);
+                }
+            }
+        }
+    }
+    Ok((inherited, evidences))
 }
 
 async fn detach_room_from_project(

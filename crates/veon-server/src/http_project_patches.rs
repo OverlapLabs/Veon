@@ -1,0 +1,241 @@
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use chrono::Utc;
+use veon_protocol::{
+    AddEvidenceRequest, ApplyRoadmapPatchRequest, DecisionId, EvidenceId, EvidenceRecord,
+    ProjectId, ProjectResponse, ProjectSnapshot, RoadmapPatch, RoadmapPatchId, RoadmapPatchOp,
+    VerificationStatus, WorkItem, WorkItemId, WorkItemStatus,
+};
+
+use crate::error::ServerError;
+use crate::http::{AppState, authenticate_headers};
+use crate::http_projects::{
+    find_work_item, invalid_patch, load_owned_project, save_updated_snapshot,
+};
+
+pub(crate) async fn add_work_item_evidence(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((project_id, work_item_id)): Path<(ProjectId, WorkItemId)>,
+    Json(req): Json<AddEvidenceRequest>,
+) -> Result<Json<ProjectResponse>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let mut snapshot = load_owned_project(&state, project_id, user.user_id).await?;
+    if req.kind.trim().is_empty()
+        || req.reference.trim().is_empty()
+        || req.summary.trim().is_empty()
+    {
+        return Err(invalid_patch(
+            "evidence kind, reference, and summary cannot be empty",
+        ));
+    }
+    let evidence = EvidenceRecord {
+        id: EvidenceId::new(),
+        kind: req.kind.trim().to_owned(),
+        reference: req.reference.trim().to_owned(),
+        summary: req.summary.trim().to_owned(),
+        verification_status: req
+            .verification_status
+            .unwrap_or(VerificationStatus::Verified),
+        created_at: Utc::now(),
+    };
+    state.rooms.repository().save_evidence(&evidence).await?;
+    let item = find_work_item(&mut snapshot, work_item_id)?;
+    item.verification_evidences.push(evidence);
+    save_updated_snapshot(&state, &mut snapshot).await?;
+    Ok(Json(snapshot.into()))
+}
+
+pub(crate) async fn apply_roadmap_patch(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(project_id): Path<ProjectId>,
+    Json(req): Json<ApplyRoadmapPatchRequest>,
+) -> Result<Json<ProjectResponse>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let snapshot = load_owned_project(&state, project_id, user.user_id).await?;
+    if req.operations.is_empty() {
+        return Err(invalid_patch(
+            "roadmap patch must include at least one operation",
+        ));
+    }
+
+    let backup = (snapshot.milestones.clone(), snapshot.work_items.clone());
+    let mut staged = snapshot;
+    for operation in &req.operations {
+        apply_operation(&mut staged, req.source_decision_id, operation)?;
+    }
+
+    let patch = RoadmapPatch {
+        id: RoadmapPatchId::new(),
+        project_id,
+        source_decision_id: req.source_decision_id,
+        operations: req.operations,
+        ai_provenance: req.ai_provenance,
+        rolled_back_at: None,
+        created_at: Utc::now(),
+    };
+    let patch_id = patch.id;
+    staged.patches.push(patch);
+    save_updated_snapshot(&state, &mut staged).await?;
+    state
+        .rooms
+        .repository()
+        .save_roadmap_patch_backup(patch_id, &backup)
+        .await?;
+    Ok(Json(staged.into()))
+}
+
+pub(crate) async fn rollback_roadmap_patch(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((project_id, patch_id)): Path<(ProjectId, RoadmapPatchId)>,
+) -> Result<Json<ProjectResponse>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let mut snapshot = load_owned_project(&state, project_id, user.user_id).await?;
+    let patch = snapshot
+        .patches
+        .iter()
+        .find(|p| p.id == patch_id)
+        .ok_or_else(|| ServerError::NotFound(format!("roadmap patch {patch_id} not found")))?;
+    if patch.rolled_back_at.is_some() {
+        return Err(invalid_patch("roadmap patch has already been rolled back"));
+    }
+
+    let (prev_milestones, prev_work_items) = state
+        .rooms
+        .repository()
+        .load_roadmap_patch_backup(patch_id)
+        .await?
+        .ok_or_else(|| {
+            invalid_patch("rollback snapshot is not available for this roadmap patch")
+        })?;
+
+    snapshot.milestones = prev_milestones;
+    snapshot.work_items = prev_work_items;
+    if let Some(target_patch) = snapshot.patches.iter_mut().find(|p| p.id == patch_id) {
+        target_patch.rolled_back_at = Some(Utc::now());
+    }
+    save_updated_snapshot(&state, &mut snapshot).await?;
+    Ok(Json(snapshot.into()))
+}
+
+fn apply_operation(
+    snapshot: &mut ProjectSnapshot,
+    source_decision_id: DecisionId,
+    operation: &RoadmapPatchOp,
+) -> Result<(), ServerError> {
+    match operation {
+        RoadmapPatchOp::CreateMilestone(milestone) => {
+            if milestone.project_id != snapshot.project.id {
+                return Err(invalid_patch("milestone belongs to another project"));
+            }
+            snapshot.milestones.push(milestone.clone());
+        }
+        RoadmapPatchOp::CreateWorkItem(item) => {
+            if item.project_id != snapshot.project.id {
+                return Err(invalid_patch("work item belongs to another project"));
+            }
+            validate_dependencies(snapshot, Some(item.id), &item.depends_on_work_item_ids)?;
+            let mut next_item = item.clone();
+            if !next_item.linked_decision_ids.contains(&source_decision_id) {
+                next_item.linked_decision_ids.push(source_decision_id);
+            }
+            snapshot.work_items.push(next_item);
+        }
+        RoadmapPatchOp::UpdateWorkItemScope {
+            work_item_id,
+            target_outcome,
+            acceptance_criteria,
+        } => {
+            let item = find_work_item(snapshot, *work_item_id)?;
+            item.target_outcome.clone_from(target_outcome);
+            item.acceptance_criteria.clone_from(acceptance_criteria);
+        }
+        RoadmapPatchOp::UpdateDependencies {
+            work_item_id,
+            depends_on_work_item_ids,
+        } => {
+            validate_dependencies(snapshot, Some(*work_item_id), depends_on_work_item_ids)?;
+            find_work_item(snapshot, *work_item_id)?
+                .depends_on_work_item_ids
+                .clone_from(depends_on_work_item_ids);
+        }
+        RoadmapPatchOp::ReassignOwner {
+            work_item_id,
+            owner_user_id,
+        } => {
+            find_work_item(snapshot, *work_item_id)?.owner_user_id = *owner_user_id;
+        }
+        RoadmapPatchOp::MarkBlocked {
+            work_item_id,
+            reason,
+        } => {
+            if reason.trim().is_empty() {
+                return Err(invalid_patch("blocked reason cannot be empty"));
+            }
+            find_work_item(snapshot, *work_item_id)?.status = WorkItemStatus::Blocked;
+        }
+        RoadmapPatchOp::CloseOrCancelWorkItem {
+            work_item_id,
+            cancelled,
+            ..
+        } => {
+            let item = find_work_item(snapshot, *work_item_id)?;
+            if !cancelled && !has_verified_evidence(item) {
+                return Err(invalid_patch(
+                    "a work item needs verified evidence before it can be verified",
+                ));
+            }
+            item.status = if *cancelled {
+                WorkItemStatus::Cancelled
+            } else {
+                WorkItemStatus::Verified
+            };
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn has_verified_evidence(item: &WorkItem) -> bool {
+    item.verification_evidences
+        .iter()
+        .any(|ev| ev.verification_status == VerificationStatus::Verified)
+}
+
+/// Validates that all dependency IDs exist in the project and introduce no cycles.
+pub(crate) fn validate_dependencies(
+    snapshot: &ProjectSnapshot,
+    current: Option<WorkItemId>,
+    ids: &[WorkItemId],
+) -> Result<(), ServerError> {
+    for id in ids {
+        if current == Some(*id) || !snapshot.work_items.iter().any(|item| item.id == *id) {
+            return Err(invalid_patch(format!("invalid work item dependency {id}")));
+        }
+    }
+    if let Some(node_id) = current {
+        let mut visited = HashSet::new();
+        let mut queue: VecDeque<WorkItemId> = ids.iter().copied().collect();
+        while let Some(dep_id) = queue.pop_front() {
+            if dep_id == node_id {
+                return Err(invalid_patch(
+                    "circular work item dependency is not allowed",
+                ));
+            }
+            if !visited.insert(dep_id) {
+                continue;
+            }
+            if let Some(dep_item) = snapshot.work_items.iter().find(|item| item.id == dep_id) {
+                for &next_dep in &dep_item.depends_on_work_item_ids {
+                    queue.push_back(next_dep);
+                }
+            }
+        }
+    }
+    Ok(())
+}

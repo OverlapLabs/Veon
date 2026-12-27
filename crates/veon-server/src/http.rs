@@ -22,13 +22,16 @@ use crate::http_decisions::{
     update_room_governance, upsert_decision_draft, verify_decision,
 };
 use crate::http_participants::{detach_participant, upsert_participant};
+use crate::http_project_patches::{
+    add_work_item_evidence, apply_roadmap_patch, rollback_roadmap_patch,
+};
 use crate::http_project_rooms::{
     create_work_item_room, link_project_room, link_work_item_room, unlink_project_room,
     unlink_work_item_room,
 };
 use crate::http_projects::{
-    apply_roadmap_patch, create_milestone, create_project, create_work_item, get_project,
-    list_projects, update_work_item,
+    create_milestone, create_project, create_work_item, get_project, list_projects,
+    update_work_item,
 };
 use crate::http_rooms::{
     archive_room, create_invite, join_room, list_rooms, publish_context, require_human_member,
@@ -120,6 +123,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             patch(update_work_item),
         )
         .route(
+            "/api/v1/projects/{project_id}/work-items/{work_item_id}/evidences",
+            post(add_work_item_evidence),
+        )
+        .route(
             "/api/v1/projects/{project_id}/work-items/{work_item_id}/room",
             post(create_work_item_room).delete(unlink_work_item_room),
         )
@@ -130,6 +137,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/projects/{project_id}/patches",
             post(apply_roadmap_patch),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/patches/{patch_id}/rollback",
+            post(rollback_roadmap_patch),
         )
         .route("/ws", get(ws_upgrade))
         .layer(CorsLayer::permissive())

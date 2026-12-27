@@ -360,6 +360,37 @@ async fn work_item_update_edits_fields_status_and_milestone() -> Result<()> {
     assert_eq!(wi.status, WorkItemStatus::InProgress);
     assert_eq!(wi.milestone_id, Some(milestone_id));
 
+    // Verified transition MUST be rejected without verified evidence.
+    let unverified_reject = server
+        .client
+        .patch(server.url(&format!(
+            "/api/v1/projects/{project_id}/work-items/{work_item_id}"
+        )))
+        .bearer_auth(owner)
+        .json(&json!({"clear_milestone": true, "status": "verified"}))
+        .send()
+        .await?;
+    assert_eq!(unverified_reject.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    // Attach verified evidence, then verify work item cleanly.
+    let with_evidence: ProjectResponse = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/evidences"),
+            owner,
+            json!({
+                "kind": "test_pass",
+                "reference": "cargo test project_api",
+                "summary": "All work item tests pass"
+            }),
+        )
+        .await?;
+    assert_eq!(
+        with_evidence.snapshot.work_items[0]
+            .verification_evidences
+            .len(),
+        1
+    );
+
     let cleared: ProjectResponse = server
         .patch(
             &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}"),
@@ -383,5 +414,163 @@ async fn work_item_update_edits_fields_status_and_milestone() -> Result<()> {
         .send()
         .await?;
     assert_eq!(bad.status(), reqwest::StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+fn build_work_item_op(
+    item_id: WorkItemId,
+    project_id: veon_protocol::ProjectId,
+    title: &str,
+    outcome: &str,
+    depends_on: &[WorkItemId],
+) -> Value {
+    json!({
+        "CreateWorkItem": {
+            "id": item_id,
+            "project_id": project_id,
+            "milestone_id": null,
+            "title": title,
+            "target_outcome": outcome,
+            "acceptance_criteria": ["verified tests"],
+            "status": "ready",
+            "owner_user_id": null,
+            "linked_decision_ids": [],
+            "task_room_id": null,
+            "depends_on_work_item_ids": depends_on,
+            "deliverables": [],
+            "verification_evidences": [],
+            "effort_estimate": "1d",
+            "uncertainty": "low"
+        }
+    })
+}
+
+async fn create_confirmed_upstream_decision(
+    server: &TestServer,
+    owner: &str,
+    project_id: veon_protocol::ProjectId,
+) -> Result<veon_protocol::DecisionRecord> {
+    let upstream_room: RoomSnapshotPayload = server
+        .post(
+            "/api/v1/rooms",
+            owner,
+            json!({"title": "Architecture Alignment", "project_id": project_id}),
+        )
+        .await?;
+    let draft: veon_protocol::DecisionRecord = server
+        .post(
+            &format!("/api/v1/rooms/{}/decisions/draft", upstream_room.room.id),
+            owner,
+            json!({
+                "title": "Use cursor pagination",
+                "content": "Expose next_cursor on feed API."
+            }),
+        )
+        .await?;
+    server
+        .post(
+            &format!(
+                "/api/v1/rooms/{}/decisions/{}/confirm",
+                upstream_room.room.id, draft.id
+            ),
+            owner,
+            json!({}),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn roadmap_patch_rollback_cycle_guard_and_upstream_inheritance() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name": "Veon v2"}))
+        .await?;
+    let project_id = created.snapshot.project.id;
+    let confirmed = create_confirmed_upstream_decision(&server, owner, project_id).await?;
+
+    let project_with_ledger: ProjectResponse = server
+        .get(&format!("/api/v1/projects/{project_id}"), owner)
+        .await?;
+    assert!(
+        project_with_ledger
+            .snapshot
+            .decisions
+            .iter()
+            .any(|d| d.id == confirmed.id)
+    );
+
+    let backend_item_id = WorkItemId::new();
+    let desktop_item_id = WorkItemId::new();
+    let patched: ProjectResponse = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/patches"),
+            owner,
+            json!({
+                "source_decision_id": confirmed.id,
+                "operations": [
+                    build_work_item_op(backend_item_id, project_id, "Backend cursor API", "Serve next_cursor", &[]),
+                    build_work_item_op(desktop_item_id, project_id, "Desktop infinite scroll", "Consume next_cursor", &[backend_item_id])
+                ]
+            }),
+        )
+        .await?;
+    assert_eq!(patched.snapshot.work_items.len(), 2);
+    assert!(
+        patched.snapshot.work_items[0]
+            .linked_decision_ids
+            .contains(&confirmed.id)
+    );
+    let patch_id = patched.snapshot.patches[0].id;
+
+    let cycle = server
+        .client
+        .patch(server.url(&format!(
+            "/api/v1/projects/{project_id}/work-items/{backend_item_id}"
+        )))
+        .bearer_auth(owner)
+        .json(&json!({"depends_on_work_item_ids": [desktop_item_id]}))
+        .send()
+        .await?;
+    assert_eq!(cycle.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let _ev: ProjectResponse = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/work-items/{backend_item_id}/evidences"),
+            owner,
+            json!({
+                "kind": "pr_merged",
+                "reference": "PR #42",
+                "summary": "Backend cursor API merged"
+            }),
+        )
+        .await?;
+    let downstream_room: RoomSnapshotPayload = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/work-items/{desktop_item_id}/room"),
+            owner,
+            json!({}),
+        )
+        .await?;
+    assert!(
+        downstream_room
+            .inherited_decisions
+            .iter()
+            .any(|d| d.id == confirmed.id)
+    );
+    assert_eq!(downstream_room.upstream_evidences.len(), 1);
+    assert_eq!(downstream_room.messages.len(), 0);
+    assert_eq!(downstream_room.checkpoints.len(), 1);
+
+    let rolled_back: ProjectResponse = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/patches/{patch_id}/rollback"),
+            owner,
+            json!({}),
+        )
+        .await?;
+    assert_eq!(rolled_back.snapshot.work_items.len(), 0);
+    assert!(rolled_back.snapshot.patches[0].rolled_back_at.is_some());
     Ok(())
 }
