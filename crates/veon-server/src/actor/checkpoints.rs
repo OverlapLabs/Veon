@@ -97,17 +97,6 @@ impl RoomActor {
         }
     }
 
-    pub(super) async fn create_checkpoint(
-        &mut self,
-        kind: CheckpointKind,
-        title: String,
-        summary: String,
-        source_message_ids: Vec<MessageId>,
-    ) -> Result<Checkpoint, ServerError> {
-        self.create_checkpoint_with_provenance(kind, title, summary, source_message_ids, None)
-            .await
-    }
-
     pub(super) async fn create_checkpoint_with_provenance(
         &mut self,
         kind: CheckpointKind,

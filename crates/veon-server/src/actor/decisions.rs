@@ -4,8 +4,8 @@ use chrono::Utc;
 use veon_protocol::{
     CheckpointKind, ConfirmDecisionRequest, DecisionAck, DecisionAckStatus, DecisionId,
     DecisionRecord, DecisionStatus, DecisionStatusPayload, HandoffCreatedPayload, MessageKind,
-    OrchestratorError, ParticipantId, ParticipantKind, ParticipantSummary, RoomState, UserId,
-    WsEvent,
+    OrchestratorError, ParticipantId, ParticipantKind, ParticipantSummary, RoomMessage, RoomState,
+    UserId, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -13,6 +13,7 @@ use crate::actor::decision_lifecycle::{decision_sync_payload, matches_assignment
 use crate::actor::governance::check_confirm_authorization;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
+use crate::repo::DecisionConfirmation;
 
 impl RoomActor {
     pub(super) fn require_finished_turns(&self) -> Result<(), ServerError> {
@@ -55,23 +56,22 @@ impl RoomActor {
         // Reject the entire request before changing a baseline or sealing a round.
         let requested = req.handoff_participant_ids.as_deref().unwrap_or_default();
         let target_agents = self.handoff_targets(&confirmed, requested)?;
-        if let Some(old_id) = confirmed.supersedes_decision_id {
-            self.mark_decision_superseded(old_id).await?;
-        }
-
+        let previous = confirmed
+            .supersedes_decision_id
+            .map(|id| self.superseded_index(id))
+            .transpose()?;
         let cp_title = if confirmed.title.trim().is_empty() {
-            "Decision confirmed".to_owned()
+            "Decision confirmed"
         } else {
-            confirmed.title.clone()
+            &confirmed.title
         };
-        let checkpoint = self
-            .create_checkpoint(
-                CheckpointKind::Decision,
-                cp_title,
-                confirmed.content.trim().to_owned(),
-                confirmed.source_message_ids.clone(),
-            )
-            .await?;
+        let checkpoint = self.prepare_checkpoint(
+            CheckpointKind::Decision,
+            cp_title,
+            &confirmed.content,
+            confirmed.source_message_ids.clone(),
+            None,
+        )?;
 
         let now = Utc::now();
         confirmed.acks = target_agents
@@ -95,12 +95,29 @@ impl RoomActor {
         if !confirmed.approved_by_user_ids.contains(&actor_user_id) {
             confirmed.approved_by_user_ids.push(actor_user_id);
         }
-        self.repo.save_decision(&confirmed).await?;
+        let message = self.confirmation_message(actor_user_id, &confirmed);
+        self.repo
+            .confirm_decision(DecisionConfirmation {
+                decision: &confirmed,
+                checkpoint: &checkpoint,
+                message: &message,
+            })
+            .await?;
+
+        if let Some(index) = previous {
+            self.decisions[index].status = DecisionStatus::Superseded;
+            self.emit(WsEvent::DecisionSuperseded(DecisionStatusPayload {
+                decision_id: self.decisions[index].id,
+                status: DecisionStatus::Superseded,
+            }));
+            self.emit(WsEvent::DecisionUpdated(self.decisions[index].clone()));
+        }
         if let Some(draft) = self.decisions.iter_mut().find(|d| d.id == decision_id) {
             draft.clone_from(&confirmed);
         }
-        self.broadcast_confirmed_decision(actor_user_id, &confirmed, &target_agents)
-            .await?;
+        self.publish_checkpoint(&checkpoint);
+        self.publish_message(&message);
+        self.broadcast_confirmed_decision(&confirmed, &target_agents);
         Ok(confirmed)
     }
 
@@ -126,34 +143,25 @@ impl RoomActor {
         Ok(targets)
     }
 
-    async fn mark_decision_superseded(&mut self, old_id: DecisionId) -> Result<(), ServerError> {
-        let Some(old) = self.decisions.iter_mut().find(|d| d.id == old_id) else {
+    fn superseded_index(&self, old_id: DecisionId) -> Result<usize, ServerError> {
+        let Some(index) = self.decisions.iter().position(|d| d.id == old_id) else {
             return Err(ServerError::NotFound(format!(
                 "superseded decision {old_id} not found"
             )));
         };
-        if !old.status.is_effective_baseline() {
+        if !self.decisions[index].status.is_effective_baseline() {
             return Err(ServerError::InvalidPayload(
                 "amend the latest confirmed version of the decision".to_owned(),
             ));
         }
-        old.status = DecisionStatus::Superseded;
-        let snapshot = old.clone();
-        self.repo.save_decision(&snapshot).await?;
-        self.emit(WsEvent::DecisionSuperseded(DecisionStatusPayload {
-            decision_id: snapshot.id,
-            status: DecisionStatus::Superseded,
-        }));
-        self.emit(WsEvent::DecisionUpdated(snapshot));
-        Ok(())
+        Ok(index)
     }
 
-    async fn broadcast_confirmed_decision(
-        &mut self,
+    fn confirmation_message(
+        &self,
         actor_user_id: UserId,
         confirmed: &DecisionRecord,
-        target_agents: &[ParticipantSummary],
-    ) -> Result<(), ServerError> {
+    ) -> RoomMessage {
         let author_participant = self
             .participants
             .iter()
@@ -168,7 +176,7 @@ impl RoomActor {
         } else {
             confirmed.content.clone()
         };
-        self.append_message(AppendMessageInput {
+        self.prepare_message(AppendMessageInput {
             sender_participant_id: author_participant,
             kind: MessageKind::Decision,
             content: message_content,
@@ -180,7 +188,13 @@ impl RoomActor {
             turn_input_seq: None,
             decision_id: Some(confirmed.id),
         })
-        .await?;
+    }
+
+    fn broadcast_confirmed_decision(
+        &self,
+        confirmed: &DecisionRecord,
+        target_agents: &[ParticipantSummary],
+    ) {
         self.emit(WsEvent::DecisionConfirmed(DecisionStatusPayload {
             decision_id: confirmed.id,
             status: confirmed.status,
@@ -188,7 +202,7 @@ impl RoomActor {
         self.emit(WsEvent::DecisionUpdated(confirmed.clone()));
 
         if target_agents.is_empty() {
-            return Ok(());
+            return;
         }
         let active_decisions = self.active_decision_baseline();
         for agent in target_agents {
@@ -202,6 +216,5 @@ impl RoomActor {
                 &active_decisions,
             )));
         }
-        Ok(())
     }
 }

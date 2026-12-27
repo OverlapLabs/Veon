@@ -622,6 +622,9 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
     Ok(())
 }
 
+#[path = "pg_persistence/confirmation.rs"]
+mod confirmation;
+
 #[path = "pg_persistence/project_lifecycle.rs"]
 mod project_lifecycle;
 

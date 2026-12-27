@@ -24,6 +24,44 @@ pub struct DeviceRecord {
 
 pub type RoadmapPatchBackup = (Vec<Milestone>, Vec<WorkItem>);
 
+/// The checkpoint, published terms (including invitations) and timeline entry
+/// become visible together. The previous ID is carried by the new decision.
+#[derive(Clone, Copy)]
+pub struct DecisionConfirmation<'a> {
+    pub decision: &'a DecisionRecord,
+    pub checkpoint: &'a Checkpoint,
+    pub message: &'a RoomMessage,
+}
+
+impl DecisionConfirmation<'_> {
+    pub(crate) fn validate(self) -> Result<(), ServerError> {
+        let Self {
+            decision,
+            checkpoint,
+            message,
+        } = self;
+        if !decision.status.is_effective_baseline()
+            || checkpoint.kind != veon_protocol::CheckpointKind::Decision
+            || !checkpoint.resets_context
+            || checkpoint.room_id != decision.room_id
+            || decision.source_checkpoint_id != Some(checkpoint.id)
+            || message.room_id != decision.room_id
+            || message.kind != veon_protocol::MessageKind::Decision
+            || message.decision_id != Some(decision.id)
+            || message.seq != checkpoint.boundary_seq.saturating_add(1)
+        {
+            return Err(ServerError::InvalidPayload(
+                "inconsistent decision confirmation".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn conflict() -> ServerError {
+        ServerError::Conflict("确认期间群聊或决策已变化，请刷新后重新核对。".to_owned())
+    }
+}
+
 /// Storage abstraction decoupling `RoomActor` orchestration from database persistence.
 #[async_trait]
 pub trait RoomRepository: Send + Sync {
@@ -46,6 +84,7 @@ pub trait RoomRepository: Send + Sync {
     async fn save_turn_run(&self, turn: &TurnRun) -> Result<(), ServerError>;
     async fn append_message(&self, message: &RoomMessage) -> Result<(), ServerError>;
     async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError>;
+    async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError>;
     async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError>;
     async fn update_decision_ack(
         &self,

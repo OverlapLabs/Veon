@@ -1,0 +1,179 @@
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use serde_json::json;
+use tokio::sync::broadcast::error::TryRecvError;
+use veon_protocol::{
+    AdapterCapabilityMode, AdapterKind, ConfirmDecisionRequest, DecisionAckStatus, DecisionId,
+    DecisionStatus, DiscussionReview, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, RoomId, RoomSnapshotPayload, UserId, WsEvent,
+};
+use veon_server::actor::{RoomActorHandle, RoomRegistry};
+use veon_server::db::connect_and_migrate;
+use veon_server::error::ServerError;
+use veon_server::repo::{InMemoryRoomRepository, RoomRepository};
+use veon_server::repo_pg::PgRoomRepository;
+
+use super::ManagedServer;
+
+async fn reload(repo: &Arc<dyn RoomRepository>, id: RoomId) -> Result<RoomActorHandle> {
+    RoomRegistry::with_repository(Arc::clone(repo))
+        .get_room(id)
+        .await?
+        .context("missing room")
+}
+
+async fn scenario(repo: Arc<dyn RoomRepository>, token: &str) -> Result<RoomId> {
+    let server = ManagedServer::start(Arc::clone(&repo), None).await?;
+    let created: RoomSnapshotPayload = server
+        .post_json("/api/v1/rooms", token, &json!({"title":"Confirmation"}))
+        .await?;
+    let human = &created.participants[0];
+    let owner = human.owner_user_id;
+    let id = created.room.id;
+    let room = reload(&repo, id).await?;
+    let agent = ParticipantId::new();
+    room.upsert_participant(ParticipantSummary {
+        id: agent,
+        kind: ParticipantKind::Agent,
+        adapter_kind: Some(AdapterKind::Codex),
+        capability_mode: Some(AdapterCapabilityMode::Active),
+        status: ParticipantStatus::Offline,
+        display_name: "Codex".into(),
+        ..human.clone()
+    })
+    .await?;
+    let original = room.create_decision(owner, "Offset".into(), vec![]).await?;
+    let draft = room
+        .upsert_decision_draft(
+            owner,
+            serde_json::from_value(json!({
+                "content":"Cursor","supersedes_decision_id":original.id,
+                "agent_actions":[{"participant_id":agent,"owner_user_id":owner,
+                                  "title":"Implement API","expected_output":"Tests"}]
+            }))?,
+        )
+        .await?;
+    let mut request = ConfirmDecisionRequest {
+        expected_revision: Some(draft.draft_revision),
+        handoff_participant_ids: Some(vec![agent]),
+        ..Default::default()
+    };
+    let before = room.snapshot(None).await?;
+    let mut events = room.subscribe();
+
+    // Claim the next timeline position from a separate actor. In PostgreSQL
+    // the unique violation happens at the last write in the transaction.
+    let other = reload(&repo, id).await?;
+    let late = other
+        .send_human_message(human.id, "Late comment".into(), vec![], vec![])
+        .await?;
+    let durable = repo.load_room(id).await?.context("missing room")?;
+    assert!(matches!(
+        room.confirm_decision(owner, draft.id, request.clone())
+            .await,
+        Err(ServerError::Conflict(_))
+    ));
+    assert_eq!(room.snapshot(None).await?, before);
+    assert_eq!(repo.load_room(id).await?, Some(durable));
+    assert!(matches!(events.try_recv(), Err(TryRecvError::Empty)));
+
+    request.discussion_review = Some(DiscussionReview {
+        round_id: before.checkpoints.last().context("first seal")?.round_id,
+        through_seq: late.seq,
+    });
+    let recovered = reload(&repo, id).await?;
+    let rival = reload(&repo, id).await?;
+    let mut rival_events = rival.subscribe();
+    let events = recovered.subscribe();
+    recovered
+        .confirm_decision(owner, draft.id, request.clone())
+        .await?;
+    assert!(matches!(
+        rival.confirm_decision(owner, draft.id, request).await,
+        Err(ServerError::Conflict(_))
+    ));
+    assert!(matches!(rival_events.try_recv(), Err(TryRecvError::Empty)));
+    assert_single_delivery(events, draft.id, agent);
+    let saved = reload(&repo, id).await?.snapshot(None).await?;
+    assert_eq!(saved.checkpoints.len(), before.checkpoints.len() + 1);
+    assert_replacement(&saved, original.id, draft.id, agent);
+    Ok(id)
+}
+
+fn assert_single_delivery(
+    mut events: tokio::sync::broadcast::Receiver<veon_protocol::WsEnvelope>,
+    id: DecisionId,
+    agent: ParticipantId,
+) {
+    let (mut invites, mut syncs) = (0, 0);
+    while let Ok(event) = events.try_recv() {
+        match event.event {
+            WsEvent::HandoffCreated(p) if p.decision_id == id && p.participant_id == agent => {
+                invites += 1;
+            }
+            WsEvent::DecisionSync(p) if p.decision_id == id && p.participant_id == agent => {
+                syncs += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((invites, syncs), (1, 1));
+}
+
+fn assert_replacement(
+    snap: &RoomSnapshotPayload,
+    original: DecisionId,
+    next: DecisionId,
+    agent: ParticipantId,
+) {
+    assert_eq!(snap.decisions.len(), 2);
+    assert_eq!(snap.decisions[0].id, original);
+    assert_eq!(snap.decisions[0].status, DecisionStatus::Superseded);
+    let version = &snap.decisions[1];
+    assert_eq!(version.id, next);
+    assert_eq!(version.status, DecisionStatus::Confirmed);
+    assert_eq!(
+        version.source_checkpoint_id,
+        snap.checkpoints.last().map(|cp| cp.id)
+    );
+    assert_eq!(version.acks.len(), 1);
+    assert_eq!(version.acks[0].participant_id, agent);
+    assert_eq!(version.acks[0].status, DecisionAckStatus::Pending);
+    assert_eq!(
+        snap.messages
+            .iter()
+            .filter(|m| m.decision_id == Some(next))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn confirmation_conflicts_leave_the_baseline_and_draft_intact() -> Result<()> {
+    scenario(Arc::new(InMemoryRoomRepository::new()), "dev:owner:Owner").await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires VEON_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn postgres_rolls_back_a_confirmation_on_a_late_message_conflict() -> Result<()> {
+    let pool = connect_and_migrate(&std::env::var("VEON_TEST_DATABASE_URL")?).await?;
+    let handle = format!("confirmation_{}", UserId::new());
+    let id = scenario(
+        Arc::new(PgRoomRepository::new(pool.clone())),
+        &format!("dev:{handle}:Owner"),
+    )
+    .await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM rooms WHERE id = $1")
+        .bind(id.as_uuid())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM users WHERE auth_provider = 'dev' AND handle = $1")
+        .bind(handle)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}

@@ -4,7 +4,57 @@ use uuid::Uuid;
 use veon_protocol::{CheckpointId, DecisionId, DecisionRecord, EvidenceRecord, UserId};
 
 use crate::error::ServerError;
+use crate::repo::DecisionConfirmation;
 use crate::repo_pg_codec::{decision_kind_str, decision_status_str, verification_status_str};
+use crate::repo_pg_write;
+
+pub(crate) async fn confirm_decision(
+    pool: &PgPool,
+    change: DecisionConfirmation<'_>,
+) -> Result<(), ServerError> {
+    change.validate()?;
+    let mut tx = pool.begin().await?;
+    let next = change.decision;
+    let draft = sqlx::query(
+        "SELECT id FROM decisions WHERE id=$1 AND room_id=$2 AND status='draft'
+            AND draft_revision=$3 FOR UPDATE",
+    )
+    .bind(next.id.as_uuid())
+    .bind(next.room_id.as_uuid())
+    .bind(i64::from(next.draft_revision))
+    .fetch_optional(&mut *tx)
+    .await?;
+    if draft.is_none() {
+        return Err(DecisionConfirmation::conflict());
+    }
+    if let Some(old_id) = next.supersedes_decision_id {
+        let retired = sqlx::query(
+            "UPDATE decisions SET status='superseded'
+             WHERE id=$1 AND room_id=$2 AND status='confirmed'",
+        )
+        .bind(old_id.as_uuid())
+        .bind(next.room_id.as_uuid())
+        .execute(&mut *tx)
+        .await?;
+        if retired.rows_affected() != 1 {
+            return Err(DecisionConfirmation::conflict());
+        }
+    }
+    repo_pg_write::save_checkpoint(&mut *tx, change.checkpoint).await?;
+    write_decision(&mut tx, next).await?;
+    // A concurrent room writer may have claimed the reviewed sequence. Propagate
+    // that conflict without committing a seal, a replacement or any invitation.
+    repo_pg_write::append_message(&mut tx, change.message)
+        .await
+        .map_err(|error| match error {
+            ServerError::Database(sqlx::Error::Database(ref db)) if db.is_unique_violation() => {
+                DecisionConfirmation::conflict()
+            }
+            other => other,
+        })?;
+    tx.commit().await?;
+    Ok(())
+}
 
 pub(crate) async fn save_decision(
     pool: &PgPool,
@@ -22,7 +72,7 @@ async fn write_decision(
 ) -> Result<(), ServerError> {
     upsert_decision_row(tx, decision).await?;
     for ack in &decision.acks {
-        crate::repo_pg_write::update_decision_ack(&mut **tx, decision.id, ack).await?;
+        repo_pg_write::update_decision_ack(&mut **tx, decision.id, ack).await?;
     }
     Ok(())
 }

@@ -1,5 +1,5 @@
 mod write;
-pub(crate) use write::{save_decision, save_evidence};
+pub(crate) use write::{confirm_decision, save_decision, save_evidence};
 
 use std::collections::HashMap;
 

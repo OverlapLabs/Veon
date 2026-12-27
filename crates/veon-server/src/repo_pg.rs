@@ -14,7 +14,7 @@ use crate::actor::RoomInvite;
 use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
-use crate::repo::{DeviceRecord, RoadmapPatchBackup, RoomRepository};
+use crate::repo::{DecisionConfirmation, DeviceRecord, RoadmapPatchBackup, RoomRepository};
 use crate::repo_pg_codec::{
     auth_mode_str, capability_str, parse_room_mode, parse_room_state, room_mode_str, room_state_str,
 };
@@ -268,6 +268,10 @@ impl RoomRepository for PgRoomRepository {
 
     async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError> {
         repo_pg_decisions::save_decision(&self.pool, decision).await
+    }
+
+    async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError> {
+        repo_pg_decisions::confirm_decision(&self.pool, change).await
     }
 
     async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError> {

@@ -1,6 +1,8 @@
 use crate::error::ServerError;
+use crate::repo::DecisionConfirmation;
 use veon_protocol::{
-    Checkpoint, DecisionAck, DecisionId, DecisionRecord, RoomMessage, RoomSnapshotPayload,
+    Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, RoomMessage,
+    RoomSnapshotPayload,
 };
 
 pub(super) fn checkpoint(snap: &mut RoomSnapshotPayload, checkpoint: &Checkpoint) {
@@ -26,6 +28,34 @@ pub(super) fn decision(snap: &mut RoomSnapshotPayload, decision: &DecisionRecord
     } else {
         snap.decisions.push(decision.clone());
     }
+}
+
+pub(super) fn confirm(
+    snap: &mut RoomSnapshotPayload,
+    change: DecisionConfirmation<'_>,
+) -> Result<(), ServerError> {
+    change.validate()?;
+    let next = change.decision;
+    if !snap.decisions.iter().any(|d| {
+        d.id == next.id
+            && d.status == DecisionStatus::Draft
+            && d.draft_revision == next.draft_revision
+    }) || snap.messages.last().map_or(0, |m| m.seq) != change.checkpoint.boundary_seq
+    {
+        return Err(DecisionConfirmation::conflict());
+    }
+    if let Some(id) = next.supersedes_decision_id {
+        let previous = snap
+            .decisions
+            .iter_mut()
+            .find(|d| d.id == id && d.status.is_effective_baseline())
+            .ok_or_else(DecisionConfirmation::conflict)?;
+        previous.status = DecisionStatus::Superseded;
+    }
+    checkpoint(snap, change.checkpoint);
+    decision(snap, next);
+    message(snap, change.message);
+    Ok(())
 }
 
 pub(super) fn ack(
