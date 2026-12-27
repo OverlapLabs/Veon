@@ -170,7 +170,9 @@ export function DecisionDraftModal({
   const liveDraft = snapshot.decisions.find((decision) => decision.id === decisionId);
   const { signed, edited, stale, pending, canSign } = draftReview(savedDraft, liveDraft, request, currentUserId);
   const canConfirm = isSingleHuman || (isDriOrDelegate && pending.length === 0);
-  const disabled = submitting || synthesizing || stale || !content.trim();
+  const incomplete = agentActions.findIndex((a) => !a.title.trim() && !a.expected_output.trim() &&
+    (a.boundary?.trim() || a.target_modules.some((name) => name.trim())));
+  const disabled = submitting || synthesizing || stale || incomplete >= 0 || !content.trim();
   const inferredSet = useMemo(
     () => new Set(aiProvenance?.inferred_fields ?? []),
     [aiProvenance],
@@ -598,6 +600,8 @@ export function DecisionDraftModal({
           )}
           {stale ? (
             <span role="alert">草案已更新，请关闭后重新审阅。</span>
+          ) : incomplete >= 0 ? (
+            <span role="alert">请补充分工 {incomplete + 1} 的任务或预期产出。</span>
           ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
             <span role="status">内容已改动，保存后需重新会签。</span>
           ) : !isSingleHuman && pending.length > 0 ? (
