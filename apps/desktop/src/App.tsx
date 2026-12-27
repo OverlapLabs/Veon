@@ -77,6 +77,7 @@ export function App() {
   useEffect(() => {
     setSelectedAgentId(null);
     setPendingMention(null);
+    setDraftModalSeed(null);
   }, [store.activeRoomId]);
 
   useEffect(() => {
@@ -187,44 +188,13 @@ export function App() {
     }
   };
 
-  const openStructuredDraftFromRound = async (autoSynthesize: boolean) => {
-    if (!activeSnapshot) return;
-    if (!autoSynthesize) {
-      setDraftModalSeed({});
-      return;
-    }
-    try {
-      const latestSeal =
-        [...activeSnapshot.checkpoints].reverse().find((c) => c.resets_context) ?? null;
-      const boundarySeq = latestSeal?.boundary_seq ?? 0;
-      const roundMessages = activeSnapshot.messages.filter((m) => m.seq > boundarySeq);
-      const localAgent = activeSnapshot.participants.find(
-        (p) =>
-          p.kind === 'agent' &&
-          p.status !== 'detached' &&
-          p.owner_user_id === currentUser.user_id,
-      );
-      const synthesized = await veonClient.synthesizeDecisionDraft(
-        {
-          room_title: activeSnapshot.room.title,
-          source_checkpoint_id: latestSeal?.id ?? null,
-          messages:
-            roundMessages.length > 0 ? roundMessages : activeSnapshot.messages.slice(-20),
-          participants: activeSnapshot.participants,
-          contexts: activeSnapshot.contexts,
-        },
-        activeSnapshot.room.id,
-        localAgent?.id ?? null,
-      );
-      setDraftModalSeed({ synthesized });
-    } catch {
-      setDraftModalSeed({});
-    }
+  const openStructuredDraftFromRound = (autoSynthesize: boolean) => {
+    if (activeSnapshot) setDraftModalSeed({ roomId: activeSnapshot.room.id, autoSynthesize });
   };
 
   const selectDecisionSource = (message: RoomMessage) => {
     if (!activeSnapshot) return;
-    setDraftModalSeed({ anchorMessage: message });
+    setDraftModalSeed({ roomId: message.room_id, anchorMessage: message });
   };
 
   const openRoadmapPatchFromRoom = async (decision: DecisionRecord) => {
@@ -445,6 +415,7 @@ export function App() {
 
           {drawerOpen && activeSnapshot && (
             <RightDrawer
+              key={activeSnapshot.room.id}
               snapshot={activeSnapshot}
               currentUserId={currentUser.user_id}
               tab={drawerTab}
@@ -467,7 +438,7 @@ export function App() {
               }}
               onOpenDraftModal={(decision?: DecisionRecord) => {
                 if (decision) {
-                  setDraftModalSeed({ existingDecision: decision });
+                  setDraftModalSeed({ roomId: decision.room_id, existingDecision: decision });
                 } else {
                   void openStructuredDraftFromRound(false);
                 }
@@ -603,8 +574,9 @@ export function App() {
         />
       )}
 
-      {draftModalSeed && activeSnapshot && (
+      {draftModalSeed && activeSnapshot && draftModalSeed.roomId === activeSnapshot.room.id && (
         <DecisionDraftModal
+          key={draftModalSeed.roomId}
           snapshot={activeSnapshot}
           currentUserId={currentUser.user_id}
           seed={draftModalSeed}

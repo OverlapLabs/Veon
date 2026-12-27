@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
+import { discussionForDraft } from '../utils/round';
 import { veonClient } from '../api/veonClient';
 import type {
   AiProvenance,
@@ -65,20 +66,18 @@ export function DrawerContextTab({
   const [synthesizing, setSynthesizing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const discussion = discussionForDraft(snapshot);
   const handleSynthesizeCheckpoint = async () => {
+    if (!discussion.messages.length) return;
     setSynthesizing(true);
     try {
-      const latestSeal = [...checkpoints].reverse().find((c) => c.resets_context) ?? null;
-      const boundary = latestSeal?.boundary_seq ?? 0;
-      const roundMsgs = snapshot.messages.filter((m) => m.seq > boundary);
       const localAgent = participants.find(
-        (p) => p.kind === 'agent' && p.status !== 'detached' && p.owner_user_id === currentUserId,
+        (p) => p.kind === 'agent' && p.status === 'live' && p.owner_user_id === currentUserId,
       );
       const synth = await veonClient.synthesizeCheckpointSummary(
         {
           kind: cpKind,
-          source_checkpoint_id: latestSeal?.id ?? null,
-          messages: roundMsgs.length > 0 ? roundMsgs : snapshot.messages.slice(-16),
+          ...discussion,
           participants,
         },
         room.id,
@@ -315,7 +314,7 @@ export function DrawerContextTab({
             <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
               <select
                 className="select"
-                value={cpKind}
+                disabled={synthesizing || submitting} value={cpKind}
                 onChange={(e) => setCpKind(e.target.value as CheckpointKind)}
               >
                 <option value="manual_checkpoint">阶段摘要（封口）</option>
@@ -327,9 +326,9 @@ export function DrawerContextTab({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                disabled={synthesizing}
+                disabled={synthesizing || submitting || !discussion.messages.length}
                 onClick={() => void handleSynthesizeCheckpoint()}
-                title="使用本地 Runner 压缩当前轮次摘要"
+                title={discussion.messages.length ? '汇总本轮讨论' : '本轮暂无讨论，可手动填写'}
               >
                 <Sparkles size={12} />
                 <span>{synthesizing ? '生成中' : 'AI 摘要'}</span>
@@ -338,21 +337,21 @@ export function DrawerContextTab({
             <input
               className="input"
               style={{ marginBottom: 6 }}
-              value={cpTitle}
+              disabled={synthesizing || submitting} value={cpTitle}
               onChange={(e) => setCpTitle(e.target.value)}
               placeholder="检查点标题"
             />
             <textarea
               className="textarea"
               style={{ minHeight: 68, marginBottom: 8 }}
-              value={cpSummary}
+              disabled={synthesizing || submitting} value={cpSummary}
               onChange={(e) => setCpSummary(e.target.value)}
               placeholder="记录当前轮次已收敛结论或阻塞说明…"
             />
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={submitting || !cpTitle.trim() || !cpSummary.trim()}
+              disabled={synthesizing || submitting || !cpTitle.trim() || !cpSummary.trim()}
               onClick={() => void handleCreateCheckpoint()}
             >
               <Flag size={12} />

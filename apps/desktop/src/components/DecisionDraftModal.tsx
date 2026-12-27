@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { discussionForDraft } from '../utils/round';
 import { veonClient } from '../api/veonClient';
 import type {
   AgentActionItem,
@@ -18,13 +19,13 @@ import type {
   RejectedOption,
   RoomMessage,
   RoomSnapshotPayload,
-  SynthesizedDecisionDraft,
 } from '../types/protocol';
 
 export interface DecisionDraftModalSeed {
   existingDecision?: DecisionRecord;
   anchorMessage?: RoomMessage;
-  synthesized?: SynthesizedDecisionDraft;
+  roomId: string;
+  autoSynthesize?: boolean;
   supersedesDecisionId?: string;
 }
 
@@ -51,38 +52,34 @@ export function DecisionDraftModal({
   onToast,
   onClose,
 }: DecisionDraftModalProps) {
-  const { room, participants, messages, contexts, checkpoints } = snapshot;
+  const { room, participants, contexts } = snapshot;
   const humans = useMemo(() => participants.filter((p) => p.kind === 'human'), [participants]);
   const activeAgents = useMemo(
     () => participants.filter((p) => p.kind === 'agent' && p.status !== 'detached'),
     [participants],
   );
-  const latestSealingCp = useMemo(
-    () => [...checkpoints].reverse().find((cp) => cp.resets_context) ?? null,
-    [checkpoints],
+  const discussion = useMemo(
+    () => discussionForDraft(snapshot, seed.anchorMessage),
+    [snapshot.messages, snapshot.checkpoints, seed.anchorMessage],
   );
+  const canSynthesize = discussion.messages.length > 0;
 
   const initialTitle =
     seed.existingDecision?.title ??
-    seed.synthesized?.title ??
     (seed.anchorMessage ? seed.anchorMessage.content.split('\n')[0].slice(0, 64) : '');
   const initialContent =
     seed.existingDecision?.content ??
-    seed.synthesized?.content ??
     seed.anchorMessage?.content ??
     '';
   const initialKind: DecisionKind =
     seed.existingDecision?.decision_kind ??
-    seed.synthesized?.decision_kind ??
     'implementation';
   const initialSourceIds =
     seed.existingDecision?.source_message_ids ??
-    seed.synthesized?.source_message_ids ??
     (seed.anchorMessage ? [seed.anchorMessage.id] : []);
   const initialFiles = useMemo(() => {
     const raw =
       seed.existingDecision?.referenced_files ??
-      seed.synthesized?.referenced_files ??
       Array.from(
         new Set([
           ...(seed.anchorMessage?.referenced_files ?? []),
@@ -90,7 +87,7 @@ export function DecisionDraftModal({
         ]),
       ).slice(0, 24);
     return Array.from(new Set(raw));
-  }, [contexts, seed.anchorMessage, seed.existingDecision, seed.synthesized]);
+  }, [contexts, seed.anchorMessage, seed.existingDecision]);
 
   const [decisionId, setDecisionId] = useState<string | undefined>(seed.existingDecision?.id);
   const [title, setTitle] = useState(initialTitle);
@@ -101,10 +98,10 @@ export function DecisionDraftModal({
   const [selectedFiles, setSelectedFiles] = useState<string[]>(initialFiles);
   const [newFileInput, setNewFileInput] = useState('');
   const [rejectedOptions, setRejectedOptions] = useState<RejectedOption[]>(
-    seed.existingDecision?.rejected_options ?? seed.synthesized?.rejected_options ?? [],
+    seed.existingDecision?.rejected_options ?? [],
   );
   const [agentActions, setAgentActions] = useState<AgentActionItem[]>(
-    seed.existingDecision?.agent_actions ?? seed.synthesized?.agent_actions ?? [],
+    seed.existingDecision?.agent_actions ?? [],
   );
   const [requiredApprovers, setRequiredApprovers] = useState<string[]>(
     seed.existingDecision?.required_approver_user_ids ??
@@ -115,9 +112,10 @@ export function DecisionDraftModal({
     seed.existingDecision?.approved_by_user_ids ?? [],
   );
   const [aiProvenance, setAiProvenance] = useState<AiProvenance | null>(
-    seed.existingDecision?.ai_provenance ?? seed.synthesized?.ai_provenance ?? null,
+    seed.existingDecision?.ai_provenance ?? null,
   );
-  const [synthesizing, setSynthesizing] = useState(false);
+  const [synthesizing, setSynthesizing] = useState(Boolean(seed.autoSynthesize && canSynthesize));
+  const autoStarted = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [emergencyReason, setEmergencyReason] = useState('');
@@ -161,17 +159,16 @@ export function DecisionDraftModal({
   }, [room.governance_policy.codeowner_rules, selectedFiles]);
 
   const handleSynthesize = async () => {
+    if (!canSynthesize) return;
     setSynthesizing(true);
     setError(null);
     try {
-      const boundarySeq = latestSealingCp?.boundary_seq ?? 0;
-      const roundMessages = messages.filter((m) => m.seq > boundarySeq);
-      const localAgent = activeAgents.find((a) => a.owner_user_id === currentUserId) ?? null;
+      const localAgent = activeAgents.find((a) =>
+        a.status === 'live' && a.owner_user_id === currentUserId);
       const synth = await veonClient.synthesizeDecisionDraft(
         {
           room_title: room.title,
-          source_checkpoint_id: latestSealingCp?.id ?? null,
-          messages: roundMessages.length > 0 ? roundMessages : messages.slice(-20),
+          ...discussion,
           participants,
           contexts,
           anchor_message_ids: seed.anchorMessage ? [seed.anchorMessage.id] : [],
@@ -188,13 +185,19 @@ export function DecisionDraftModal({
       setRejectedOptions(synth.rejected_options);
       setAgentActions(synth.agent_actions);
       setAiProvenance(synth.ai_provenance);
-      onToast('success', '已由本地 Runner 提炼结构化决策草案，请审阅后确认');
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(`提炼失败，可重试或手动填写。${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setSynthesizing(false);
     }
   };
+
+  // An explicit toolbar action starts exactly one request, including under StrictMode.
+  useEffect(() => {
+    if (!seed.autoSynthesize || autoStarted.current) return;
+    autoStarted.current = true;
+    void handleSynthesize();
+  }, [seed]);
 
   const addFile = () => {
     const trimmed = newFileInput.trim();
@@ -306,11 +309,11 @@ export function DecisionDraftModal({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={synthesizing || submitting}
+              disabled={synthesizing || submitting || !canSynthesize}
               onClick={() => void handleSynthesize()}
             >
               <Sparkles size={13} />
-              <span>{synthesizing ? '本地提炼中…' : 'AI 提炼本轮'}</span>
+              <span>{synthesizing ? '本地提炼中…' : seed.anchorMessage ? '提炼所选消息' : '提炼本轮'}</span>
             </button>
             <button
               type="button"
@@ -324,7 +327,12 @@ export function DecisionDraftModal({
           </div>
         </div>
 
-        <div className="modal-body modal-body-scroll">
+        {error && <div className="connect-error" role="alert">{error}</div>}
+        <fieldset className="modal-body modal-body-scroll draft-fields" disabled={synthesizing || submitting}>
+          {synthesizing && <p role="status">正在本地提炼 {discussion.messages.length} 条消息…</p>}
+          {!canSynthesize && !decisionId && (
+            <p className="draft-empty">本轮暂无讨论，可直接填写决策。</p>
+          )}
           {aiProvenance && (
             <div className="ai-provenance-box">
               <div className="ai-provenance-head">
@@ -696,8 +704,7 @@ export function DecisionDraftModal({
             </div>
           )}
 
-          {error && <div className="connect-error">{error}</div>}
-        </div>
+        </fieldset>
 
         <div className="modal-footer">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
@@ -706,7 +713,7 @@ export function DecisionDraftModal({
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={submitting}
+            disabled={submitting || synthesizing || !content.trim()}
             onClick={() => void handleSaveDraftOnly()}
           >
             保存草案
@@ -715,7 +722,7 @@ export function DecisionDraftModal({
             <button
               type="button"
               className="btn btn-secondary"
-              disabled={submitting}
+              disabled={submitting || synthesizing || !content.trim()}
               onClick={() => void handleApprove()}
             >
               <CheckCircle2 size={14} />
@@ -725,7 +732,7 @@ export function DecisionDraftModal({
           <button
             type="button"
             className="btn btn-decision"
-            disabled={submitting || (!isSingleHuman && !isDriOrDelegate)}
+            disabled={submitting || synthesizing || !content.trim() || (!isSingleHuman && !isDriOrDelegate)}
             title={
               !isSingleHuman && !isDriOrDelegate
                 ? '多人协作群仅 DRI 或代理 DRI 可最终拍板'

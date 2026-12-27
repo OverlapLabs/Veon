@@ -37,6 +37,7 @@ import type {
   TurnAbortReason,
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
+import { latestBoundary } from '../utils/round';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
   Avatar,
@@ -264,22 +265,13 @@ export function MessageFeed({
     setShowHistoricalRounds(false);
   }, [room.id]);
 
+  const latestSealingCheckpoint = useMemo(() => latestBoundary(checkpoints), [checkpoints]);
   const activePinnedCheckpoints = useMemo(
-    () =>
-      checkpoints.filter(
-        (cp) => (cp.kind === 'blocked' || cp.kind === 'artifact') && !cp.resolved_at,
-      ),
-    [checkpoints],
+    () => checkpoints.filter((cp) =>
+      cp.round_id === (latestSealingCheckpoint?.round_id ?? 0) &&
+      (cp.kind === 'blocked' || cp.kind === 'artifact') && !cp.resolved_at),
+    [checkpoints, latestSealingCheckpoint],
   );
-
-  const latestSealingCheckpoint = useMemo(() => {
-    for (let i = checkpoints.length - 1; i >= 0; i -= 1) {
-      if (checkpoints[i].resets_context && checkpoints[i].boundary_seq > 0) {
-        return checkpoints[i];
-      }
-    }
-    return null;
-  }, [checkpoints]);
 
   const participantById = useMemo(
     () => new Map<string, ParticipantSummary>(participants.map((p) => [p.id, p])),
@@ -1453,17 +1445,17 @@ export function MessageFeed({
           <div className="round-fold-banner">
             <div className="round-fold-info">
               <History size={14} />
-              <span>
-                历史轮次（已封口 · {foldedHistoryCount} 条消息）— 检查点「
-                {latestSealingCheckpoint.title}」
-              </span>
+              <div>
+                <strong>{latestSealingCheckpoint.title}</strong>
+                {!showHistoricalRounds && <div>{latestSealingCheckpoint.summary}</div>}
+              </div>
             </div>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               onClick={() => setShowHistoricalRounds((v) => !v)}
             >
-              {showHistoricalRounds ? '折叠历史轮次' : '展开历史消息'}
+              {showHistoricalRounds ? '收起历史' : `展开 ${foldedHistoryCount} 条历史`}
             </button>
           </div>
         )}
