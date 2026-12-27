@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { currentQueue, preserveRoundActivity, queueAfterCheckpoint } from '../src/utils/round.ts';
 import { activePin, checkpointReview, mergeCheckpoints, canResumeDiscussion, discussionForDraft, discussionPosition, discussionUpdates, draftHistory, roomHistory, unreadMentionsMe } from '../src/utils/round.ts';
 
 const old = { id: 'old', kind: 'chat', content: 'text', seq: 1 };
@@ -54,6 +55,32 @@ test('a paused human chat or closed round starts fresh and a deferred queue can 
   assert.equal(canResumeDiscussion({ ...paused, messages: [old] }), false);
   assert.equal(canResumeDiscussion({ ...paused, checkpoints }), false);
   assert.equal(canResumeDiscussion({ ...paused, messages: [], queued_turns: [{ state: 'deferred', trigger_seq: 1 }] }), true);
+});
+
+test('only a new seal cancels unanchored work and history cannot restore a previous trigger', () => {
+  const oldTurn = { state: 'deferred', trigger_seq: 1 };
+  const manual = { state: 'deferred', trigger_seq: null };
+  const newer = { state: 'queued', trigger_seq: 2 };
+  const queued = { ...paused, queued_turns: [oldTurn, manual, newer] };
+  assert.deepEqual(queueAfterCheckpoint(queued, last), [newer]);
+  assert.equal(queueAfterCheckpoint(queued, checkpoints[2]), queued.queued_turns);
+  const sealed = { ...paused, checkpoints, queued_turns: [manual, newer] };
+  assert.equal(queueAfterCheckpoint(sealed, last), sealed.queued_turns);
+  assert.equal(queueAfterCheckpoint(sealed, checkpoints[1]), sealed.queued_turns);
+  assert.deepEqual(currentQueue(queued.queued_turns, last), [manual, newer]);
+  assert.equal(canResumeDiscussion(sealed), true);
+  assert.equal(canResumeDiscussion({ ...sealed, queued_turns: [oldTurn] }), false);
+});
+
+test('a snapshot from an older round cannot revive deferred work or stop current activity', () => {
+  const live = { ...paused, checkpoints, active_turns: [{ id: 'new' }], room: { ...paused.room, state: 'agent_speaking' } };
+  const delayed = { ...paused, queued_turns: [{ state: 'deferred', trigger_seq: null }], active_turns: [], inherited_decisions: [] };
+  const next = preserveRoundActivity(live, delayed);
+  assert.deepEqual(next.queued_turns, []);
+  assert.equal(next.active_turns, live.active_turns);
+  assert.equal(next.room.state, 'agent_speaking');
+  assert.equal(next.inherited_decisions, delayed.inherited_decisions);
+  assert.equal(preserveRoundActivity(delayed, live), live);
 });
 
 test('an empty round never falls back to sealed history or decision messages', () => {

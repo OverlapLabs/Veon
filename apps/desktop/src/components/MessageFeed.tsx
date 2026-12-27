@@ -40,7 +40,7 @@ import { findDecisionForMessage, latestRevision } from '../utils/decisionMessage
 import { pendingHandoffs } from '../utils/pendingHandoffs';
 import { handoffSignoffs } from '../utils/handoffSignoffs';
 import { PinnedSignals } from './PinnedSignals';
-import { activePin, draftHistory, latestBoundary, roomHistory } from '../utils/round';
+import { activePin, currentQueue, draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
 import { MessageActions, SelectionBar } from './MessageActions';
 import { AgentReplyCard } from './AgentReplyCard';
@@ -404,10 +404,10 @@ export function MessageFeed({
 
   const allQueuedTurns = useMemo(
     () =>
-      (snapshot.queued_turns ?? []).filter(
+      currentQueue(snapshot.queued_turns, latestSealingCheckpoint).filter(
         (q) => !activeStreamingParticipantIds.has(q.participant_id),
       ),
-    [snapshot.queued_turns, activeStreamingParticipantIds],
+    [snapshot.queued_turns, latestSealingCheckpoint, activeStreamingParticipantIds],
   );
 
   const visibleStreamingTurns = useMemo(

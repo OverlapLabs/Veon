@@ -1,4 +1,4 @@
-import type { Checkpoint, CheckpointKind, DiscussionReview, PreservedTurn, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
+import type { Checkpoint, CheckpointKind, DiscussionReview, PreservedTurn, QueuedAgentTurn, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
 
 export function latestBoundary(checkpoints: Checkpoint[]) {
   return checkpoints.reduce<Checkpoint | null>((latest, cp) => {
@@ -23,6 +23,29 @@ export function mergeCheckpoints(current: Checkpoint[], received: Checkpoint[]) 
     if (!byId.get(cp.id)?.resolved_at) byId.set(cp.id, cp);
   }
   return [...byId.values()];
+}
+
+// A new alignment can start without a message anchor. Only retire those entries
+// when a seal actually advances, never on a duplicate HTTP/WebSocket response.
+export function queueAfterCheckpoint(snapshot: RoomSnapshotPayload, cp: Checkpoint) {
+  const previous = latestBoundary(snapshot.checkpoints);
+  if (!cp.resets_context || cp.round_id <= (previous?.round_id ?? 0)) return snapshot.queued_turns;
+  return (snapshot.queued_turns ?? []).filter((q) => q.trigger_seq != null && q.trigger_seq > cp.boundary_seq);
+}
+
+export function currentQueue(queue: QueuedAgentTurn[] = [], boundary: Checkpoint | null) {
+  return boundary ? queue.filter((q) => q.trigger_seq == null || q.trigger_seq > boundary.boundary_seq) : queue;
+}
+
+// An old refresh must not replay a sealed queue or interrupt a newer speaker.
+export function preserveRoundActivity(current: RoomSnapshotPayload | undefined, incoming: RoomSnapshotPayload) {
+  if (!current || current.room.id !== incoming.room.id) return incoming;
+  const previous = latestBoundary(current.checkpoints)?.round_id ?? 0;
+  if (previous <= (latestBoundary(incoming.checkpoints)?.round_id ?? 0)) return incoming;
+  return {
+    ...incoming, room: { ...incoming.room, state: current.room.state },
+    queued_turns: current.queued_turns, active_turn: current.active_turn, active_turns: current.active_turns,
+  };
 }
 
 type Timeline = Pick<RoomSnapshotPayload, 'checkpoints' | 'messages'>;
@@ -65,11 +88,9 @@ export function unreadMentionsMe(snapshot: RoomSnapshotPayload | undefined, unre
 /** Resume a real queue or an Agent exchange. Ordinary human chat can start a fresh alignment. */
 export function canResumeDiscussion(snapshot: RoomSnapshotPayload) {
   if (snapshot.room.state !== 'awaiting_human') return false;
-  const boundary = latestBoundary(snapshot.checkpoints)?.boundary_seq ?? 0;
-  if (snapshot.queued_turns.some((t) => t.state === 'deferred' && (t.trigger_seq ?? Infinity) > boundary)) {
-    return true;
-  }
-  return snapshot.messages.some((m) => m.seq > boundary && m.kind === 'chat' && m.turn_run_id);
+  const boundary = latestBoundary(snapshot.checkpoints);
+  if (currentQueue(snapshot.queued_turns, boundary).some((t) => t.state === 'deferred')) return true;
+  return snapshot.messages.some((m) => m.seq > (boundary?.boundary_seq ?? 0) && m.kind === 'chat' && m.turn_run_id);
 }
 
 /** A previous round is available only via an explicitly selected message. */

@@ -1,7 +1,7 @@
 import type { MentionDraft } from '../utils/draftMentions';
 import type { RoomOpenState } from '../utils/roomEntry';
 import { mergeRoomDecisions } from '../utils/draftReview';
-import { mergeCheckpoints } from '../utils/round';
+import { mergeCheckpoints, preserveRoundActivity, queueAfterCheckpoint } from '../utils/round';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type {
@@ -319,8 +319,9 @@ export function useVeonStore() {
   );
 
   const storeRoomSnapshot = useCallback(
-    (snap: RoomSnapshotPayload) => {
-      const roomId = snap.room.id;
+    (incoming: RoomSnapshotPayload) => {
+      const roomId = incoming.room.id;
+      const snap = preserveRoundActivity(snapshotsRef.current[roomId], incoming);
       const buffered = pendingMessagesByRoomRef.current[roomId];
       if (buffered) {
         delete pendingMessagesByRoomRef.current[roomId];
@@ -387,7 +388,8 @@ export function useVeonStore() {
                 },
               ]
             : [];
-      reconcileActiveTurns(roomId, incomingActiveTurns, completedTurnIds, snap.room.state);
+      if (snap === incoming) reconcileActiveTurns(roomId, incomingActiveTurns, completedTurnIds, snap.room.state);
+      return snapshotsRef.current[roomId].room;
     },
     [reconcileActiveTurns, updatePreservedTurns, updateSnapshots],
   );
@@ -518,9 +520,9 @@ export function useVeonStore() {
 
   const applyRoomSnapshot = useCallback(
     (snap: RoomSnapshotPayload) => {
-      storeRoomSnapshot(snap);
+      const room = storeRoomSnapshot(snap);
       setRooms((prev) =>
-        upsertById(prev, snap.room).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+        upsertById(prev, room).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
       );
     },
     [storeRoomSnapshot],
@@ -581,6 +583,7 @@ export function useVeonStore() {
           ...prev,
           [checkpoint.room_id]: {
             ...existing,
+            queued_turns: queueAfterCheckpoint(existing, checkpoint),
             checkpoints: mergeCheckpoints(existing.checkpoints, [checkpoint]),
           },
         };
@@ -635,9 +638,8 @@ export function useVeonStore() {
     (env: WsEnvelope) => {
       switch (env.type) {
         case 'room_snapshot': {
-          const snap = env.payload;
-          storeRoomSnapshot(snap);
-          setRooms((prev) => upsertById(prev, snap.room));
+          const room = storeRoomSnapshot(env.payload);
+          setRooms((prev) => upsertById(prev, room));
           break;
         }
         case 'room_queue_updated': {
