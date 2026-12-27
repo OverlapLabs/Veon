@@ -81,15 +81,15 @@ export function SelectionBar({ messages, onCancel, onTake, onSummary, onDraft }:
       <span aria-live="polite">已选 {messages.length} 条</span>
       <button type="button" className="btn btn-primary btn-sm" title="带回我的 Agent" aria-label="带回我的 Agent"
         disabled={!messages.length} onClick={() => onTake(messages, onCancel)}>
-        <ArrowUpRight size={15} /><span>带回我的 Agent</span>
+        <ArrowUpRight size={15} /><span>带回我的 Agent</span><span className="short-label">带回</span>
       </button>
       {onSummary && <button type="button" className="btn btn-secondary btn-sm" title="保存小结" aria-label="保存小结"
         disabled={!messages.length} onClick={() => onSummary(messages, onCancel)}>
-        <NotebookPen size={14} /><span>保存小结</span>
+        <NotebookPen size={14} /><span>保存小结</span><span className="short-label">小结</span>
       </button>}
       {onDraft && <button type="button" className="btn btn-secondary btn-sm" title="提炼为决策" aria-label="提炼为决策"
         disabled={!messages.length} onClick={() => onDraft(messages)}>
-        <Sparkles size={14} /><span>提炼为决策</span>
+        <Sparkles size={14} /><span>提炼为决策</span><span className="short-label">决策</span>
       </button>}
       <button type="button" className="icon-btn" title="取消多选" aria-label="取消多选" onClick={onCancel}>
         <X size={16} />

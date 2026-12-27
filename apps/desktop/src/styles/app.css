@@ -6622,7 +6622,8 @@ code {
   font-size: 13px;
 }
 .message-selection > span { color: var(--text-secondary); margin-right: 5px; white-space: nowrap; }
-.message-selection .btn { border-radius: 999px; }
+.message-selection .btn { border-radius: 999px; white-space: nowrap; }
+.message-selection .btn .short-label { display: none; }
 .message-feed-shell:has(.message-selection) .feed-floating-controls { bottom: 56px; }
 @media (hover: none), (pointer: coarse) {
   .msg-row .mention-actions { position: relative; inset: auto; }
@@ -6631,8 +6632,19 @@ code {
 
 @container chat (max-width: 480px) {
   .message-selection .btn > span { display: none; }
-  .message-selection .btn { width: 30px; padding: 0; }
-  .message-selection { gap: 3px; padding-inline: 10px 5px; }
+  .message-selection .btn .short-label { display: inline; }
+  .message-selection .btn { gap: 4px; padding: 0 9px; }
+  .message-selection { gap: 4px; padding-inline: 12px 5px; }
+}
+@container chat (max-width: 365px) {
+  .message-selection .btn svg { display: none; }
+  .message-selection .btn { padding: 0 8px; }
+  .message-selection { font-size: 12px; padding-inline: 10px 4px; }
+}
+@container chat (max-width: 270px) {
+  .message-selection { gap: 2px; padding-inline: 6px 2px; }
+  .message-selection .btn { padding: 0 5px; }
+  .message-selection .icon-btn { width: 25px; }
 }
 
 .discussion-dialog {
