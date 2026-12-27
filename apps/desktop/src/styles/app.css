@@ -2834,6 +2834,10 @@ code {
 .verification-result.failed { color: var(--status-red); }
 .verification-result.pending { color: var(--status-amber-text); }
 
+.feishu-decision-card.superseded .feishu-decision-head { flex-wrap: wrap; gap: 4px; }
+.feishu-decision-card.superseded .decision-progress { margin-right: auto; }
+.feishu-decision-card.superseded summary { cursor: pointer; font-size: 13px; overflow-wrap: anywhere; }
+.feishu-decision-card.superseded details[open] summary { margin-bottom: 8px; }
 .feishu-decision-card.superseded {
   color: var(--text-muted);
 }

@@ -37,6 +37,7 @@ import type {
   TurnAbortReason,
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
+import { findDecisionForMessage, latestRevision } from '../utils/decisionMessage';
 import { pendingHandoffs } from '../utils/pendingHandoffs';
 import { draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
@@ -154,19 +155,6 @@ function hasDecisionProposalHint(content: string): boolean {
   );
 }
 
-function findDecisionForMessage(
-  msg: RoomMessage,
-  decisions: DecisionRecord[],
-  checkpoints: Checkpoint[],
-): DecisionRecord | undefined {
-  // Confirmation seals the previous sequence just before publishing its message.
-  const seal = checkpoints.find((cp) => cp.kind === 'decision' && cp.boundary_seq + 1 === msg.seq);
-  const linked = seal && decisions.find((d) => d.status !== 'draft' && d.source_checkpoint_id === seal.id);
-  if (linked) return linked;
-  const legacy = decisions.filter((d) => d.status !== 'draft' && d.content === msg.content);
-  return legacy.length === 1 ? legacy[0] : undefined;
-}
-
 function findContextForMessage(
   msg: RoomMessage,
   contexts: ContextPacket[],
@@ -206,7 +194,8 @@ function messageMatchesAgent(
   if (textMentionsName(msg.content, agent.display_name)) return true;
   if (msg.kind === 'decision') {
     const linked = findDecisionForMessage(msg, decisions, checkpoints);
-    if (linked?.acks.some((ack) => ack.participant_id === agent.id)) {
+    if (linked?.acks.some((ack) => ack.participant_id === agent.id) ||
+        linked?.agent_actions.some((a) => a.participant_id === agent.id && a.owner_user_id === agent.owner_user_id)) {
       return true;
     }
   }
@@ -1117,6 +1106,8 @@ export function MessageFeed({
     const linkedDecision =
       msg.kind === 'decision' ? findDecisionForMessage(msg, decisions, checkpoints) : undefined;
 
+    const successor = linkedDecision && latestRevision(linkedDecision, decisions);
+
     if (msg.kind === 'context_card') {
       const isExpanded = Boolean(expandedCards[msg.id]);
       return (
@@ -1250,17 +1241,28 @@ export function MessageFeed({
                 {linkedDecision ? <DecisionProgress decision={linkedDecision} /> : (
                   <span className="decision-badge"><CheckCircle2 size={14} />群决策</span>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => onInspectDecisions(linkedDecision?.id)}
-                >
-                  详情
+                {successor && (
+                  <button type="button" className="btn btn-ghost btn-sm"
+                    onClick={() => onInspectDecisions(successor.id)}>
+                    查看 v{successor.version}
+                  </button>
+                )}
+                <button type="button" className="btn btn-ghost btn-sm"
+                  disabled={!linkedDecision && Boolean(msg.decision_id)}
+                  onClick={() => onInspectDecisions(linkedDecision?.id)}>
+                  {linkedDecision ? '详情' : msg.decision_id ? '同步中' : '决策列表'}
                 </button>
               </div>
-              <div className="msg-text" style={{ fontWeight: 500 }}>
-                <MarkdownMessage text={msg.content} participantNames={participantNames} />
-              </div>
+              {linkedDecision?.status === 'superseded' ? (
+                <details>
+                  <summary>{linkedDecision.title || '查看旧版结论'}</summary>
+                  <div className="msg-text"><MarkdownMessage text={msg.content} participantNames={participantNames} /></div>
+                </details>
+              ) : (
+                <div className="msg-text" style={{ fontWeight: 500 }}>
+                  <MarkdownMessage text={msg.content} participantNames={participantNames} />
+                </div>
+              )}
             </div>
           ) : useAgentReplyCard ? (
             <>
