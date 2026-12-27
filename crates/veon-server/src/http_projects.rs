@@ -5,14 +5,16 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use chrono::Utc;
 use veon_protocol::{
-    CreateMilestoneRequest, CreateProjectRequest, CreateWorkItemRequest, Milestone, MilestoneId,
-    Project, ProjectId, ProjectResponse, ProjectSnapshot, UncertaintyLevel, UpdateWorkItemRequest,
-    WorkItem, WorkItemId, WorkItemStatus,
+    CreateMilestoneRequest, CreateProjectRequest, CreateWorkItemRequest, EvidenceRecord, Milestone,
+    MilestoneId, Project, ProjectId, ProjectResponse, ProjectSnapshot, UncertaintyLevel,
+    UpdateWorkItemRequest, WorkItem, WorkItemId, WorkItemStatus,
 };
 
+use crate::auth::AuthenticatedUser;
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
-use crate::http_project_patches::{has_verified_evidence, validate_dependencies};
+use crate::http_project_patches::validate_dependencies;
+use crate::work_item_verification::{manual_signoff, update_scope, validate_status};
 
 pub(crate) async fn list_projects(
     State(state): State<Arc<AppState>>,
@@ -152,7 +154,9 @@ pub(crate) async fn update_work_item(
         validate_dependencies(&snapshot, Some(work_item_id), deps)?;
     }
     let item = find_work_item(&mut snapshot, work_item_id)?;
-    apply_work_item_updates(item, req)?;
+    if let Some(evidence) = apply_work_item_updates(item, req, &user)? {
+        state.rooms.repository().save_evidence(&evidence).await?;
+    }
     save_updated_snapshot(&state, &mut snapshot).await?;
     Ok(Json(snapshot.into()))
 }
@@ -160,7 +164,8 @@ pub(crate) async fn update_work_item(
 fn apply_work_item_updates(
     item: &mut WorkItem,
     req: UpdateWorkItemRequest,
-) -> Result<(), ServerError> {
+    user: &AuthenticatedUser,
+) -> Result<Option<EvidenceRecord>, ServerError> {
     if let Some(title) = req.title {
         let trimmed = title.trim().to_owned();
         if trimmed.is_empty() {
@@ -168,16 +173,7 @@ fn apply_work_item_updates(
         }
         item.title = trimmed;
     }
-    if let Some(outcome) = req.target_outcome {
-        let trimmed = outcome.trim().to_owned();
-        if trimmed.is_empty() {
-            return Err(invalid_patch("work item target_outcome cannot be empty"));
-        }
-        item.target_outcome = trimmed;
-    }
-    if let Some(criteria) = req.acceptance_criteria {
-        item.acceptance_criteria = criteria;
-    }
+    let scope_changed = update_scope(item, req.target_outcome, req.acceptance_criteria)?;
     if req.clear_milestone == Some(true) {
         item.milestone_id = None;
     } else if let Some(milestone_id) = req.milestone_id {
@@ -197,15 +193,19 @@ fn apply_work_item_updates(
     if let Some(uncertainty) = req.uncertainty {
         item.uncertainty = uncertainty;
     }
+    let signoff = req
+        .manual_signoff
+        .as_deref()
+        .map(|note| manual_signoff(user, note, req.status, scope_changed))
+        .transpose()?;
+    if let Some(evidence) = &signoff {
+        item.verification_evidences.push(evidence.clone());
+    }
     if let Some(status) = req.status {
-        if status == WorkItemStatus::Verified && !has_verified_evidence(item) {
-            return Err(invalid_patch(
-                "a work item needs at least one verified evidence before it can be marked verified",
-            ));
-        }
+        validate_status(item, status)?;
         item.status = status;
     }
-    Ok(())
+    Ok(signoff)
 }
 
 pub(crate) async fn load_owned_project(

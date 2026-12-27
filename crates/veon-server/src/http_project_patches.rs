@@ -8,7 +8,7 @@ use chrono::Utc;
 use veon_protocol::{
     AddEvidenceRequest, ApplyRoadmapPatchRequest, DecisionId, EvidenceId, EvidenceRecord,
     ProjectId, ProjectResponse, ProjectSnapshot, RoadmapPatch, RoadmapPatchId, RoadmapPatchOp,
-    VerificationStatus, WorkItem, WorkItemId, WorkItemStatus,
+    VerificationStatus, WorkItemId, WorkItemStatus,
 };
 
 use crate::error::ServerError;
@@ -16,6 +16,7 @@ use crate::http::{AppState, authenticate_headers};
 use crate::http_projects::{
     find_work_item, invalid_patch, load_owned_project, save_updated_snapshot,
 };
+use crate::work_item_verification::{require_review, update_scope, validate_status};
 
 pub(crate) async fn add_work_item_evidence(
     State(state): State<Arc<AppState>>,
@@ -43,8 +44,11 @@ pub(crate) async fn add_work_item_evidence(
             .unwrap_or(VerificationStatus::Verified),
         created_at: Utc::now(),
     };
-    state.rooms.repository().save_evidence(&evidence).await?;
     let item = find_work_item(&mut snapshot, work_item_id)?;
+    state.rooms.repository().save_evidence(&evidence).await?;
+    if evidence.verification_status == VerificationStatus::Failed {
+        require_review(item);
+    }
     item.verification_evidences.push(evidence);
     save_updated_snapshot(&state, &mut snapshot).await?;
     Ok(Json(snapshot.into()))
@@ -115,6 +119,9 @@ pub(crate) async fn rollback_roadmap_patch(
             invalid_patch("rollback snapshot is not available for this roadmap patch")
         })?;
 
+    for item in &prev_work_items {
+        validate_status(item, item.status)?;
+    }
     snapshot.milestones = prev_milestones;
     snapshot.work_items = prev_work_items;
     if let Some(target_patch) = snapshot.patches.iter_mut().find(|p| p.id == patch_id) {
@@ -141,6 +148,12 @@ fn apply_operation(
                 return Err(invalid_patch("work item belongs to another project"));
             }
             validate_dependencies(snapshot, Some(item.id), &item.depends_on_work_item_ids)?;
+            if !item.verification_evidences.is_empty() {
+                return Err(invalid_patch(
+                    "record evidence on the work item after creation",
+                ));
+            }
+            validate_status(item, item.status)?;
             let mut next_item = item.clone();
             if !next_item.linked_decision_ids.contains(&source_decision_id) {
                 next_item.linked_decision_ids.push(source_decision_id);
@@ -153,8 +166,11 @@ fn apply_operation(
             acceptance_criteria,
         } => {
             let item = find_work_item(snapshot, *work_item_id)?;
-            item.target_outcome.clone_from(target_outcome);
-            item.acceptance_criteria.clone_from(acceptance_criteria);
+            update_scope(
+                item,
+                Some(target_outcome.clone()),
+                Some(acceptance_criteria.clone()),
+            )?;
         }
         RoadmapPatchOp::UpdateDependencies {
             work_item_id,
@@ -186,25 +202,16 @@ fn apply_operation(
             ..
         } => {
             let item = find_work_item(snapshot, *work_item_id)?;
-            if !cancelled && !has_verified_evidence(item) {
-                return Err(invalid_patch(
-                    "a work item needs verified evidence before it can be verified",
-                ));
-            }
-            item.status = if *cancelled {
+            let status = if *cancelled {
                 WorkItemStatus::Cancelled
             } else {
                 WorkItemStatus::Verified
             };
+            validate_status(item, status)?;
+            item.status = status;
         }
     }
     Ok(())
-}
-
-pub(crate) fn has_verified_evidence(item: &WorkItem) -> bool {
-    item.verification_evidences
-        .iter()
-        .any(|ev| ev.verification_status == VerificationStatus::Verified)
 }
 
 /// Validates that all dependency IDs exist in the project and introduce no cycles.

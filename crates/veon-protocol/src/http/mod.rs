@@ -242,6 +242,10 @@ pub struct UpdateWorkItemRequest {
     #[serde(default)]
     #[ts(optional)]
     pub status: Option<WorkItemStatus>,
+    // Explicit acceptance note. The server supplies the reviewer identity and timestamp.
+    #[serde(default)]
+    #[ts(optional)]
+    pub manual_signoff: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

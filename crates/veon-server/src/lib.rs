@@ -20,4 +20,5 @@ mod repo_pg_projects;
 mod repo_pg_read;
 mod repo_pg_work_items;
 mod repo_pg_write;
+mod work_item_verification;
 pub mod ws;

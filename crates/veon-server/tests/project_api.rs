@@ -574,3 +574,262 @@ async fn roadmap_patch_rollback_cycle_guard_and_upstream_inheritance() -> Result
     assert!(rolled_back.snapshot.patches[0].rolled_back_at.is_some());
     Ok(())
 }
+
+#[tokio::test]
+async fn roadmap_patch_cannot_preverify_new_work_items() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name": "Evidence"}))
+        .await?;
+    let project_id = created.snapshot.project.id;
+    let decision = create_confirmed_upstream_decision(&server, owner, project_id).await?;
+    let path = format!("/api/v1/projects/{project_id}/patches");
+    let mut op = build_work_item_op(
+        WorkItemId::new(),
+        project_id,
+        "Feed",
+        "Serve next_cursor",
+        &[],
+    );
+    op["CreateWorkItem"]["status"] = json!("verified");
+    let mut request = json!({"source_decision_id": decision.id, "operations": [op]});
+    let mut evidence = json!({
+        "id": veon_protocol::EvidenceId::new(),
+        "kind": "test_pass",
+        "reference": "cargo test",
+        "summary": "Cursor tests",
+        "verification_status": "pending",
+        "created_at": chrono::Utc::now()
+    });
+    for records in [json!([]), json!([evidence])] {
+        request["operations"][0]["CreateWorkItem"]["verification_evidences"] = records;
+        let response = server
+            .client
+            .post(server.url(&path))
+            .bearer_auth(owner)
+            .json(&request)
+            .send()
+            .await?;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+    evidence["verification_status"] = json!("verified");
+    request["operations"][0]["CreateWorkItem"]["verification_evidences"] = json!([evidence]);
+    for status in ["verified", "backlog"] {
+        request["operations"][0]["CreateWorkItem"]["status"] = json!(status);
+        let response = server
+            .client
+            .post(server.url(&path))
+            .bearer_auth(owner)
+            .json(&request)
+            .send()
+            .await?;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_acceptance_tracks_the_reviewer_and_applies_only_to_the_current_scope() -> Result<()>
+{
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name": "Manual review"}))
+        .await?;
+    let project_id = created.snapshot.project.id;
+    let items = format!("/api/v1/projects/{project_id}/work-items");
+    let initial: ProjectResponse = server
+        .post(
+            &items,
+            owner,
+            json!({
+                "title": "Feed",
+                "target_outcome": "Cursor pagination",
+                "acceptance_criteria": ["Ordered", "No duplicates"]
+            }),
+        )
+        .await?;
+    let path = format!("{items}/{}", initial.snapshot.work_items[0].id);
+    for invalid in [
+        json!({"status":"verified", "manual_signoff":"   "}),
+        json!({"status":"verified", "manual_signoff":"Looks good", "target_outcome":"Different"}),
+    ] {
+        let response = server
+            .client
+            .patch(server.url(&path))
+            .bearer_auth(owner)
+            .json(&invalid)
+            .send()
+            .await?;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+    let signoff = json!({"status":"verified","manual_signoff":"Checked two pages"});
+    let accepted: ProjectResponse = server.patch(&path, owner, signoff.clone()).await?;
+    let item = &accepted.snapshot.work_items[0];
+    assert_eq!(item.status, WorkItemStatus::Verified);
+    assert_eq!(item.verification_evidences.len(), 1);
+    let record = &item.verification_evidences[0];
+    assert_eq!(record.kind, "human_signoff");
+    assert!(
+        record
+            .reference
+            .contains(&created.snapshot.project.created_by.to_string())
+    );
+    assert_eq!(record.summary, "Checked two pages");
+    let reordered: ProjectResponse = server
+        .patch(
+            &path,
+            owner,
+            json!({
+                "title":"Updated name",
+                "target_outcome":" Cursor pagination ",
+                "acceptance_criteria":["No duplicates ", "", "Ordered", "Ordered"]
+            }),
+        )
+        .await?;
+    assert_eq!(
+        reordered.snapshot.work_items[0].status,
+        WorkItemStatus::Verified
+    );
+
+    let changed: ProjectResponse = server
+        .patch(
+            &path,
+            owner,
+            json!({
+                "acceptance_criteria":["Ordered", "No duplicates", "No gaps"]
+            }),
+        )
+        .await?;
+    let changed_item = &changed.snapshot.work_items[0];
+    assert_eq!(changed_item.status, WorkItemStatus::InReview);
+    assert_eq!(changed_item.verification_evidences[0].id, record.id);
+    assert_eq!(
+        changed_item.verification_evidences[0].verification_status,
+        veon_protocol::VerificationStatus::Pending
+    );
+    let stale = server
+        .client
+        .patch(server.url(&path))
+        .bearer_auth(owner)
+        .json(&json!({"status":"verified"}))
+        .send()
+        .await?;
+    assert_eq!(stale.status(), reqwest::StatusCode::BAD_REQUEST);
+    let renewed: ProjectResponse = server.patch(&path, owner, signoff).await?;
+    assert_eq!(
+        renewed.snapshot.work_items[0].verification_evidences.len(),
+        2
+    );
+    assert_eq!(
+        renewed.snapshot.work_items[0].status,
+        WorkItemStatus::Verified
+    );
+    check_regression_requires_new_evidence(&server, &path, owner).await
+}
+
+async fn check_regression_requires_new_evidence(
+    server: &TestServer,
+    path: &str,
+    owner: &str,
+) -> Result<()> {
+    let regressed: ProjectResponse = server.post(
+        &format!("{path}/evidences"), owner,
+        json!({"kind":"test", "reference":"cargo test", "summary":"Duplicates", "verification_status":"failed"}),
+    ).await?;
+    assert_eq!(
+        regressed.snapshot.work_items[0].status,
+        WorkItemStatus::InReview
+    );
+    let retry = server
+        .client
+        .patch(server.url(path))
+        .bearer_auth(owner)
+        .json(&json!({"status":"verified"}))
+        .send()
+        .await?;
+    assert_eq!(retry.status(), reqwest::StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn roadmap_scope_changes_require_fresh_acceptance_before_closing() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name": "Roadmap review"}))
+        .await?;
+    let project_id = created.snapshot.project.id;
+    let decision = create_confirmed_upstream_decision(&server, owner, project_id).await?;
+    let items = format!("/api/v1/projects/{project_id}/work-items");
+    let patches = format!("/api/v1/projects/{project_id}/patches");
+    let initial: ProjectResponse = server
+        .post(
+            &items,
+            owner,
+            json!({
+                "title": "Feed",
+                "target_outcome": "Cursor pagination"
+            }),
+        )
+        .await?;
+    let item_id = initial.snapshot.work_items[0].id;
+    let item_path = format!("{items}/{item_id}");
+    let _: ProjectResponse = server
+        .patch(
+            &item_path,
+            owner,
+            json!({"status":"verified","manual_signoff":"Initial review"}),
+        )
+        .await?;
+    let changed: ProjectResponse = server
+        .post(
+            &patches,
+            owner,
+            json!({
+                "source_decision_id": decision.id,
+                "operations":[{"UpdateWorkItemScope":{
+                    "work_item_id": item_id,
+                    "target_outcome":"Reverse cursor pagination",
+                    "acceptance_criteria":[]
+                }}]
+            }),
+        )
+        .await?;
+    assert_eq!(
+        changed.snapshot.work_items[0].status,
+        WorkItemStatus::InReview
+    );
+    let close = json!({
+        "source_decision_id": decision.id,
+        "operations":[{"CloseOrCancelWorkItem":{
+            "work_item_id": item_id,
+            "reason": "Checked",
+            "cancelled": false
+        }}]
+    });
+    let stale = server
+        .client
+        .post(server.url(&patches))
+        .bearer_auth(owner)
+        .json(&close)
+        .send()
+        .await?;
+    assert_eq!(stale.status(), reqwest::StatusCode::BAD_REQUEST);
+    let _: ProjectResponse = server
+        .post(
+            &format!("{item_path}/evidences"),
+            owner,
+            json!({
+                "kind":"test_pass","reference":"feed_test","summary":"Verified reverse order"
+            }),
+        )
+        .await?;
+    let accepted: ProjectResponse = server.post(&patches, owner, close).await?;
+    assert_eq!(
+        accepted.snapshot.work_items[0].status,
+        WorkItemStatus::Verified
+    );
+    Ok(())
+}
