@@ -39,6 +39,9 @@ impl BridgeClient {
             WsEvent::TurnAbort(abort) => {
                 self.cancel_turn(abort.turn_run_id);
             }
+            WsEvent::DecisionUpdated(record) => {
+                self.refresh_contract_index(&record).await;
+            }
             WsEvent::DecisionSync(payload) => {
                 let client = self.clone();
                 let relay = out_tx.clone();

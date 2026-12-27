@@ -14,6 +14,7 @@ use crate::writeback_render::{Contract, followup_material, render_handoff};
 
 mod index;
 mod recipient;
+pub(crate) use index::ContractIndex;
 use index::{write_baseline, write_single_contract};
 pub use recipient::handoff_invitation;
 

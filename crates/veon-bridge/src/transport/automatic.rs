@@ -3,22 +3,24 @@
 use std::collections::{HashMap, HashSet};
 
 use veon_protocol::{
-    AdapterCapabilityMode, DecisionAckStatus, DecisionId, DecisionSyncPayload, HelloAckPayload,
-    ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomState,
-    VerificationStatus, WsEvent,
+    AdapterCapabilityMode, DecisionAckStatus, DecisionId, DecisionRecord, DecisionSyncPayload,
+    HelloAckPayload, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId,
+    RoomState, VerificationStatus, WsEvent,
 };
 
 use super::{BridgeClient, BridgeConnectionStatus, LocalParticipantBinding, local_handoff};
 use crate::adapter::{LocalHandoffStatus, SessionDelivery};
 use crate::error::BridgeError;
 use crate::writeback::{
-    decision_followup_prompt, handoff_invitation, handoff_payload, write_decision_file,
+    ContractIndex, decision_followup_prompt, handoff_invitation, handoff_payload,
+    write_decision_file,
 };
 
 #[derive(Default)]
 pub(super) struct LiveInvitations {
     agents: HashMap<ParticipantId, ParticipantSummary>,
     archived: HashSet<RoomId>,
+    indexes: HashMap<RoomId, ContractIndex>,
     invitations: HashMap<(DecisionId, ParticipantId), Invitation>,
 }
 
@@ -37,10 +39,19 @@ impl LiveInvitations {
         match event {
             WsEvent::RoomSnapshot(snapshot) => {
                 let room_id = snapshot.room.id;
+                self.reset_room(room_id);
                 self.set_room_state(room_id, snapshot.room.state);
-                self.agents.retain(|_, p| p.room_id != room_id);
-                self.invitations
-                    .retain(|(_, id), _| self.agents.contains_key(id));
+                self.indexes.insert(
+                    room_id,
+                    ContractIndex::from_records(
+                        room_id,
+                        snapshot
+                            .decisions
+                            .iter()
+                            .filter(|d| d.room_id == room_id)
+                            .chain(snapshot.inherited_decisions.iter()),
+                    ),
+                );
                 for p in &snapshot.participants {
                     if p.room_id == room_id {
                         self.track(p, ack);
@@ -84,6 +95,33 @@ impl LiveInvitations {
             }
             _ => {}
         }
+    }
+
+    pub(super) fn reset_room(&mut self, room: RoomId) {
+        self.agents.retain(|_, p| p.room_id != room);
+        self.invitations
+            .retain(|(_, id), _| self.agents.contains_key(id));
+        self.indexes.remove(&room);
+        self.archived.remove(&room);
+    }
+
+    pub(super) fn confirmed_index(
+        &mut self,
+        record: &DecisionRecord,
+    ) -> Option<(ContractIndex, Vec<ParticipantSummary>)> {
+        let room = record.room_id;
+        // Without a full snapshot we cannot safely replace an existing index.
+        let index = self.indexes.get_mut(&room)?;
+        if !index.observe(record) || self.archived.contains(&room) {
+            return None;
+        }
+        let participants: Vec<_> = self
+            .agents
+            .values()
+            .filter(|p| p.room_id == room)
+            .cloned()
+            .collect();
+        (!participants.is_empty()).then(|| (index.clone(), participants))
     }
 
     fn set_room_state(&mut self, room: RoomId, state: RoomState) {

@@ -1,11 +1,15 @@
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use veon_protocol::{DecisionRecord, DecisionSyncPayload, RoomId};
+use std::sync::Arc;
 
-use super::{Contract, write_atomic};
+use chrono::{DateTime, Utc};
+use veon_protocol::{DecisionId, DecisionRecord, DecisionStatus, DecisionSyncPayload, RoomId};
+
+use super::{Contract, PROJECTION_WRITE, room_dir, write_atomic};
 use crate::error::BridgeError;
 
 /// A pre-v2 event lacks a complete baseline. Preserve any other legacy contracts without
@@ -67,37 +71,115 @@ pub(super) fn write_baseline(
     room_id: RoomId,
     records: &[DecisionRecord],
 ) -> Result<PathBuf, BridgeError> {
-    let index = dir.join("current.md");
-    let mut active: Vec<_> = records
-        .iter()
-        .filter(|d| d.status.is_effective_baseline())
-        .collect();
-    active.sort_unstable_by_key(|d| (d.confirmed_at.unwrap_or(d.created_at), d.id));
-    active.dedup_by_key(|d| d.id);
-    // A withdrawn upstream contract can be newer than every local decision.
-    // Compare only local confirmations so removal cannot make a fresh snapshot look stale.
-    let stamp = active
-        .iter()
-        .rev()
-        .find(|d| d.room_id == room_id)
-        .map_or(0, |d| {
-            d.confirmed_at.unwrap_or(d.created_at).timestamp_micros()
-        });
-    // Async adapters may finish out of order. A delayed delivery may never re-activate
-    // a superseded decision or remove a newer independent decision.
-    let previous = read_index(&index)?;
-    if generation(&previous) > stamp && !active.is_empty() {
-        return Err(BridgeError::Internal("stale decision baseline".to_owned()));
+    ContractIndex::from_records(room_id, records).write(dir)
+}
+
+// Keep only public material between live events. Neither the group's discussion
+// nor any personal instructions are needed to refresh an existing index.
+struct IndexedContract {
+    id: DecisionId,
+    origin: RoomId,
+    confirmed: DateTime<Utc>,
+    path: String,
+    body: String,
+    summary: String,
+}
+
+#[derive(Clone)]
+pub(crate) struct ContractIndex {
+    room: RoomId,
+    active: HashMap<DecisionId, Arc<IndexedContract>>,
+    retired: HashSet<DecisionId>,
+}
+
+impl ContractIndex {
+    pub(crate) fn from_records<'a>(
+        room: RoomId,
+        records: impl IntoIterator<Item = &'a DecisionRecord>,
+    ) -> Self {
+        let mut index = Self {
+            room,
+            active: HashMap::new(),
+            retired: HashSet::new(),
+        };
+        for record in records {
+            index.observe(record);
+        }
+        index
     }
-    let mut current = index_header(room_id, stamp);
-    let _ = writeln!(current, "共 {} 项生效决策。\n", active.len());
-    for record in active {
-        let contract = Contract::from(record);
-        write_atomic(&dir.join(contract.path()), &contract.render(room_id))?;
-        current.push_str(&contract.summary());
+
+    /// Confirmations are immutable. Do not rewrite on subsequent receipts or
+    /// assessments, or publish a temporarily empty index between versions.
+    pub(crate) fn observe(&mut self, record: &DecisionRecord) -> bool {
+        if record.status == DecisionStatus::Superseded {
+            self.retire(record.id);
+            return false;
+        }
+        if !record.status.is_effective_baseline()
+            || self.active.contains_key(&record.id)
+            || self.retired.contains(&record.id)
+        {
+            return false;
+        }
+        if let Some(old) = record.supersedes_decision_id {
+            self.retire(old);
+        }
+        let view = Contract::from(record);
+        self.active.insert(
+            record.id,
+            Arc::new(IndexedContract {
+                id: record.id,
+                origin: record.room_id,
+                confirmed: record.confirmed_at.unwrap_or(record.created_at),
+                path: view.path(),
+                body: view.render(self.room),
+                summary: view.summary(),
+            }),
+        );
+        true
     }
-    if current != previous {
-        write_atomic(&index, &current)?;
+
+    fn retire(&mut self, id: DecisionId) {
+        self.retired.insert(id);
+        self.active.remove(&id);
     }
-    Ok(index)
+
+    /// A live confirmation alone must never opt a new workspace into writeback.
+    pub(crate) fn refresh_existing(&self, root: &Path) -> Result<(), BridgeError> {
+        let _guard = PROJECTION_WRITE
+            .lock()
+            .map_err(|_| BridgeError::Internal("projection lock poisoned".to_owned()))?;
+        let dir = room_dir(root, self.room);
+        if dir.join("current.md").is_file() {
+            self.write(&dir)?;
+        }
+        Ok(())
+    }
+
+    fn write(&self, dir: &Path) -> Result<PathBuf, BridgeError> {
+        let index = dir.join("current.md");
+        let mut active: Vec<_> = self.active.values().collect();
+        active.sort_unstable_by_key(|d| (d.confirmed, d.id));
+        // Only compare local confirmations. Removing inherited contracts can
+        // make the newest remaining upstream confirmation older.
+        let stamp = active
+            .iter()
+            .rev()
+            .find(|d| d.origin == self.room)
+            .map_or(0, |d| d.confirmed.timestamp_micros());
+        let previous = read_index(&index)?;
+        if generation(&previous) > stamp && !active.is_empty() {
+            return Err(BridgeError::Internal("stale decision baseline".to_owned()));
+        }
+        let mut current = index_header(self.room, stamp);
+        let _ = writeln!(current, "共 {} 项生效决策。\n", active.len());
+        for record in active {
+            write_atomic(&dir.join(&record.path), &record.body)?;
+            current.push_str(&record.summary);
+        }
+        if current != previous {
+            write_atomic(&index, &current)?;
+        }
+        Ok(index)
+    }
 }

@@ -139,6 +139,47 @@ impl BridgeClient {
         }
     }
 
+    /// Bring existing, trusted workspaces up to date even if this revision
+    /// requested no new handoff. No personal file, session turn or ack here.
+    pub(super) async fn refresh_contract_index(&self, record: &veon_protocol::DecisionRecord) {
+        let Some((index, agents)) = self
+            .invitations
+            .lock()
+            .ok()
+            .and_then(|mut live| live.confirmed_index(record))
+        else {
+            return;
+        };
+        let room = record.room_id;
+        if !matches!(self.state.get_room_auto_writeback(room), Ok(Some(true))) {
+            return;
+        }
+        let mut roots = std::collections::HashSet::new();
+        for agent in agents {
+            if let Some(binding) = self.verified_binding(&agent).await {
+                roots.insert(binding.workspace_root);
+            }
+        }
+        if roots.is_empty() {
+            return;
+        }
+        // Preserve event order with a pending reconnect repair, including the
+        // first repair that creates current.md. Never hold a lock across CLI I/O.
+        let permit = self.projection_writes.clone().lock_owned().await;
+        let state = self.state.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            for root in roots {
+                if !matches!(state.get_room_auto_writeback(room), Ok(Some(true))) {
+                    break;
+                }
+                if let Err(err) = index.refresh_existing(&root) {
+                    warn!(%err, %room, "could not refresh current decisions");
+                }
+            }
+        });
+    }
+
     /// Recover missed revisions and lost projections on reconnect without replaying a
     /// CLI follow-up or changing an owner's adoption/rejection state.
     pub(super) async fn restore_trusted_projections(&self, snapshot: RoomSnapshotPayload) {
@@ -159,8 +200,10 @@ impl BridgeClient {
         if targets.is_empty() {
             return;
         }
+        let permit = self.projection_writes.clone().lock_owned().await;
         let state = self.state.clone();
         tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let mut records = snapshot.decisions;
             records.extend(snapshot.inherited_decisions);
             for (participant, root) in targets {

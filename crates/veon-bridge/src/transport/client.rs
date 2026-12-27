@@ -43,6 +43,7 @@ pub struct BridgeClient {
     pub(super) active_turns: Arc<Mutex<HashMap<TurnRunId, CancellationToken>>>,
     pub(super) subscribed_rooms: Arc<RwLock<HashSet<RoomId>>>,
     pub(super) invitations: Arc<Mutex<LiveInvitations>>,
+    pub(super) projection_writes: Arc<tokio::sync::Mutex<()>>,
     outbound_tx: Arc<RwLock<Option<mpsc::Sender<WsEnvelope>>>>,
     incoming_tx: broadcast::Sender<WsEnvelope>,
     status_tx: watch::Sender<BridgeConnectionStatus>,
@@ -60,6 +61,7 @@ impl BridgeClient {
             active_turns: Arc::new(Mutex::new(HashMap::new())),
             subscribed_rooms: Arc::new(RwLock::new(HashSet::new())),
             invitations: Arc::default(),
+            projection_writes: Arc::default(),
             outbound_tx: Arc::new(RwLock::new(None)),
             incoming_tx,
             status_tx,
@@ -113,6 +115,9 @@ impl BridgeClient {
     /// Unsubscribes from a room and removes it from reconnect subscriptions.
     pub async fn unsubscribe_room(&self, room_id: RoomId) -> Result<(), BridgeError> {
         self.subscribed_rooms.write().await.remove(&room_id);
+        if let Ok(mut live) = self.invitations.lock() {
+            live.reset_room(room_id);
+        }
         let maybe_tx = { self.outbound_tx.read().await.clone() };
         if let Some(tx) = maybe_tx {
             tx.send(WsEnvelope::new(WsEvent::RoomUnsubscribe(
