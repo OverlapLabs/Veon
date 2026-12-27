@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::path::Path;
 
 use veon_protocol::{
     AdapterKind, AgentActionItem, CheckpointId, DecisionId, DecisionRecord, DecisionSyncPayload,
@@ -158,6 +159,40 @@ pub(super) fn render_handoff(payload: &DecisionSyncPayload) -> String {
         render_other_boundaries(&other_boundaries),
         crate::writeback::resume_instruction(payload),
     )
+}
+
+/// The original thread receives the assignment itself, never the local resume metadata.
+pub(super) fn followup_material(payload: &DecisionSyncPayload, decision_file: &Path) -> String {
+    let contract = payload
+        .active_decisions
+        .iter()
+        .find(|d| {
+            d.room_id == payload.room_id
+                && d.id == payload.decision_id
+                && d.version == payload.version
+                && d.status.is_effective_baseline()
+        })
+        .map_or_else(|| Contract::from(payload), Contract::from);
+    let (mine, others) = partition_agent_actions(&payload.agent_actions, payload.participant_id);
+    let material = format!(
+        "已确认决策《{}》\n\n{}\n你的分工（共 {} 项）\n{}\n\n其他成员的改动边界\n{}",
+        contract.title(),
+        contract.terms(),
+        mine.len(),
+        render_action_list(&mine, "暂无专属行动，请等待明确分工。"),
+        render_other_boundaries(&others),
+    );
+    // The checkout can live outside the standard home directories. Keep its relative modules.
+    let workspace = decision_file
+        .ancestors()
+        .find(|path| path.ends_with(".veon"))
+        .and_then(Path::parent)
+        .filter(|path| path.is_absolute() && path.parent().is_some())
+        .and_then(Path::to_str);
+    match workspace {
+        Some(root) => material.replace(root, "[工作区]"),
+        None => material,
+    }
 }
 
 fn partition_agent_actions(
