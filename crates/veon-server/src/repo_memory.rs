@@ -113,18 +113,7 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard.get_mut(&participant.room_id).ok_or_else(|| {
             ServerError::NotFound(format!("room {} not found", participant.room_id))
         })?;
-        if let Some(existing) = snap
-            .participants
-            .iter_mut()
-            .find(|p| p.id == participant.id)
-        {
-            *existing = participant.clone();
-        } else {
-            snap.participants.push(participant.clone());
-        }
-        snap.room
-            .governance_policy
-            .clear_detached_agent(participant);
+        room_writes::participant(snap, participant);
         Ok(())
     }
 

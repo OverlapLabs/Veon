@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use crate::error::ServerError;
 use crate::repo::DecisionConfirmation;
 use veon_protocol::{
-    Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, RoomInvite, RoomMessage,
-    RoomSnapshotPayload, RoomSummary,
+    Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, ParticipantSummary,
+    RoomInvite, RoomMessage, RoomSnapshotPayload, RoomSummary,
 };
 
 pub(super) fn issue_invite(
@@ -38,6 +38,21 @@ pub(super) fn new_snapshot(room: &RoomSummary) -> RoomSnapshotPayload {
         inherited_decisions: Vec::new(),
         upstream_evidences: Vec::new(),
     }
+}
+
+pub(super) fn participant(snap: &mut RoomSnapshotPayload, participant: &ParticipantSummary) {
+    if let Some(existing) = snap
+        .participants
+        .iter_mut()
+        .find(|p| p.id == participant.id)
+    {
+        *existing = participant.clone();
+    } else {
+        snap.participants.push(participant.clone());
+    }
+    snap.room
+        .governance_policy
+        .clear_detached_agent(participant);
 }
 
 pub(super) fn checkpoint(snap: &mut RoomSnapshotPayload, checkpoint: &Checkpoint) {

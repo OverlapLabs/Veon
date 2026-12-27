@@ -55,15 +55,14 @@ impl RoomRegistry {
         &self.repo
     }
 
-    pub async fn create_room(
-        &self,
+    pub(crate) fn new_summary(
         title: String,
         mode: RoomMode,
         default_turn_limit: u8,
         created_by: UserId,
-    ) -> Result<RoomActorHandle, ServerError> {
+    ) -> RoomSummary {
         let now = Utc::now();
-        let summary = RoomSummary {
+        RoomSummary {
             id: RoomId::new(),
             title,
             mode,
@@ -76,7 +75,17 @@ impl RoomRegistry {
             work_item_id: None,
             created_at: now,
             updated_at: now,
-        };
+        }
+    }
+
+    pub async fn create_room(
+        &self,
+        title: String,
+        mode: RoomMode,
+        default_turn_limit: u8,
+        created_by: UserId,
+    ) -> Result<RoomActorHandle, ServerError> {
+        let summary = Self::new_summary(title, mode, default_turn_limit, created_by);
         self.repo.save_room(&summary).await?;
         let handle = RoomActor::spawn(summary, Arc::clone(&self.repo), self.turn_lease);
         self.rooms

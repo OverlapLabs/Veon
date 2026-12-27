@@ -4,13 +4,12 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use veon_protocol::{
-    DEFAULT_TURN_LIMIT, LinkProjectRoomRequest, LinkWorkItemRoomRequest, ParticipantId,
-    ParticipantKind, ParticipantStatus, ParticipantSummary, ProjectId, ProjectResponse, RoomId,
-    RoomMode, RoomSnapshotPayload, UserId, WorkItemId,
+    DEFAULT_TURN_LIMIT, LinkProjectRoomRequest, LinkWorkItemRoomRequest, ProjectId,
+    ProjectResponse, RoomId, RoomMode, RoomSnapshotPayload, UserId, WorkItemId,
 };
 
 use crate::error::ServerError;
-use crate::http::{AppState, authenticate_headers};
+use crate::http::{AppState, authenticate_headers, room_creator};
 use crate::http_projects::{invalid_patch, load_owned_project, save_updated_snapshot};
 use crate::http_rooms::{require_human_member, require_room};
 
@@ -49,23 +48,7 @@ pub(crate) async fn create_work_item_room(
         .create_room(title, RoomMode::WorkItem, DEFAULT_TURN_LIMIT, user.user_id)
         .await?;
     handle
-        .upsert_participant(ParticipantSummary {
-            id: ParticipantId::new(),
-            room_id: handle.room_id(),
-            kind: ParticipantKind::Human,
-            display_name: user.display_name,
-            owner_user_id: user.user_id,
-            device_id: None,
-            adapter_kind: None,
-            capability_mode: None,
-            attach_mode: None,
-            local_session_ref: None,
-            role_tag: None,
-            model: None,
-            reasoning_effort: None,
-            status: ParticipantStatus::Live,
-            has_approved_context: false,
-        })
+        .upsert_participant(room_creator(handle.room_id(), user))
         .await?;
     let item_mut = project
         .work_items

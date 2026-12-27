@@ -32,6 +32,13 @@ pub(crate) async fn upsert_participant(
         .await?;
     }
 
+    save_participant(pool, participant).await
+}
+
+pub(crate) async fn save_participant<'a>(
+    conn: impl sqlx::PgExecutor<'a>,
+    participant: &ParticipantSummary,
+) -> Result<(), ServerError> {
     sqlx::query(
         "WITH saved AS (
          INSERT INTO room_participants (
@@ -75,7 +82,7 @@ pub(crate) async fn upsert_participant(
     .bind(&participant.reasoning_effort)
     .bind(participant_status_str(participant.status))
     .bind(participant.has_approved_context)
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(())
 }

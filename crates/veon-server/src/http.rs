@@ -236,9 +236,18 @@ async fn create_room(
             .await?;
     }
 
-    let creator = ParticipantSummary {
+    handle
+        .upsert_participant(room_creator(handle.room_id(), user))
+        .await?;
+
+    let snapshot = handle.snapshot(None).await?;
+    Ok(Json(snapshot))
+}
+
+pub(crate) fn room_creator(room_id: RoomId, user: AuthenticatedUser) -> ParticipantSummary {
+    ParticipantSummary {
         id: ParticipantId::new(),
-        room_id: handle.room_id(),
+        room_id,
         kind: ParticipantKind::Human,
         display_name: user.display_name,
         owner_user_id: user.user_id,
@@ -252,11 +261,7 @@ async fn create_room(
         reasoning_effort: None,
         status: ParticipantStatus::Live,
         has_approved_context: false,
-    };
-    handle.upsert_participant(creator).await?;
-
-    let snapshot = handle.snapshot(None).await?;
-    Ok(Json(snapshot))
+    }
 }
 
 async fn get_room_snapshot(
