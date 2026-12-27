@@ -66,7 +66,8 @@ test('same-owner sessions mounted in the same minute use distinct identifiers', 
   const a = { ...first, id: '01a2b771-7fb5-7267-95c9-3ae72199c9c9' };
   const b = { ...first, id: '01a2b771-7daf-711e-b563-64c7d3587c34' };
   const group = [a, b, user];
-  assert.notEqual(decisionAgentName(a, group), decisionAgentName(b, group));
+  assert.equal(decisionAgentName(a, group), 'Zeta · Lin · #1');
+  assert.equal(decisionAgentName(b, group), 'Zeta · Lin · #2');
   const unsupported = { ...first, adapter_kind: 'claude_code' };
   assert.equal(choose([unsupported, next]).selected.id, unsupported.id);
   assert.equal(choose([unsupported, next]).target, '本地规则');

@@ -22,6 +22,7 @@ import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
 import { TakeawayDialog, type TakeawaySeed } from './components/TakeawayDialog';
 import { decisionSourceText, messageSources } from './utils/takeaway';
+import { localSessionBindings, sessionKey } from './utils/sessionTree';
 import { SettingsView } from './components/SettingsView';
 import { useVeonStore } from './store/useVeonStore';
 import type {
@@ -81,6 +82,12 @@ export function App() {
   }, [store.projects]);
 
   const activeParticipants = store.activeSnapshot?.participants;
+  const localBindings = useMemo(() => localSessionBindings(
+    activeParticipants ?? [], store.localSessions, store.currentUser?.user_id, store.connection?.device_id,
+  ), [activeParticipants, store.localSessions, store.currentUser?.user_id, store.connection?.device_id]);
+  const mountedSessionKeys = useMemo(
+    () => new Set(Array.from(localBindings.values(), sessionKey)), [localBindings],
+  );
 
   useEffect(() => {
     setSelectedAgentId(null);
@@ -377,6 +384,7 @@ export function App() {
 
                 <Composer
                   snapshot={activeSnapshot}
+                  mountedSessionKeys={mountedSessionKeys}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
                   localSessions={store.localSessions}
@@ -541,6 +549,7 @@ export function App() {
       {inviteModal.open && activeSnapshot && (
         <InviteAgentModal
           roomId={activeSnapshot.room.id}
+          mountedSessionKeys={mountedSessionKeys}
           roomTitle={activeSnapshot.room.title}
           participants={activeSnapshot.participants}
           localSessions={store.localSessions}

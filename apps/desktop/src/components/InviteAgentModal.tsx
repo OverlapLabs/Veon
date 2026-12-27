@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -30,6 +30,7 @@ import {
   formatRelativeTime,
   groupSessionsByAgentAndProject,
   sessionDisplayTitle,
+  sessionKey,
   shortenWorkspacePath,
   suggestAgentMentionName,
 } from '../utils/sessionTree';
@@ -64,6 +65,7 @@ interface InviteAgentModalProps {
   roomTitle: string;
   participants: ParticipantSummary[];
   localSessions: DiscoveredSession[];
+  mountedSessionKeys: ReadonlySet<string>;
   cliStatuses: AdapterCliStatus[];
   discovering: boolean;
   defaultAttachMode: SessionAttachMode;
@@ -78,15 +80,12 @@ interface InviteAgentModalProps {
   onMounted?: (mounted: ParticipantSummary[]) => void;
 }
 
-function sessionKey(s: DiscoveredSession): string {
-  return `${s.adapter_kind}:${s.session_id}`;
-}
-
 export function InviteAgentModal({
   roomId,
   roomTitle,
   participants,
   localSessions,
+  mountedSessionKeys,
   cliStatuses,
   discovering,
   defaultAttachMode,
@@ -114,23 +113,13 @@ export function InviteAgentModal({
   const [manualBranch, setManualBranch] = useState('');
   const [manualFilesText, setManualFilesText] = useState('');
 
-  const mountedSessionRefs = useMemo(() => {
-    const refs = new Set<string>();
-    for (const p of participants) {
-      if (p.kind === 'agent' && p.status !== 'detached' && p.local_session_ref) {
-        refs.add(p.local_session_ref);
-      }
-    }
-    return refs;
-  }, [participants]);
-
   const existingNames = useMemo(() => {
     const names = new Set<string>();
     for (const p of participants) {
       if (p.status !== 'detached') names.add(p.display_name.toLowerCase());
     }
     for (const item of selected) {
-      names.add(item.displayName.toLowerCase());
+      names.add(item.displayName.trim().toLowerCase());
     }
     return names;
   }, [participants, selected]);
@@ -245,8 +234,11 @@ export function InviteAgentModal({
       });
   };
 
+  const preselectedKey = useRef<string | null>(null);
   useEffect(() => {
-    if (initialSession && !mountedSessionRefs.has(initialSession.session_id)) {
+    if (initialSession && !mountedSessionKeys.has(sessionKey(initialSession)) &&
+        preselectedKey.current !== sessionKey(initialSession)) {
+      preselectedKey.current = sessionKey(initialSession);
       addSessionToSelection(initialSession);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -333,6 +325,14 @@ export function InviteAgentModal({
       setError('请先从左侧选择至少一个 Agent 会话');
       return;
     }
+    if (selected.some((item) => mountedSessionKeys.has(item.key))) {
+      setError('已有所选会话加入了群聊，请从已选列表移除后重试');
+      return;
+    }
+    if (selected.some((item) => !item.displayName.trim())) {
+      setError('请填写群内 @ 名称');
+      return;
+    }
     if (selected.some((item) => !item.workspaceRoot.trim())) {
       setError('所选会话没有可识别的原项目目录，无法接入');
       return;
@@ -348,7 +348,7 @@ export function InviteAgentModal({
     try {
       const payload: MountSessionArgs[] = selected.map((item) => ({
         room_id: roomId,
-        display_name: item.displayName.trim() || adapterLabel(item.session.adapter_kind),
+        display_name: item.displayName.trim(),
         adapter_kind: item.session.adapter_kind,
         capability_mode: item.session.capability_mode,
         attach_mode: item.attachMode,
@@ -625,7 +625,7 @@ export function InviteAgentModal({
                               <div className="tree-session-list">
                                 {proj.sessions.map((s) => {
                                   const key = sessionKey(s);
-                                  const alreadyInRoom = mountedSessionRefs.has(s.session_id);
+                                  const alreadyInRoom = mountedSessionKeys.has(key);
                                   const isChecked = selected.some((item) => item.key === key);
                                   return (
                                     <button
@@ -639,7 +639,7 @@ export function InviteAgentModal({
                                         {isChecked && <Check size={11} strokeWidth={3} />}
                                       </span>
                                       <span className="tree-session-main">
-                                        <span className="tree-session-title">
+                                        <span className="tree-session-title" title={sessionDisplayTitle(s)}>
                                           {sessionDisplayTitle(s)}
                                         </span>
                                         <span className="tree-session-meta">

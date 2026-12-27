@@ -38,7 +38,8 @@ export function decisionAgentName(agent: ParticipantSummary, participants: Parti
   const ambiguous = !owner || participants.some((p) =>
     p.kind === 'human' && p.owner_user_id !== owner.owner_user_id && p.display_name === label) ||
     sameName.some((p) => p.id !== agent.id && p.owner_user_id === agent.owner_user_id);
-  return [agent.display_name, label, ambiguous && agent.id.slice(-6)].filter(Boolean).join(' · ');
+  const position = sameName.findIndex((p) => p.id === agent.id) + 1;
+  return [agent.display_name, label, ambiguous && position > 0 && `#${position}`].filter(Boolean).join(' · ');
 }
 
 // A saved draft can predate the current assignment, or even the provenance id field.

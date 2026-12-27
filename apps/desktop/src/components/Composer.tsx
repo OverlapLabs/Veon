@@ -39,6 +39,7 @@ import {
   extractProjectName,
   isInternalVeonSession,
   sessionDisplayTitle,
+  sessionKey,
 } from '../utils/sessionTree';
 import { Avatar, adapterLabel, ownerNameForParticipant } from './Avatar';
 
@@ -53,6 +54,7 @@ interface ComposerProps {
   currentUserId: string;
   decisionTarget: string;
   localSessions: DiscoveredSession[];
+  mountedSessionKeys: ReadonlySet<string>;
   draft: RoomDraft;
   pendingMention: PendingMention | null;
   onUpdateDraft: (
@@ -159,6 +161,7 @@ export function Composer({
   currentUserId,
   decisionTarget,
   localSessions,
+  mountedSessionKeys,
   draft,
   pendingMention,
   onUpdateDraft,
@@ -216,16 +219,6 @@ export function Composer({
     (a) => a.status === 'live' && a.capability_mode === 'active',
   );
 
-  const mountedSessionRefs = useMemo(
-    () =>
-      new Set(
-        roomAgents
-          .map((a) => a.local_session_ref)
-          .filter((ref): ref is string => Boolean(ref)),
-      ),
-    [roomAgents],
-  );
-
   const activeTrigger = useMemo(
     () => parseActiveMentionTrigger(text, caretPos),
     [text, caretPos],
@@ -251,20 +244,20 @@ export function Composer({
 
   const matchingLocalToInvite = useMemo(() => {
     const clean = localSessions.filter(
-      (s) => !isInternalVeonSession(s) && !mountedSessionRefs.has(s.session_id),
+      (s) => !isInternalVeonSession(s) && !mountedSessionKeys.has(sessionKey(s)),
     );
     const filtered = filterQuery
       ? clean.filter((s) => {
           const project = extractProjectName(s.workspace_path).toLowerCase();
           return (
-            s.title.toLowerCase().includes(filterQuery) ||
+            sessionDisplayTitle(s).toLowerCase().includes(filterQuery) ||
             project.includes(filterQuery) ||
             adapterLabel(s.adapter_kind).toLowerCase().includes(filterQuery)
           );
         })
       : clean;
     return filtered.slice(0, 4);
-  }, [localSessions, mountedSessionRefs, filterQuery]);
+  }, [localSessions, mountedSessionKeys, filterQuery]);
 
   const options = useMemo<MentionOption[]>(() => {
     return [
@@ -923,7 +916,7 @@ export function Composer({
                   const isHighlighted = willEnterSelectMention && highlightIdx === idx;
                   return (
                     <button
-                      key={`${session.adapter_kind}:${session.session_id}`}
+                      key={sessionKey(session)}
                       type="button"
                       className={`mention-option${isHighlighted ? ' highlighted' : ''}`}
                       onMouseDown={(e) => e.preventDefault()}
@@ -940,7 +933,7 @@ export function Composer({
                         round
                       />
                       <span className="mention-opt-main">
-                        <span className="mention-opt-name">{sessionDisplayTitle(session)}</span>
+                        <span className="mention-opt-name" title={sessionDisplayTitle(session)}>{sessionDisplayTitle(session)}</span>
                         <span className="mention-opt-sub">
                           {adapterLabel(session.adapter_kind)} ›{' '}
                           {extractProjectName(session.workspace_path)}
