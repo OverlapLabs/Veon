@@ -651,6 +651,75 @@ async fn assert_linked_revision(
 }
 
 #[tokio::test]
+async fn partial_roadmap_selection_requires_a_complete_graph_before_any_writes() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Review"}))
+        .await?;
+    let id = created.snapshot.project.id;
+    let decision = create_confirmed_upstream_decision(&server, owner, id).await?;
+    let project = format!("/api/v1/projects/{id}");
+    let path = format!("{project}/patches");
+    let milestone_id = veon_protocol::MilestoneId::new();
+    let milestone = json!({"CreateMilestone":{
+        "id":milestone_id, "project_id":id, "title":"Feed", "target_outcome":"Browse pages",
+        "created_at":chrono::Utc::now()
+    }});
+    let upstream = WorkItemId::new();
+    let backend = build_work_item_op(upstream, id, "API", "Serve pages", &[]);
+    let mut ui = build_work_item_op(WorkItemId::new(), id, "UI", "Render pages", &[upstream]);
+    ui["CreateWorkItem"]["milestone_id"] = json!(milestone_id);
+    let mut repeated_dep = ui.clone();
+    repeated_dep["CreateWorkItem"]["depends_on_work_item_ids"] = json!([upstream, upstream]);
+    for operations in [
+        json!([backend, ui]),
+        json!([milestone, ui]),
+        json!([milestone, backend, repeated_dep]),
+        json!([milestone, milestone]),
+        json!([backend, backend]),
+    ] {
+        let response = server
+            .client
+            .post(server.url(&path))
+            .bearer_auth(owner)
+            .json(&json!({"source_decision_id":decision.id,"operations":operations}))
+            .send()
+            .await?;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+    let unchanged: ProjectResponse = server.get(&project, owner).await?;
+    assert_eq!(unchanged.snapshot.milestones.len(), 0);
+    assert_eq!(unchanged.snapshot.work_items.len(), 0);
+    assert_eq!(unchanged.snapshot.patches.len(), 0);
+
+    // The reviewer can apply an independent subset first, then use those
+    // existing items and milestones to satisfy another selection.
+    for operations in [json!([milestone, backend]), json!([ui])] {
+        let _: ProjectResponse = server
+            .post(
+                &path,
+                owner,
+                json!({
+                    "source_decision_id":decision.id,"operations":operations
+                }),
+            )
+            .await?;
+    }
+    let applied: ProjectResponse = server.get(&project, owner).await?;
+    assert_eq!(applied.snapshot.work_items.len(), 2);
+    assert_eq!(
+        applied.snapshot.work_items[1].milestone_id,
+        Some(milestone_id)
+    );
+    assert_eq!(
+        applied.snapshot.work_items[1].depends_on_work_item_ids,
+        vec![upstream]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn roadmap_contracts_require_project_membership_and_authorized_room_links() -> Result<()> {
     let server = TestServer::start().await?;
     let owner = "dev:lin:Lin";

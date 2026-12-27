@@ -1,4 +1,5 @@
 mod rollback;
+mod selection;
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -72,6 +73,7 @@ pub(crate) async fn apply_roadmap_patch(
     }
 
     crate::project_contracts::validate_patch_sources(&snapshot, &req)?;
+    selection::validate(&snapshot, &req.operations)?;
     if let Some(provenance) = &mut req.ai_provenance {
         crate::project_contracts::project_provenance(provenance);
     }
