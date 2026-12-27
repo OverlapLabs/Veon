@@ -123,6 +123,7 @@ pub(crate) async fn link_project_room(
     handle
         .link_project(Some(project_id), next_work_item_id)
         .await?;
+    crate::project_refresh::membership(&state, snap.room.project_id, Some(project_id)).await;
     Ok(Json(handle.snapshot(None).await?))
 }
 
@@ -139,6 +140,7 @@ pub(crate) async fn unlink_project_room(
     detach_room_from_project(&state, project_id, room_id, user.user_id).await?;
     if snap.room.project_id == Some(project_id) {
         handle.link_project(None, None).await?;
+        crate::project_refresh::membership(&state, Some(project_id), None).await;
     }
     Ok(Json(handle.snapshot(None).await?))
 }
@@ -196,6 +198,7 @@ pub(crate) async fn link_work_item_room(
     handle
         .link_project(Some(project_id), Some(work_item_id))
         .await?;
+    crate::project_refresh::membership(&state, snap.room.project_id, Some(project_id)).await;
     Ok(Json(handle.snapshot(None).await?))
 }
 
@@ -222,46 +225,8 @@ pub(crate) async fn unlink_work_item_room(
             handle.link_project(snap.room.project_id, None).await?;
         }
     }
+    crate::project_refresh::work_item(&state, &project, work_item_id).await;
     Ok(Json(project.into()))
-}
-
-/// Only actors using the withdrawn decision need immediate notification.
-/// Dormant rooms also rebuild their contracts on actor restore.
-pub(crate) async fn refresh_dependents(
-    state: &AppState,
-    project_id: ProjectId,
-    source_room: RoomId,
-    old_id: veon_protocol::DecisionId,
-) -> Result<(), ServerError> {
-    let Some(project) = state
-        .rooms
-        .repository()
-        .load_project_snapshot(project_id)
-        .await?
-    else {
-        return Ok(());
-    };
-    for item in &project.work_items {
-        let Some(room_id) = item.task_room_id else {
-            continue;
-        };
-        if room_id == source_room {
-            continue;
-        }
-        let affected = item.linked_decision_ids.contains(&old_id)
-            || project.work_items.iter().any(|dep| {
-                item.depends_on_work_item_ids.contains(&dep.id)
-                    && (dep.task_room_id == Some(source_room)
-                        || dep.linked_decision_ids.contains(&old_id))
-            });
-        if affected
-            && let Some(handle) = state.rooms.get_room(room_id).await?
-            && let Err(err) = handle.refresh_upstream().await
-        {
-            tracing::warn!(%room_id, error = %err, "failed to refresh downstream room");
-        }
-    }
-    Ok(())
 }
 
 async fn detach_room_from_project(

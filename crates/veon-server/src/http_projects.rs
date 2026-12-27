@@ -158,6 +158,7 @@ pub(crate) async fn update_work_item(
         state.rooms.repository().save_evidence(&evidence).await?;
     }
     save_updated_snapshot(&state, &mut snapshot).await?;
+    crate::project_refresh::work_item(&state, &snapshot, work_item_id).await;
     Ok(Json(snapshot.into()))
 }
 

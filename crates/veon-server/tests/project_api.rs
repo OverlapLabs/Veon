@@ -741,6 +741,13 @@ async fn roadmap_patch_rollback_cycle_guard_and_upstream_inheritance() -> Result
         .await?;
     assert_eq!(rolled_back.snapshot.work_items.len(), 0);
     assert!(rolled_back.snapshot.patches[0].rolled_back_at.is_some());
+    let detached: RoomSnapshotPayload = server
+        .get(&format!("/api/v1/rooms/{}", downstream_room.room.id), owner)
+        .await?;
+    assert_eq!(detached.room.work_item_id, None);
+    assert_eq!(detached.room.project_id, Some(project_id));
+    assert_eq!(detached.inherited_decisions.len(), 0);
+    assert_eq!(detached.upstream_evidences.len(), 0);
     Ok(())
 }
 
@@ -1000,5 +1007,84 @@ async fn roadmap_scope_changes_require_fresh_acceptance_before_closing() -> Resu
         accepted.snapshot.work_items[0].status,
         WorkItemStatus::Verified
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn open_rooms_drop_withdrawn_dependencies_and_unlinked_contracts() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Feed"}))
+        .await?;
+    let id = created.snapshot.project.id;
+    let project = format!("/api/v1/projects/{id}");
+    let decision = create_confirmed_upstream_decision(&server, owner, id).await?;
+    let upstream = WorkItemId::new();
+    let _: ProjectResponse = server
+        .post(
+            &format!("{project}/patches"),
+            owner,
+            json!({
+                "source_decision_id": decision.id,
+                "operations":[build_work_item_op(upstream, id,"API","Serve pages",&[])]
+            }),
+        )
+        .await?;
+    let items: ProjectResponse = server
+        .post(
+            &format!("{project}/work-items"),
+            owner,
+            json!({
+                "title":"UI", "target_outcome":"Show pages", "depends_on_work_item_ids":[upstream]
+            }),
+        )
+        .await?;
+    let target = format!("{project}/work-items/{}", items.snapshot.work_items[1].id);
+    let room: RoomSnapshotPayload = server
+        .post(&format!("{target}/room"), owner, json!({}))
+        .await?;
+    let path = format!("/api/v1/rooms/{}", room.room.id);
+    assert_eq!(room.inherited_decisions.len(), 1);
+
+    let _: ProjectResponse = server
+        .patch(&target, owner, json!({"depends_on_work_item_ids":[]}))
+        .await?;
+    let removed: RoomSnapshotPayload = server.get(&path, owner).await?;
+    assert_eq!(removed.inherited_decisions.len(), 0);
+
+    let _: ProjectResponse = server
+        .patch(
+            &target,
+            owner,
+            json!({"depends_on_work_item_ids":[upstream]}),
+        )
+        .await?;
+    let restored: RoomSnapshotPayload = server.get(&path, owner).await?;
+    assert_eq!(restored.inherited_decisions.len(), 1);
+    let _: ProjectResponse = server
+        .patch(
+            &format!("{project}/work-items/{upstream}"),
+            owner,
+            json!({"status":"verified","manual_signoff":"Reviewed"}),
+        )
+        .await?;
+    let verified: RoomSnapshotPayload = server.get(&path, owner).await?;
+    assert_eq!(verified.upstream_evidences.len(), 1);
+    let _: ProjectResponse = server
+        .patch(
+            &format!("{project}/work-items/{upstream}"),
+            owner,
+            json!({"target_outcome":"Serve larger pages"}),
+        )
+        .await?;
+    let pending: RoomSnapshotPayload = server.get(&path, owner).await?;
+    assert_eq!(pending.upstream_evidences.len(), 0);
+
+    let _: RoomSnapshotPayload = server
+        .delete(&format!("{project}/rooms/{}", decision.room_id), owner)
+        .await?;
+    let unlinked: RoomSnapshotPayload = server.get(&path, owner).await?;
+    assert_eq!(unlinked.inherited_decisions.len(), 0);
     Ok(())
 }

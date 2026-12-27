@@ -51,6 +51,7 @@ pub(crate) async fn add_work_item_evidence(
     }
     item.verification_evidences.push(evidence);
     save_updated_snapshot(&state, &mut snapshot).await?;
+    crate::project_refresh::work_item(&state, &snapshot, work_item_id).await;
     Ok(Json(snapshot.into()))
 }
 
@@ -92,6 +93,7 @@ pub(crate) async fn apply_roadmap_patch(
         .repository()
         .save_roadmap_patch_backup(patch_id, &backup)
         .await?;
+    crate::project_refresh::graph(&state, &staged).await;
     Ok(Json(staged.into()))
 }
 
@@ -111,7 +113,7 @@ pub(crate) async fn rollback_roadmap_patch(
         return Err(invalid_patch("roadmap patch has already been rolled back"));
     }
 
-    let (prev_milestones, prev_work_items) = state
+    let (prev_milestones, mut prev_work_items) = state
         .rooms
         .repository()
         .load_roadmap_patch_backup(patch_id)
@@ -120,8 +122,15 @@ pub(crate) async fn rollback_roadmap_patch(
             invalid_patch("rollback snapshot is not available for this roadmap patch")
         })?;
 
-    for item in &prev_work_items {
+    // Restoring a roadmap must never restore an old room permission.
+    let mut links: std::collections::HashMap<_, _> = snapshot
+        .work_items
+        .iter()
+        .filter_map(|item| Some((item.id, item.task_room_id?)))
+        .collect();
+    for item in &mut prev_work_items {
         validate_status(item, item.status)?;
+        item.task_room_id = links.remove(&item.id);
     }
     snapshot.milestones = prev_milestones;
     snapshot.work_items = prev_work_items;
@@ -129,6 +138,15 @@ pub(crate) async fn rollback_roadmap_patch(
         target_patch.rolled_back_at = Some(Utc::now());
     }
     save_updated_snapshot(&state, &mut snapshot).await?;
+    for (item_id, room_id) in links {
+        if let Some(handle) = state.rooms.get_room(room_id).await? {
+            let room = handle.snapshot(None).await?.room;
+            if room.project_id == Some(project_id) && room.work_item_id == Some(item_id) {
+                handle.link_project(Some(project_id), None).await?;
+            }
+        }
+    }
+    crate::project_refresh::graph(&state, &snapshot).await;
     Ok(Json(snapshot.into()))
 }
 

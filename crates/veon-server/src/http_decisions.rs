@@ -65,12 +65,8 @@ pub(crate) async fn confirm_decision(
     let confirmed = handle
         .confirm_decision(user.user_id, decision_id, req)
         .await?;
-    if let (Some(project_id), Some(old_id)) =
-        (snapshot.room.project_id, confirmed.supersedes_decision_id)
-        && let Err(err) =
-            crate::http_project_rooms::refresh_dependents(&state, project_id, room_id, old_id).await
-    {
-        tracing::warn!(%project_id, error = %err, "failed to notify affected work items");
+    if let Some(id) = snapshot.room.project_id {
+        crate::project_refresh::decision(&state, id, &confirmed).await;
     }
     Ok(Json(confirmed))
 }
@@ -138,7 +134,10 @@ pub(crate) async fn verify_decision(
         if !item.linked_decision_ids.contains(&verified.id) {
             item.linked_decision_ids.push(verified.id);
         }
-        let _ = save_updated_snapshot(&state, &mut project).await;
+        save_updated_snapshot(&state, &mut project).await?;
+    }
+    if let Some(id) = snapshot.room.project_id {
+        crate::project_refresh::decision(&state, id, &verified).await;
     }
 
     Ok(Json(verified))

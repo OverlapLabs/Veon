@@ -25,7 +25,9 @@ impl RoomActor {
         // Never keep a stale baseline on a failed permission check.
         self.inherited_decisions.clear();
         self.upstream_evidences.clear();
-        let context = context?;
+        let context = context.inspect_err(|_| {
+            self.emit(WsEvent::RoomSnapshot(self.build_snapshot(None)));
+        })?;
         self.inherited_decisions = context.decisions;
         self.upstream_evidences = context.receipts;
         self.emit(WsEvent::RoomSnapshot(self.build_snapshot(None)));

@@ -88,8 +88,12 @@ impl RoomRegistry {
         Ok(handle)
     }
 
+    pub(crate) async fn loaded_room(&self, room_id: RoomId) -> Option<RoomActorHandle> {
+        self.rooms.read().await.get(&room_id).cloned()
+    }
+
     pub async fn get_room(&self, room_id: RoomId) -> Result<Option<RoomActorHandle>, ServerError> {
-        if let Some(handle) = self.rooms.read().await.get(&room_id).cloned() {
+        if let Some(handle) = self.loaded_room(room_id).await {
             return Ok(Some(handle));
         }
 
