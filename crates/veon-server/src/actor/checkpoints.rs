@@ -116,6 +116,19 @@ impl RoomActor {
         source_message_ids: Vec<MessageId>,
         ai_provenance: Option<AiProvenance>,
     ) -> Result<Checkpoint, ServerError> {
+        let checkpoint =
+            self.prepare_checkpoint(kind, &title, &summary, source_message_ids, ai_provenance)?;
+        self.persist_checkpoint(checkpoint).await
+    }
+
+    pub(super) fn prepare_checkpoint(
+        &self,
+        kind: CheckpointKind,
+        title: &str,
+        summary: &str,
+        source_message_ids: Vec<MessageId>,
+        ai_provenance: Option<AiProvenance>,
+    ) -> Result<Checkpoint, ServerError> {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
@@ -138,7 +151,7 @@ impl RoomActor {
             .unwrap_or(0);
         let boundary_seq = max_room_seq.max(source_max_seq);
 
-        let checkpoint = Checkpoint {
+        Ok(Checkpoint {
             id: CheckpointId::new(),
             room_id: self.summary.id,
             round_id,
@@ -151,8 +164,19 @@ impl RoomActor {
             ai_provenance,
             resolved_at: None,
             created_at: Utc::now(),
-        };
+        })
+    }
+
+    pub(super) async fn persist_checkpoint(
+        &mut self,
+        checkpoint: Checkpoint,
+    ) -> Result<Checkpoint, ServerError> {
         self.repo.save_checkpoint(&checkpoint).await?;
+        self.publish_checkpoint(&checkpoint);
+        Ok(checkpoint)
+    }
+
+    pub(super) fn publish_checkpoint(&mut self, checkpoint: &Checkpoint) {
         self.checkpoints.push(checkpoint.clone());
         if checkpoint.resets_context {
             for cursor in self.context_cursor_by_agent.values_mut() {
@@ -166,7 +190,6 @@ impl RoomActor {
                 checkpoint: checkpoint.clone(),
             },
         ));
-        Ok(checkpoint)
     }
 
     pub(super) async fn on_resolve_checkpoint(

@@ -179,7 +179,12 @@ impl RoomActor {
         &mut self,
         input: AppendMessageInput,
     ) -> Result<RoomMessage, ServerError> {
-        let message = RoomMessage {
+        let message = self.prepare_message(input);
+        self.persist_and_emit_message(message).await
+    }
+
+    pub(super) fn prepare_message(&self, input: AppendMessageInput) -> RoomMessage {
+        RoomMessage {
             id: MessageId::new(),
             room_id: self.summary.id,
             seq: self.next_seq,
@@ -196,8 +201,7 @@ impl RoomActor {
             is_interrupted: false,
             abort_reason: None,
             created_at: Utc::now(),
-        };
-        self.persist_and_emit_message(message).await
+        }
     }
 
     pub(super) async fn append_interrupted_draft(
@@ -234,11 +238,15 @@ impl RoomActor {
         message: RoomMessage,
     ) -> Result<RoomMessage, ServerError> {
         self.repo.append_message(&message).await?;
+        self.publish_message(&message);
+        Ok(message)
+    }
+
+    pub(super) fn publish_message(&mut self, message: &RoomMessage) {
         self.next_seq = message.seq.saturating_add(1);
         self.messages.push(message.clone());
         self.summary.updated_at = message.created_at;
         self.emit(WsEvent::MessageCreated(message.clone()));
-        Ok(message)
     }
 
     pub(super) async fn on_device_connected(&mut self, user_id: UserId, device_id: DeviceId) {
