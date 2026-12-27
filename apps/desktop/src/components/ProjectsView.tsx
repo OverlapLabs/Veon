@@ -1,3 +1,5 @@
+import { ProjectSettings } from './ProjectSettings';
+import { projectAccess, projectRoles, projectStatuses, localDay } from '../utils/projectAccess';
 import { projectQueue } from '../utils/projectQueue';
 import { NextActions, WorkQueue } from './ProjectQueue';
 import { DecisionProgress } from './DecisionProgress';
@@ -14,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings2,
   Sparkles,
   Unlink,
 } from 'lucide-react';
@@ -36,6 +39,7 @@ const views = { overview: '概览', roadmap: '路线图', work: '工单', decisi
 type View = keyof typeof views;
 
 interface ProjectsViewProps {
+  currentUserId: string;
   projects: Project[];
   projectsLoading: boolean;
   projectsLoaded: boolean;
@@ -53,6 +57,7 @@ interface ProjectsViewProps {
 }
 
 export function ProjectsView({
+  currentUserId,
   projects,
   projectsLoading,
   projectsLoaded,
@@ -69,6 +74,9 @@ export function ProjectsView({
   onOpenRoom,
 }: ProjectsViewProps) {
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
+  const [settings, setSettings] = useState(false);
+  const access = projectAccess(snapshot?.project, currentUserId);
+  const ownerName = snapshot?.project.members?.find((m) => m.role === 'owner')?.display_name;
   const [snapshotLoading, setSnapshotLoading] = useState(false);
   const [projectName, setProjectName] = useState('');
   const [repository, setRepository] = useState('');
@@ -98,6 +106,7 @@ export function ProjectsView({
   const queue = useMemo(() => snapshot ? projectQueue(snapshot) : [], [snapshot]);
   const opened = queue.find((entry) => entry.item.id === openedId);
   function showView(view: View, itemId: string | null = null) {
+    setSettings(false);
     setActiveView(view);
     setOpenedId(itemId);
     setEditingWorkItemId(null);
@@ -141,9 +150,13 @@ export function ProjectsView({
     setSnapshotLoading(true);
     try {
       const result = await veonClient.getProject(projectId);
-      if (request === latestLoad.current) setSnapshot(result.snapshot);
+      if (request === latestLoad.current) {
+        setSnapshot(result.snapshot);
+        onProjectCreated(result.snapshot.project);
+      }
     } catch (err) {
       if (request !== latestLoad.current) return;
+      setSnapshot(null);
       onToast('error', `加载项目详情失败：${String(err)}`);
     } finally {
       if (request === latestLoad.current) setSnapshotLoading(false);
@@ -475,6 +488,7 @@ export function ProjectsView({
           <button
             className="icon-btn"
             type="button"
+            disabled={saving || snapshotLoading || isListLoading || settings}
             onClick={() => void loadProjects()}
             title="刷新项目"
             aria-label="刷新项目"
@@ -538,7 +552,7 @@ export function ProjectsView({
                 <span>
                   <strong>{project.name}</strong>
                   <small>
-                    {project.repository ?? '未绑定仓库'}
+                    {projectStatuses[project.status] ?? '进行中'}
                     {roomCount > 0 ? ` · ${roomCount} 个群聊` : ''}
                   </small>
                 </span>
@@ -564,22 +578,46 @@ export function ProjectsView({
             <h3>正在加载项目</h3>
             <p>正在同步项目路线图、工单与关联群聊。</p>
           </div>
+        ) : settings && snapshot && access.owner ? (
+          <ProjectSettings key={snapshot.project.id} snapshot={snapshot} saving={saving}
+            canComplete={progress.total > 0 && progress.verified === progress.total}
+            onBusy={setSaving} onClose={() => setSettings(false)}
+            onSaved={(next, message) => {
+              setSnapshot(next);
+              onProjectCreated(next.project);
+              onToast('success', message);
+            }} />
         ) : snapshot ? (
           <>
             <header className="project-header">
               <div>
                 <h1>{snapshot.project.name}</h1>
-                <p>
-                  {snapshot.project.repository ?? '未关联仓库'} · 已关联 {linkedRooms.length} 个群聊
+                <p className="project-facts">
+                  <span>{projectStatuses[snapshot.project.status] ?? '进行中'}</span>
+                  {ownerName && <span>负责人 {ownerName}</span>}
+                  {snapshot.project.due_date && (
+                    <span className={!access.locked && snapshot.project.due_date < localDay() ? 'overdue' : ''}>
+                      {snapshot.project.due_date} 截止
+                    </span>
+                  )}
+                  {access.locked ? <span>只读</span> : !access.owner && access.role && <span>{projectRoles[access.role]}</span>}
                 </p>
               </div>
-              <button
-                className="btn btn-secondary"
-                type="button"
-                onClick={() => void Promise.all([refreshSnapshot(), onRefreshRooms()])}
-              >
-                <RefreshCw size={15} className={snapshotLoading ? 'spin' : ''} /> 刷新
-              </button>
+              <div className="project-controls">
+                <button type="button" className="icon-btn" title="刷新项目详情" aria-label="刷新项目详情"
+                  disabled={saving || snapshotLoading || linkingRoom || !!rollingBackPatchId}
+                  onClick={() => void Promise.all([refreshSnapshot(), onRefreshRooms()])
+                    .catch(() => onToast('error', '刷新群聊失败，请重试'))}>
+                  <RefreshCw size={15} className={snapshotLoading ? 'spin' : ''} />
+                </button>
+                {access.owner && (
+                  <button type="button" className="icon-btn" aria-label="项目设置" title="项目设置"
+                    disabled={saving || snapshotLoading || linkingRoom || !!rollingBackPatchId}
+                    onClick={() => { setSettings(true); if (main.current) main.current.scrollTop = 0; }}>
+                    <Settings2 size={17} />
+                  </button>
+                )}
+              </div>
             </header>
 
             <nav className="project-tabs" aria-label="项目工作区">
@@ -593,6 +631,7 @@ export function ProjectsView({
 
             {activeView === 'overview' ? (
               <>
+                {snapshot.project.goal && <p className="project-goal">{snapshot.project.goal}</p>}
                 {progress.total > 0 ? (
                   <section className="project-progress-grid" aria-label="项目进度">
                     <ProgressCard
@@ -1116,8 +1155,8 @@ export function ProjectsView({
         ) : (
           <div className="empty-state">
             <FolderKanban size={30} />
-            <h3>选择一个项目</h3>
-            <p>从左侧选择项目以查看里程碑、工单和关联群聊。</p>
+            <h3>{selectedProjectId ? '项目暂时无法加载' : '选择一个项目'}</h3>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadProjects()}>刷新项目列表</button>
           </div>
         )}
       </main>

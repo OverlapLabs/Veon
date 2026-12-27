@@ -457,6 +457,7 @@ export function App() {
 
       {section === 'projects' && (
         <ProjectsView
+          currentUserId={currentUser.user_id}
           projects={store.projects}
           projectsLoading={store.projectsLoading}
           projectsLoaded={store.projectsLoaded}
