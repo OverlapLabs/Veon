@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browserRoadmapPatch, selectionIssue } from '../src/utils/roadmapPatch.ts';
+import { browserRoadmapPatch, reviewOperations, selectionIssue } from '../src/utils/roadmapPatch.ts';
 
 const decision = {
   id: 'v1', content: 'Return cursor',
@@ -50,4 +50,17 @@ test('skipping a confirmed revision updates the original task instead of creatin
   } });
   assert.equal(operations.length, 1);
   assert.equal(operations[0].UpdateWorkItemScope.work_item_id, item.id);
+});
+
+test('a focused review selects only the requested scope and cannot substitute unrelated changes', () => {
+  const scope = (work_item_id) => ({ UpdateWorkItemScope: { work_item_id } });
+  const operations = [scope('api'), scope('ui')];
+  const entries = reviewOperations(operations, 'ui');
+  assert.deepEqual(entries.map((entry) => entry.included), [true, false]);
+  assert.equal(entries[0].op, operations[1]);
+  assert.deepEqual(reviewOperations(operations).map((e) => e.op), operations);
+  assert.ok(reviewOperations(operations).every((e) => e.included));
+  assert.deepEqual(reviewOperations(operations, 'missing'), []);
+  assert.deepEqual(reviewOperations([...operations, scope('ui')], 'ui'), []);
+  assert.deepEqual(reviewOperations([{ MarkBlocked: { work_item_id: 'ui' } }], 'ui'), []);
 });

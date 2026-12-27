@@ -1,5 +1,5 @@
 import { RoadmapPatchCard } from './RoadmapPatchCard';
-import { selectionIssue } from '../utils/roadmapPatch';
+import { reviewOperations, selectionIssue } from '../utils/roadmapPatch';
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -19,6 +19,7 @@ import type {
 interface RoadmapPatchModalProps {
   decision: DecisionRecord;
   projectSnapshot: ProjectSnapshot;
+  workItemId?: string;
   roomId?: string | null;
   localAgentId?: string | null;
   onApplied: (nextSnapshot: ProjectSnapshot) => void;
@@ -34,6 +35,7 @@ interface EditableOpEntry {
 export function RoadmapPatchModal({
   decision,
   projectSnapshot,
+  workItemId,
   roomId,
   localAgentId,
   onApplied,
@@ -65,7 +67,12 @@ export function RoadmapPatchModal({
         localAgentId ?? null,
       );
       if (id !== synthesisId.current) return;
-      setEntries(synth.operations.map((op) => ({ included: true, op })));
+      const review = reviewOperations(synth.operations, workItemId);
+      if (workItemId && !review.length) {
+        setError('未找到这张工单对应的变更，请刷新项目后重新核对。');
+        return;
+      }
+      setEntries(review);
       setProvenance(synth.ai_provenance);
     } catch (err) {
       if (id === synthesisId.current) setError(err instanceof Error ? err.message : String(err));
@@ -79,7 +86,7 @@ export function RoadmapPatchModal({
     return () => { synthesisId.current += 1; };
     // Synthesize once on open for this decision & project snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [decision.id, projectSnapshot.project.id]);
+  }, [decision.id, projectSnapshot.project.id, workItemId]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -108,6 +115,20 @@ export function RoadmapPatchModal({
       prev.map((item, idx) => (idx === index ? { ...item, included: !item.included } : item)),
     );
   };
+
+  const renderCard = (entry: EditableOpEntry, index: number) => (
+    <RoadmapPatchCard
+      key={index}
+      index={index}
+      op={entry.op}
+      included={entry.included}
+      applying={applying}
+      decision={decision}
+      workItemTitleById={workItemTitleById}
+      onToggle={() => toggleInclude(index)}
+      onChange={(op) => updateOp(index, op)}
+    />
+  );
 
   const handleApply = async () => {
     if (issue || applying || synthesizing) return;
@@ -224,19 +245,19 @@ export function RoadmapPatchModal({
             <p role="status">当前决策无需变更路线图。</p>
           ) : (
             <div className="patch-diff-list">
-              {entries.map((entry, idx) => (
-                <RoadmapPatchCard
-                  key={idx}
-                  index={idx}
-                  op={entry.op}
-                  included={entry.included}
-                  applying={applying}
-                  decision={decision}
-                  workItemTitleById={workItemTitleById}
-                  onToggle={() => toggleInclude(idx)}
-                  onChange={(op) => updateOp(idx, op)}
-                />
-              ))}
+              {workItemId ? (
+                <>
+                  {renderCard(entries[0], 0)}
+                  {entries.length > 1 && (
+                    <details className="patch-others">
+                      <summary>其他变更 · 已选 {entries.slice(1).filter((entry) => entry.included).length}/{entries.length - 1}</summary>
+                      <div className="patch-diff-list">
+                        {entries.slice(1).map((entry, idx) => renderCard(entry, idx + 1))}
+                      </div>
+                    </details>
+                  )}
+                </>
+              ) : entries.map(renderCard)}
             </div>
           )}
 

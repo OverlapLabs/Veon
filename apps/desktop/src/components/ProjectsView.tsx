@@ -127,7 +127,7 @@ export function ProjectsView({
   const latestLoad = useRef(0);
   const [saving, setSaving] = useState(false);
   const [roomLoadingId, setRoomLoadingId] = useState<string | null>(null);
-  const [patchModalDecision, setPatchModalDecision] = useState<DecisionRecord | null>(null);
+  const [patchReview, setPatchReview] = useState<{ decision: DecisionRecord; workItemId?: string } | null>(null);
   const [confirmRollback, setConfirmRollback] = useState<string | null>(null);
   const latestPatch = snapshot?.patches.filter((p) => !p.rolled_back_at).at(-1);
   const [rollingBackPatchId, setRollingBackPatchId] = useState<string | null>(null);
@@ -209,6 +209,7 @@ export function ProjectsView({
 
   useEffect(() => {
     showView('overview');
+    setPatchReview(null);
     setSelectedRoomToLink('');
     setCreateForm(null);
     setMilestoneTitle('');
@@ -914,7 +915,7 @@ export function ProjectsView({
                         access={access}
                         entry={opened}
                         members={snapshot.project.members}
-                        onReviewRevision={() => showView('decisions')}
+                        onReviewRevision={(decision) => setPatchReview({ decision, workItemId: opened.item.id })}
                         allWorkItems={snapshot.work_items}
                         milestones={snapshot.milestones}
                         rooms={[...linkedRooms, ...linkableRooms]}
@@ -1094,7 +1095,7 @@ export function ProjectsView({
                                   <button
                                     type="button"
                                     className="btn btn-primary btn-sm"
-                                    onClick={() => setPatchModalDecision(dec)}
+                                    onClick={() => setPatchReview({ decision: dec })}
                                   >
                                     <Sparkles size={12} />
                                     <span>更新路线图</span>
@@ -1194,13 +1195,14 @@ export function ProjectsView({
         )}
       </main>
 
-      {access.manage && patchModalDecision && snapshot && (
+      {access.manage && patchReview && snapshot && snapshot.project.id === selectedProjectId && (
         <RoadmapPatchModal
-          decision={patchModalDecision}
+          decision={patchReview.decision}
+          workItemId={patchReview.workItemId}
           projectSnapshot={snapshot}
           onApplied={(nextSnap) => setSnapshot(nextSnap)}
           onToast={onToast}
-          onClose={() => setPatchModalDecision(null)}
+          onClose={() => setPatchReview(null)}
         />
       )}
     </div>

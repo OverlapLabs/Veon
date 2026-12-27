@@ -1,3 +1,4 @@
+import { WorkItemRevisions } from './WorkItemRevisions';
 import type { QueueEntry } from '../utils/projectQueue';
 import type { ProjectAccess } from '../utils/projectAccess';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import type {
   AddEvidenceRequest,
+  DecisionRecord,
   Milestone,
   ProjectMember,
   RoomSummary,
@@ -56,7 +58,7 @@ interface WorkItemCardProps {
   access: ProjectAccess;
   entry: QueueEntry;
   members: ProjectMember[];
-  onReviewRevision: () => void;
+  onReviewRevision: (decision: DecisionRecord) => void;
   allWorkItems: WorkItem[];
   milestones: Milestone[];
   rooms: RoomSummary[];
@@ -100,7 +102,7 @@ export function WorkItemCard({
   onUnlinkRoom,
   onOpenRoom,
 }: WorkItemCardProps) {
-  const { waiting, revision, assignee, overdue } = entry;
+  const { waiting, revisions, assignee, overdue } = entry;
   const [draftOwner, setDraftOwner] = useState(item.owner_user_id ?? '');
   const [draftDue, setDraftDue] = useState(item.due_date ?? '');
   const [blockOpen, setBlockOpen] = useState(false);
@@ -289,11 +291,12 @@ export function WorkItemCard({
           </div>
           <p>{item.target_outcome}</p>
           {item.status === 'blocked' && <p className="waiting-note">阻塞原因 · {item.blocked_reason || '待补充'}</p>}
-          {revision && item.status !== 'cancelled' && (
-            <button className="btn btn-ghost btn-sm" type="button" onClick={onReviewRevision}>
-              上游决策已修订，查看决策 <ArrowUpRight size={12} />
-            </button>
-          )}
+          <WorkItemRevisions
+            revisions={revisions}
+            onReview={access.manage ? onReviewRevision : undefined}
+            disabled={isEditing || saving || statusSaving || blockOpen || evidenceOpen || roomBusy}
+            rooms={rooms}
+          />
           {!canAdvance && item.status !== 'cancelled' && (
             <p className="waiting-note">等待前置验收 · {waiting.join('、')}</p>
           )}

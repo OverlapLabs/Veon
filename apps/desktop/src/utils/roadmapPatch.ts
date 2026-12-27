@@ -65,6 +65,17 @@ export function browserRoadmapPatch(input: RoadmapSynthesisInput): SynthesizedRo
   };
 }
 
+/** Entering from one work item never opts other teams into a revision. */
+export function reviewOperations(operations: RoadmapPatchOp[], workItemId?: string) {
+  const entries = operations.map((op) => ({
+    op, included: !workItemId || ('UpdateWorkItemScope' in op && op.UpdateWorkItemScope.work_item_id === workItemId),
+  }));
+  if (!workItemId) return entries;
+  const focused = entries.filter((entry) => entry.included);
+  if (focused.length !== 1) return [];
+  return [...focused, ...entries.filter((entry) => !entry.included)];
+}
+
 export function selectionIssue(project: ProjectSnapshot, selected: RoadmapPatchOp[]): string | null {
   const milestones = new Set(project.milestones.map((m) => m.id));
   const items = new Set(project.work_items.map((w) => w.id));
