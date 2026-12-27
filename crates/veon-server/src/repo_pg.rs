@@ -91,18 +91,16 @@ impl RoomRepository for PgRoomRepository {
         sqlx::query(
             "INSERT INTO rooms (
                  id, title, mode, state, default_turn_limit, created_by,
-                 created_at, updated_at, archived_at, project_id, work_item_id
+                 created_at, updated_at, archived_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (id) DO UPDATE SET
                  title = EXCLUDED.title,
                  mode = EXCLUDED.mode,
                  state = EXCLUDED.state,
                  default_turn_limit = EXCLUDED.default_turn_limit,
                  updated_at = EXCLUDED.updated_at,
-                 archived_at = EXCLUDED.archived_at,
-                 project_id = EXCLUDED.project_id,
-                 work_item_id = EXCLUDED.work_item_id",
+                 archived_at = EXCLUDED.archived_at",
         )
         .bind(room.id.as_uuid())
         .bind(&room.title)
@@ -113,8 +111,6 @@ impl RoomRepository for PgRoomRepository {
         .bind(room.created_at)
         .bind(room.updated_at)
         .bind(archived_at)
-        .bind(room.project_id.map(veon_protocol::ProjectId::as_uuid))
-        .bind(room.work_item_id.map(veon_protocol::WorkItemId::as_uuid))
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -122,8 +118,7 @@ impl RoomRepository for PgRoomRepository {
 
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {
         let maybe_room = sqlx::query(
-            "SELECT id, title, mode, state, default_turn_limit, created_by, created_at, updated_at,
-                    project_id, work_item_id
+            "SELECT id, title, mode, state, default_turn_limit, created_by, created_at, updated_at
              FROM rooms
              WHERE id = $1",
         )
@@ -145,12 +140,6 @@ impl RoomRepository for PgRoomRepository {
             created_by: UserId::from_uuid(row.try_get("created_by")?),
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
-            project_id: row
-                .try_get::<Option<uuid::Uuid>, _>("project_id")?
-                .map(veon_protocol::ProjectId::from_uuid),
-            work_item_id: row
-                .try_get::<Option<uuid::Uuid>, _>("work_item_id")?
-                .map(veon_protocol::WorkItemId::from_uuid),
         };
 
         if room.state == RoomState::AgentSpeaking {

@@ -8,9 +8,6 @@ export type { ContextPacket } from '../../../../crates/veon-protocol/bindings/Co
 export type { CreateMilestoneRequest } from '../../../../crates/veon-protocol/bindings/CreateMilestoneRequest';
 export type { CreateProjectRequest } from '../../../../crates/veon-protocol/bindings/CreateProjectRequest';
 export type { CreateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/CreateWorkItemRequest';
-export type { WorkItem } from '../../../../crates/veon-protocol/bindings/WorkItem';
-export type { LinkWorkItemRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkWorkItemRoomRequest';
-export type { LinkProjectRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkProjectRoomRequest';
 export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindings/CreateInviteRequest';
 export type { CreateRoomRequest } from '../../../../crates/veon-protocol/bindings/CreateRoomRequest';
 export type { DecisionAck } from '../../../../crates/veon-protocol/bindings/DecisionAck';
@@ -39,7 +36,6 @@ export type { RoomQueueUpdatedPayload } from '../../../../crates/veon-protocol/b
 export type { RoomSnapshotPayload } from '../../../../crates/veon-protocol/bindings/RoomSnapshotPayload';
 export type { RoomState } from '../../../../crates/veon-protocol/bindings/RoomState';
 export type { RoomSummary } from '../../../../crates/veon-protocol/bindings/RoomSummary';
-export type { UpdateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/UpdateWorkItemRequest';
 export type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
 export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';
 export type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';

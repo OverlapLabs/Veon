@@ -91,21 +91,6 @@ impl RoomActor {
             RoomCommand::UnarchiveRoom { reply } => {
                 let _ = reply.send(self.on_unarchive_room().await);
             }
-            RoomCommand::LinkProject {
-                project_id,
-                work_item_id,
-                reply,
-            } => {
-                let mut summary = self.summary.clone();
-                summary.project_id = Some(project_id);
-                summary.work_item_id = work_item_id;
-                summary.updated_at = chrono::Utc::now();
-                let result = self.repo.save_room(&summary).await.map(|()| {
-                    self.summary = summary.clone();
-                    summary
-                });
-                let _ = reply.send(result);
-            }
             RoomCommand::RelayTurnStatus { payload, reply } => {
                 let _ = reply.send(self.on_relay_turn_status(payload));
             }

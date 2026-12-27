@@ -7,8 +7,7 @@ use chrono::Utc;
 use veon_protocol::{
     ApplyRoadmapPatchRequest, CreateMilestoneRequest, CreateProjectRequest, CreateWorkItemRequest,
     Milestone, MilestoneId, Project, ProjectId, ProjectResponse, ProjectSnapshot, RoadmapPatch,
-    RoadmapPatchId, RoadmapPatchOp, UncertaintyLevel, UpdateWorkItemRequest, WorkItem, WorkItemId,
-    WorkItemStatus,
+    RoadmapPatchId, RoadmapPatchOp, UncertaintyLevel, WorkItem, WorkItemId, WorkItemStatus,
 };
 
 use crate::error::ServerError;
@@ -131,49 +130,6 @@ pub(crate) async fn create_work_item(
         effort_estimate: req.effort_estimate,
         uncertainty: req.uncertainty.unwrap_or(UncertaintyLevel::Medium),
     });
-    save_updated_snapshot(&state, &mut snapshot).await?;
-    Ok(Json(snapshot.into()))
-}
-
-pub(crate) async fn update_work_item(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path((project_id, work_item_id)): Path<(ProjectId, WorkItemId)>,
-    Json(req): Json<UpdateWorkItemRequest>,
-) -> Result<Json<ProjectResponse>, ServerError> {
-    let user = authenticate_headers(&state, &headers).await?;
-    let mut snapshot = load_owned_project(&state, project_id, user.user_id).await?;
-    let title = req.title.trim().to_owned();
-    let target_outcome = req.target_outcome.trim().to_owned();
-    if title.is_empty() || target_outcome.is_empty() {
-        return Err(ServerError::InvalidPayload(
-            "work item title and target_outcome cannot be empty".to_owned(),
-        ));
-    }
-    if let Some(milestone_id) = req.milestone_id
-        && !snapshot
-            .milestones
-            .iter()
-            .any(|milestone| milestone.id == milestone_id)
-    {
-        return Err(ServerError::InvalidPayload(
-            "milestone does not belong to this project".to_owned(),
-        ));
-    }
-    let item = snapshot
-        .work_items
-        .iter_mut()
-        .find(|item| item.id == work_item_id)
-        .ok_or_else(|| invalid_patch(format!("work item {work_item_id} not found")))?;
-    if req.status == WorkItemStatus::Verified && item.verification_evidences.is_empty() {
-        return Err(invalid_patch(
-            "a work item needs verification evidence before it can be verified",
-        ));
-    }
-    item.title = title;
-    item.target_outcome = target_outcome;
-    item.milestone_id = req.milestone_id;
-    item.status = req.status;
     save_updated_snapshot(&state, &mut snapshot).await?;
     Ok(Json(snapshot.into()))
 }
