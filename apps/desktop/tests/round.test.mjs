@@ -43,3 +43,16 @@ test('interrupted drafts at a seal stay hidden unless created after the seal', (
     { count: 2, current: [fresh] });
   assert.deepEqual(draftHistory([old], null), { count: 0, current: [old] });
 });
+
+test('a multi-message draft cannot include adjacent history, duplicate anchors or new arrivals', () => {
+  const later = { id: 'later', seq: 4, kind: 'chat' };
+  const messages = [old, { id: 'between', seq: 3, kind: 'chat' }, later, { id: 'new', seq: 5, kind: 'chat' }];
+  const room = { messages, checkpoints };
+  assert.deepEqual(discussionForDraft(room, [later, old, later]), {
+    messages: [old, later], source_checkpoint_id: null,
+  });
+  assert.deepEqual(discussionForDraft(room, [later]), {
+    messages: [later], source_checkpoint_id: 'last',
+  });
+  assert.deepEqual(discussionForDraft(room, []).messages, []);
+});

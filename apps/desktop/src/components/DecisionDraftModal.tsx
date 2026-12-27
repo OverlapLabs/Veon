@@ -26,7 +26,7 @@ import type {
 
 export interface DecisionDraftModalSeed {
   existingDecision?: DecisionRecord;
-  anchorMessage?: RoomMessage;
+  anchors?: RoomMessage[];
   roomId: string;
   autoSynthesize?: boolean;
   text?: string;
@@ -67,17 +67,17 @@ export function DecisionDraftModal({
   const humans = useMemo(() => participants.filter((p) => p.kind === 'human'), [participants]);
   const { agents: activeAgents, target, localId, reason } = decisionAgent;
   const discussion = useMemo(
-    () => discussionForDraft(snapshot, seed.anchorMessage),
-    [snapshot.messages, snapshot.checkpoints, seed.anchorMessage],
+    () => discussionForDraft(snapshot, seed.anchors),
+    [snapshot.messages, snapshot.checkpoints, seed.anchors],
   );
   const canSynthesize = discussion.messages.length > 0;
 
   const initialTitle =
     seed.existingDecision?.title ??
-    (seed.anchorMessage ? seed.anchorMessage.content.split('\n')[0].slice(0, 64) : '');
+    (seed.anchors?.[0]?.content.split('\n')[0].slice(0, 64) ?? '');
   const initialContent =
     seed.existingDecision?.content ??
-    seed.anchorMessage?.content ??
+    seed.anchors?.map((message) => message.content).join('\n\n') ??
     seed.text ??
     '';
   const initialKind: DecisionKind =
@@ -85,18 +85,17 @@ export function DecisionDraftModal({
     'implementation';
   const initialSourceIds =
     seed.existingDecision?.source_message_ids ??
-    (seed.anchorMessage ? [seed.anchorMessage.id] : []);
+    (seed.anchors?.map((m) => m.id) ?? []);
   const initialFiles = useMemo(() => {
     const raw =
       seed.existingDecision?.referenced_files ??
       Array.from(
         new Set([
-          ...(seed.anchorMessage?.referenced_files ?? []),
-          ...contexts.flatMap((c) => c.files),
+          ...discussion.messages.flatMap((message) => message.referenced_files),
         ]),
       ).slice(0, 24);
     return Array.from(new Set(raw));
-  }, [contexts, seed.anchorMessage, seed.existingDecision]);
+  }, [discussion.messages, seed.existingDecision]);
 
   const [savedDraft, setSavedDraft] = useState(seed.existingDecision);
   const decisionId = savedDraft?.id;
@@ -191,9 +190,10 @@ export function DecisionDraftModal({
         {
           room_title: room.title,
           ...discussion,
+          messages: discussion.messages.map((m) => ({ ...m, attachments: [] })),
           participants,
-          contexts,
-          anchor_message_ids: seed.anchorMessage ? [seed.anchorMessage.id] : [],
+          contexts: seed.anchors ? [] : contexts,
+          anchor_message_ids: seed.anchors?.map((m) => m.id) ?? [],
         },
         room.id,
         localId,
@@ -332,7 +332,7 @@ export function DecisionDraftModal({
             >
               <Sparkles size={13} />
               {canSynthesize && !synthesizing && <span className="draft-target">{target}</span>}
-              <span>{synthesizing ? '提炼中…' : seed.anchorMessage ? '提炼所选消息' : '提炼本轮'}</span>
+              <span>{synthesizing ? '提炼中…' : seed.anchors ? '提炼所选消息' : '提炼本轮'}</span>
             </button>
             <button
               type="button"

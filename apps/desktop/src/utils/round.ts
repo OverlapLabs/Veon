@@ -12,17 +12,19 @@ export function latestBoundary(checkpoints: Checkpoint[]) {
 /** A previous round is available only via an explicitly selected message. */
 export function discussionForDraft(
   snapshot: Pick<RoomSnapshotPayload, 'checkpoints' | 'messages'>,
-  anchor?: RoomMessage,
+  anchor?: RoomMessage | RoomMessage[],
 ) {
   const boundary = latestBoundary(snapshot.checkpoints);
+  const anchors = anchor ? (Array.isArray(anchor) ? anchor : [anchor]) : null;
+  const ids = anchors && new Set(anchors.map((message) => message.id));
   const messages = snapshot.messages.filter((message) =>
-    message.kind === 'chat' && (anchor
-      ? message.id === anchor.id
+    message.kind === 'chat' && (ids
+      ? ids.has(message.id)
       : message.seq > (boundary?.boundary_seq ?? 0)),
   );
   return {
     messages,
-    source_checkpoint_id: anchor && boundary && anchor.seq <= boundary.boundary_seq
+    source_checkpoint_id: anchors && boundary && messages.some((m) => m.seq <= boundary.boundary_seq)
       ? null : boundary?.id ?? null,
   };
 }

@@ -201,9 +201,9 @@ export function App() {
     if (activeSnapshot) setDraftModalSeed({ roomId: activeSnapshot.room.id, autoSynthesize, text });
   };
 
-  const selectDecisionSource = (message: RoomMessage) => {
+  const selectDecisionSource = (messages: RoomMessage[]) => {
     if (!activeSnapshot) return;
-    setDraftModalSeed({ roomId: message.room_id, anchorMessage: message });
+    setDraftModalSeed({ roomId: activeSnapshot.room.id, anchors: messages, autoSynthesize: true });
   };
 
   const openRoadmapPatchFromRoom = async (decision: DecisionRecord) => {

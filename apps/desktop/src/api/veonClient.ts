@@ -719,13 +719,11 @@ export const veonClient = {
     const files = Array.from(
       new Set([
         ...relevant.flatMap((m) => m.referenced_files ?? []),
-        ...input.contexts.flatMap((c) => c.files ?? []),
       ]),
     ).slice(0, 24);
     const title = (last?.content.split('\n')[0] ?? `${input.room_title} 决策结论`).slice(0, 64);
     const content =
       relevant
-        .slice(-3)
         .map((m) => m.content.trim())
         .join('\n') || '待补充核心结论';
     return {

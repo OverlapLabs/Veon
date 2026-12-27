@@ -39,6 +39,7 @@ import type {
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
 import { draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
+import { MessageActions, SelectionBar } from './MessageActions';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
   Avatar,
@@ -68,7 +69,7 @@ interface MessageFeedProps {
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
-  onSelectDecisionSource: (message: RoomMessage) => void;
+  onSelectDecisionSource: (messages: RoomMessage[]) => void;
   onResolveCheckpoint?: (checkpointId: string) => void;
   onStopTurn: (target?: StopTurnTarget) => Promise<void>;
   onDismissPreservedTurn: (turnRunId: string) => void;
@@ -386,6 +387,18 @@ export function MessageFeed({
   const history = useMemo(() => roomHistory(scopedMessages, latestSealingCheckpoint),
     [scopedMessages, latestSealingCheckpoint]);
   const visibleMessages = showHistoricalRounds ? scopedMessages : history.current;
+
+  const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
+  useEffect(() => setSelectedIds(null), [historyKey]);
+  const selectedMessages = selectedIds ? visibleMessages.filter((m) => selectedIds.has(m.id)) : [];
+  const toggleMessage = (id: string) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const activeStreamingParticipantIds = useMemo(
     () => new Set(streamingTurns.map((t) => t.participant_id)),
@@ -758,7 +771,10 @@ export function MessageFeed({
 
   const toggleHistory = () => {
     // Measure the updated feed even when adding or removing rows fires no scroll event.
-    flushSync(() => setExpandedHistory(showHistoricalRounds ? null : historyKey));
+    flushSync(() => {
+      if (showHistoricalRounds) setSelectedIds(null);
+      setExpandedHistory(showHistoricalRounds ? null : historyKey);
+    });
     if (showHistoricalRounds) {
       jumpToBottom('auto');
     } else {
@@ -1171,15 +1187,27 @@ export function MessageFeed({
     const attachments = msg.attachments ?? [];
     const hasAttachments = attachments.length > 0;
     const showReplyAgentBtn = Boolean(mentionsCurrentUser && isAgent && sender);
+    const selectable = msg.kind === 'chat' && hasText && !msg.is_interrupted && !isArchived;
+    const choosing = selectable && selectedIds !== null;
     const useAgentReplyCard = isAgent && msg.kind === 'chat' && !msg.is_interrupted && hasText;
 
     return (
       <article
         key={timelineKey}
         data-timeline-key={timelineKey}
-        className={`msg-row${isAnchored ? ' anchored-reply-row' : ''}${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
+        onClick={choosing ? (event) => {
+          if (!(event.target as Element).closest('button, a, input, summary, label') && !window.getSelection()?.toString()) {
+            toggleMessage(msg.id);
+          }
+        } : undefined}
+        className={`msg-row${choosing ? ' choosing' : ''}${selectedIds?.has(msg.id) ? ' chosen' : ''}${isAnchored ? ' anchored-reply-row' : ''}${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
       >
-        {isCompactFollowUp ? (
+        {choosing ? (
+          <label className="message-check">
+            <input type="checkbox" checked={selectedIds.has(msg.id)} aria-label={`选择消息 #${msg.seq}`}
+              onChange={() => toggleMessage(msg.id)} />
+          </label>
+        ) : isCompactFollowUp ? (
           <span className="msg-avatar-spacer" />
         ) : (
           <Avatar
@@ -1231,17 +1259,15 @@ export function MessageFeed({
                 expanded={Boolean(expandedCards[msg.id])}
                 forceExpanded={Boolean(selectedAgent)}
                 onToggleExpand={() => toggleCard(msg.id)}
-                onSelectDecisionSource={isArchived ? undefined : () => onSelectDecisionSource(msg)}
-                onReplyToAgent={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
               />
-              {!isArchived && hasDecisionProposalHint(msg.content) && (
+              {!isArchived && !selectedIds && hasDecisionProposalHint(msg.content) && (
                 <div className="agent-propose-decision-cta">
                   <Sparkles size={13} />
                   <span>Agent 建议收敛定案</span>
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={() => onSelectDecisionSource(msg)}
+                    onClick={() => onSelectDecisionSource([msg])}
                   >
                     进入结构化草案审阅
                   </button>
@@ -1286,31 +1312,12 @@ export function MessageFeed({
                 </div>
               )}
 
-              {!isArchived && (hasText || showReplyAgentBtn) && (
-                <div className="mention-actions">
-                  {hasText && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => onSelectDecisionSource(msg)}
-                      title="把这条人类或 Agent 消息带入决策预览"
-                    >
-                      <CheckCircle2 size={12} />
-                      <span>设为方案</span>
-                    </button>
-                  )}
-                  {showReplyAgentBtn && sender && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => onReplyToAgent(sender)}
-                    >
-                      回复 Agent
-                    </button>
-                  )}
-                </div>
-              )}
             </>
+          )}
+          {selectable && !selectedIds && (
+            <MessageActions message={msg} onSelect={() => toggleMessage(msg.id)}
+              onReply={showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
+              onDraft={onSelectDecisionSource} />
           )}
         </div>
       </article>
@@ -1601,6 +1608,11 @@ export function MessageFeed({
             </button>
           )}
         </div>
+      )}
+
+      {selectedIds && (
+        <SelectionBar messages={selectedMessages} onCancel={() => setSelectedIds(null)}
+          onDraft={isArchived ? undefined : onSelectDecisionSource} />
       )}
 
       {lightbox && activeLightboxAttachment && (
