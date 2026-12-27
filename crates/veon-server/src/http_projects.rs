@@ -73,7 +73,7 @@ pub(crate) async fn create_project(
     state
         .rooms
         .repository()
-        .save_project_snapshot(&snapshot)
+        .save_project_snapshot(&snapshot, None)
         .await?;
     Ok(Json(snapshot.into()))
 }
@@ -241,11 +241,13 @@ pub(crate) async fn save_updated_snapshot(
     state: &AppState,
     snapshot: &mut ProjectSnapshot,
 ) -> Result<(), ServerError> {
-    snapshot.project.updated_at = Utc::now();
+    let previous = snapshot.project.updated_at;
+    // PostgreSQL stores timestamps at microsecond precision.
+    snapshot.project.updated_at = Utc::now().max(previous + chrono::Duration::microseconds(1));
     state
         .rooms
         .repository()
-        .save_project_snapshot(snapshot)
+        .save_project_snapshot(snapshot, Some(previous))
         .await
 }
 

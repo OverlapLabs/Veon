@@ -293,27 +293,27 @@ impl RoomRepository for InMemoryRoomRepository {
             .read()
             .await
             .values()
-            .filter(|snapshot| {
-                snapshot.project.created_by == user_id
-                    || snapshot
-                        .project
-                        .members
-                        .iter()
-                        .any(|m| m.user_id == user_id)
-            })
-            .map(|snapshot| snapshot.project.clone())
+            .map(|snapshot| &snapshot.project)
+            .filter(|p| p.created_by == user_id || p.members.iter().any(|m| m.user_id == user_id))
+            .cloned()
             .collect();
         projects.sort_by_key(|project| std::cmp::Reverse(project.updated_at));
         Ok(projects)
     }
 
-    async fn save_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ServerError> {
+    async fn save_project_snapshot(
+        &self,
+        snapshot: &ProjectSnapshot,
+        expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<(), ServerError> {
         let mut stored = snapshot.clone();
         stored.member_candidates.clear();
-        self.projects
-            .write()
-            .await
-            .insert(stored.project.id, stored);
+        let id = stored.project.id;
+        let mut projects = self.projects.write().await;
+        if projects.get(&id).map(|s| s.project.updated_at) != expected_updated_at {
+            return Err(ServerError::stale_project());
+        }
+        projects.insert(id, stored);
         Ok(())
     }
 
@@ -357,6 +357,57 @@ mod tests {
     };
 
     use super::*;
+
+    #[tokio::test]
+    async fn stale_project_write_cannot_restore_a_revoked_member() -> Result<(), ServerError> {
+        use veon_protocol::{ProjectMember, ProjectRole, ProjectStatus};
+
+        let repo = InMemoryRoomRepository::new();
+        let now = Utc::now();
+        let id = ProjectId::new();
+        let member_id = UserId::new();
+        let mut stale = ProjectSnapshot {
+            project: Project {
+                id,
+                name: "Original".to_owned(),
+                repository: None,
+                goal: None,
+                status: ProjectStatus::Active,
+                start_date: None,
+                due_date: None,
+                members: vec![ProjectMember {
+                    user_id: member_id,
+                    display_name: "Member".to_owned(),
+                    role: ProjectRole::Member,
+                }],
+                created_by: UserId::new(),
+                created_at: now,
+                updated_at: now,
+            },
+            member_candidates: vec![],
+            milestones: vec![],
+            work_items: vec![],
+            patches: vec![],
+            decisions: vec![],
+        };
+        repo.save_project_snapshot(&stale, None).await?;
+        let mut revoked = stale.clone();
+        revoked.project.members.clear();
+        revoked.project.updated_at += chrono::Duration::microseconds(1);
+        repo.save_project_snapshot(&revoked, Some(now)).await?;
+
+        stale.project.name = "Conflicting edit".to_owned();
+        stale.project.updated_at += chrono::Duration::seconds(1);
+        for expected in [Some(now), None] {
+            assert!(matches!(
+                repo.save_project_snapshot(&stale, expected).await,
+                Err(ServerError::Conflict(_))
+            ));
+        }
+        assert_eq!(repo.load_project_snapshot(id).await?, Some(revoked));
+        assert_eq!(repo.list_projects_for_user(member_id).await?.len(), 0);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn in_memory_repository_roundtrips_room_and_messages() -> Result<(), ServerError> {

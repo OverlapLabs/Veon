@@ -31,16 +31,21 @@ pub(crate) async fn list_projects(
 pub(crate) async fn save_snapshot(
     pool: &PgPool,
     snapshot: &ProjectSnapshot,
+    expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<(), ServerError> {
     let mut tx = pool.begin().await?;
-    sqlx::query(
+    let saved = sqlx::query(
         "INSERT INTO projects (id, name, repository, created_by, created_at, updated_at,
                                goal, status, start_date, due_date, members)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+         WHERE $12::timestamptz IS NULL OR EXISTS (
+             SELECT 1 FROM projects WHERE id = $1 FOR KEY SHARE
+         )
          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, repository = EXCLUDED.repository,
          goal = EXCLUDED.goal, status = EXCLUDED.status, start_date = EXCLUDED.start_date,
          due_date = EXCLUDED.due_date, members = EXCLUDED.members,
-         updated_at = EXCLUDED.updated_at",
+         updated_at = EXCLUDED.updated_at
+         WHERE projects.updated_at = $12",
     )
     .bind(snapshot.project.id.as_uuid())
     .bind(&snapshot.project.name)
@@ -60,8 +65,12 @@ pub(crate) async fn save_snapshot(
     .bind(snapshot.project.start_date)
     .bind(snapshot.project.due_date)
     .bind(Json(&snapshot.project.members))
+    .bind(expected_updated_at)
     .execute(&mut *tx)
     .await?;
+    if saved.rows_affected() != 1 {
+        return Err(ServerError::stale_project());
+    }
 
     save_milestones_and_items(&mut tx, snapshot).await?;
     save_patches(&mut tx, &snapshot.patches).await?;

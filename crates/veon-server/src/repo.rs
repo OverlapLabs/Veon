@@ -66,7 +66,13 @@ pub trait RoomRepository: Send + Sync {
         owner: UserId,
     ) -> Result<Vec<ProjectMemberCandidate>, ServerError>;
     async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError>;
-    async fn save_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ServerError>;
+    /// Create only when the expected timestamp is absent, otherwise replace only
+    /// the version used for authorization and validation.
+    async fn save_project_snapshot(
+        &self,
+        snapshot: &ProjectSnapshot,
+        expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<(), ServerError>;
     async fn load_project_snapshot(
         &self,
         project_id: ProjectId,

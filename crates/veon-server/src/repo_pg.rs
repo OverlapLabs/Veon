@@ -309,8 +309,12 @@ impl RoomRepository for PgRoomRepository {
         repo_pg_projects::list_projects(&self.pool, user_id).await
     }
 
-    async fn save_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ServerError> {
-        repo_pg_projects::save_snapshot(&self.pool, snapshot).await
+    async fn save_project_snapshot(
+        &self,
+        snapshot: &ProjectSnapshot,
+        expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<(), ServerError> {
+        repo_pg_projects::save_snapshot(&self.pool, snapshot, expected_updated_at).await
     }
 
     async fn load_project_snapshot(

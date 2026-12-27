@@ -32,6 +32,10 @@ pub enum ServerError {
 }
 
 impl ServerError {
+    pub(crate) fn stale_project() -> Self {
+        Self::Conflict("项目已被修改，请刷新后重试。".to_owned())
+    }
+
     pub fn to_protocol_payload(&self, request_id: Option<Uuid>) -> ErrorPayload {
         let (code, retryable) = match self {
             Self::Unauthorized(_) => (ProtocolErrorCode::Unauthorized, false),
