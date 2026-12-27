@@ -29,6 +29,12 @@ const OUTBOUND_CAPACITY: usize = 256;
 const EVENT_BROADCAST_CAPACITY: usize = 512;
 const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(30);
 
+#[derive(Default)]
+struct Outbound {
+    rooms: HashSet<RoomId>,
+    sender: Option<mpsc::Sender<WsEnvelope>>,
+}
+
 /// Unified outbound WebSocket client shared by `veon-daemon` and the Tauri desktop shell.
 ///
 /// Desktop UI consumers can subscribe to incoming `WsEnvelope` frames via `subscribe_events()`,
@@ -41,10 +47,9 @@ pub struct BridgeClient {
     pub(super) bindings: Arc<RwLock<HashMap<(RoomId, ParticipantId), LocalParticipantBinding>>>,
     pub(super) owned_participants: Arc<RwLock<HashSet<(RoomId, ParticipantId)>>>,
     pub(super) active_turns: Arc<Mutex<HashMap<TurnRunId, CancellationToken>>>,
-    pub(super) subscribed_rooms: Arc<RwLock<HashSet<RoomId>>>,
     pub(super) invitations: Arc<Mutex<LiveInvitations>>,
     pub(super) projection_writes: Arc<tokio::sync::Mutex<()>>,
-    outbound_tx: Arc<RwLock<Option<mpsc::Sender<WsEnvelope>>>>,
+    outbound: Arc<RwLock<Outbound>>,
     incoming_tx: broadcast::Sender<WsEnvelope>,
     status_tx: watch::Sender<BridgeConnectionStatus>,
 }
@@ -59,10 +64,9 @@ impl BridgeClient {
             bindings: Arc::new(RwLock::new(HashMap::new())),
             owned_participants: Arc::new(RwLock::new(HashSet::new())),
             active_turns: Arc::new(Mutex::new(HashMap::new())),
-            subscribed_rooms: Arc::new(RwLock::new(HashSet::new())),
             invitations: Arc::default(),
             projection_writes: Arc::default(),
-            outbound_tx: Arc::new(RwLock::new(None)),
+            outbound: Arc::default(),
             incoming_tx,
             status_tx,
         }
@@ -87,7 +91,7 @@ impl BridgeClient {
 
     /// Sends an outbound protocol event over the active WebSocket connection.
     pub async fn send_event(&self, event: WsEvent) -> Result<(), BridgeError> {
-        let tx = { self.outbound_tx.read().await.clone() }
+        let tx = { self.outbound.read().await.sender.clone() }
             .ok_or_else(|| BridgeError::Internal("bridge websocket is not connected".to_owned()))?;
         tx.send(WsEnvelope::new(event))
             .await
@@ -100,8 +104,11 @@ impl BridgeClient {
         room_id: RoomId,
         last_seq: Option<i64>,
     ) -> Result<(), BridgeError> {
-        self.subscribed_rooms.write().await.insert(room_id);
-        let maybe_tx = { self.outbound_tx.read().await.clone() };
+        let maybe_tx = {
+            let mut outbound = self.outbound.write().await;
+            outbound.rooms.insert(room_id);
+            outbound.sender.clone()
+        };
         if let Some(tx) = maybe_tx {
             tx.send(WsEnvelope::new(WsEvent::RoomSubscribe(
                 RoomSubscribePayload { room_id, last_seq },
@@ -114,11 +121,14 @@ impl BridgeClient {
 
     /// Unsubscribes from a room and removes it from reconnect subscriptions.
     pub async fn unsubscribe_room(&self, room_id: RoomId) -> Result<(), BridgeError> {
-        self.subscribed_rooms.write().await.remove(&room_id);
+        let maybe_tx = {
+            let mut outbound = self.outbound.write().await;
+            outbound.rooms.remove(&room_id);
+            outbound.sender.clone()
+        };
         if let Ok(mut live) = self.invitations.lock() {
             live.reset_room(room_id);
         }
-        let maybe_tx = { self.outbound_tx.read().await.clone() };
         if let Some(tx) = maybe_tx {
             tx.send(WsEnvelope::new(WsEvent::RoomUnsubscribe(
                 RoomUnsubscribePayload { room_id },
@@ -135,12 +145,7 @@ impl BridgeClient {
         subscribed_rooms: Vec<RoomId>,
         shutdown: CancellationToken,
     ) {
-        {
-            let mut guard = self.subscribed_rooms.write().await;
-            for room_id in subscribed_rooms {
-                guard.insert(room_id);
-            }
-        }
+        self.outbound.write().await.rooms.extend(subscribed_rooms);
         let mut backoff = self
             .config
             .reconnect_base_delay
@@ -185,12 +190,7 @@ impl BridgeClient {
         subscribed_rooms: &[RoomId],
         shutdown: CancellationToken,
     ) -> Result<(), BridgeError> {
-        {
-            let mut guard = self.subscribed_rooms.write().await;
-            for &room_id in subscribed_rooms {
-                guard.insert(room_id);
-            }
-        }
+        self.outbound.write().await.rooms.extend(subscribed_rooms);
         let _ = self.status_tx.send(BridgeConnectionStatus::Connecting);
         let device_id = self.state.get_or_create_device_id()?;
         let (ws_stream, _) = connect_async(&self.config.server_ws_url)
@@ -210,15 +210,14 @@ impl BridgeClient {
         let ack_env = read_next_envelope(&mut ws_rx).await?.ok_or_else(|| {
             BridgeError::Internal("server closed connection before hello_ack".into())
         })?;
-        match ack_env.event {
+        let ack = match ack_env.event {
             WsEvent::HelloAck(ack) => {
                 info!(
                     user_id = %ack.user_id,
                     device_id = %ack.device_id,
                     "connected to veon-server"
                 );
-                self.status_tx
-                    .send_replace(BridgeConnectionStatus::Connected { ack });
+                ack
             }
             WsEvent::Error(err) => {
                 return Err(BridgeError::Internal(format!(
@@ -231,29 +230,11 @@ impl BridgeClient {
                     "unexpected event before hello_ack: {other:?}"
                 )));
             }
-        }
+        };
 
-        let (out_tx, mut out_rx) = mpsc::channel::<WsEnvelope>(OUTBOUND_CAPACITY);
-        *self.outbound_tx.write().await = Some(out_tx.clone());
-
-        let initial_rooms: Vec<RoomId> =
-            self.subscribed_rooms.read().await.iter().copied().collect();
-        for room_id in initial_rooms {
-            let last_seq = self.state.get_room_cursor(room_id)?;
-            let _ = out_tx
-                .send(WsEnvelope::new(WsEvent::RoomSubscribe(
-                    RoomSubscribePayload { room_id, last_seq },
-                )))
-                .await;
-        }
-
-        let writer = tokio::spawn(async move {
-            while let Some(env) = out_rx.recv().await {
-                if send_raw_envelope(&mut ws_tx, &env).await.is_err() {
-                    break;
-                }
-            }
-        });
+        let (out_tx, mut writer) = self.start_writer(ws_tx).await;
+        self.status_tx
+            .send_replace(BridgeConnectionStatus::Connected { ack });
 
         let mut heartbeat = tokio::time::interval(self.config.heartbeat_interval);
         heartbeat.tick().await;
@@ -261,6 +242,9 @@ impl BridgeClient {
         let loop_res = loop {
             tokio::select! {
                 () = shutdown.cancelled() => break Ok(()),
+                result = &mut writer => break result.unwrap_or_else(|err| {
+                    Err(BridgeError::Internal(format!("ws writer failed: {err}")))
+                }),
                 _ = heartbeat.tick() => {
                     let ping = WsEnvelope::new(WsEvent::Ping {
                         timestamp_ms: Utc::now().timestamp_millis(),
@@ -282,7 +266,7 @@ impl BridgeClient {
             }
         };
 
-        *self.outbound_tx.write().await = None;
+        self.outbound.write().await.sender = None;
         self.status_tx
             .send_replace(BridgeConnectionStatus::Disconnected);
         if let Ok(mut invitations) = self.invitations.lock() {
@@ -291,6 +275,44 @@ impl BridgeClient {
         self.cancel_all_active_turns();
         writer.abort();
         loop_res
+    }
+
+    async fn start_writer<S>(
+        &self,
+        mut socket: S,
+    ) -> (
+        mpsc::Sender<WsEnvelope>,
+        tokio::task::JoinHandle<Result<(), BridgeError>>,
+    )
+    where
+        S: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin + Send + 'static,
+        S::Error: std::fmt::Display + Send,
+    {
+        let (out_tx, mut out_rx) = mpsc::channel::<WsEnvelope>(OUTBOUND_CAPACITY);
+        // Each concurrent subscription is either in the initial set or queued for the writer.
+        let initial_rooms: Vec<RoomId> = {
+            let mut outbound = self.outbound.write().await;
+            outbound.sender = Some(out_tx.clone());
+            outbound.rooms.iter().copied().collect()
+        };
+        let state = self.state.clone();
+        let writer = tokio::spawn(async move {
+            // Never fill a bounded channel before its receiver can run. Read snapshots in
+            // parallel while preserving the order of subsequent subscribe/unsubscribe events.
+            for room_id in initial_rooms {
+                let last_seq = state.get_room_cursor(room_id)?;
+                let subscribe = WsEnvelope::new(WsEvent::RoomSubscribe(RoomSubscribePayload {
+                    room_id,
+                    last_seq,
+                }));
+                send_raw_envelope(&mut socket, &subscribe).await?;
+            }
+            while let Some(env) = out_rx.recv().await {
+                send_raw_envelope(&mut socket, &env).await?;
+            }
+            Ok::<_, BridgeError>(())
+        });
+        (out_tx, writer)
     }
 
     fn cancel_turn(&self, turn_run_id: TurnRunId) {
