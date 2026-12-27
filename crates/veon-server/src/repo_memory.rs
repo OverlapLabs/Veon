@@ -115,6 +115,9 @@ impl RoomRepository for InMemoryRoomRepository {
         } else {
             snap.participants.push(participant.clone());
         }
+        snap.room
+            .governance_policy
+            .clear_detached_agent(participant);
         Ok(())
     }
 

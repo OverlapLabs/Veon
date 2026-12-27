@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::ids::UserId;
+use crate::domain::{ParticipantStatus, ParticipantSummary};
+use crate::ids::{ParticipantId, UserId};
 
 /// Classification of a structured decision for governance authorization rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
@@ -49,6 +50,9 @@ pub struct CodeownerRule {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RoomGovernancePolicy {
+    // None follows the first non-detached agent in room join order.
+    #[serde(default)]
+    pub decision_agent_id: Option<ParticipantId>,
     #[serde(default)]
     pub delegate_user_id: Option<UserId>,
     #[serde(default)]
@@ -64,6 +68,17 @@ pub struct RoomGovernancePolicy {
 }
 
 impl RoomGovernancePolicy {
+    /// Removing an agent clears its assignment. Going offline or dormant does not.
+    pub fn clear_detached_agent(&mut self, participant: &ParticipantSummary) -> bool {
+        if participant.status == ParticipantStatus::Detached
+            && self.decision_agent_id == Some(participant.id)
+        {
+            self.decision_agent_id = None;
+            return true;
+        }
+        false
+    }
+
     /// Resolves required reviewer user IDs matching the given `decision_kind` and `referenced_files`.
     pub fn matched_required_reviewers(
         &self,

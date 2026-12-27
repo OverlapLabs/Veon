@@ -103,9 +103,21 @@ pub struct ReportHandoffAckRequest {
     pub handoff_strategy: Option<HandoffStrategy>,
 }
 
+/// Explicit assignment updates keep older governance editors from clearing the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DecisionAgentChoice {
+    Auto,
+    Participant(ParticipantId),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct UpdateRoomGovernanceRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub decision_agent: Option<DecisionAgentChoice>,
     #[serde(default)]
     #[ts(optional)]
     pub dri_user_id: Option<UserId>,

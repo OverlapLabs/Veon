@@ -107,6 +107,13 @@ impl RoomActor {
             self.participants.push(participant.clone());
         }
         self.emit(WsEvent::ParticipantUpdated(participant.clone()));
+        if self
+            .summary
+            .governance_policy
+            .clear_detached_agent(&participant)
+        {
+            self.emit(WsEvent::RoomGovernanceUpdated(self.summary.clone()));
+        }
         self.finish_engine_effects(effects, &prev_queue, &prev_active)
             .await;
         Ok(participant)

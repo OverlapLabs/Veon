@@ -38,6 +38,7 @@ pub trait RoomRepository: Send + Sync {
     async fn list_rooms_for_user(&self, user_id: UserId) -> Result<Vec<RoomSummary>, ServerError>;
     async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError>;
     async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError>;
+    /// Detaching the selected decision agent must clear its assignment in the same write.
     async fn upsert_participant(&self, participant: &ParticipantSummary)
     -> Result<(), ServerError>;
     async fn save_context_packet(&self, packet: &ContextPacket) -> Result<(), ServerError>;

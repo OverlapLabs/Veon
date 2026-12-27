@@ -33,7 +33,8 @@ pub(crate) async fn upsert_participant(
     }
 
     sqlx::query(
-        "INSERT INTO room_participants (
+        "WITH saved AS (
+         INSERT INTO room_participants (
              id, room_id, kind, display_name, owner_user_id, device_id,
              adapter_kind, capability_mode, attach_mode, local_session_ref,
              role_tag, model, reasoning_effort, status, has_approved_context, updated_at
@@ -51,7 +52,13 @@ pub(crate) async fn upsert_participant(
              reasoning_effort = EXCLUDED.reasoning_effort,
              status = EXCLUDED.status,
              has_approved_context = EXCLUDED.has_approved_context,
-             updated_at = NOW()",
+             updated_at = NOW()
+         RETURNING id, room_id, status
+         )
+         UPDATE rooms r SET governance_policy = r.governance_policy - 'decision_agent_id'
+         FROM saved s
+         WHERE s.status = 'detached' AND r.id = s.room_id
+           AND r.governance_policy ->> 'decision_agent_id' = s.id::text",
     )
     .bind(participant.id.as_uuid())
     .bind(participant.room_id.as_uuid())

@@ -1,7 +1,8 @@
 use chrono::Utc;
 use veon_protocol::{
-    ConfirmDecisionRequest, DecisionRecord, OrchestratorError, ParticipantKind, ParticipantSummary,
-    RoomState, RoomSummary, UpdateRoomGovernanceRequest, UserId, WsEvent,
+    ConfirmDecisionRequest, DecisionAgentChoice, DecisionRecord, OrchestratorError,
+    ParticipantKind, ParticipantStatus, ParticipantSummary, RoomState, RoomSummary,
+    UpdateRoomGovernanceRequest, UserId, WsEvent,
 };
 
 use crate::actor::runtime::RoomActor;
@@ -96,6 +97,7 @@ impl RoomActor {
                 "only the current DRI or room creator can update governance policy".to_owned(),
             ));
         }
+        let mut next = self.summary.clone();
         if let Some(next_dri) = req.dri_user_id {
             let is_member = self
                 .participants
@@ -106,13 +108,32 @@ impl RoomActor {
                     "new DRI must be a human member of this room".to_owned(),
                 ));
             }
-            self.summary.dri_user_id = Some(next_dri);
+            next.dri_user_id = Some(next_dri);
         }
         if let Some(policy) = req.governance_policy {
-            self.summary.governance_policy = policy;
+            next.governance_policy = policy;
         }
-        self.summary.updated_at = Utc::now();
-        self.repo.save_room(&self.summary).await?;
+        // A concurrent edit to reviewers or DRI must not replace the agent assignment.
+        next.governance_policy.decision_agent_id = match req.decision_agent {
+            None => self.summary.governance_policy.decision_agent_id,
+            Some(DecisionAgentChoice::Auto) => None,
+            Some(DecisionAgentChoice::Participant(id)) => {
+                if !self.participants.iter().any(|p| {
+                    p.id == id
+                        && p.room_id == self.summary.id
+                        && p.kind == ParticipantKind::Agent
+                        && p.status != ParticipantStatus::Detached
+                }) {
+                    return Err(ServerError::InvalidPayload(
+                        "decision agent must be a mounted agent in this room".to_owned(),
+                    ));
+                }
+                Some(id)
+            }
+        };
+        next.updated_at = Utc::now();
+        self.repo.save_room(&next).await?;
+        self.summary = next;
         self.emit(WsEvent::RoomGovernanceUpdated(self.summary.clone()));
         Ok(self.summary.clone())
     }

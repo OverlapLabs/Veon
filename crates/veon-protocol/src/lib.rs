@@ -50,6 +50,7 @@ mod tests {
         let api_reviewer = UserId::new();
         let default_reviewer = UserId::new();
         let policy = RoomGovernancePolicy {
+            decision_agent_id: None,
             delegate_user_id: None,
             required_reviewer_user_ids: vec![default_reviewer],
             decision_type_rules: vec![DecisionTypeRule {
