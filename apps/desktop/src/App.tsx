@@ -1,3 +1,4 @@
+import { projectAccess } from './utils/projectAccess';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { veonClient } from './api/veonClient';
@@ -102,6 +103,8 @@ export function App() {
 
   const currentUser = store.currentUser;
   const activeSnapshot = store.activeSnapshot;
+  const managedProjects = store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage);
+  const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
 
   const handleInviteTeammate = async () => {
     if (!activeSnapshot) return;
@@ -207,6 +210,11 @@ export function App() {
     }
     try {
       const res = await veonClient.getProject(projectId);
+      if (!projectAccess(res.snapshot.project, currentUser.user_id).manage) {
+        store.upsertProject(res.snapshot.project);
+        store.showToast('info', '当前项目为只读，或你没有管理路线图的权限');
+        return;
+      }
       setRoomPatchReview({ decision, projectSnapshot: res.snapshot });
     } catch (err) {
       store.showToast('error', `加载关联项目失败：${String(err)}`);
@@ -432,7 +440,7 @@ export function App() {
               onCheckpointSaved={store.upsertCheckpointInRoom}
               onRoomGovernanceUpdated={store.applyRoomSummaryUpdate}
               onRefreshStaleness={() => void store.refreshRoomStaleness(activeSnapshot.room.id)}
-              onGenerateRoadmapPatch={(dec) => void openRoadmapPatchFromRoom(dec)}
+              onGenerateRoadmapPatch={manageRoadmap ? (dec) => void openRoadmapPatchFromRoom(dec) : undefined}
               onToast={store.showToast}
             />
           )}
@@ -481,7 +489,7 @@ export function App() {
       {roomModal && (
         <CreateJoinRoomModal
           initialTab={roomModal}
-          projects={store.projects}
+          projects={managedProjects}
           onCreate={async (title, mode, limit, projectId) => {
             await store.createRoom(title, mode, limit, projectId);
             setSelectedAgentId(null);

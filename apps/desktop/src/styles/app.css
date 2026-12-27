@@ -1768,24 +1768,11 @@ code {
   padding: 13px 15px;
 }
 
-.work-item-summary {
-  flex: 1;
-  min-width: 0;
-  cursor: pointer;
-  border-radius: var(--radius-xs);
-  padding: 2px 4px;
-  margin: -2px -4px;
-  transition: background-color var(--dur-fast) var(--ease-semi);
-}
-
-.work-item-summary:hover {
-  background: var(--fill-0);
-}
-
-.work-item-summary:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
+.work-item-summary { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.work-item-summary .waiting-note { color: var(--status-amber-text); }
+.work-item-card .work-item-top { flex-direction: column; align-items: stretch; }
+.work-item-top .work-item-actions { justify-content: flex-start; }
+.work-item-card .work-editor-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); }
 
 .work-item-title-row {
   display: flex;

@@ -1,9 +1,9 @@
+import { projectAccess } from '../utils/projectAccess';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Archive,
   ArrowUpRight,
   Bot,
-  Check,
   ChevronDown,
   FolderKanban,
   Link2,
@@ -122,6 +122,9 @@ function RoomHeaderContent({
     ? projects.find((project) => project.id === room.project_id) ?? null
     : null;
 
+  const canRelink = !room.project_id || projectAccess(linkedProject ?? undefined, currentUserId).manage;
+  const choices = canRelink ? projects.filter((p) => p.id !== room.project_id && projectAccess(p, currentUserId).manage) : [];
+
   const changeProject = async (projectId: string | null) => {
     if (linkingProject) return;
     projectMenu.close();
@@ -149,7 +152,7 @@ function RoomHeaderContent({
       <div className="room-header-identity" data-tauri-drag-region>
         <div className="room-header-title" data-tauri-drag-region>
           <h2 data-tauri-drag-region title={room.title}>{room.title}</h2>
-          <div className="room-project-picker" {...projectMenu.root}>
+          {(linkedProject || canRelink) && <div className="room-project-picker" {...projectMenu.root}>
             <button
               type="button"
               className={`room-project-trigger${linkedProject ? ' linked' : ''}`}
@@ -180,11 +183,10 @@ function RoomHeaderContent({
                       <ArrowUpRight size={14} />
                       <span className="dropdown-item-text">前往项目「{linkedProject.name}」</span>
                     </button>
-                    <div className="dropdown-divider" role="separator" />
                   </>
                 )}
-                <div className="dropdown-section-label">关联已有项目</div>
-                {projects.length === 0 ? (
+                {!!choices.length && <div className="dropdown-section-label">关联已有项目</div>}
+                {!choices.length && !linkedProject ? (
                   <button
                     type="button"
                     className="feishu-dropdown-item"
@@ -192,29 +194,26 @@ function RoomHeaderContent({
                     onClick={() => projectMenu.run(() => onOpenProject(null))}
                   >
                     <FolderKanban size={14} />
-                    <span>暂无项目，前往创建</span>
+                    <span>前往项目工作区</span>
                   </button>
                 ) : (
-                  projects.map((project) => {
-                    const isCurrent = room.project_id === project.id;
+                  choices.map((project) => {
                     return (
                       <button
                         key={project.id}
                         type="button"
-                        className={`feishu-dropdown-item${isCurrent ? ' active' : ''}`}
+                        className="feishu-dropdown-item"
                         role="menuitem" tabIndex={-1}
                         title={project.name}
-                        aria-current={isCurrent ? 'true' : undefined}
                         onClick={() => void changeProject(project.id)}
                       >
                         <FolderKanban size={14} />
                         <span className="dropdown-item-text">{project.name}</span>
-                        {isCurrent && <Check size={13} className="dropdown-check" />}
                       </button>
                     );
                   })
                 )}
-                {room.project_id && (
+                {room.project_id && canRelink && (
                   <>
                     <div className="dropdown-divider" role="separator" />
                     <button
@@ -230,7 +229,7 @@ function RoomHeaderContent({
                 )}
               </div>
             )}
-          </div>
+          </div>}
         </div>
         <div className="room-header-sub" data-tauri-drag-region>
           <i className={`status-dot${!isArchived && (streaming || liveAgents.length) ? '' : ' offline'}`} />

@@ -1,3 +1,4 @@
+import type { ProjectAccess } from '../utils/projectAccess';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
@@ -50,6 +51,8 @@ export const WORK_ITEM_STATUS_LABEL: Record<WorkItemStatus, string> = {
 
 interface WorkItemCardProps {
   item: WorkItem;
+  access: ProjectAccess;
+  waiting: string[];
   allWorkItems: WorkItem[];
   milestones: Milestone[];
   rooms: RoomSummary[];
@@ -74,6 +77,8 @@ const UNCERTAINTY_LABELS: Record<UncertaintyLevel, string> = {
 
 export function WorkItemCard({
   item,
+  access,
+  waiting,
   allWorkItems,
   milestones,
   rooms,
@@ -99,7 +104,7 @@ export function WorkItemCard({
   const [draftDeps, setDraftDeps] = useState<string[]>(item.depends_on_work_item_ids);
   const [selectedRoomId, setSelectedRoomId] = useState('');
   const [evidenceOpen, setEvidenceOpen] = useState(false);
-  const [evKind, setEvKind] = useState('human_signoff');
+  const [evKind, setEvKind] = useState(access.review ? 'human_signoff' : 'test_pass');
   const [evRef, setEvRef] = useState('');
   const [evSummary, setEvSummary] = useState('');
   const [evSubmitting, setEvSubmitting] = useState(false);
@@ -137,12 +142,18 @@ export function WorkItemCard({
 
   const verifiedCount = item.verification_evidences.filter(isVerifiedEvidence).length;
   const hasEvidence = verifiedCount > 0;
-  const manual = evKind === 'human_signoff';
+  const manual = access.review && evKind === 'human_signoff';
+  const canAdvance = !waiting.length;
+  const allowStatus = (value: WorkItemStatus) => {
+    if (value === 'verified') return access.review && canAdvance && hasEvidence;
+    if (!access.edit) return false;
+    return canAdvance || !['in_progress', 'in_review'].includes(value);
+  };
   const criteria = draftCriteriaText.split('\n').map((line) => line.trim()).filter(Boolean);
   const needsReview = isEditing && scopeChanged(item, draftOutcome, criteria);
   const canVerify = hasEvidence && !needsReview;
   const editedStatus = draftStatus === 'verified' && !canVerify ? 'in_review' : draftStatus;
-  const canSubmitEvidence = !evSubmitting && !saving && !isEditing && !!evSummary.trim() &&
+  const canSubmitEvidence = canAdvance && access.evidence && !evSubmitting && !saving && !isEditing && !!evSummary.trim() &&
     item.status !== 'cancelled' && (manual || !!evRef.trim());
 
   const otherWorkItems = allWorkItems.filter((w) => w.id !== item.id);
@@ -157,10 +168,12 @@ export function WorkItemCard({
   const selectableRooms = rooms.filter((room) => room.id !== item.task_room_id);
 
   const handleQuickStatusChange = async (nextStatus: WorkItemStatus) => {
-    if (nextStatus === item.status || statusSaving) return;
+    if (nextStatus === item.status || statusSaving || !allowStatus(nextStatus)) return;
     setStatusSaving(true);
     try {
-      await onUpdate(item.id, { status: nextStatus });
+      await onUpdate(item.id, nextStatus === 'verified' ? {
+        status: nextStatus, target_outcome: item.target_outcome, acceptance_criteria: item.acceptance_criteria,
+      } : { status: nextStatus });
     } catch {
       // ProjectsView reports the error and keeps the saved status.
     } finally {
@@ -217,7 +230,7 @@ export function WorkItemCard({
       title: trimmedTitle,
       target_outcome: trimmedOutcome,
       acceptance_criteria: criteria,
-      status: editedStatus,
+      ...(editedStatus !== item.status ? { status: editedStatus } : {}),
       uncertainty: draftUncertainty,
       effort_estimate: draftEffort.trim() || undefined,
       depends_on_work_item_ids: draftDeps,
@@ -234,20 +247,7 @@ export function WorkItemCard({
   return (
     <article className={`work-item-card${isEditing ? ' expanded' : ''}`}>
       <div className="work-item-top">
-        <div
-          className="work-item-summary"
-          role="button"
-          tabIndex={0}
-          aria-expanded={isEditing}
-          onClick={onToggleEdit}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              onToggleEdit();
-            }
-          }}
-          title={isEditing ? '点击收起编辑面板' : '点击展开编辑工单与里程碑关联'}
-        >
+        <div className="work-item-summary">
           <div className="work-item-title-row">
             <strong>{item.title}</strong>
             {item.status === 'verified' && hasEvidence && (
@@ -255,6 +255,9 @@ export function WorkItemCard({
             )}
           </div>
           <p>{item.target_outcome}</p>
+          {!canAdvance && item.status !== 'cancelled' && (
+            <p className="waiting-note">等待前置验收 · {waiting.join('、')}</p>
+          )}
           <div className="work-item-meta">
             <span className={`work-meta-badge${milestone ? ' milestone' : ' unlinked'}`}>
               <Flag size={11} />
@@ -305,11 +308,10 @@ export function WorkItemCard({
           )}
         </div>
 
-        <div
-          className="work-item-actions"
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
-        >
+        <div className="work-item-actions">
+          {!access.edit ? (
+            <span className="work-meta-badge">{WORK_ITEM_STATUS_LABEL[item.status]}</span>
+          ) : (
           <div className={`work-status-select-wrap status-${item.status}`}>
             <select
               className={`work-status-select status-${item.status}`}
@@ -323,7 +325,7 @@ export function WorkItemCard({
                 <option
                   key={option.value}
                   value={option.value}
-                  disabled={option.value === 'verified' && !hasEvidence}
+                  disabled={!allowStatus(option.value)}
                 >
                   {option.value === 'verified' && !hasEvidence
                     ? item.status === 'verified' ? '待复核' : '已验收（需有效证据）'
@@ -333,34 +335,36 @@ export function WorkItemCard({
             </select>
             <ChevronDown size={12} className="work-status-caret" aria-hidden="true" />
           </div>
+          )}
 
           <button
             type="button"
             className={`btn btn-sm ${evidenceOpen ? 'btn-filter-active' : 'btn-secondary'}`}
+            disabled={isEditing}
             onClick={() => setEvidenceOpen((v) => !v)}
             title="人工验收或添加证据"
             aria-expanded={evidenceOpen}
           >
             <ShieldCheck size={12} />
-            <span>{item.status === 'verified' || item.status === 'cancelled' ? '证据' : '验收'}</span>
+            <span>{!access.review || item.status === 'verified' || item.status === 'cancelled' ? '证据' : '验收'}</span>
           </button>
 
-          <button
+          {access.edit && <button
             type="button"
             className={`btn btn-sm work-edit-btn ${isEditing ? 'btn-filter-active' : 'btn-secondary'}`}
-            onClick={onToggleEdit}
+            onClick={() => { setEvidenceOpen(false); onToggleEdit(); }}
             aria-expanded={isEditing}
             title={isEditing ? '收起编辑' : '编辑工单、里程碑与关联群聊'}
           >
             {isEditing ? <ChevronUp size={13} /> : <Pencil size={12} />}
             <span>{isEditing ? '收起' : '编辑'}</span>
-          </button>
+          </button>}
 
-          <button
+          {(linkedRoom || (!item.task_room_id && access.manage)) && <button
             className="btn btn-ghost btn-sm work-room-btn"
             type="button"
             disabled={roomBusy}
-            onClick={() => void onOpenOrCreateRoom(item.id)}
+            onClick={() => linkedRoom ? onOpenRoom(linkedRoom.id) : void onOpenOrCreateRoom(item.id)}
             title={item.task_room_id ? '进入该工单关联的任务群' : '为该工单新建专属任务群'}
           >
             {roomBusy ? (
@@ -371,7 +375,7 @@ export function WorkItemCard({
               <MessageSquarePlus size={13} />
             )}
             <span>{item.task_room_id ? '打开任务群' : '创建任务群'}</span>
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -382,7 +386,10 @@ export function WorkItemCard({
               验收证据 ({item.verification_evidences.length})
             </strong>
             <span className="muted" style={{ fontSize: 11.5 }}>
-              {isEditing ? '请先完成工单编辑'
+              {!access.evidence ? '只读'
+                : !canAdvance ? '请先完成前置验收'
+                : !access.review ? '提交证据后由验收人确认'
+                : isEditing ? '请先完成工单编辑'
                 : item.status === 'cancelled' ? '请先恢复工单再验收'
                 : !manual ? '添加有效证据后可将工单标记为已验收'
                 : '人工验收会记录签收人和时间'}
@@ -405,7 +412,11 @@ export function WorkItemCard({
               ))}
             </ul>
           )}
-          {item.status !== 'cancelled' && !isEditing && (
+          {access.review && canAdvance && hasEvidence && item.status !== 'cancelled' && item.status !== 'verified' && (
+            <button className="btn btn-secondary btn-sm" type="button" disabled={statusSaving || saving}
+              onClick={() => void handleQuickStatusChange('verified')}>按已有证据通过验收</button>
+          )}
+          {access.evidence && canAdvance && item.status !== 'cancelled' && !isEditing && (
             <div className={`evidence-inline-form${manual ? ' manual' : ''}`}>
               <select
                 className="select"
@@ -414,7 +425,7 @@ export function WorkItemCard({
                 disabled={evSubmitting}
                 onChange={(e) => setEvKind(e.target.value)}
               >
-                <option value="human_signoff">人工验收</option>
+                {access.review && <option value="human_signoff">人工验收</option>}
                 <option value="test_pass">测试通过</option>
                 <option value="build_pass">构建通过</option>
                 <option value="pr_merged">PR 已合并</option>
@@ -453,7 +464,7 @@ export function WorkItemCard({
         </div>
       )}
 
-      {isEditing && (
+      {access.edit && isEditing && (
         <form className="work-item-editor" onSubmit={(event) => void handleSaveEdit(event)}>
           <div className="work-editor-grid">
             <label className="form-field">
@@ -498,7 +509,7 @@ export function WorkItemCard({
                   <option
                     key={option.value}
                     value={option.value}
-                    disabled={option.value === 'verified' && !canVerify}
+                    disabled={!allowStatus(option.value) || (option.value === 'verified' && !canVerify)}
                   >
                     {option.value === 'verified' && !canVerify ? '已验收（需有效证据）' : option.label}
                   </option>
@@ -591,7 +602,7 @@ export function WorkItemCard({
             </div>
           )}
 
-          <div className="work-editor-room-bar">
+          {access.manage && <div className="work-editor-room-bar">
             <div className="work-editor-room-info">
               <span className="form-field-label">任务群聊</span>
               {item.task_room_id ? (
@@ -656,7 +667,7 @@ export function WorkItemCard({
                 </button>
               </div>
             )}
-          </div>
+          </div>}
 
           <div className="work-editor-footer">
             <button type="button" className="btn btn-secondary btn-sm" onClick={onToggleEdit}>

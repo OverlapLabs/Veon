@@ -238,8 +238,9 @@ export function ProjectsView({
 
   const linkableRooms = useMemo(() => {
     if (!snapshot) return [] as RoomSummary[];
-    return rooms.filter((room) => room.project_id !== snapshot.project.id);
-  }, [rooms, snapshot]);
+    return rooms.filter((room) => !room.project_id || (room.project_id !== snapshot.project.id &&
+      projectAccess(projects.find((p) => p.id === room.project_id), currentUserId).manage));
+  }, [rooms, snapshot, projects, currentUserId]);
 
   const createProject = async (event: FormEvent) => {
     event.preventDefault();
@@ -375,7 +376,7 @@ export function ProjectsView({
     try {
       const result = await veonClient.addWorkItemEvidence(selectedProjectId, workItemId, request);
       setSnapshot(result.snapshot);
-      onToast('success', '已添加验收证据，现在可以将该工单标记为「已验收」');
+      onToast('success', access.review ? '已添加验收证据，可以确认验收' : '已添加证据，等待验收人确认');
     } catch (err) {
       onToast('error', `添加验收证据失败：${String(err)}`);
       throw err;
@@ -546,7 +547,7 @@ export function ProjectsView({
                 type="button"
                 className={`project-list-item${project.id === selectedProjectId ? ' active' : ''}`}
                 disabled={saving || linkingRoom || !!roomLoadingId || !!rollingBackPatchId}
-                onClick={() => onSelectProjectId(project.id)}
+                onClick={() => { if (selectedProjectId === project.id) showView('overview'); else onSelectProjectId(project.id); }}
               >
                 <FolderKanban size={16} />
                 <span>
@@ -654,11 +655,13 @@ export function ProjectsView({
                   <div className="empty-state compact">
                     <Flag size={24} />
                     <h3>还没有工单</h3>
-                    <p>创建第一张工单，或从已确认的决策更新路线图。</p>
+                    {access.edit && <>
+                    <p>{access.manage ? '创建第一张工单，或从已确认的决策更新路线图。' : '创建第一张工单开始协作。'}</p>
                     <button type="button" className="btn btn-primary btn-sm"
                       onClick={() => { showView('work'); setCreateForm('work'); }}>
                       <Plus size={14} /> 新建工单
                     </button>
+                    </>}
                   </div>
                 )}
               </>
@@ -666,13 +669,13 @@ export function ProjectsView({
                 <section className="project-section">
                   <div className="section-heading">
                     <h2>里程碑 <small>{snapshot.milestones.length}</small></h2>
-                    <button type="button" className="btn btn-sm btn-secondary"
+                    {access.edit && <button type="button" className="btn btn-sm btn-secondary"
                       aria-expanded={createForm === 'milestone'}
                       onClick={() => setCreateForm(createForm === 'milestone' ? null : 'milestone')}>
                       {createForm === 'milestone' ? '收起' : <><Plus size={14} />新建里程碑</>}
-                    </button>
+                    </button>}
                   </div>
-                  {createForm === 'milestone' && (
+                  {access.edit && createForm === 'milestone' && (
                     <form
                       className="roadmap-create-form"
                       noValidate
@@ -787,13 +790,13 @@ export function ProjectsView({
                 <section className="project-section" hidden={!!opened}>
                   <div className="section-heading">
                     <h2>工单 <small>{workItemCountLabel(progress)}</small></h2>
-                    <button type="button" className="btn btn-sm btn-secondary"
+                    {access.edit && <button type="button" className="btn btn-sm btn-secondary"
                       aria-expanded={createForm === 'work'}
                       onClick={() => setCreateForm(createForm === 'work' ? null : 'work')}>
                       {createForm === 'work' ? '收起' : <><Plus size={14} />新建工单</>}
-                    </button>
+                    </button>}
                   </div>
-                  {createForm === 'work' && (
+                  {access.edit && createForm === 'work' && (
                     <form
                       className="roadmap-create-form"
                       noValidate
@@ -871,7 +874,7 @@ export function ProjectsView({
                   )}
 
                   {!snapshot.work_items.length && !createForm && (
-                    <div className="section-empty-hint">新建工单，或从决策账本选择已确认的决策来更新路线图。</div>
+                    <div className="section-empty-hint">{access.manage ? '新建工单，或从决策账本选择已确认的决策来更新路线图。' : '暂无工单'}</div>
                   )}
                   {queue.length > 0 && <WorkQueue entries={queue} onOpen={(id) => showView('work', id)} />}
                 </section>
@@ -882,9 +885,11 @@ export function ProjectsView({
                       <WorkItemCard
                         key={opened.item.id}
                         item={opened.item}
+                        access={access}
+                        waiting={opened.waiting}
                         allWorkItems={snapshot.work_items}
                         milestones={snapshot.milestones}
-                        rooms={rooms}
+                        rooms={[...linkedRooms, ...linkableRooms]}
                         projectNameById={projectNameById}
                         isEditing={editingWorkItemId === opened.item.id}
                         saving={saving}
@@ -942,7 +947,7 @@ export function ProjectsView({
                                 <ArrowUpRight size={13} />
                                 <span>进入群聊</span>
                               </button>
-                              <button
+                              {access.manage && <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
                                 disabled={linkingRoom}
@@ -951,7 +956,7 @@ export function ProjectsView({
                               >
                                 <Unlink size={13} />
                                 <span>取消关联</span>
-                              </button>
+                              </button>}
                             </div>
                           </div>
                         );
@@ -959,11 +964,11 @@ export function ProjectsView({
                     </div>
                   ) : (
                     <div className="section-empty-hint">
-                      当前项目还没有关联群聊，可在下方选择已有群聊直接关联，或从工单新建任务群。
+                      {access.manage ? '可以关联已有群聊，或从工单新建任务群。' : '暂无你可访问的关联群聊。'}
                     </div>
                   )}
 
-                  <form
+                  {access.manage && <form
                     className="inline-form room-link-form"
                     onSubmit={(event) => void handleLinkExistingRoomToProject(event)}
                   >
@@ -999,7 +1004,7 @@ export function ProjectsView({
                     >
                       <Link2 size={14} /> 关联已有群聊
                     </button>
-                  </form>
+                  </form>}
                 </section>
             ) : (
               <>
@@ -1043,21 +1048,21 @@ export function ProjectsView({
                             <p style={{ whiteSpace: 'pre-wrap' }}>{dec.content}</p>
                             <div className="patch-meta" style={{ alignItems: 'center' }}>
                               <span>
-                                来源群：{sourceRoom?.title ?? dec.room_id.slice(0, 8)}
+                                来源群：{sourceRoom?.title ?? '仅共享结论'}
                                 {dec.rejected_options.length > 0
                                   ? ` · 否决 ${dec.rejected_options.length} 项`
                                   : ''}
                               </span>
                               <div style={{ display: 'flex', gap: 6 }}>
-                                <button
+                                {sourceRoom && <button
                                   type="button"
                                   className="btn btn-ghost btn-sm"
                                   onClick={() => onOpenRoom(dec.room_id)}
                                 >
                                   <ArrowUpRight size={12} />
                                   <span>进入原群</span>
-                                </button>
-                                {isEffective && (
+                                </button>}
+                                {isEffective && access.manage && (
                                   <button
                                     type="button"
                                     className="btn btn-primary btn-sm"
@@ -1119,14 +1124,14 @@ export function ProjectsView({
                                   : '人工提交'}{' '}
                                 · {patch.operations.length} 项操作
                               </span>
-                              {latestPatch?.id === patch.id && confirmRollback !== patch.id && (
+                              {access.manage && latestPatch?.id === patch.id && confirmRollback !== patch.id && (
                                 <button type="button" className="btn btn-secondary btn-sm"
                                   onClick={() => setConfirmRollback(patch.id)}>
                                   <RotateCcw size={12} /> 回滚
                                 </button>
                               )}
                             </div>
-                            {latestPatch?.id === patch.id && confirmRollback === patch.id && (
+                            {access.manage && latestPatch?.id === patch.id && confirmRollback === patch.id && (
                               <div className="patch-meta" role="group" aria-label="确认回滚">
                                 <span>撤销这 {patch.operations.length} 项变更？新建工单会移除，群聊会保留。</span>
                                 <button type="button" className="btn btn-secondary btn-sm"
@@ -1161,7 +1166,7 @@ export function ProjectsView({
         )}
       </main>
 
-      {patchModalDecision && snapshot && (
+      {access.manage && patchModalDecision && snapshot && (
         <RoadmapPatchModal
           decision={patchModalDecision}
           projectSnapshot={snapshot}
