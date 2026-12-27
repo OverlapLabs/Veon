@@ -1,5 +1,5 @@
 import { WorkItemSummary } from './WorkItemSummary';
-import { EvidenceList } from './EvidenceList';
+import { WorkItemEvidence } from './WorkItemEvidence';
 import type { QueueEntry } from '../utils/projectQueue';
 import { useWorkItemEdit } from './WorkItemEdits';
 import { WorkItemChanges } from './WorkItemChanges';
@@ -9,12 +9,10 @@ import { statusLabel, WORK_ITEM_STATUSES, WORK_ITEM_STATUS_LABEL } from '../util
 import { useState } from 'react';
 import {
   ArrowUpRight,
-  Check,
   ChevronDown,
   ChevronUp,
   MessageSquarePlus,
   Pencil,
-  Plus,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
@@ -26,7 +24,7 @@ import type {
 } from '../types/protocol';
 import { isVerifiedEvidence } from '../utils/workItemProgress';
 
-interface WorkItemCardProps extends WorkItemEditorProps {
+export interface WorkItemCardProps extends WorkItemEditorProps {
   entry: QueueEntry;
   onReviewRevision: (decision: DecisionRecord) => void;
   isEditing: boolean;
@@ -36,8 +34,8 @@ interface WorkItemCardProps extends WorkItemEditorProps {
 
 export function WorkItemCard(props: WorkItemCardProps) {
   const {
-    item, access, entry, members, onReviewRevision, rooms, isEditing, saving,
-    roomBusy, onToggleEdit, onUpdate, onAddEvidence, onOpenOrCreateRoom, onOpenRoom,
+    item, access, entry, onReviewRevision, rooms, isEditing, saving,
+    roomBusy, onToggleEdit, onUpdate, onOpenOrCreateRoom, onOpenRoom,
   } = props;
   const [edit] = useWorkItemEdit(item);
   const { waiting } = entry;
@@ -49,27 +47,19 @@ export function WorkItemCard(props: WorkItemCardProps) {
   const [reason, setReason] = useState(item.blocked_reason ?? '');
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [addingEvidence, setAddingEvidence] = useState(false);
-  const [evKind, setEvKind] = useState(access.review && item.status !== 'verified' ? 'human_signoff' : 'test_pass');
-  const [evRef, setEvRef] = useState('');
-  const [evSummary, setEvSummary] = useState('');
   const [evSubmitting, setEvSubmitting] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
 
   const verifiedCount = item.verification_evidences.filter(isVerifiedEvidence).length;
   const hasEvidence = verifiedCount > 0;
-  const manual = access.review && evKind === 'human_signoff';
   const canAdvance = !waiting.length;
   const accepted = item.status === 'verified' && hasEvidence && canAdvance;
   const canAdd = canAdvance && access.evidence && item.status !== 'cancelled' && !isEditing;
-  const showForm = canAdd && (!accepted || addingEvidence);
   const allowStatus = (value: WorkItemStatus) => {
     if (value === 'verified') return item.status !== 'cancelled' && access.review && canAdvance && hasEvidence;
     if (!access.edit) return false;
     return canAdvance || !['in_progress', 'in_review'].includes(value);
   };
-  const canSubmitEvidence = showForm && !evSubmitting && !saving && !statusSaving && !!evSummary.trim() &&
-    (manual || (evKind !== 'human_signoff' && !!evRef.trim()));
-
   const linkedRoom = item.task_room_id
     ? rooms.find((room) => room.id === item.task_room_id) ?? null
     : null;
@@ -98,38 +88,6 @@ export function WorkItemCard(props: WorkItemCardProps) {
       // ProjectsView reports the error and keeps the saved status.
     } finally {
       setStatusSaving(false);
-    }
-  };
-
-  const handleAddEvidenceSubmit = async () => {
-    if (!canSubmitEvidence) return;
-    setEvSubmitting(true);
-    try {
-      if (manual) {
-        // Include the scope the reviewer saw so a stale view cannot sign off changed criteria.
-        await onUpdate(item.id, {
-          status: 'verified',
-          manual_signoff: evSummary.trim(),
-          target_outcome: item.target_outcome,
-          acceptance_criteria: item.acceptance_criteria,
-        });
-      } else {
-        await onAddEvidence(item.id, {
-          kind: evKind,
-          reference: evRef.trim(),
-          summary: evSummary.trim(),
-          verification_status: 'verified',
-        });
-      }
-      setEvRef('');
-      setEvSummary('');
-      setEvKind('test_pass');
-      setAddingEvidence(false);
-      setEvidenceOpen(false);
-    } catch {
-      // Keep the note for retry after the error toast.
-    } finally {
-      setEvSubmitting(false);
     }
   };
 
@@ -230,80 +188,13 @@ export function WorkItemCard(props: WorkItemCardProps) {
           </button>
         </form>
       )}
-      {evidenceOpen && (
-        <div className="work-item-evidence-panel">
-          <div className="workflow-section-head">
-            <strong>验收证据 ({item.verification_evidences.length})</strong>
-            {accepted && canAdd ? (
-              <button type="button" className="btn btn-ghost btn-sm" aria-expanded={addingEvidence}
-                disabled={evSubmitting} onClick={() => setAddingEvidence(!addingEvidence)}>
-                {addingEvidence ? '收起表单' : evSummary.trim() || evRef.trim() ? '继续填写' : '补充证据'}
-              </button>
-            ) : <span className="muted">
-              {item.status === 'cancelled' ? '已取消，不计入进度'
-                : !access.evidence ? '只读'
-                : !canAdvance ? '请先完成前置验收'
-                : !access.review ? '提交证据后由验收人确认'
-                : isEditing ? '请先完成工单编辑'
-                : !manual ? '添加有效证据后可将工单标记为已验收'
-                : '人工验收会记录验收人和时间'}
-            </span>}
-          </div>
-          {item.verification_evidences.length > 0 && (
-            <EvidenceList records={item.verification_evidences} people={members} workItem />
-          )}
-          {!showForm && !item.verification_evidences.length && <span className="muted">暂无验收证据</span>}
-          {access.review && canAdvance && hasEvidence && item.status !== 'cancelled' && item.status !== 'verified' && (
-            <button className="btn btn-secondary btn-sm" type="button" disabled={statusSaving || saving}
-              onClick={() => void handleQuickStatusChange('verified')}>按已有证据通过验收</button>
-          )}
-          {showForm && (
-            <div className={`evidence-inline-form${manual ? ' manual' : ''}`}>
-              <select
-                className="select"
-                value={evKind}
-                aria-label="验收方式"
-                disabled={evSubmitting}
-                onChange={(e) => setEvKind(e.target.value)}
-              >
-                {access.review && <option value="human_signoff">{accepted ? '人工复验' : '人工验收'}</option>}
-                <option value="test_pass">测试通过</option>
-                <option value="build_pass">构建通过</option>
-                <option value="pr_merged">PR 已合并</option>
-                <option value="artifact">关键工件</option>
-                <option value="prod_verified">线上验证</option>
-              </select>
-              {!manual && (
-                <input
-                  className="input"
-                  value={evRef}
-                  disabled={evSubmitting}
-                  onChange={(e) => setEvRef(e.target.value)}
-                  aria-label="证据引用"
-                  placeholder="测试命令、PR 或提交"
-                />
-              )}
-              <input
-                className="input"
-                value={evSummary}
-                disabled={evSubmitting}
-                onChange={(e) => setEvSummary(e.target.value)}
-                aria-label="验收说明"
-                placeholder={manual ? '简述你核对的标准和结果' : '验收结果说明'}
-              />
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={!canSubmitEvidence}
-                onClick={() => void handleAddEvidenceSubmit()}
-              >
-                {manual ? <Check size={12} /> : <Plus size={12} />}
-                <span>{evSubmitting ? '提交中…' : !manual ? '添加证据' : accepted ? '记录复验' : '确认验收'}</span>
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      <WorkItemEvidence {...props}
+        open={evidenceOpen} onClose={() => setEvidenceOpen(false)}
+        canAdvance={canAdvance} canAdd={canAdd} accepted={accepted}
+        canAccept={allowStatus('verified') && item.status !== 'verified'}
+        onAccept={() => void handleQuickStatusChange('verified')} statusSaving={statusSaving}
+        addingEvidence={addingEvidence} setAddingEvidence={setAddingEvidence}
+        evSubmitting={evSubmitting} setEvSubmitting={setEvSubmitting} />
 
       {access.edit && isEditing && (
         <WorkItemEditor {...props} linkedRoom={linkedRoom} hasEvidence={hasEvidence} allowStatus={allowStatus} />
