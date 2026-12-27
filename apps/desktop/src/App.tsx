@@ -127,19 +127,16 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setPendingMention(null);
   }, []);
 
-  if (!store.connection || !store.connection.connected || !store.currentUser) {
-    return <ConnectScreen onConnect={store.connect} />;
-  }
-
   const currentUser = store.currentUser;
+  const suspended = !store.connection?.connected || !currentUser;
   const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
   const activeSnapshot = store.activeSnapshot;
   const displayTitle = activeSnapshot
     ? groupedRoomTitle(activeSnapshot.room, projectNameById[activeSnapshot.room.project_id ?? '']) : '';
   const decisionAgent = activeSnapshot && decisionAgentFor(
-    activeSnapshot, currentUser.user_id, isTauriRuntime() ? store.connection.device_id : null,
+    activeSnapshot, currentUser?.user_id ?? '', isTauriRuntime() ? store.connection?.device_id ?? null : null,
   );
-  const managedProjects = store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage);
+  const managedProjects = currentUser ? store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage) : [];
   const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
 
   const openDecisions = (id?: string) => {
@@ -237,6 +234,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   };
 
   const openRoadmapPatchFromRoom = async (decision: DecisionRecord) => {
+    if (!currentUser) return;
     const projectId = activeSnapshot?.room.project_id;
     if (!projectId) {
       store.showToast('info', '当前群聊尚未关联项目，请先在顶部关联项目后再生成路线图补丁');
@@ -255,7 +253,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     }
   };
 
-  return (
+  const screen = !store.connection?.connected || !currentUser ? <ConnectScreen onConnect={store.connect} /> : (
     <div className="workspace-shell">
       <div className="window-drag-strip" data-tauri-drag-region />
 
@@ -567,29 +565,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           onClose={() => setRoomInvite(null)} onToast={store.showToast} />
       )}
 
-      {roomModal && (
-        <CreateJoinRoomModal
-          initialTab={roomModal}
-          projects={managedProjects}
-          onReload={reloadRooms}
-          onCreate={async (request, retry) => {
-            const pending = await store.createRoom(request, retry);
-            if (pending) return pending;
-            setDrawerOpen(false);
-            setSelectedAgentId(null);
-            setSection('chats');
-            return null;
-          }}
-          onJoin={async (token) => {
-            await store.joinRoomByInvite(token);
-            setDrawerOpen(false);
-            setSelectedAgentId(null);
-            setSection('chats');
-          }}
-          onClose={() => setRoomModal(null)}
-        />
-      )}
-
       {inviteModal.open && activeSnapshot && (
         <InviteAgentModal
           roomId={activeSnapshot.room.id}
@@ -641,46 +616,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
         />
       )}
 
-      {summary && activeSnapshot && summary.roomId === activeSnapshot.room.id && (
-        <DiscussionSummaryDialog seed={summary} archived={activeSnapshot.room.state === 'archived'}
-          onClose={() => setSummary(null)}
-          onShared={() => {
-            closeSummary();
-            store.showToast('success', '小结已发到本群');
-          }}
-          onTake={(content) => setTakeaway({
-            roomId: summary.roomId, sources: [{ id: 'summary', label: '讨论小结 · 未定案', content }],
-            onDone: closeSummary,
-          })} />
-      )}
-
-      {takeaway && activeSnapshot && takeaway.roomId === activeSnapshot.room.id && (
-        <TakeawayDialog seed={takeaway} decisions={activeSnapshot.decisions} participants={activeSnapshot.participants} userId={currentUser.user_id}
-          deviceId={store.connection.device_id} sessions={store.localSessions} onToast={store.showToast}
-          onClose={() => setTakeaway(null)} />
-      )}
-
-      {draftModalSeed && activeSnapshot && decisionAgent && draftModalSeed.roomId === activeSnapshot.room.id && (
-        <DecisionDraftModal
-          key={draftModalSeed.roomId}
-          snapshot={activeSnapshot}
-          currentUserId={currentUser.user_id}
-          decisionAgent={decisionAgent}
-          seed={draftModalSeed}
-          onRefresh={store.applyRoomSnapshot}
-          onDecisionSaved={store.upsertDecisionInRoom}
-          onInspect={(id) => {
-            setDraftModalSeed(null);
-            openDecisions(id);
-          }}
-          onToast={store.showToast}
-          onClose={(savedId) => {
-            setDraftModalSeed(null);
-            if (savedId && drawerOpen && drawerTab === 'decisions') setDecisionFocus({ id: savedId });
-          }}
-        />
-      )}
-
       {roomPatchReview && activeSnapshot && (
         <RoadmapPatchModal
           decision={roomPatchReview.decision}
@@ -710,5 +645,77 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
         </div>
       )}
     </div>
+  );
+
+  // Editors stay in this identity-keyed workspace. During reconnect they keep
+  // their form state but return no DOM, so the login screen has no private fields.
+  return (
+    <>
+      {screen}
+      {roomModal && (
+        <CreateJoinRoomModal
+          initialTab={roomModal} suspended={suspended}
+          projects={managedProjects}
+          onReload={reloadRooms}
+          onCreate={async (request, retry) => {
+            const pending = await store.createRoom(request, retry);
+            if (pending) return pending;
+            setDrawerOpen(false);
+            setSelectedAgentId(null);
+            setSection('chats');
+            return null;
+          }}
+          onJoin={async (token) => {
+            await store.joinRoomByInvite(token);
+            setDrawerOpen(false);
+            setSelectedAgentId(null);
+            setSection('chats');
+          }}
+          onClose={() => setRoomModal(null)}
+        />
+      )}
+
+      {summary && activeSnapshot && summary.roomId === activeSnapshot.room.id && (
+        <DiscussionSummaryDialog seed={summary} suspended={suspended} archived={activeSnapshot.room.state === 'archived'}
+          onClose={() => setSummary(null)}
+          onShared={() => {
+            closeSummary();
+            store.showToast('success', '小结已发到本群');
+          }}
+          onTake={(content) => setTakeaway({
+            roomId: summary.roomId, sources: [{ id: 'summary', label: '讨论小结 · 未定案', content }],
+            onDone: closeSummary,
+          })} />
+      )}
+
+      {takeaway && activeSnapshot && takeaway.roomId === activeSnapshot.room.id && (
+        <TakeawayDialog seed={takeaway} suspended={suspended}
+          decisions={activeSnapshot.decisions} participants={activeSnapshot.participants} userId={currentUser?.user_id ?? ''}
+          deviceId={store.connection?.device_id ?? ''} sessions={store.localSessions} onToast={store.showToast}
+          onClose={() => setTakeaway(null)} />
+      )}
+
+      {draftModalSeed && activeSnapshot && decisionAgent && draftModalSeed.roomId === activeSnapshot.room.id && (
+        <DecisionDraftModal
+          key={draftModalSeed.roomId}
+          snapshot={activeSnapshot}
+          currentUserId={currentUser?.user_id ?? ''}
+          suspended={suspended}
+          decisionAgent={decisionAgent}
+          seed={draftModalSeed}
+          onRefresh={store.applyRoomSnapshot}
+          onDecisionSaved={store.upsertDecisionInRoom}
+          onInspect={(id) => {
+            setDraftModalSeed(null);
+            openDecisions(id);
+          }}
+          onToast={store.showToast}
+          onClose={(savedId) => {
+            setDraftModalSeed(null);
+            if (savedId && drawerOpen && drawerTab === 'decisions') setDecisionFocus({ id: savedId });
+          }}
+        />
+      )}
+    </>
   );
 }

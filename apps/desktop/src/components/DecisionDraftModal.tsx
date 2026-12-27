@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEditorDialog } from './useEditorDialog';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -43,6 +44,7 @@ export interface DecisionDraftModalSeed {
 }
 
 interface DecisionDraftModalProps {
+  suspended: boolean;
   snapshot: RoomSnapshotPayload;
   currentUserId: string;
   decisionAgent: DecisionAgent;
@@ -60,6 +62,7 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 export function DecisionDraftModal({
+  suspended,
   snapshot,
   currentUserId,
   decisionAgent,
@@ -156,12 +159,7 @@ export function DecisionDraftModal({
   const changed = editKey !== original.editKey || !!newFileInput.trim() || !!emergencyReason.trim() ||
     invitations.length > 0 || JSON.stringify(chosenReviewers) !== JSON.stringify(original.reviewers);
 
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
+  const dialog = useEditorDialog(suspended);
 
   const isSingleHuman = humans.length <= 1;
   const driUserId = room.dri_user_id ?? room.created_by;
@@ -276,10 +274,10 @@ export function DecisionDraftModal({
 
   // An explicit toolbar action starts exactly one request, including under StrictMode.
   useEffect(() => {
-    if (!seed.autoSynthesize || autoStarted.current) return;
+    if (suspended || !seed.autoSynthesize || autoStarted.current) return;
     autoStarted.current = true;
     void handleSynthesize();
-  }, [seed]);
+  }, [seed, suspended]);
 
   const addFile = () => {
     const trimmed = newFileInput.trim();
@@ -361,6 +359,7 @@ export function DecisionDraftModal({
 
   const handleConfirm = async (override = false) => {
     if (confirmDisabled) return;
+    const editor = dialog.current;
     if (override && !emergencyReason.trim()) {
       setError('紧急变更覆盖必须填写审计原因');
       return;
@@ -370,6 +369,10 @@ export function DecisionDraftModal({
     try {
       const draft = review.ready ?? await saveDraft(true);
       if (!draft) return;
+      if (!editor?.open || editor !== dialog.current) {
+        setNotice('连接已变化，草案已保存。请核对后再次确认。');
+        return;
+      }
       if (!override && !isSingleHuman && draft.required_approver_user_ids.some(
         (id) => id !== currentUserId && !draft.approved_by_user_ids.includes(id),
       )) {
@@ -407,6 +410,7 @@ export function DecisionDraftModal({
   const nameForUser = (uid: string) =>
     humans.find((h) => h.owner_user_id === uid)?.display_name ?? '原成员';
 
+  if (suspended) return null;
   return (
     <dialog
       ref={dialog}

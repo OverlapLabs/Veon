@@ -1,5 +1,6 @@
 import { ArrowUpRight, PencilLine, Send, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useEditorDialog } from './useEditorDialog';
 import { veonClient } from '../api/veonClient';
 import type { ParticipantSummary, RoomMessage, SynthesizedCheckpoint } from '../types/protocol';
 import { summaryMessages } from '../utils/discussionSummary';
@@ -15,6 +16,7 @@ export interface SummarySeed {
 }
 
 interface Props {
+  suspended: boolean;
   seed: SummarySeed;
   archived: boolean;
   onClose: () => void;
@@ -22,8 +24,8 @@ interface Props {
   onTake: (summary: string) => void;
 }
 
-export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onTake }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onTake, suspended }: Props) {
+  const dialog = useEditorDialog(suspended);
   const [draft, setDraft] = useState<SynthesizedCheckpoint>();
   const [original, setOriginal] = useState('');
   const [editing, setEditing] = useState(false);
@@ -33,12 +35,6 @@ export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onT
   const summary = draft?.summary.trim() ?? '';
   const disabled = !summary || !draft?.source_message_ids.length || saving;
   const close = useDiscardChanges(dialog, !!draft && draft.summary !== original, saving, onClose);
-
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
 
   useEffect(() => {
     let ignore = false;
@@ -70,6 +66,7 @@ export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onT
     }
   }
 
+  if (suspended) return null;
   return (
     <dialog className="discussion-dialog summary-dialog" aria-labelledby="summary-title" ref={dialog}
       onCancel={(event) => { event.preventDefault(); close.cancel(); }}

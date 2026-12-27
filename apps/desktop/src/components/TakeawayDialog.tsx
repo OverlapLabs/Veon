@@ -1,5 +1,6 @@
 import { ChevronRight, Copy, LockKeyhole, Send, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useEditorDialog } from './useEditorDialog';
 import { activeDelivery, fromReceipt, nextAttempt, sendOnce, type LastAttempt } from '../utils/localDelivery';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { DecisionRecord, DiscoveredSession, ParticipantSummary } from '../types/protocol';
@@ -19,6 +20,7 @@ export interface TakeawaySeed {
 }
 
 interface Props {
+  suspended: boolean;
   seed: TakeawaySeed;
   userId: string;
   deviceId: string;
@@ -37,7 +39,7 @@ const receipt: Record<LocalDelivery | 'unavailable', string> = {
   delivered: '相同内容已送入这个会话。',
 };
 
-export function TakeawayDialog({ seed, userId, deviceId, participants, decisions, sessions, onClose, onToast }: Props) {
+export function TakeawayDialog({ seed, userId, deviceId, participants, decisions, sessions, onClose, onToast, suspended }: Props) {
   const desktop = isTauriRuntime();
   const { decision } = seed;
   const choices = decision ? assignmentChoices(decision, participants, userId) : [];
@@ -62,7 +64,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
   const [sending, setSending] = useState('');
   const [repeat, setRepeat] = useState(false);
   const [lookup, setLookup] = useState(0);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useEditorDialog(suspended);
   const text = takeawayText(choice ? [...sources, choice] : sources,
     instruction.trim() || (choice ? '请复述我的任务和改动边界，指出需要先确认的问题。' : ''));
   const tooLong = text.length > MAX_TAKEAWAY_LENGTH;
@@ -86,7 +88,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
   useEffect(() => {
     setRepeat(false);
     setAttempt(null);
-    if (!preview || !key) return;
+    if (suspended || !preview || !key) return;
     let cancelled = false;
     const active = activeDelivery(key);
     setSending(active ? key : '');
@@ -109,13 +111,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [key, preview, lookup]);
-
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
+  }, [key, preview, lookup, suspended]);
 
   function resetAttempt() {
     setRepeat(false);
@@ -186,6 +182,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
     return [...new Set([adapterLabel(p.adapter_kind), project, name, decisionAgentName(p, participants)].filter(Boolean))].join(' · ');
   }
 
+  if (suspended) return null;
   return (
     <dialog ref={dialog} className="discussion-dialog takeaway-dialog" aria-labelledby="take-title"
       onCancel={(event) => { event.preventDefault(); onClose(); }}>

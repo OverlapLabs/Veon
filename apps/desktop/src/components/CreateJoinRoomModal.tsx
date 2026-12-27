@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import type { CreateRoomRequest, Project } from '../types/protocol';
 import { roomEntryError, type CreationRetry } from '../utils/roomEntry';
+import { useEditorDialog } from './useEditorDialog';
 
 interface CreateJoinRoomModalProps {
+  suspended: boolean;
   initialTab: 'create' | 'join';
   projects?: Project[];
   onCreate: (request: CreateRoomRequest, retry?: CreationRetry) => Promise<CreationRetry | null>;
@@ -13,9 +15,9 @@ interface CreateJoinRoomModalProps {
 }
 
 export function CreateJoinRoomModal({
-  initialTab, projects = [], onCreate, onJoin, onReload, onClose,
+  initialTab, projects = [], onCreate, onJoin, onReload, onClose, suspended,
 }: CreateJoinRoomModalProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useEditorDialog(suspended);
   const entry = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState(initialTab);
   const [title, setTitle] = useState('');
@@ -41,13 +43,7 @@ export function CreateJoinRoomModal({
     onClose();
   }
 
-  useEffect(() => {
-    const modal = dialog.current!;
-    modal.showModal();
-    return () => modal.close();
-  }, []);
-
-  useEffect(() => { entry.current?.focus(); }, [tab]);
+  useEffect(() => { entry.current?.focus(); }, [tab, suspended]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -74,6 +70,7 @@ export function CreateJoinRoomModal({
     }
   }
 
+  if (suspended) return null;
   return (
     <dialog ref={dialog} className="discussion-dialog room-entry-dialog" aria-label={creating ? '新建群聊' : '邀请码加入'}
       onCancel={(e) => { e.preventDefault(); cancel(); }}>
