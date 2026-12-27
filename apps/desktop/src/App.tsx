@@ -430,8 +430,9 @@ export function App() {
       {roomModal && (
         <CreateJoinRoomModal
           initialTab={roomModal}
-          onCreate={async (title, mode, limit) => {
-            await store.createRoom(title, mode, limit);
+          projects={store.projects}
+          onCreate={async (title, mode, limit, projectId) => {
+            await store.createRoom(title, mode, limit, projectId);
             setSelectedAgentId(null);
             setSection('chats');
           }}

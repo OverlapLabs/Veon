@@ -5,8 +5,10 @@ import type {
   AdapterCliStatus,
   AdapterKind,
   BridgeConnectionStatus,
+  Checkpoint,
   ConnectionInfo,
   ContextPacket,
+  ContextStalenessReport,
   DecisionRecord,
   DiscoveredSession,
   MessageAttachment,
@@ -131,6 +133,9 @@ export function useVeonStore() {
   const [streamingByRoom, setStreamingByRoom] = useState<Record<string, RoomStreamingMap>>({});
   const [preservedTurnsByRoom, setPreservedTurnsByRoom] = useState<
     Record<string, PreservedTurn[]>
+  >({});
+  const [stalenessByRoom, setStalenessByRoom] = useState<
+    Record<string, Record<string, ContextStalenessReport>>
   >({});
   const [localSessions, setLocalSessions] = useState<DiscoveredSession[]>([]);
   const [cliStatuses, setCliStatuses] = useState<AdapterCliStatus[]>([]);
@@ -543,6 +548,66 @@ export function useVeonStore() {
     [applyRoomSnapshot],
   );
 
+  const refreshRoomStaleness = useCallback(async (roomId: string, contexts?: ContextPacket[]) => {
+    const targetContexts = contexts ?? snapshotsRef.current[roomId]?.contexts ?? [];
+    if (targetContexts.length === 0) return;
+    try {
+      const report = await veonClient.checkRoomContextStaleness(roomId, targetContexts);
+      setStalenessByRoom((prev) => ({ ...prev, [roomId]: report }));
+    } catch {
+      // Ignore in browser preview mode.
+    }
+  }, []);
+
+  const upsertDecisionInRoom = useCallback(
+    (decision: DecisionRecord) => {
+      updateSnapshots((prev) => {
+        const existing = prev[decision.room_id];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [decision.room_id]: {
+            ...existing,
+            decisions: upsertById(existing.decisions, decision),
+          },
+        };
+      });
+    },
+    [updateSnapshots],
+  );
+
+  const upsertCheckpointInRoom = useCallback(
+    (checkpoint: Checkpoint) => {
+      updateSnapshots((prev) => {
+        const existing = prev[checkpoint.room_id];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [checkpoint.room_id]: {
+            ...existing,
+            checkpoints: upsertById(existing.checkpoints, checkpoint),
+          },
+        };
+      });
+    },
+    [updateSnapshots],
+  );
+
+  const applyRoomSummaryUpdate = useCallback(
+    (room: RoomSummary) => {
+      setRooms((prev) => upsertById(prev, room));
+      updateSnapshots((prev) => {
+        const existing = prev[room.id];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [room.id]: { ...existing, room },
+        };
+      });
+    },
+    [updateSnapshots],
+  );
+
   const openRoom = useCallback(
     async (roomId: string) => {
       setActiveRoomId(roomId);
@@ -550,12 +615,13 @@ export function useVeonStore() {
       try {
         const snapshot = await veonClient.getRoomSnapshot(roomId);
         storeRoomSnapshot(snapshot);
+        void refreshRoomStaleness(roomId, snapshot.contexts);
         await veonClient.subscribeRoom(roomId, null);
       } catch (err) {
         showToast('error', `加载群聊失败：${String(err)}`);
       }
     },
-    [showToast, storeRoomSnapshot],
+    [refreshRoomStaleness, showToast, storeRoomSnapshot],
   );
 
   const handleWsEnvelope = useCallback(
@@ -647,14 +713,28 @@ export function useVeonStore() {
           updateSnapshots((prev) => {
             const existing = prev[packet.room_id];
             if (!existing) return prev;
+            const nextContexts = upsertContext(existing.contexts, packet);
+            void refreshRoomStaleness(packet.room_id, nextContexts);
             return {
               ...prev,
               [packet.room_id]: {
                 ...existing,
-                contexts: upsertContext(existing.contexts, packet),
+                contexts: nextContexts,
               },
             };
           });
+          break;
+        }
+        case 'room_governance_updated': {
+          applyRoomSummaryUpdate(env.payload);
+          break;
+        }
+        case 'checkpoint_created': {
+          upsertCheckpointInRoom(env.payload.checkpoint);
+          break;
+        }
+        case 'checkpoint_updated': {
+          upsertCheckpointInRoom(env.payload);
           break;
         }
         case 'message_created': {
@@ -879,18 +959,65 @@ export function useVeonStore() {
           }
           break;
         }
-        case 'decision_updated': {
-          const decision: DecisionRecord = env.payload;
+        case 'decision_updated':
+        case 'decision_draft_updated': {
+          upsertDecisionInRoom(env.payload);
+          break;
+        }
+        case 'decision_confirmed':
+        case 'decision_verified':
+        case 'decision_superseded': {
+          const { decision_id, status } = env.payload;
           updateSnapshots((prev) => {
-            const existing = prev[decision.room_id];
-            if (!existing) return prev;
-            return {
-              ...prev,
-              [decision.room_id]: {
-                ...existing,
-                decisions: upsertById(existing.decisions, decision),
-              },
-            };
+            let changed = false;
+            const next: Record<string, RoomSnapshotPayload> = { ...prev };
+            for (const [rid, snap] of Object.entries(prev)) {
+              if (snap.decisions.some((d) => d.id === decision_id)) {
+                changed = true;
+                next[rid] = {
+                  ...snap,
+                  decisions: snap.decisions.map((d) =>
+                    d.id === decision_id ? { ...d, status } : d,
+                  ),
+                };
+              }
+            }
+            return changed ? next : prev;
+          });
+          break;
+        }
+        case 'handoff_status_updated': {
+          const h = env.payload;
+          updateSnapshots((prev) => {
+            let changed = false;
+            const next: Record<string, RoomSnapshotPayload> = { ...prev };
+            for (const [rid, snap] of Object.entries(prev)) {
+              if (snap.decisions.some((d) => d.id === h.decision_id)) {
+                changed = true;
+                next[rid] = {
+                  ...snap,
+                  decisions: snap.decisions.map((d) => {
+                    if (d.id !== h.decision_id) return d;
+                    const exists = d.acks.some((a) => a.participant_id === h.participant_id);
+                    const nextAck = {
+                      participant_id: h.participant_id,
+                      status: h.status,
+                      detail: h.detail,
+                      updated_at: new Date().toISOString(),
+                    };
+                    return {
+                      ...d,
+                      acks: exists
+                        ? d.acks.map((a) =>
+                            a.participant_id === h.participant_id ? nextAck : a,
+                          )
+                        : [...d.acks, nextAck],
+                    };
+                  }),
+                };
+              }
+            }
+            return changed ? next : prev;
           });
           break;
         }
@@ -903,14 +1030,18 @@ export function useVeonStore() {
       }
     },
     [
+      applyRoomSummaryUpdate,
       dismissPreservedTurn,
       preserveStreamingTurn,
       reconcileActiveTurns,
+      refreshRoomStaleness,
       showToast,
       storeRoomSnapshot,
       updatePreservedTurns,
       updateSnapshots,
       updateStreaming,
+      upsertCheckpointInRoom,
+      upsertDecisionInRoom,
     ],
   );
 
@@ -1008,15 +1139,28 @@ export function useVeonStore() {
     setDraftsByRoom({});
     setStreamingByRoom({});
     setPreservedTurnsByRoom({});
+    setStalenessByRoom({});
   }, []);
 
   const createRoom = useCallback(
-    async (title: string, mode: RoomMode, defaultTurnLimit: number) => {
-      const snap = await veonClient.createRoom({
+    async (
+      title: string,
+      mode: RoomMode,
+      defaultTurnLimit: number,
+      projectId?: string | null,
+    ) => {
+      let snap = await veonClient.createRoom({
         title,
         mode,
         default_turn_limit: defaultTurnLimit,
       });
+      if (projectId) {
+        try {
+          snap = await veonClient.linkProjectRoom(projectId, { room_id: snap.room.id });
+        } catch (err) {
+          showToast('info', `群聊已创建，但关联项目失败：${String(err)}`);
+        }
+      }
       setRooms((prev) => [snap.room, ...prev.filter((r) => r.id !== snap.room.id)]);
       storeRoomSnapshot(snap);
       setActiveRoomId(snap.room.id);
@@ -1179,6 +1323,7 @@ export function useVeonStore() {
   const activeDraft = activeRoomId
     ? (draftsByRoom[activeRoomId] ?? EMPTY_ROOM_DRAFT)
     : EMPTY_ROOM_DRAFT;
+  const activeStaleness = activeRoomId ? (stalenessByRoom[activeRoomId] ?? {}) : {};
 
   return {
     connection,
@@ -1194,10 +1339,12 @@ export function useVeonStore() {
     activeStreaming,
     activeStreamingTurns,
     activePreservedTurns,
+    activeStaleness,
     unreadByRoom,
     draftsByRoom,
     streamingByRoom,
     preservedTurnsByRoom,
+    stalenessByRoom,
     localSessions,
     cliStatuses,
     discovering,
@@ -1214,7 +1361,11 @@ export function useVeonStore() {
     disconnect,
     refreshRooms,
     refreshProjects,
+    refreshRoomStaleness,
     upsertProject,
+    upsertDecisionInRoom,
+    upsertCheckpointInRoom,
+    applyRoomSummaryUpdate,
     applyRoomSnapshot,
     linkRoomToProject,
     unlinkRoomFromProject,

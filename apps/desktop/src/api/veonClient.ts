@@ -3,33 +3,53 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AdapterCliStatus,
   AdapterKind,
+  AddEvidenceRequest,
+  AmendDecisionRequest,
+  ApplyRoadmapPatchRequest,
   BridgeConnectionStatus,
+  Checkpoint,
+  CheckpointSynthesisInput,
+  ConfirmDecisionRequest,
   ConnectionInfo,
   ContextPacket,
   ContextPacketDraft,
+  ContextStalenessReport,
+  CreateCheckpointRequest,
+  CreateMilestoneRequest,
+  CreateProjectRequest,
   CreateRoomRequest,
+  CreateWorkItemRequest,
+  DecisionRecord,
+  DecisionSynthesisInput,
   DiscoveredSession,
+  GitCodeState,
   HealthResponse,
   JoinRoomRequest,
+  LinkProjectRoomRequest,
+  LinkWorkItemRoomRequest,
+  LocalWritebackArgs,
+  LocalWritebackResult,
   MessageAttachment,
   MountSessionArgs,
   MountSessionResult,
   ParticipantSummary,
-  ApplyRoadmapPatchRequest,
-  CreateMilestoneRequest,
-  CreateProjectRequest,
-  CreateWorkItemRequest,
-  LinkProjectRoomRequest,
-  LinkWorkItemRoomRequest,
   ProjectListResponse,
   ProjectResponse,
   PublishContextRequest,
+  ReportHandoffAckRequest,
+  RoadmapSynthesisInput,
   RoomInvite,
   RoomListResponse,
   RoomSnapshotPayload,
   RoomSummary,
+  SynthesizedCheckpoint,
+  SynthesizedDecisionDraft,
+  SynthesizedRoadmapPatch,
+  UpdateRoomGovernanceRequest,
   UpdateWorkItemRequest,
+  UpsertDecisionDraftRequest,
   UpsertParticipantRequest,
+  VerifyDecisionRequest,
   WsEnvelope,
   WsEvent,
 } from '../types/protocol';
@@ -449,6 +469,358 @@ export const veonClient = {
       method: 'POST',
       body: JSON.stringify(request),
     });
+  },
+
+  async addWorkItemEvidence(
+    projectId: string,
+    workItemId: string,
+    request: AddEvidenceRequest,
+  ): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('add_work_item_evidence', {
+        projectId,
+        workItemId,
+        request,
+      });
+    }
+    return browserFetch<ProjectResponse>(
+      `/api/v1/projects/${projectId}/work-items/${workItemId}/evidences`,
+      {
+        method: 'POST',
+        body: JSON.stringify(request),
+      },
+    );
+  },
+
+  async rollbackRoadmapPatch(projectId: string, patchId: string): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('rollback_roadmap_patch', { projectId, patchId });
+    }
+    return browserFetch<ProjectResponse>(
+      `/api/v1/projects/${projectId}/patches/${patchId}/rollback`,
+      { method: 'POST' },
+    );
+  },
+
+  async createCheckpoint(roomId: string, request: CreateCheckpointRequest): Promise<Checkpoint> {
+    if (isTauriRuntime()) {
+      return invoke<Checkpoint>('create_checkpoint', { roomId, request });
+    }
+    return browserFetch<Checkpoint>(`/api/v1/rooms/${roomId}/checkpoints`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async resolveCheckpoint(roomId: string, checkpointId: string): Promise<Checkpoint> {
+    if (isTauriRuntime()) {
+      return invoke<Checkpoint>('resolve_checkpoint', { roomId, checkpointId });
+    }
+    return browserFetch<Checkpoint>(`/api/v1/rooms/${roomId}/checkpoints/${checkpointId}/resolve`, {
+      method: 'POST',
+    });
+  },
+
+  async upsertDecisionDraft(
+    roomId: string,
+    request: UpsertDecisionDraftRequest,
+  ): Promise<DecisionRecord> {
+    if (isTauriRuntime()) {
+      return invoke<DecisionRecord>('upsert_decision_draft', { roomId, request });
+    }
+    return browserFetch<DecisionRecord>(`/api/v1/rooms/${roomId}/decisions/draft`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async approveDecisionDraft(roomId: string, decisionId: string): Promise<DecisionRecord> {
+    if (isTauriRuntime()) {
+      return invoke<DecisionRecord>('approve_decision_draft', { roomId, decisionId });
+    }
+    return browserFetch<DecisionRecord>(`/api/v1/rooms/${roomId}/decisions/${decisionId}/approve`, {
+      method: 'POST',
+    });
+  },
+
+  async confirmDecision(
+    roomId: string,
+    decisionId: string,
+    request: ConfirmDecisionRequest = { emergency_override: false },
+  ): Promise<DecisionRecord> {
+    if (isTauriRuntime()) {
+      return invoke<DecisionRecord>('confirm_decision', { roomId, decisionId, request });
+    }
+    return browserFetch<DecisionRecord>(`/api/v1/rooms/${roomId}/decisions/${decisionId}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async amendDecision(
+    roomId: string,
+    decisionId: string,
+    request: AmendDecisionRequest,
+  ): Promise<DecisionRecord> {
+    if (isTauriRuntime()) {
+      return invoke<DecisionRecord>('amend_decision', { roomId, decisionId, request });
+    }
+    return browserFetch<DecisionRecord>(`/api/v1/rooms/${roomId}/decisions/${decisionId}/amend`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async verifyDecision(
+    roomId: string,
+    decisionId: string,
+    request: VerifyDecisionRequest,
+  ): Promise<DecisionRecord> {
+    if (isTauriRuntime()) {
+      return invoke<DecisionRecord>('verify_decision', { roomId, decisionId, request });
+    }
+    return browserFetch<DecisionRecord>(`/api/v1/rooms/${roomId}/decisions/${decisionId}/verify`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async reportHandoffAck(
+    roomId: string,
+    decisionId: string,
+    request: ReportHandoffAckRequest,
+  ): Promise<DecisionRecord> {
+    if (isTauriRuntime()) {
+      return invoke<DecisionRecord>('report_handoff_ack', { roomId, decisionId, request });
+    }
+    return browserFetch<DecisionRecord>(
+      `/api/v1/rooms/${roomId}/decisions/${decisionId}/handoff-ack`,
+      {
+        method: 'POST',
+        body: JSON.stringify(request),
+      },
+    );
+  },
+
+  async updateRoomGovernance(
+    roomId: string,
+    request: UpdateRoomGovernanceRequest,
+  ): Promise<RoomSummary> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSummary>('update_room_governance', { roomId, request });
+    }
+    return browserFetch<RoomSummary>(`/api/v1/rooms/${roomId}/governance`, {
+      method: 'PATCH',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async checkRoomContextStaleness(
+    roomId: string,
+    contexts: ContextPacket[],
+  ): Promise<Record<string, ContextStalenessReport>> {
+    if (isTauriRuntime()) {
+      return invoke<Record<string, ContextStalenessReport>>('check_room_context_staleness', {
+        roomId,
+        contexts,
+      });
+    }
+    return {};
+  },
+
+  async captureParticipantGitState(
+    roomId: string,
+    participantId: string,
+  ): Promise<GitCodeState | null> {
+    if (isTauriRuntime()) {
+      return invoke<GitCodeState | null>('capture_participant_git_state', {
+        roomId,
+        participantId,
+      });
+    }
+    return null;
+  },
+
+  async getRoomAutoWriteback(roomId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke<boolean>('get_room_auto_writeback', { roomId });
+    }
+    return localStorage.getItem(`veon_auto_writeback_${roomId}`) === '1';
+  },
+
+  async setRoomAutoWriteback(roomId: string, enabled: boolean): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke('set_room_auto_writeback', { roomId, enabled });
+    }
+    localStorage.setItem(`veon_auto_writeback_${roomId}`, enabled ? '1' : '0');
+  },
+
+  async applyLocalDecisionWriteback(args: LocalWritebackArgs): Promise<LocalWritebackResult> {
+    if (isTauriRuntime()) {
+      return invoke<LocalWritebackResult>('apply_local_decision_writeback', { args });
+    }
+    return {
+      decision_file_path: `.veon/rooms/${args.room_id}/decisions/${String(args.decision.version || 1).padStart(3, '0')}-decision.md`,
+      current_file_path: `.veon/rooms/${args.room_id}/current.md`,
+      resume_instruction: `请读取 @.veon/rooms/${args.room_id}/current.md 并按已确认决策执行。`,
+    };
+  },
+
+  async rebuildRoomDecisionProjections(
+    roomId: string,
+    participantId: string,
+    decisions: DecisionRecord[],
+  ): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>('rebuild_room_decision_projections', {
+        roomId,
+        participantId,
+        decisions,
+      });
+    }
+    return `.veon/rooms/${roomId}/current.md`;
+  },
+
+  async resetAgentRuntimeSession(roomId: string, participantId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke('reset_agent_runtime_session', { roomId, participantId });
+    }
+  },
+
+  async synthesizeDecisionDraft(
+    input: DecisionSynthesisInput,
+    roomId?: string | null,
+    participantId?: string | null,
+  ): Promise<SynthesizedDecisionDraft> {
+    if (isTauriRuntime()) {
+      return invoke<SynthesizedDecisionDraft>('synthesize_decision_draft', {
+        roomId: roomId ?? null,
+        participantId: participantId ?? null,
+        input,
+      });
+    }
+    const relevant =
+      input.anchor_message_ids && input.anchor_message_ids.length > 0
+        ? input.messages.filter((m) => input.anchor_message_ids?.includes(m.id))
+        : input.messages.filter((m) => m.kind === 'chat' && m.content.trim());
+    const last = relevant[relevant.length - 1];
+    const files = Array.from(
+      new Set([
+        ...relevant.flatMap((m) => m.referenced_files ?? []),
+        ...input.contexts.flatMap((c) => c.files ?? []),
+      ]),
+    ).slice(0, 24);
+    const title = (last?.content.split('\n')[0] ?? `${input.room_title} 决策结论`).slice(0, 64);
+    const content =
+      relevant
+        .slice(-3)
+        .map((m) => m.content.trim())
+        .join('\n') || '待补充核心结论';
+    return {
+      title,
+      content,
+      decision_kind: 'implementation',
+      source_message_ids: relevant.map((m) => m.id),
+      referenced_files: files,
+      rejected_options: [],
+      agent_actions: [],
+      ai_provenance: {
+        synthesizer: 'local_runner',
+        source_checkpoint_id: input.source_checkpoint_id,
+        source_message_ids: relevant.map((m) => m.id),
+        evidence_refs: files.slice(0, 8),
+        inferred_fields: ['decision_kind', 'rejected_options'],
+        confidence: 0.72,
+        diff_summary: `从 ${relevant.length} 条消息提炼决策草案`,
+      },
+    };
+  },
+
+  async synthesizeCheckpointSummary(
+    input: CheckpointSynthesisInput,
+    roomId?: string | null,
+    participantId?: string | null,
+  ): Promise<SynthesizedCheckpoint> {
+    if (isTauriRuntime()) {
+      return invoke<SynthesizedCheckpoint>('synthesize_checkpoint_summary', {
+        roomId: roomId ?? null,
+        participantId: participantId ?? null,
+        input,
+      });
+    }
+    const chat = input.messages.filter((m) => m.kind === 'chat' && m.content.trim());
+    const summary =
+      chat
+        .slice(-5)
+        .map((m) => `- ${m.content.split('\n')[0].slice(0, 140)}`)
+        .join('\n') || '手动阶段检查点摘要';
+    return {
+      kind: input.kind,
+      title: '阶段讨论摘要检查点',
+      summary,
+      source_message_ids: chat.map((m) => m.id),
+      ai_provenance: {
+        synthesizer: 'local_runner',
+        source_checkpoint_id: input.source_checkpoint_id,
+        source_message_ids: chat.map((m) => m.id),
+        evidence_refs: [],
+        inferred_fields: ['title'],
+        confidence: 0.7,
+        diff_summary: `压缩 ${chat.length} 条消息为阶段摘要`,
+      },
+    };
+  },
+
+  async synthesizeRoadmapPatch(
+    input: RoadmapSynthesisInput,
+    roomId?: string | null,
+    participantId?: string | null,
+  ): Promise<SynthesizedRoadmapPatch> {
+    if (isTauriRuntime()) {
+      return invoke<SynthesizedRoadmapPatch>('synthesize_roadmap_patch', {
+        roomId: roomId ?? null,
+        participantId: participantId ?? null,
+        input,
+      });
+    }
+    const msId =
+      input.project_snapshot.milestones[input.project_snapshot.milestones.length - 1]?.id ?? null;
+    const itemId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `wi-${Date.now()}`;
+    return {
+      operations: [
+        {
+          CreateWorkItem: {
+            id: itemId,
+            project_id: input.project_snapshot.project.id,
+            milestone_id: msId,
+            title: input.decision.title || input.decision.content.slice(0, 60),
+            target_outcome: input.decision.content.slice(0, 180),
+            acceptance_criteria: ['满足已确认决策契约并通过自动化测试'],
+            status: 'ready',
+            owner_user_id: input.decision.author_user_id,
+            linked_decision_ids: [input.decision.id],
+            task_room_id: null,
+            depends_on_work_item_ids: [],
+            deliverables: [],
+            verification_evidences: [],
+            effort_estimate: null,
+            uncertainty: 'medium',
+          },
+        },
+      ],
+      ai_provenance: {
+        synthesizer: 'local_runner',
+        source_checkpoint_id: input.decision.source_checkpoint_id,
+        source_message_ids: input.decision.source_message_ids,
+        evidence_refs: input.decision.referenced_files,
+        inferred_fields: ['work_items[0].uncertainty'],
+        confidence: 0.78,
+        diff_summary: `基于决策「${input.decision.title || '决策'}」生成路线图补丁`,
+      },
+    };
   },
 
   async subscribeRoom(roomId: string, lastSeq: number | null = null): Promise<void> {

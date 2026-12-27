@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use veon_bridge::{
     AdapterCliStatus, BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus,
-    ContextPacketDraft, DiscoveredSession, LocalParticipantBinding,
+    ContextPacketDraft, DiscoveredSession, LocalParticipantBinding, capture_workspace_git_state,
 };
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, ClientCapability, ContextPacket, ParticipantId,
@@ -41,6 +41,16 @@ pub struct MountSessionArgs {
     #[serde(default)]
     pub files: Vec<String>,
     pub branch_name: Option<String>,
+    #[serde(default)]
+    pub repo_identifier: Option<String>,
+    #[serde(default)]
+    pub head_commit: Option<String>,
+    #[serde(default)]
+    pub dirty_files: Vec<String>,
+    #[serde(default)]
+    pub test_status: Option<String>,
+    #[serde(default)]
+    pub build_status: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -223,14 +233,18 @@ pub async fn mount_local_session(
                     "未检测到 {} CLI，请先在设置中配置路径或安装（{}）后再接入",
                     cli.cli_name, hint
                 ),
-                None => format!("未检测到 {} CLI，请先配置可执行文件路径后再接入", cli.cli_name),
+                None => format!(
+                    "未检测到 {} CLI，请先配置可执行文件路径后再接入",
+                    cli.cli_name
+                ),
             });
         }
     }
 
+    let workspace_path = PathBuf::from(&args.workspace_root);
     let upsert_req = UpsertParticipantRequest {
         participant_id: None,
-        display_name: Some(args.display_name),
+        display_name: Some(args.display_name.clone()),
         device_id: Some(device_id),
         adapter_kind: Some(args.adapter_kind),
         capability_mode: Some(capability_mode),
@@ -238,8 +252,8 @@ pub async fn mount_local_session(
             args.attach_mode
                 .unwrap_or(SessionAttachMode::ForkNewSession),
         ),
-        local_session_ref: args.local_session_ref,
-        role_tag: args.role_tag,
+        local_session_ref: args.local_session_ref.clone(),
+        role_tag: args.role_tag.clone(),
         model: None,
         reasoning_effort: None,
         status: Some(ParticipantStatus::Live),
@@ -251,37 +265,19 @@ pub async fn mount_local_session(
     )
     .await?;
 
-    let ctx_req = PublishContextRequest {
-        participant_id: participant.id,
-        summary: args.summary,
-        goal: args.goal,
-        findings: args.findings,
-        contracts: args.contracts,
-        assumptions: args.assumptions,
-        files: args.files,
-        tool_name: None,
-        branch_name: args.branch_name,
-        repo_identifier: None,
-        head_commit: None,
-        dirty_files: Vec::new(),
-        local_session_ref: None,
-        last_handoff_at: None,
-        test_status: None,
-        build_status: None,
-        captured_at: None,
-    };
+    let ctx_req = build_mount_context(participant.id, &workspace_path, args);
     let context: ContextPacket = post_json(
         &state,
-        &format!("/api/v1/rooms/{}/context", args.room_id),
+        &format!("/api/v1/rooms/{}/context", participant.room_id),
         &ctx_req,
     )
     .await?;
 
     client
         .register_binding(LocalParticipantBinding {
-            room_id: args.room_id,
+            room_id: participant.room_id,
             participant_id: participant.id,
-            workspace_root: PathBuf::from(args.workspace_root),
+            workspace_root: workspace_path,
             adapter,
         })
         .await;
@@ -290,6 +286,49 @@ pub async fn mount_local_session(
         participant,
         context,
     })
+}
+
+fn build_mount_context(
+    participant_id: ParticipantId,
+    workspace_path: &std::path::Path,
+    args: MountSessionArgs,
+) -> PublishContextRequest {
+    let git = if args.head_commit.is_none() || args.repo_identifier.is_none() {
+        Some(capture_workspace_git_state(workspace_path))
+    } else {
+        None
+    };
+    let dirty_files = if args.dirty_files.is_empty() {
+        git.as_ref()
+            .map_or_else(Vec::new, |g| g.dirty_files.clone())
+    } else {
+        args.dirty_files
+    };
+    PublishContextRequest {
+        participant_id,
+        summary: args.summary,
+        goal: args.goal,
+        findings: args.findings,
+        contracts: args.contracts,
+        assumptions: args.assumptions,
+        files: args.files,
+        tool_name: None,
+        branch_name: args
+            .branch_name
+            .or_else(|| git.as_ref().and_then(|g| g.branch_name.clone())),
+        repo_identifier: args
+            .repo_identifier
+            .or_else(|| git.as_ref().and_then(|g| g.repo_identifier.clone())),
+        head_commit: args
+            .head_commit
+            .or_else(|| git.as_ref().and_then(|g| g.head_commit.clone())),
+        dirty_files,
+        local_session_ref: args.local_session_ref,
+        last_handoff_at: None,
+        test_status: args.test_status,
+        build_status: args.build_status,
+        captured_at: None,
+    }
 }
 
 #[tauri::command]

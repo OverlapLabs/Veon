@@ -1,10 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
-import type { RoomMode } from '../types/protocol';
+import type { Project, RoomMode } from '../types/protocol';
 
 interface CreateJoinRoomModalProps {
   initialTab: 'create' | 'join';
-  onCreate: (title: string, mode: RoomMode, defaultTurnLimit: number) => Promise<void>;
+  projects?: Project[];
+  onCreate: (
+    title: string,
+    mode: RoomMode,
+    defaultTurnLimit: number,
+    projectId?: string | null,
+  ) => Promise<void>;
   onJoin: (inviteToken: string, displayName?: string) => Promise<void>;
   onClose: () => void;
 }
@@ -21,6 +27,7 @@ function clampTurnLimit(raw: string): number {
 
 export function CreateJoinRoomModal({
   initialTab,
+  projects = [],
   onCreate,
   onJoin,
   onClose,
@@ -28,6 +35,7 @@ export function CreateJoinRoomModal({
   const [tab, setTab] = useState<'create' | 'join'>(initialTab);
   const [title, setTitle] = useState('');
   const [mode, setMode] = useState<RoomMode>('standalone');
+  const [projectId, setProjectId] = useState('');
   const [turnLimitInput, setTurnLimitInput] = useState(String(DEFAULT_TURN_LIMIT));
   const [inviteToken, setInviteToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -77,7 +85,7 @@ export function CreateJoinRoomModal({
         }
         const resolvedTurnLimit = clampTurnLimit(turnLimitInput);
         setTurnLimitInput(String(resolvedTurnLimit));
-        await onCreate(title.trim(), mode, resolvedTurnLimit);
+        await onCreate(title.trim(), mode, resolvedTurnLimit, projectId || null);
       } else {
         if (!inviteToken.trim()) {
           setError('请粘贴队友分享的邀请码');
@@ -186,6 +194,27 @@ export function CreateJoinRoomModal({
                   </span>
                 </div>
               </div>
+              {projects.length > 0 && (
+                <div className="field">
+                  <label htmlFor="roomProject">关联项目（可选）</label>
+                  <select
+                    id="roomProject"
+                    className="select"
+                    value={projectId}
+                    onChange={(e) => setProjectId(e.target.value)}
+                  >
+                    <option value="">暂不关联项目（独立快速群）</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="field-hint">
+                    保持自底向上：默认直接开始讨论，也可立即归属到现有项目下
+                  </span>
+                </div>
+              )}
             </>
           ) : (
             <>

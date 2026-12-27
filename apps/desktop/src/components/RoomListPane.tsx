@@ -64,6 +64,7 @@ export function RoomListPane({
 }: RoomListPaneProps) {
   const [query, setQuery] = useState('');
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
   const [highlightedIdx, setHighlightedIdx] = useState(-1);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -104,15 +105,44 @@ export function RoomListPane({
     () => filtered.filter((room) => room.state !== 'archived'),
     [filtered],
   );
+  const projectGroups = useMemo(() => {
+    const byProject = new Map<string, RoomSummary[]>();
+    for (const room of activeRooms) {
+      if (!room.project_id) continue;
+      const list = byProject.get(room.project_id) ?? [];
+      list.push(room);
+      byProject.set(room.project_id, list);
+    }
+    return Array.from(byProject.entries())
+      .map(([projectId, items]) => ({
+        projectId,
+        name: projectNameById[projectId] ?? '已关联项目',
+        rooms: items,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  }, [activeRooms, projectNameById]);
+  const standaloneRooms = useMemo(
+    () => activeRooms.filter((room) => !room.project_id),
+    [activeRooms],
+  );
   const archivedRooms = useMemo(
     () => filtered.filter((room) => room.state === 'archived'),
     [filtered],
   );
   const isArchivedExpanded = archivedOpen || Boolean(query.trim());
-  const visibleRooms = useMemo(
-    () => (isArchivedExpanded ? [...activeRooms, ...archivedRooms] : activeRooms),
-    [activeRooms, archivedRooms, isArchivedExpanded],
-  );
+  const visibleRooms = useMemo(() => {
+    const list: RoomSummary[] = [];
+    for (const group of projectGroups) {
+      if (query.trim() || !collapsedProjects[group.projectId]) {
+        list.push(...group.rooms);
+      }
+    }
+    list.push(...standaloneRooms);
+    if (isArchivedExpanded) {
+      list.push(...archivedRooms);
+    }
+    return list;
+  }, [archivedRooms, collapsedProjects, isArchivedExpanded, projectGroups, query, standaloneRooms]);
 
   useEffect(() => {
     if (visibleRooms.length === 0) {
@@ -334,16 +364,43 @@ export function RoomListPane({
       </div>
 
       <div className="room-list-scroll">
+        {projectGroups.map((group) => {
+          const isOpen = Boolean(query.trim()) || !collapsedProjects[group.projectId];
+          return (
+            <div key={group.projectId} className="room-list-section">
+              <button
+                type="button"
+                className="room-list-section-toggle"
+                onClick={() =>
+                  setCollapsedProjects((prev) => ({
+                    ...prev,
+                    [group.projectId]: !prev[group.projectId],
+                  }))
+                }
+                aria-expanded={isOpen}
+              >
+                <span className="room-list-section-label">
+                  <ChevronDown size={14} className={isOpen ? '' : 'collapsed'} />
+                  <FolderKanban size={13} />
+                  {group.name}
+                </span>
+                <span className="room-list-section-count">{group.rooms.length}</span>
+              </button>
+              {isOpen && group.rooms.map(renderRoom)}
+            </div>
+          );
+        })}
+
         <div className="room-list-section">
           <div className="room-list-section-head">
-            <span>进行中</span>
-            <span className="room-list-section-count">{activeRooms.length}</span>
+            <span>{projectGroups.length > 0 ? '独立快速群' : '进行中'}</span>
+            <span className="room-list-section-count">{standaloneRooms.length}</span>
           </div>
-          {activeRooms.length > 0 ? (
-            activeRooms.map(renderRoom)
-          ) : (
+          {standaloneRooms.length > 0 ? (
+            standaloneRooms.map(renderRoom)
+          ) : projectGroups.length === 0 ? (
             <div className="room-list-empty">{query ? '没有匹配的群聊' : '暂无群聊'}</div>
-          )}
+          ) : null}
         </div>
 
         {archivedRooms.length > 0 && (
