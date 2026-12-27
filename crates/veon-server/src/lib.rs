@@ -5,6 +5,7 @@ pub mod db;
 pub mod error;
 pub mod http;
 pub mod http_checkpoints;
+pub mod http_decisions;
 pub mod http_participants;
 pub mod http_project_rooms;
 pub mod http_projects;

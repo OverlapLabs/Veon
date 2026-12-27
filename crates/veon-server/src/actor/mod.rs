@@ -1,8 +1,10 @@
 mod checkpoints;
 mod command;
 mod decision_context;
+mod decision_lifecycle;
 mod decisions;
 mod effects;
+mod governance;
 mod handle;
 mod mentions;
 mod registry;

@@ -1,0 +1,185 @@
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use veon_protocol::{
+    AmendDecisionRequest, ConfirmDecisionRequest, DecisionAckPayload, DecisionId, DecisionRecord,
+    ReportHandoffAckRequest, RoomId, RoomSummary, UpdateRoomGovernanceRequest,
+    UpsertDecisionDraftRequest, VerifyDecisionRequest,
+};
+
+use crate::error::ServerError;
+use crate::http::{AppState, authenticate_headers};
+use crate::http_projects::save_updated_snapshot;
+use crate::http_rooms::{require_human_member, require_room, validate_agent_owner};
+
+pub(crate) async fn upsert_decision_draft(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<RoomId>,
+    Json(req): Json<UpsertDecisionDraftRequest>,
+) -> Result<Json<DecisionRecord>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+
+    let draft = handle.upsert_decision_draft(user.user_id, req).await?;
+    Ok(Json(draft))
+}
+
+pub(crate) async fn approve_decision_draft(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
+) -> Result<Json<DecisionRecord>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+
+    let updated = handle
+        .approve_decision_draft(user.user_id, decision_id)
+        .await?;
+    Ok(Json(updated))
+}
+
+pub(crate) async fn confirm_decision(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
+    body: axum::body::Bytes,
+) -> Result<Json<DecisionRecord>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let req: ConfirmDecisionRequest = if body.is_empty() {
+        ConfirmDecisionRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|err| ServerError::InvalidPayload(format!("invalid confirm request: {err}")))?
+    };
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+
+    let confirmed = handle
+        .confirm_decision(user.user_id, decision_id, req)
+        .await?;
+    Ok(Json(confirmed))
+}
+
+pub(crate) async fn amend_decision(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
+    body: axum::body::Bytes,
+) -> Result<Json<DecisionRecord>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let req: AmendDecisionRequest = if body.is_empty() {
+        AmendDecisionRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|err| ServerError::InvalidPayload(format!("invalid amend request: {err}")))?
+    };
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+
+    let draft = handle
+        .amend_decision(user.user_id, decision_id, req)
+        .await?;
+    Ok(Json(draft))
+}
+
+pub(crate) async fn verify_decision(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
+    Json(req): Json<VerifyDecisionRequest>,
+) -> Result<Json<DecisionRecord>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+
+    let verified = handle.verify_decision(decision_id, req).await?;
+
+    // Sync verification evidences onto the linked work item when this room belongs to one.
+    if let (Some(project_id), Some(work_item_id)) =
+        (snapshot.room.project_id, snapshot.room.work_item_id)
+        && let Some(mut project) = state
+            .rooms
+            .repository()
+            .load_project_snapshot(project_id)
+            .await?
+        && let Some(item) = project.work_items.iter_mut().find(|w| w.id == work_item_id)
+    {
+        for ev in &verified.evidences {
+            if !item.verification_evidences.iter().any(|e| e.id == ev.id) {
+                item.verification_evidences.push(ev.clone());
+            }
+        }
+        if !item.linked_decision_ids.contains(&verified.id) {
+            item.linked_decision_ids.push(verified.id);
+        }
+        let _ = save_updated_snapshot(&state, &mut project).await;
+    }
+
+    Ok(Json(verified))
+}
+
+pub(crate) async fn report_handoff_ack(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
+    Json(req): Json<ReportHandoffAckRequest>,
+) -> Result<Json<DecisionRecord>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+
+    let target = snapshot
+        .participants
+        .iter()
+        .find(|p| p.id == req.participant_id)
+        .ok_or_else(|| {
+            ServerError::NotFound(format!("participant {} not found", req.participant_id))
+        })?;
+    validate_agent_owner(target, user.user_id)?;
+
+    let detail = match (req.detail, req.handoff_strategy) {
+        (Some(text), Some(strategy)) if !text.trim().is_empty() => {
+            Some(format!("{} (strategy: {:?})", text.trim(), strategy))
+        }
+        (Some(text), _) if !text.trim().is_empty() => Some(text.trim().to_owned()),
+        (_, Some(strategy)) => Some(format!("strategy: {strategy:?}")),
+        _ => None,
+    };
+
+    let updated = handle
+        .report_decision_ack(DecisionAckPayload {
+            decision_id,
+            room_id,
+            participant_id: req.participant_id,
+            status: req.status,
+            detail,
+        })
+        .await?;
+    Ok(Json(updated))
+}
+
+pub(crate) async fn update_room_governance(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<RoomId>,
+    Json(req): Json<UpdateRoomGovernanceRequest>,
+) -> Result<Json<RoomSummary>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let snapshot = handle.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+
+    let updated = handle.update_governance(user.user_id, req).await?;
+    Ok(Json(updated))
+}

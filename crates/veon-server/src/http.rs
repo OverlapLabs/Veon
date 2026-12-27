@@ -17,6 +17,10 @@ use crate::actor::RoomRegistry;
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
 use crate::http_checkpoints::{create_checkpoint, resolve_checkpoint};
+use crate::http_decisions::{
+    amend_decision, approve_decision_draft, confirm_decision, report_handoff_ack,
+    update_room_governance, upsert_decision_draft, verify_decision,
+};
 use crate::http_participants::{detach_participant, upsert_participant};
 use crate::http_project_rooms::{
     create_work_item_room, link_project_room, link_work_item_room, unlink_project_room,
@@ -64,6 +68,34 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/rooms/{room_id}/checkpoints/{checkpoint_id}/resolve",
             post(resolve_checkpoint),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/draft",
+            post(upsert_decision_draft),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/approve",
+            post(approve_decision_draft),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/confirm",
+            post(confirm_decision),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/amend",
+            post(amend_decision),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/verify",
+            post(verify_decision),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/decisions/{decision_id}/handoff-ack",
+            post(report_handoff_ack),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/governance",
+            patch(update_room_governance),
         )
         .route("/api/v1/projects", get(list_projects).post(create_project))
         .route("/api/v1/projects/{project_id}", get(get_project))

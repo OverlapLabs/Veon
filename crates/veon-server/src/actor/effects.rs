@@ -1,9 +1,10 @@
 use chrono::Utc;
 use tracing::warn;
 use veon_protocol::{
-    ContextPacket, DeviceId, EngineEffect, EngineInput, EngineParticipant, MessageId, MessageKind,
-    OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary,
-    RoomMessage, RoomState, RoomStateChangedPayload, TurnAbortReason, TurnRunId, UserId, WsEvent,
+    ActiveTurnSnapshot, ContextPacket, DeviceId, EngineEffect, EngineInput, EngineParticipant,
+    MessageId, MessageKind, OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, QueuedAgentTurn, RoomMessage, RoomQueueUpdatedPayload, RoomState,
+    RoomStateChangedPayload, TurnAbortReason, TurnRunId, UserId, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -11,6 +12,64 @@ use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
 impl RoomActor {
+    pub(super) fn sorted_active_turn_ids(&self) -> Vec<TurnRunId> {
+        let mut ids: Vec<TurnRunId> = self.active_turns.keys().copied().collect();
+        ids.sort();
+        ids
+    }
+
+    pub(super) fn active_turn_snapshots(&self) -> Vec<ActiveTurnSnapshot> {
+        let mut snapshots: Vec<ActiveTurnSnapshot> = self
+            .active_turns
+            .values()
+            .map(|rt| ActiveTurnSnapshot {
+                turn: rt.turn.clone(),
+                status_text: rt.status_text.clone(),
+                active_file: rt.active_file.clone(),
+                activity_log: rt.activity_log.clone(),
+                partial_content: rt.partial_content.clone(),
+                trigger_seq: rt.trigger_seq,
+            })
+            .collect();
+        snapshots.sort_by(|a, b| {
+            a.turn
+                .started_at
+                .cmp(&b.turn.started_at)
+                .then_with(|| a.turn.id.cmp(&b.turn.id))
+        });
+        snapshots
+    }
+
+    pub(super) fn queued_turn_snapshots(&self) -> Vec<QueuedAgentTurn> {
+        self.engine
+            .queued_turns()
+            .into_iter()
+            .map(|mut item| {
+                item.trigger_seq = self.queued_trigger_seqs.get(&item.participant_id).copied();
+                item
+            })
+            .collect()
+    }
+
+    pub(super) fn emit_queue_updated(&self) {
+        self.emit(WsEvent::RoomQueueUpdated(RoomQueueUpdatedPayload {
+            room_id: self.summary.id,
+            active_turns: self.active_turn_snapshots(),
+            queued_turns: self.queued_turn_snapshots(),
+        }));
+    }
+
+    pub(super) fn prune_stale_queued_trigger_seqs(&mut self) {
+        let queued_ids: Vec<ParticipantId> = self
+            .engine
+            .queued_turns()
+            .into_iter()
+            .map(|item| item.participant_id)
+            .collect();
+        self.queued_trigger_seqs
+            .retain(|pid, _| queued_ids.contains(pid));
+    }
+
     pub(super) async fn on_upsert_participant(
         &mut self,
         participant: ParticipantSummary,

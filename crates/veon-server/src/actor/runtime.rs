@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 use veon_protocol::{
-    ActiveTurnSnapshot, Checkpoint, ContextPacket, DecisionRecord, EngineInput, EvidenceRecord,
-    MessageAttachment, MessageKind, OrchestratorError, ParticipantId, ParticipantSummary,
-    QueuedAgentTurn, RoomEngine, RoomMessage, RoomQueueUpdatedPayload, RoomState, RoomSummary,
-    TurnRunId, WsEnvelope, WsEvent, validate_message_attachments,
+    Checkpoint, ContextPacket, DecisionRecord, EngineInput, EvidenceRecord, MessageAttachment,
+    MessageKind, OrchestratorError, ParticipantId, ParticipantSummary, QueuedAgentTurn, RoomEngine,
+    RoomMessage, RoomState, RoomSummary, TurnRunId, WsEnvelope, WsEvent,
+    validate_message_attachments,
 };
 
 use crate::actor::command::{AppendMessageInput, RoomCommand};
@@ -95,11 +95,11 @@ impl RoomActor {
             RoomCommand::UnarchiveRoom { reply } => {
                 let _ = reply.send(self.on_unarchive_room().await);
             }
-            other => self.handle_workflow_and_turn_command(other).await,
+            other => self.handle_workflow_command(other).await,
         }
     }
 
-    async fn handle_workflow_and_turn_command(&mut self, cmd: RoomCommand) {
+    async fn handle_workflow_command(&mut self, cmd: RoomCommand) {
         match cmd {
             RoomCommand::LinkProject {
                 project_id,
@@ -136,6 +136,14 @@ impl RoomActor {
             } => {
                 let _ = reply.send(self.on_resolve_checkpoint(checkpoint_id).await);
             }
+            RoomCommand::UpdateGovernance {
+                actor_user_id,
+                request,
+                reply,
+            } => {
+                let res = self.on_update_governance(actor_user_id, *request).await;
+                let _ = reply.send(res);
+            }
             RoomCommand::RelayTurnStatus { payload, reply } => {
                 let _ = reply.send(self.on_relay_turn_status(payload));
             }
@@ -148,6 +156,18 @@ impl RoomActor {
             RoomCommand::FailTurn { payload, reply } => {
                 let _ = reply.send(self.on_fail_turn(&payload).await);
             }
+            RoomCommand::DeviceConnected { user_id, device_id } => {
+                self.on_device_connected(user_id, device_id).await;
+            }
+            RoomCommand::DeviceDisconnected { device_id } => {
+                self.on_device_disconnected(device_id).await;
+            }
+            other => self.handle_decision_command(other).await,
+        }
+    }
+
+    async fn handle_decision_command(&mut self, cmd: RoomCommand) {
+        match cmd {
             RoomCommand::CreateDecision {
                 author_user_id: author,
                 content,
@@ -157,14 +177,58 @@ impl RoomActor {
                 let res = self.on_create_decision(author, &content, &sources).await;
                 let _ = reply.send(res);
             }
+            RoomCommand::UpsertDecisionDraft {
+                author_user_id,
+                request,
+                reply,
+            } => {
+                let res = self
+                    .on_upsert_decision_draft(author_user_id, *request)
+                    .await;
+                let _ = reply.send(res);
+            }
+            RoomCommand::ApproveDecisionDraft {
+                approver_user_id,
+                decision_id,
+                reply,
+            } => {
+                let res = self
+                    .on_approve_decision_draft(approver_user_id, decision_id)
+                    .await;
+                let _ = reply.send(res);
+            }
+            RoomCommand::ConfirmDecision {
+                actor_user_id,
+                decision_id,
+                request,
+                reply,
+            } => {
+                let res = self
+                    .on_confirm_decision(actor_user_id, decision_id, request)
+                    .await;
+                let _ = reply.send(res);
+            }
+            RoomCommand::AmendDecision {
+                author_user_id,
+                decision_id,
+                request,
+                reply,
+            } => {
+                let res = self
+                    .on_amend_decision(author_user_id, decision_id, request)
+                    .await;
+                let _ = reply.send(res);
+            }
+            RoomCommand::VerifyDecision {
+                decision_id,
+                request,
+                reply,
+            } => {
+                let res = self.on_verify_decision(decision_id, request).await;
+                let _ = reply.send(res);
+            }
             RoomCommand::ReportDecisionAck { payload, reply } => {
                 let _ = reply.send(self.on_report_decision_ack(payload).await);
-            }
-            RoomCommand::DeviceConnected { user_id, device_id } => {
-                self.on_device_connected(user_id, device_id).await;
-            }
-            RoomCommand::DeviceDisconnected { device_id } => {
-                self.on_device_disconnected(device_id).await;
             }
             _ => {}
         }
@@ -222,64 +286,6 @@ impl RoomActor {
         {
             self.emit_queue_updated();
         }
-    }
-
-    pub(super) fn sorted_active_turn_ids(&self) -> Vec<TurnRunId> {
-        let mut ids: Vec<TurnRunId> = self.active_turns.keys().copied().collect();
-        ids.sort();
-        ids
-    }
-
-    pub(super) fn active_turn_snapshots(&self) -> Vec<ActiveTurnSnapshot> {
-        let mut snapshots: Vec<ActiveTurnSnapshot> = self
-            .active_turns
-            .values()
-            .map(|rt| ActiveTurnSnapshot {
-                turn: rt.turn.clone(),
-                status_text: rt.status_text.clone(),
-                active_file: rt.active_file.clone(),
-                activity_log: rt.activity_log.clone(),
-                partial_content: rt.partial_content.clone(),
-                trigger_seq: rt.trigger_seq,
-            })
-            .collect();
-        snapshots.sort_by(|a, b| {
-            a.turn
-                .started_at
-                .cmp(&b.turn.started_at)
-                .then_with(|| a.turn.id.cmp(&b.turn.id))
-        });
-        snapshots
-    }
-
-    pub(super) fn queued_turn_snapshots(&self) -> Vec<QueuedAgentTurn> {
-        self.engine
-            .queued_turns()
-            .into_iter()
-            .map(|mut item| {
-                item.trigger_seq = self.queued_trigger_seqs.get(&item.participant_id).copied();
-                item
-            })
-            .collect()
-    }
-
-    pub(super) fn emit_queue_updated(&self) {
-        self.emit(WsEvent::RoomQueueUpdated(RoomQueueUpdatedPayload {
-            room_id: self.summary.id,
-            active_turns: self.active_turn_snapshots(),
-            queued_turns: self.queued_turn_snapshots(),
-        }));
-    }
-
-    pub(super) fn prune_stale_queued_trigger_seqs(&mut self) {
-        let queued_ids: Vec<ParticipantId> = self
-            .engine
-            .queued_turns()
-            .into_iter()
-            .map(|item| item.participant_id)
-            .collect();
-        self.queued_trigger_seqs
-            .retain(|pid, _| queued_ids.contains(pid));
     }
 
     async fn on_send_human_message(

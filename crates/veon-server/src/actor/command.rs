@@ -1,11 +1,12 @@
 use chrono::Utc;
 use tokio::sync::oneshot;
 use veon_protocol::{
-    Checkpoint, CheckpointId, ContextPacket, CreateCheckpointRequest, DecisionAckPayload,
-    DecisionRecord, DeviceId, EvidenceRecord, MessageAttachment, MessageId, MessageKind,
-    ParticipantId, ParticipantSummary, ProjectId, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnActivityEntry, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId,
-    TurnStatusPayload, UserId, WorkItemId,
+    AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
+    CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
+    EvidenceRecord, MessageAttachment, MessageId, MessageKind, ParticipantId, ParticipantSummary,
+    ProjectId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnActivityEntry, TurnDeltaPayload,
+    TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest,
+    UpsertDecisionDraftRequest, UserId, VerifyDecisionRequest, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -89,6 +90,38 @@ pub enum RoomCommand {
         content: String,
         source_message_ids: Vec<MessageId>,
         reply: Reply<DecisionRecord>,
+    },
+    UpsertDecisionDraft {
+        author_user_id: UserId,
+        request: Box<UpsertDecisionDraftRequest>,
+        reply: Reply<DecisionRecord>,
+    },
+    ApproveDecisionDraft {
+        approver_user_id: UserId,
+        decision_id: DecisionId,
+        reply: Reply<DecisionRecord>,
+    },
+    ConfirmDecision {
+        actor_user_id: UserId,
+        decision_id: DecisionId,
+        request: ConfirmDecisionRequest,
+        reply: Reply<DecisionRecord>,
+    },
+    AmendDecision {
+        author_user_id: UserId,
+        decision_id: DecisionId,
+        request: AmendDecisionRequest,
+        reply: Reply<DecisionRecord>,
+    },
+    VerifyDecision {
+        decision_id: DecisionId,
+        request: VerifyDecisionRequest,
+        reply: Reply<DecisionRecord>,
+    },
+    UpdateGovernance {
+        actor_user_id: UserId,
+        request: Box<UpdateRoomGovernanceRequest>,
+        reply: Reply<RoomSummary>,
     },
     ReportDecisionAck {
         payload: DecisionAckPayload,
