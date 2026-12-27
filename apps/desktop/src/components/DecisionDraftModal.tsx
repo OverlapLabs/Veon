@@ -46,7 +46,7 @@ interface DecisionDraftModalProps {
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
-  onClose: () => void;
+  onClose: (savedId?: string) => void;
 }
 
 const DECISION_KIND_LABELS: Record<DecisionKind, string> = {
@@ -298,9 +298,9 @@ export function DecisionDraftModal({
     setSubmitting(true);
     setError(null);
     try {
-      await saveDraft();
+      const draft = await saveDraft();
       onToast('success', '已保存结构化决策草案');
-      onClose();
+      onClose(draft.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -341,7 +341,7 @@ export function DecisionDraftModal({
         (id) => id !== currentUserId && !draft.approved_by_user_ids.includes(id),
       )) {
         onToast('info', '草案已保存，等待其他成员会签');
-        onClose();
+        onClose(draft.id);
         return;
       }
       const eligible = handoffTargets(draft.agent_actions, participants, room.id);
@@ -360,7 +360,7 @@ export function DecisionDraftModal({
         'success',
         confirmed.acks.length ? `结论已确认，已邀请 ${confirmed.acks.length} 个会话接收分工` : '结论已确认，已开启新一轮讨论',
       );
-      onClose();
+      onClose(confirmed.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -675,7 +675,7 @@ export function DecisionDraftModal({
           {!isSingleHuman && !isDriOrDelegate && <p>由 {nameForUser(driUserId)} 或代理人确认</p>}
         </fieldset>
 
-        {close.confirming ? <DiscardChanges onResume={close.resume} onDiscard={onClose} /> : (
+        {close.confirming ? <DiscardChanges onResume={close.resume} onDiscard={() => onClose()} /> : (
           <div className="modal-footer draft-footer">
             {canConfirm && !stale && !issue && unavailable < 0 && !answering && !updates.pending && (
               <div className="draft-impact">

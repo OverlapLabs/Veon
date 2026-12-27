@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { decisionAgentName, decisionSource } from '../utils/decisionAgent';
+import { latestRevision } from '../utils/decisionMessage';
 import { draftSignatures } from '../utils/decisionReviewers';
 import { pendingAmendment } from '../utils/draftReview';
 import { DecisionVerification } from './DecisionVerification';
@@ -31,6 +32,7 @@ import { formatShortTime } from './Avatar';
 interface DrawerDecisionsTabProps {
   snapshot: RoomSnapshotPayload;
   focus: { id: string } | null;
+  onFocusDecision: (id: string) => void;
   currentUserId: string;
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
@@ -43,6 +45,7 @@ interface DrawerDecisionsTabProps {
 export function DrawerDecisionsTab({
   snapshot,
   focus,
+  onFocusDecision,
   currentUserId,
   onTakeDecision,
   onOpenDraftModal,
@@ -163,6 +166,7 @@ export function DrawerDecisionsTab({
           const signoffs = handoffSignoffs(d, participants, isArchived);
           const mine = isArchived ? [] : personalHandoffs(d, participants, currentUserId, signoffs);
           const expanded = expandedId === d.id;
+          const successor = expanded && latestRevision(d, decisions);
           const verifying = verifyingIds.includes(d.id);
           const signatures = draftSignatures(snapshot, d, currentUserId);
           const { assigned } = signoffs;
@@ -192,7 +196,13 @@ export function DrawerDecisionsTab({
               </button>
               <div className="governance-summary-pills">
                 <DecisionProgress decision={d} signoffs={signoffs} />
-                {verifying && !expanded && <span className="workflow-pill neutral">验收表单</span>}
+                {successor && (
+                  <button type="button" className="drawer-inline-toggle"
+                    onClick={() => onFocusDecision(successor.id)}>
+                    查看最新版 v{successor.version}
+                  </button>
+                )}
+                {verifying && !expanded && <span className="workflow-pill neutral">{isEffective ? '验收表单' : '验收表单 · 只读'}</span>}
                 {d.emergency_override && (
                   <span className="workflow-pill red" title={d.emergency_reason ?? ''}>
                     紧急覆盖
@@ -257,7 +267,8 @@ export function DrawerDecisionsTab({
 
                 <div className="decision-action-row">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => onTakeDecision(d)}>
-                    <ArrowUpRight size={13} />{mine.length ? '只带回结论' : '带回我的 Agent'}
+                    <ArrowUpRight size={13} />{d.status === 'superseded' ? '带回旧版参考'
+                      : mine.length ? '只带回结论' : '带回我的 Agent'}
                   </button>
                   {d.status === 'draft' && !isArchived && (
                     <button

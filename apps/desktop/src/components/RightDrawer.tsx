@@ -44,6 +44,7 @@ interface RightDrawerProps {
   decisionAgent: DecisionAgent;
   tab: DrawerTab;
   decisionFocus: { id: string } | null;
+  onFocusDecision: (id: string) => void;
   selectedAgentId: string | null;
   stalenessByParticipant: Record<string, ContextStalenessReport>;
   onSelectTab: (tab: DrawerTab) => void;
@@ -79,6 +80,7 @@ export function RightDrawer({
   decisionAgent,
   tab,
   decisionFocus,
+  onFocusDecision,
   selectedAgentId,
   stalenessByParticipant,
   onSelectTab,
@@ -137,8 +139,10 @@ export function RightDrawer({
       const currentEl = contentRef.current;
       if (currentEl) {
         const card = targetId && document.getElementById(`decision-${targetId}`);
-        if (card) card.scrollIntoView({ block: 'start' });
-        else currentEl.scrollTop = targetTop;
+        if (card) {
+          card.querySelector<HTMLButtonElement>('.decision-disclosure')?.focus({ preventScroll: true });
+          card.scrollIntoView({ block: 'start' });
+        } else currentEl.scrollTop = targetTop;
       }
       restoringScrollRef.current = false;
     });
@@ -508,6 +512,7 @@ export function RightDrawer({
         {tab === 'decisions' && (
           <DrawerDecisionsTab key={room.id}
             focus={decisionFocus}
+            onFocusDecision={onFocusDecision}
             snapshot={snapshot}
             currentUserId={currentUserId}
             onTakeDecision={onTakeDecision}

@@ -483,6 +483,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               decisionAgent={decisionAgent}
               tab={drawerTab}
               decisionFocus={decisionFocus}
+              onFocusDecision={(id) => setDecisionFocus({ id })}
               selectedAgentId={selectedAgentId}
               stalenessByParticipant={store.activeStaleness}
               onSelectTab={setDrawerTab}
@@ -671,7 +672,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           onRefresh={store.applyRoomSnapshot}
           onDecisionSaved={store.upsertDecisionInRoom}
           onToast={store.showToast}
-          onClose={() => setDraftModalSeed(null)}
+          onClose={(savedId) => {
+            setDraftModalSeed(null);
+            if (savedId && drawerOpen && drawerTab === 'decisions') setDecisionFocus({ id: savedId });
+          }}
         />
       )}
 

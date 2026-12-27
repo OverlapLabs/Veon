@@ -6238,8 +6238,12 @@ button.room-project-trigger.linked:hover {
   color: var(--text-primary);
 }
 
-.decision-card-v2.superseded {
-  opacity: 0.65;
+.decision-card-v2.superseded .decision-disclosure[aria-expanded="false"] {
+  color: var(--text-secondary);
+}
+
+.decision-card-v2 .governance-summary-pills > .drawer-inline-toggle {
+  margin: 0;
 }
 
 .decision-subblock {
