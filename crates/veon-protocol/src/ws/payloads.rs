@@ -142,11 +142,14 @@ pub struct TurnStartPayload {
     pub trigger_seq: Option<i64>,
     /// Hard read-only guard: always true during group A2A turns.
     pub read_only: bool,
-    /// Four-segment context assembly for the turn.
+    /// Five-segment context assembly for the turn.
     #[serde(default)]
     pub baseline_decisions: Vec<DecisionRecord>,
     #[serde(default)]
     pub upstream_evidences: Vec<EvidenceRecord>,
+    // Human-reviewed summary of the boundary referenced by context_cursor.
+    #[serde(default)]
+    pub round_summary: Option<String>,
     #[serde(default)]
     pub pinned_checkpoints: Vec<Checkpoint>,
     #[serde(default)]

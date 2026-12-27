@@ -60,6 +60,14 @@ fn render_turn_prompt(req: &TurnStartPayload, image_paths: &[PathBuf]) -> String
     );
 
     render_decision_baseline(&mut out, req);
+    if let Some(summary) = req
+        .round_summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = writeln!(out, "## Latest Round Checkpoint\n{summary}\n");
+    }
     render_pinned_checkpoints(&mut out, req);
     render_code_state(&mut out, req);
     render_discussion_delta(&mut out, req, image_paths);
@@ -267,6 +275,7 @@ mod tests {
             round_index: 1,
             round_limit: 2,
             trigger_seq: Some(1),
+            round_summary: Some("Check Redis lock contention next.".to_owned()),
             code_contexts: vec![ContextPacket {
                 id: ContextPacketId::new(),
                 room_id,
@@ -312,6 +321,8 @@ mod tests {
 
         let prompt = build_turn_prompt(&req);
         assert!(prompt.contains("STRICTLY READ-ONLY"));
+        assert!(prompt.contains("Check Redis lock contention next."));
+        assert!(prompt.find("Latest Round Checkpoint") < prompt.find("Code State (L0)"));
         assert!(prompt.contains("api/auth-rate-limit.ts"));
         assert!(prompt.contains("Client backs off after 429"));
         assert!(prompt.contains("Can both agents compare reconnect handling?"));

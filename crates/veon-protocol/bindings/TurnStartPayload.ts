@@ -35,6 +35,6 @@ trigger_seq: number | null,
  */
 read_only: boolean, 
 /**
- * Four-segment context assembly for the turn.
+ * Five-segment context assembly for the turn.
  */
-baseline_decisions: Array<DecisionRecord>, upstream_evidences: Array<EvidenceRecord>, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, context_cursor: RoundContextCursor | null, };
+baseline_decisions: Array<DecisionRecord>, upstream_evidences: Array<EvidenceRecord>, round_summary: string | null, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, context_cursor: RoundContextCursor | null, };

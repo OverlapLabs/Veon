@@ -164,6 +164,7 @@ async fn new_agent_joining_after_sealing_checkpoint_starts_from_round_boundary()
         turn_start.discussion_messages[0].content,
         "Fresh question for @LateCodex"
     );
+    assert_eq!(turn_start.round_summary.as_ref(), Some(&sealed.summary));
     assert_eq!(turn_start.pinned_checkpoints.len(), 1);
     assert_eq!(turn_start.pinned_checkpoints[0].id, blocked.id);
     assert_eq!(
@@ -197,6 +198,7 @@ async fn new_agent_joining_after_sealing_checkpoint_starts_from_round_boundary()
     )
     .await?;
     let second_turn = next_turn_start(&mut rx).await?;
+    assert_eq!(second_turn.round_summary.as_ref(), Some(&sealed.summary));
     assert_eq!(second_turn.pinned_checkpoints.len(), 0);
     Ok(())
 }
