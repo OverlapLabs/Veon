@@ -6539,6 +6539,15 @@ code {
 }
 .work-item-evidence-panel .workflow-section-head { flex-wrap: wrap; }
 .work-item-evidence-panel .muted { font-size: 11.5px; }
+.work-evidence-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--status-amber-text);
+}
+.work-evidence-check button { margin-left: auto; }
+.work-item-evidence-panel .work-item-changes { margin-bottom: 0; }
 
 ul.evidence-list {
   margin: 0;

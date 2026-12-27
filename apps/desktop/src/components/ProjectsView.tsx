@@ -23,7 +23,6 @@ import {
 } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
 import type {
-  AddWorkItemEvidenceRequest,
   CreateWorkItemRequest,
   DecisionRecord,
   Project,
@@ -36,6 +35,9 @@ import { progressPercent, workItemProgress, type ProgressCounts } from '../utils
 import { RoadmapPatchModal } from './RoadmapPatchModal';
 import { WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
 import { WorkItemCard } from './WorkItemCard';
+import {
+  hasNewWorkEvidence, type WorkEvidenceDraft, type WorkEvidenceRequest, type WorkEvidenceResult,
+} from '../utils/workItemVerification';
 
 const views = { overview: '概览', roadmap: '路线图', work: '工单', decisions: '决策', rooms: '群聊' };
 type View = keyof typeof views;
@@ -393,9 +395,7 @@ export function ProjectsView({
     try {
       const result = await veonClient.updateWorkItem(selectedProjectId, workItemId, request);
       if (!acceptChange(result.snapshot)) return;
-      if (request.manual_signoff) {
-        onToast('success', '已记录人工验收，工单已通过验收');
-      } else if (request.status && !request.title && !request.target_outcome) {
+      if (request.status && !request.title) {
         onToast('success', `工单状态已更新为「${WORK_ITEM_STATUS_LABEL[request.status]}」`);
       } else {
         onToast('success', '工单已更新');
@@ -419,18 +419,40 @@ export function ProjectsView({
     }
   };
 
-  const handleAddWorkItemEvidence = async (workItemId: string, request: AddWorkItemEvidenceRequest) => {
-    if (!selectedProjectId) return;
+  const handleWorkEvidence = async (
+    draft: WorkEvidenceDraft, request?: WorkEvidenceRequest,
+  ): Promise<WorkEvidenceResult> => {
+    if (!selectedProjectId || !visit.active) return 'unknown';
+    const workItemId = draft.base.id;
+    let conflict = false;
     setSaving(true);
     try {
-      const result = await veonClient.addWorkItemEvidence(selectedProjectId, workItemId, request);
-      if (!acceptChange(result.snapshot)) return;
-      const accepted = result.snapshot.work_items.some((w) => w.id === workItemId && w.status === 'verified');
-      onToast('success', accepted ? '已补充证据，工单已验收'
-        : access.review ? '已添加验收证据，可以确认验收' : '已添加证据，等待验收人确认');
-    } catch (err) {
-      onToast('error', `添加验收证据失败：${String(err)}`);
-      throw err;
+      if (request) {
+        try {
+          const result = 'signoff' in request
+            ? await veonClient.updateWorkItem(selectedProjectId, workItemId, request.signoff)
+            : await veonClient.addWorkItemEvidence(selectedProjectId, workItemId, request.evidence);
+          if (!acceptChange(result.snapshot)) return 'recorded';
+          const accepted = result.snapshot.work_items.some((w) => w.id === workItemId && w.status === 'verified');
+          onToast('success', 'signoff' in request ? '已记录人工验收，工单已通过验收'
+            : accepted ? '已补充证据，工单已验收'
+            : access.review ? '已添加验收证据，可以确认验收' : '已添加证据，等待验收人确认');
+          return 'recorded';
+        } catch (error) {
+          // A rejected write and a lost response both need a fresh read before another append.
+          if (!visit.active) return 'unknown';
+          conflict = String(error).includes('工单已更新');
+        }
+      }
+      const latest = await refreshSnapshot();
+      const saved = latest?.work_items.find((item) => item.id === workItemId);
+      if (!saved) return 'unknown';
+      if (hasNewWorkEvidence(saved, draft, currentUserId)) {
+        onToast('info', '已核对，已有相同的验收记录，无需重复提交。');
+        return 'recorded';
+      }
+      onToast('info', conflict ? '工单已更新，请核对改动。' : '未查到本次记录，已保留填写内容。');
+      return 'review';
     } finally {
       setSaving(false);
     }
@@ -971,7 +993,7 @@ export function ProjectsView({
                         onToggleEdit={(open) => setEditingWorkItemId((current) =>
                           open ? opened.item.id : current === opened.item.id ? null : current)}
                         onUpdate={handleUpdateWorkItem}
-                        onAddEvidence={handleAddWorkItemEvidence}
+                        onWorkEvidence={handleWorkEvidence}
                         onOpenOrCreateRoom={openWorkItemRoom}
                         onLinkExistingRoom={handleLinkWorkItemRoom}
                         onUnlinkRoom={handleUnlinkWorkItemRoom}

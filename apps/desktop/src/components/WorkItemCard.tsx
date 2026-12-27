@@ -1,7 +1,8 @@
 import { WorkItemSummary } from './WorkItemSummary';
 import { WorkItemEvidence } from './WorkItemEvidence';
 import type { QueueEntry } from '../utils/projectQueue';
-import { useWorkItemEdit } from './WorkItemEdits';
+import { useWorkEvidenceDraft, useWorkItemEdit } from './WorkItemEdits';
+import type { WorkEvidenceDraft, WorkEvidenceRequest, WorkEvidenceResult } from '../utils/workItemVerification';
 import { WorkItemChanges } from './WorkItemChanges';
 import { changedWorkFields, workItemReview } from '../utils/workItemReview';
 import { WorkItemEditor, type WorkItemEditorProps } from './WorkItemEditor';
@@ -17,7 +18,6 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type {
-  AddWorkItemEvidenceRequest,
   DecisionRecord,
   WorkItemReview,
   WorkItemStatus,
@@ -28,7 +28,7 @@ export interface WorkItemCardProps extends WorkItemEditorProps {
   entry: QueueEntry;
   onReviewRevision: (decision: DecisionRecord) => void;
   isEditing: boolean;
-  onAddEvidence: (workItemId: string, request: AddWorkItemEvidenceRequest) => Promise<void>;
+  onWorkEvidence: (draft: WorkEvidenceDraft, request?: WorkEvidenceRequest) => Promise<WorkEvidenceResult>;
   onOpenOrCreateRoom: (workItemId: string) => Promise<void>;
 }
 
@@ -47,7 +47,7 @@ export function WorkItemCard(props: WorkItemCardProps) {
   const [reason, setReason] = useState(item.blocked_reason ?? '');
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [addingEvidence, setAddingEvidence] = useState(false);
-  const [evSubmitting, setEvSubmitting] = useState(false);
+  const [evidence] = useWorkEvidenceDraft(item);
   const [statusSaving, setStatusSaving] = useState(false);
 
   const verifiedCount = item.verification_evidences.filter(isVerifiedEvidence).length;
@@ -84,6 +84,7 @@ export function WorkItemCard(props: WorkItemCardProps) {
         ...(nextStatus === 'blocked' && { blocked_reason: reason.trim() }),
       });
       setBlockBase(undefined);
+      if (nextStatus === 'verified') setAddingEvidence(false);
     } catch {
       // ProjectsView reports the error and keeps the saved status.
     } finally {
@@ -105,7 +106,7 @@ export function WorkItemCard(props: WorkItemCardProps) {
             <select
               className={`work-status-select status-${item.status}`}
               value={item.status}
-              disabled={statusSaving || saving || isEditing || blockOpen}
+              disabled={statusSaving || saving || isEditing || blockOpen || !!evidence?.busy}
               aria-label={`变更工单「${item.title}」状态`}
               title="点击切换工单状态"
               onChange={(event) => void handleQuickStatusChange(event.target.value as WorkItemStatus)}
@@ -127,8 +128,8 @@ export function WorkItemCard(props: WorkItemCardProps) {
           <button
             type="button"
             className={`btn btn-sm ${evidenceOpen ? 'btn-filter-active' : 'btn-secondary'}`}
-            disabled={isEditing || blockOpen || evSubmitting}
-            onClick={() => { setAddingEvidence(false); setEvidenceOpen((v) => !v); }}
+            disabled={isEditing || blockOpen || !!evidence?.busy}
+            onClick={() => { setAddingEvidence(!accepted || !!evidence?.uncertain); setEvidenceOpen((v) => !v); }}
             title={accepted || !canAdd ? '查看验收证据' : '人工验收或添加证据'}
             aria-expanded={evidenceOpen}
           >
@@ -139,7 +140,7 @@ export function WorkItemCard(props: WorkItemCardProps) {
           {access.edit && <button
             type="button"
             className={`btn btn-sm work-edit-btn ${isEditing ? 'btn-filter-active' : 'btn-secondary'}`}
-            disabled={blockOpen || saving || !!edit?.saving}
+            disabled={blockOpen || saving || !!edit?.saving || !!evidence?.busy}
             onClick={() => { setEvidenceOpen(false); onToggleEdit(!isEditing); }}
             aria-expanded={isEditing}
             title={isEditing ? '收起编辑' : '编辑工单、里程碑与关联群聊'}
@@ -188,13 +189,12 @@ export function WorkItemCard(props: WorkItemCardProps) {
           </button>
         </form>
       )}
-      <WorkItemEvidence {...props}
-        open={evidenceOpen} onClose={() => setEvidenceOpen(false)}
+      {evidenceOpen && <WorkItemEvidence {...props}
+        onClose={() => setEvidenceOpen(false)}
         canAdvance={canAdvance} canAdd={canAdd} accepted={accepted}
         canAccept={allowStatus('verified') && item.status !== 'verified'}
         onAccept={() => void handleQuickStatusChange('verified')} statusSaving={statusSaving}
-        addingEvidence={addingEvidence} setAddingEvidence={setAddingEvidence}
-        evSubmitting={evSubmitting} setEvSubmitting={setEvSubmitting} />
+        addingEvidence={addingEvidence} setAddingEvidence={setAddingEvidence} />}
 
       {access.edit && isEditing && (
         <WorkItemEditor {...props} linkedRoom={linkedRoom} hasEvidence={hasEvidence} allowStatus={allowStatus} />
