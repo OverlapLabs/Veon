@@ -61,6 +61,7 @@ export type { RoadmapPatch } from '../../../../crates/veon-protocol/bindings/Roa
 export type { RoadmapPatchOp } from '../../../../crates/veon-protocol/bindings/RoadmapPatchOp';
 export type { RoomGovernancePolicy } from '../../../../crates/veon-protocol/bindings/RoomGovernancePolicy';
 export type { RoomInvite } from '../../../../crates/veon-protocol/bindings/RoomInvite';
+export type { RoomLinkReview } from '../../../../crates/veon-protocol/bindings/RoomLinkReview';
 export type { RoomListResponse } from '../../../../crates/veon-protocol/bindings/RoomListResponse';
 export type { RoomMessage } from '../../../../crates/veon-protocol/bindings/RoomMessage';
 export type { RoomMode } from '../../../../crates/veon-protocol/bindings/RoomMode';
@@ -68,6 +69,7 @@ export type { RoomQueueUpdatedPayload } from '../../../../crates/veon-protocol/b
 export type { RoomSnapshotPayload } from '../../../../crates/veon-protocol/bindings/RoomSnapshotPayload';
 export type { RoomState } from '../../../../crates/veon-protocol/bindings/RoomState';
 export type { RoomSummary } from '../../../../crates/veon-protocol/bindings/RoomSummary';
+export type { RoomUnlinkReview } from '../../../../crates/veon-protocol/bindings/RoomUnlinkReview';
 export type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
 export type { SetProjectMemberRequest } from '../../../../crates/veon-protocol/bindings/SetProjectMemberRequest';
 export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';

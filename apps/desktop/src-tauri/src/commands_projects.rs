@@ -3,7 +3,8 @@ use veon_protocol::{
     AddWorkItemEvidenceRequest, ApplyRoadmapPatchRequest, CreateMilestoneRequest,
     CreateProjectRequest, CreateWorkItemRequest, LinkProjectRoomRequest, LinkWorkItemRoomRequest,
     ProjectId, ProjectListResponse, ProjectResponse, RoadmapPatchId, RoomId, RoomSnapshotPayload,
-    SetProjectMemberRequest, UpdateProjectRequest, UpdateWorkItemRequest, WorkItemId,
+    RoomUnlinkReview, SetProjectMemberRequest, UpdateProjectRequest, UpdateWorkItemRequest,
+    WorkItemId,
 };
 
 use crate::http_proxy::{delete_json, get_json, patch_json, post_empty, post_json};
@@ -128,10 +129,12 @@ pub async fn unlink_project_room(
     state: State<'_, DesktopState>,
     project_id: ProjectId,
     room_id: RoomId,
+    review: Option<RoomUnlinkReview>,
 ) -> Result<RoomSnapshotPayload, String> {
+    let query = unlink_query(review.as_ref());
     delete_json(
         &state,
-        &format!("/api/v1/projects/{project_id}/rooms/{room_id}"),
+        &format!("/api/v1/projects/{project_id}/rooms/{room_id}{query}"),
     )
     .await
 }
@@ -156,12 +159,27 @@ pub async fn unlink_work_item_room(
     state: State<'_, DesktopState>,
     project_id: ProjectId,
     work_item_id: WorkItemId,
+    review: Option<RoomUnlinkReview>,
 ) -> Result<ProjectResponse, String> {
+    let query = unlink_query(review.as_ref());
     delete_json(
         &state,
-        &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/room"),
+        &format!("/api/v1/projects/{project_id}/work-items/{work_item_id}/room{query}"),
     )
     .await
+}
+
+fn unlink_query(review: Option<&RoomUnlinkReview>) -> String {
+    let Some(RoomUnlinkReview {
+        expected_room_id: Some(room_id),
+        expected_work_item_id,
+    }) = review
+    else {
+        return String::new();
+    };
+    let task =
+        expected_work_item_id.map_or_else(String::new, |id| format!("&expected_work_item_id={id}"));
+    format!("?expected_room_id={room_id}{task}")
 }
 
 #[tauri::command]
@@ -204,4 +222,29 @@ pub async fn rollback_roadmap_patch(
         &format!("/api/v1/projects/{project_id}/patches/{patch_id}/rollback"),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlink_query_identifies_both_ends_without_changing_legacy_requests() {
+        let room = RoomId::new();
+        let item = WorkItemId::new();
+        let mut review = RoomUnlinkReview {
+            expected_room_id: Some(room),
+            expected_work_item_id: None,
+        };
+        assert_eq!(unlink_query(None), "");
+        assert_eq!(
+            unlink_query(Some(&review)),
+            format!("?expected_room_id={room}")
+        );
+        review.expected_work_item_id = Some(item);
+        assert_eq!(
+            unlink_query(Some(&review)),
+            format!("?expected_room_id={room}&expected_work_item_id={item}")
+        );
+    }
 }

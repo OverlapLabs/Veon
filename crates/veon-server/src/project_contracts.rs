@@ -69,6 +69,11 @@ pub(crate) fn project_provenance(provenance: &mut AiProvenance) {
     provenance.evidence_refs.clear();
 }
 
+pub(crate) fn is_published(d: &DecisionRecord) -> bool {
+    d.status.is_effective_baseline()
+        || (d.status == DecisionStatus::Superseded && d.confirmed_at.is_some())
+}
+
 pub(crate) async fn publish_ledger(
     repo: &dyn RoomRepository,
     project: &mut ProjectSnapshot,
@@ -106,10 +111,7 @@ pub(crate) async fn publish_ledger(
         .decisions
         .iter()
         .filter(|d| allowed.contains(&d.room_id))
-        .filter(|d| {
-            d.status.is_effective_baseline()
-                || (d.status == DecisionStatus::Superseded && d.confirmed_at.is_some())
-        })
+        .filter(|d| is_published(d))
         .map(published_contract)
         .collect();
     Ok(())

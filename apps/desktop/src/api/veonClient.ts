@@ -50,6 +50,7 @@ import type {
   RoomListResponse,
   RoomSnapshotPayload,
   RoomSummary,
+  RoomUnlinkReview,
   SynthesizedCheckpoint,
   SynthesizedDecisionDraft,
   SynthesizedRoadmapPatch,
@@ -63,6 +64,13 @@ import type {
   WsEnvelope,
   WsEvent,
 } from '../types/protocol';
+
+function unlinkQuery(review?: RoomUnlinkReview) {
+  if (!review?.expected_room_id) return '';
+  const query = new URLSearchParams({ expected_room_id: review.expected_room_id });
+  if (review.expected_work_item_id) query.set('expected_work_item_id', review.expected_work_item_id);
+  return '?' + query;
+}
 
 declare global {
   interface Window {
@@ -449,11 +457,11 @@ export const veonClient = {
     });
   },
 
-  async unlinkProjectRoom(projectId: string, roomId: string): Promise<RoomSnapshotPayload> {
+  async unlinkProjectRoom(projectId: string, roomId: string, review?: RoomUnlinkReview): Promise<RoomSnapshotPayload> {
     if (isTauriRuntime()) {
-      return invoke<RoomSnapshotPayload>('unlink_project_room', { projectId, roomId });
+      return invoke<RoomSnapshotPayload>('unlink_project_room', { projectId, roomId, review });
     }
-    return browserFetch<RoomSnapshotPayload>(`/api/v1/projects/${projectId}/rooms/${roomId}`, {
+    return browserFetch<RoomSnapshotPayload>(`/api/v1/projects/${projectId}/rooms/${roomId}${unlinkQuery(review)}`, {
       method: 'DELETE',
     });
   },
@@ -479,12 +487,12 @@ export const veonClient = {
     );
   },
 
-  async unlinkWorkItemRoom(projectId: string, workItemId: string): Promise<ProjectResponse> {
+  async unlinkWorkItemRoom(projectId: string, workItemId: string, review?: RoomUnlinkReview): Promise<ProjectResponse> {
     if (isTauriRuntime()) {
-      return invoke<ProjectResponse>('unlink_work_item_room', { projectId, workItemId });
+      return invoke<ProjectResponse>('unlink_work_item_room', { projectId, workItemId, review });
     }
     return browserFetch<ProjectResponse>(
-      `/api/v1/projects/${projectId}/work-items/${workItemId}/room`,
+      `/api/v1/projects/${projectId}/work-items/${workItemId}/room${unlinkQuery(review)}`,
       { method: 'DELETE' },
     );
   },

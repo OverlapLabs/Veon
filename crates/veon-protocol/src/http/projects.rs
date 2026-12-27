@@ -7,7 +7,7 @@ use crate::domain::{
     Project, ProjectRole, ProjectSnapshot, ProjectStatus, UncertaintyLevel, VerificationStatus,
     WorkItem, WorkItemStatus,
 };
-use crate::ids::{DecisionId, EvidenceId, MilestoneId, RoomId, UserId, WorkItemId};
+use crate::ids::{DecisionId, EvidenceId, MilestoneId, ProjectId, RoomId, UserId, WorkItemId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -215,14 +215,46 @@ pub struct UpdateWorkItemRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct RoomLinkReview {
+    // The source room's current association. Null explicitly means unlinked.
+    pub project_id: Option<ProjectId>,
+    pub work_item_id: Option<WorkItemId>,
+    // The destination work item's current room, if any.
+    pub target_room_id: Option<RoomId>,
+    // Review the public versions when changing the sharing scope.
+    #[serde(default)]
+    #[ts(optional)]
+    pub published_decision_ids: Option<BTreeSet<DecisionId>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoomUnlinkReview {
+    // A guarded unlink names both ends. A room without a work item is project-only.
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_room_id: Option<RoomId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_work_item_id: Option<WorkItemId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct LinkProjectRoomRequest {
     pub room_id: RoomId,
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_link: Option<RoomLinkReview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct LinkWorkItemRoomRequest {
     pub room_id: RoomId,
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_link: Option<RoomLinkReview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -311,6 +311,132 @@ async fn project_links_and_unlinks_existing_rooms() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_stale_room_link_cannot_replace_a_task_or_expand_the_shared_contract() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let first: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"A"}))
+        .await?;
+    let second: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"B"}))
+        .await?;
+    let source = first.snapshot.project.id;
+    let target = second.snapshot.project.id;
+    let contract = create_confirmed_upstream_decision(&server, owner, source).await?;
+    let room = contract.room_id;
+    let project_url = format!("/api/v1/projects/{target}");
+    let tasks: ProjectResponse = server
+        .post(
+            &format!("{project_url}/work-items"),
+            owner,
+            json!({"title":"Cursor", "target_outcome":"Pages"}),
+        )
+        .await?;
+    let id = tasks.snapshot.work_items[0].id;
+    let task_url = format!("{project_url}/work-items/{id}/room");
+    let existing: RoomSnapshotPayload = server.post(&task_url, owner, json!({})).await?;
+    let old = existing.room.id;
+    let post_link = |path: &str, review: Value| {
+        server
+            .client
+            .post(server.url(path))
+            .bearer_auth(owner)
+            .json(&json!({"room_id": room, "expected_link": review}))
+            .send()
+    };
+    let project_link = format!("{project_url}/rooms");
+    let task_link = format!("{task_url}/link");
+    let conflict = reqwest::StatusCode::CONFLICT;
+    for (endpoint, review) in [
+        (
+            &project_link,
+            json!({"project_id":source,"published_decision_ids":[]}),
+        ),
+        (
+            &project_link,
+            json!({"project_id":null,"published_decision_ids":[contract.id]}),
+        ),
+        (
+            &task_link,
+            json!({"project_id":source,"target_room_id":old,"published_decision_ids":[]}),
+        ),
+        (
+            &task_link,
+            json!({"project_id":source,"target_room_id":null,"published_decision_ids":[contract.id]}),
+        ),
+    ] {
+        assert_eq!(post_link(endpoint, review).await?.status(), conflict);
+    }
+    let untouched: RoomSnapshotPayload =
+        server.get(&format!("/api/v1/rooms/{room}"), owner).await?;
+    assert_eq!(untouched.room.project_id, Some(source));
+    let review =
+        json!({"project_id":source,"target_room_id":old,"published_decision_ids":[contract.id]});
+    let linked: RoomSnapshotPayload = post_link(&task_link, review)
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(linked.room.work_item_id, Some(id));
+    for path in [
+        format!("{task_url}?expected_room_id={old}&expected_work_item_id={id}"),
+        format!("{project_link}/{room}?expected_room_id={room}"),
+    ] {
+        let stale = server
+            .client
+            .delete(server.url(&path))
+            .bearer_auth(owner)
+            .send()
+            .await?;
+        assert_eq!(stale.status(), conflict);
+    }
+    let current: ProjectResponse = server.get(&project_url, owner).await?;
+    assert_eq!(current.snapshot.work_items[0].task_room_id, Some(room));
+    let unbound: ProjectResponse = server
+        .delete(
+            &format!("{task_url}?expected_room_id={room}&expected_work_item_id={id}"),
+            owner,
+        )
+        .await?;
+    assert_eq!(unbound.snapshot.work_items[0].task_room_id, None);
+    let independent: RoomSnapshotPayload = server
+        .delete(
+            &format!("{project_link}/{room}?expected_room_id={room}"),
+            owner,
+        )
+        .await?;
+    assert_eq!(independent.room.project_id, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_one_concurrent_move_can_claim_the_reviewed_room() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let room: RoomSnapshotPayload = server
+        .post("/api/v1/rooms", owner, json!({"title":"Quick"}))
+        .await?;
+    let mut destinations = Vec::new();
+    for title in ["A", "B"] {
+        let project: ProjectResponse = server
+            .post("/api/v1/projects", owner, json!({"name":title}))
+            .await?;
+        destinations.push(project.snapshot.project.id);
+    }
+    let link = |project| {
+        server.client.post(server.url(&format!("/api/v1/projects/{project}/rooms")))
+        .bearer_auth(owner)
+        .json(&json!({"room_id":room.room.id,"expected_link":{"project_id":null, "published_decision_ids":[]}}))
+        .send()
+    };
+    let (a, b) = tokio::try_join!(link(destinations[0]), link(destinations[1]))?;
+    let mut statuses = [a.status().as_u16(), b.status().as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn work_item_update_edits_fields_status_and_milestone() -> Result<()> {
     let server = TestServer::start().await?;
     let owner = "dev:lin:Lin";
