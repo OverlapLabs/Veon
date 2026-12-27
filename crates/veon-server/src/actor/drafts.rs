@@ -54,6 +54,7 @@ impl RoomActor {
             &referenced_files,
             &req.required_approver_user_ids,
         );
+        self.validate_reviewers(required_approvers.iter().copied())?;
         let version = self.resolve_decision_version(req.supersedes_decision_id)?;
         let title = if req.title.trim().is_empty() {
             default_decision_title(&req.content)

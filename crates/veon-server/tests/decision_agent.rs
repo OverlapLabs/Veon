@@ -244,6 +244,44 @@ async fn concurrent_editors_preserve_agent_selection_and_reviewed_governance() -
     Ok(())
 }
 
+#[tokio::test]
+async fn invalid_policies_and_unknown_signers_never_enter_a_room() -> Result<()> {
+    let api = Server::start(Arc::new(InMemoryRoomRepository::new())).await?;
+    let initial: RoomSnapshotPayload = api.post("", OWNER, json!({"title":"API"})).await?;
+    let id = initial.room.id;
+    let owner = initial.room.created_by;
+    let outsider = UserId::new();
+    for policy in [
+        json!({"required_reviewer_user_ids":[owner, outsider]}),
+        json!({"delegate_user_id":outsider}),
+        json!({"emergency_override_user_ids":[outsider]}),
+        json!({"decision_type_rules":[{"decision_kind":"implementation","required_approver_user_ids":[outsider]}]}),
+        json!({"codeowner_rules":[{"path_prefix":"app/","required_reviewer_user_ids":[outsider]}]}),
+        json!({"codeowner_rules":[{"path_prefix":"./","required_reviewer_user_ids":[owner]}]}),
+        json!({"codeowner_rules":[{"path_prefix":"app/","required_reviewer_user_ids":[]}]}),
+        json!({"escalation_timeout_minutes":0}),
+    ] {
+        let body = json!({"governance_policy":policy,"dri_user_id":owner});
+        assert_eq!(
+            api.patch(id, OWNER, body).await?.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let invalid = json!({"content":"Cursor","required_approver_user_ids":[outsider]});
+    let response = api
+        .client
+        .post(format!("{}/{id}/decisions/draft", api.rooms))
+        .bearer_auth(OWNER)
+        .json(&invalid)
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let after = api.snapshot(id, OWNER).await?;
+    assert_eq!(after.decisions, initial.decisions);
+    assert_eq!(after.room, initial.room);
+    Ok(())
+}
+
 async fn round_trip(repo: Arc<dyn RoomRepository>, token: &str) -> Result<RoomId> {
     let api = Server::start(Arc::clone(&repo)).await?;
     let room: RoomSnapshotPayload = api.post("", token, json!({"title":"Recovery"})).await?;
