@@ -59,6 +59,10 @@ pub struct UpsertDecisionDraftRequest {
     #[serde(default)]
     #[ts(optional)]
     pub supersedes_decision_id: Option<DecisionId>,
+    // Stable decision ID for an insert only. Updates require decision_id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub creation_id: Option<DecisionId>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

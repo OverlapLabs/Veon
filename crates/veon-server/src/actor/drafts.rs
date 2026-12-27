@@ -45,6 +45,13 @@ impl RoomActor {
                 "decision content cannot be empty".to_owned(),
             ));
         }
+        if req.creation_id.is_some()
+            && (req.decision_id.is_some() || req.expected_revision.is_some())
+        {
+            return Err(ServerError::InvalidPayload(
+                "新草案编号不能用于修改已有草案。".into(),
+            ));
+        }
 
         let discussion_review = self.draft_discussion_review(req.discussion_review)?;
         let handoff = self.build_decision_handoff_context(&req.source_message_ids)?;
@@ -90,7 +97,7 @@ impl RoomActor {
             next
         } else {
             DecisionRecord {
-                id: DecisionId::new(),
+                id: req.creation_id.unwrap_or_default(),
                 room_id: self.summary.id,
                 author_user_id,
                 title,
@@ -123,7 +130,7 @@ impl RoomActor {
                 acks: Vec::new(),
             }
         };
-        self.save_draft(record).await
+        self.save_draft(record, req.decision_id.is_none()).await
     }
 
     fn draft_discussion_review(
@@ -192,10 +199,29 @@ impl RoomActor {
         Ok(draft)
     }
 
-    async fn save_draft(&mut self, record: DecisionRecord) -> Result<DecisionRecord, ServerError> {
+    async fn save_draft(
+        &mut self,
+        record: DecisionRecord,
+        creating: bool,
+    ) -> Result<DecisionRecord, ServerError> {
+        let previous = self.decisions.iter().find(|d| d.id == record.id);
+        if creating && let Some(existing) = previous {
+            // An identical first save may recover the original response, including
+            // signatures received since then. Never convert a retry into an edit.
+            if existing.author_user_id == record.author_user_id
+                && existing.status == DecisionStatus::Draft
+                && existing.draft_revision == 1
+                && existing.discussion_review == record.discussion_review
+                && existing.ai_provenance == record.ai_provenance
+                && super::governance::same_review_terms(existing, &record)
+            {
+                return Ok(existing.clone());
+            }
+            return Err(DraftWrite::conflict());
+        }
         self.repo
             .save_draft(DraftWrite {
-                previous: self.decisions.iter().find(|d| d.id == record.id),
+                previous,
                 draft: &record,
             })
             .await?;
@@ -230,6 +256,6 @@ impl RoomActor {
         if !record.approved_by_user_ids.contains(&approver_user_id) {
             record.approved_by_user_ids.push(approver_user_id);
         }
-        self.save_draft(record).await
+        self.save_draft(record, false).await
     }
 }

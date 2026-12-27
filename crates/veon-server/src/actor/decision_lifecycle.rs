@@ -43,6 +43,7 @@ impl RoomActor {
         self.on_upsert_decision_draft(
             author_user_id,
             UpsertDecisionDraftRequest {
+                creation_id: None,
                 expected_revision: None,
                 discussion_review: None,
                 decision_id: None,
