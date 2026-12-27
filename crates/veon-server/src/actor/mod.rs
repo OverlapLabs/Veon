@@ -1,6 +1,7 @@
 mod checkpoints;
 mod command;
 mod decision_context;
+mod decisions;
 mod effects;
 mod handle;
 mod mentions;
