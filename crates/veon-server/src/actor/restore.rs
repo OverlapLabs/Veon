@@ -8,8 +8,8 @@ use tokio::time::Instant;
 use tracing::{Instrument, info_span, warn};
 use veon_protocol::{
     EngineInput, EngineParticipant, MessageKind, ParticipantKind, ParticipantSummary, ProjectId,
-    RoomEngine, RoomSnapshotPayload, RoomState, RoomStateChangedPayload, RoomSummary, TurnRunId,
-    WorkItemId, WsEvent,
+    RoomEngine, RoomMode, RoomSnapshotPayload, RoomState, RoomStateChangedPayload, RoomSummary,
+    TurnRunId, WorkItemId, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -67,8 +67,8 @@ impl RoomActor {
             queued_turns: self.queued_turn_snapshots(),
             decisions: self.decisions.clone(),
             checkpoints: self.checkpoints.clone(),
-            inherited_decisions: Vec::new(),
-            upstream_evidences: Vec::new(),
+            inherited_decisions: self.inherited_decisions.clone(),
+            upstream_evidences: self.upstream_evidences.clone(),
         }
     }
 
@@ -128,6 +128,11 @@ impl RoomActor {
         let mut updated_summary = self.summary.clone();
         updated_summary.project_id = project_id;
         updated_summary.work_item_id = work_item_id;
+        updated_summary.mode = if work_item_id.is_some() {
+            RoomMode::WorkItem
+        } else {
+            RoomMode::Standalone
+        };
         updated_summary.updated_at = Utc::now();
         self.repo.save_room(&updated_summary).await?;
         self.summary = updated_summary;
@@ -199,6 +204,8 @@ impl RoomActor {
             queued_trigger_seqs: HashMap::new(),
             decisions: snapshot.decisions,
             checkpoints: snapshot.checkpoints,
+            inherited_decisions: snapshot.inherited_decisions,
+            upstream_evidences: snapshot.upstream_evidences,
             context_cursor_by_agent,
             events_tx: events_tx.clone(),
             repo,
@@ -246,16 +253,25 @@ fn build_context_cursors(
         .checkpoints
         .iter()
         .filter(|checkpoint| checkpoint.resets_context)
-        .max_by_key(|checkpoint| checkpoint.created_at);
+        .max_by(|a, b| {
+            a.boundary_seq
+                .cmp(&b.boundary_seq)
+                .then_with(|| a.round_id.cmp(&b.round_id))
+                .then_with(|| a.created_at.cmp(&b.created_at))
+        });
     let (checkpoint_id, round_id, checkpoint_seq) =
         latest_reset_checkpoint.map_or((None, 0, 0), |checkpoint| {
-            let seq = checkpoint
-                .source_message_ids
-                .iter()
-                .filter_map(|id| snapshot.messages.iter().find(|message| message.id == *id))
-                .map(|message| message.seq)
-                .max()
-                .unwrap_or(0);
+            let seq = if checkpoint.boundary_seq > 0 {
+                checkpoint.boundary_seq
+            } else {
+                checkpoint
+                    .source_message_ids
+                    .iter()
+                    .filter_map(|id| snapshot.messages.iter().find(|message| message.id == *id))
+                    .map(|message| message.seq)
+                    .max()
+                    .unwrap_or(0)
+            };
             (Some(checkpoint.id), checkpoint.round_id, seq)
         });
     let mut cursors = HashMap::new();

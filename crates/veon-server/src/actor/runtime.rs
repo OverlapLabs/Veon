@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 use veon_protocol::{
-    Checkpoint, ContextPacket, DecisionRecord, EngineInput, EngineParticipant, MessageAttachment,
-    MessageKind, OrchestratorError, ParticipantId, ParticipantStatus, ParticipantSummary,
-    QueuedAgentTurn, RoomEngine, RoomMessage, RoomState, RoomSummary, TurnRunId, WsEnvelope,
-    WsEvent, validate_message_attachments,
+    ActiveTurnSnapshot, Checkpoint, ContextPacket, DecisionRecord, EngineInput, EvidenceRecord,
+    MessageAttachment, MessageKind, OrchestratorError, ParticipantId, ParticipantSummary,
+    QueuedAgentTurn, RoomEngine, RoomMessage, RoomQueueUpdatedPayload, RoomState, RoomSummary,
+    TurnRunId, WsEnvelope, WsEvent, validate_message_attachments,
 };
 
 use crate::actor::command::{AppendMessageInput, RoomCommand};
@@ -32,6 +32,8 @@ pub(crate) struct RoomActor {
     pub(super) queued_trigger_seqs: HashMap<ParticipantId, i64>,
     pub(super) decisions: Vec<DecisionRecord>,
     pub(super) checkpoints: Vec<Checkpoint>,
+    pub(super) inherited_decisions: Vec<DecisionRecord>,
+    pub(super) upstream_evidences: Vec<EvidenceRecord>,
     pub(super) context_cursor_by_agent: HashMap<ParticipantId, veon_protocol::RoundContextCursor>,
     pub(super) events_tx: broadcast::Sender<WsEnvelope>,
     pub(super) repo: Arc<dyn RoomRepository>,
@@ -67,8 +69,10 @@ impl RoomActor {
                 let _ = reply.send(res);
             }
             RoomCommand::StartAlignment { reply } => {
-                let input = EngineInput::StartAlignment;
-                let _ = reply.send(self.dispatch_alignment_input(input).await);
+                let _ = reply.send(
+                    self.dispatch_alignment_input(EngineInput::StartAlignment)
+                        .await,
+                );
             }
             RoomCommand::ContinueAlignment { extra_turns, reply } => {
                 let input = EngineInput::ContinueAlignment { extra_turns };
@@ -91,12 +95,46 @@ impl RoomActor {
             RoomCommand::UnarchiveRoom { reply } => {
                 let _ = reply.send(self.on_unarchive_room().await);
             }
+            other => self.handle_workflow_and_turn_command(other).await,
+        }
+    }
+
+    async fn handle_workflow_and_turn_command(&mut self, cmd: RoomCommand) {
+        match cmd {
             RoomCommand::LinkProject {
                 project_id,
                 work_item_id,
                 reply,
             } => {
                 let _ = reply.send(self.on_link_project(project_id, work_item_id).await);
+            }
+            RoomCommand::SetUpstreamContext {
+                inherited_decisions,
+                upstream_evidences,
+                reply,
+            } => {
+                self.inherited_decisions = inherited_decisions;
+                self.upstream_evidences = upstream_evidences;
+                self.emit(WsEvent::RoomSnapshot(self.build_snapshot(None)));
+                let _ = reply.send(Ok(()));
+            }
+            RoomCommand::CreateCheckpoint { request, reply } => {
+                let res = self
+                    .create_checkpoint_with_provenance(
+                        request.kind,
+                        request.title,
+                        request.summary,
+                        request.source_message_ids,
+                        request.ai_provenance,
+                    )
+                    .await;
+                let _ = reply.send(res);
+            }
+            RoomCommand::ResolveCheckpoint {
+                checkpoint_id,
+                reply,
+            } => {
+                let _ = reply.send(self.on_resolve_checkpoint(checkpoint_id).await);
             }
             RoomCommand::RelayTurnStatus { payload, reply } => {
                 let _ = reply.send(self.on_relay_turn_status(payload));
@@ -128,6 +166,7 @@ impl RoomActor {
             RoomCommand::DeviceDisconnected { device_id } => {
                 self.on_device_disconnected(device_id).await;
             }
+            _ => {}
         }
     }
 
@@ -170,7 +209,7 @@ impl RoomActor {
         Ok(())
     }
 
-    async fn finish_engine_effects(
+    pub(super) async fn finish_engine_effects(
         &mut self,
         effects: Vec<veon_protocol::EngineEffect>,
         prev_queue: &[QueuedAgentTurn],
@@ -185,6 +224,53 @@ impl RoomActor {
         }
     }
 
+    pub(super) fn sorted_active_turn_ids(&self) -> Vec<TurnRunId> {
+        let mut ids: Vec<TurnRunId> = self.active_turns.keys().copied().collect();
+        ids.sort();
+        ids
+    }
+
+    pub(super) fn active_turn_snapshots(&self) -> Vec<ActiveTurnSnapshot> {
+        let mut snapshots: Vec<ActiveTurnSnapshot> = self
+            .active_turns
+            .values()
+            .map(|rt| ActiveTurnSnapshot {
+                turn: rt.turn.clone(),
+                status_text: rt.status_text.clone(),
+                active_file: rt.active_file.clone(),
+                activity_log: rt.activity_log.clone(),
+                partial_content: rt.partial_content.clone(),
+                trigger_seq: rt.trigger_seq,
+            })
+            .collect();
+        snapshots.sort_by(|a, b| {
+            a.turn
+                .started_at
+                .cmp(&b.turn.started_at)
+                .then_with(|| a.turn.id.cmp(&b.turn.id))
+        });
+        snapshots
+    }
+
+    pub(super) fn queued_turn_snapshots(&self) -> Vec<QueuedAgentTurn> {
+        self.engine
+            .queued_turns()
+            .into_iter()
+            .map(|mut item| {
+                item.trigger_seq = self.queued_trigger_seqs.get(&item.participant_id).copied();
+                item
+            })
+            .collect()
+    }
+
+    pub(super) fn emit_queue_updated(&self) {
+        self.emit(WsEvent::RoomQueueUpdated(RoomQueueUpdatedPayload {
+            room_id: self.summary.id,
+            active_turns: self.active_turn_snapshots(),
+            queued_turns: self.queued_turn_snapshots(),
+        }));
+    }
+
     pub(super) fn prune_stale_queued_trigger_seqs(&mut self) {
         let queued_ids: Vec<ParticipantId> = self
             .engine
@@ -194,102 +280,6 @@ impl RoomActor {
             .collect();
         self.queued_trigger_seqs
             .retain(|pid, _| queued_ids.contains(pid));
-    }
-
-    async fn on_upsert_participant(
-        &mut self,
-        participant: ParticipantSummary,
-    ) -> Result<ParticipantSummary, ServerError> {
-        if self.engine.state() == RoomState::Archived {
-            return Err(OrchestratorError::RoomArchived.into());
-        }
-        self.repo.upsert_participant(&participant).await?;
-        let prev_queue = self.queued_turn_snapshots();
-        let prev_active = self.sorted_active_turn_ids();
-        let engine_participant = EngineParticipant {
-            id: participant.id,
-            kind: participant.kind,
-            device_id: participant.device_id,
-            capability_mode: participant.capability_mode,
-            status: participant.status,
-            has_approved_context: participant.has_approved_context,
-        };
-        let mut effects = self
-            .engine
-            .handle(EngineInput::UpsertParticipant(engine_participant))?;
-        if participant.status != ParticipantStatus::Live {
-            effects.extend(self.engine.handle(EngineInput::SetParticipantStatus {
-                participant_id: participant.id,
-                status: participant.status,
-            })?);
-        }
-        if let Some(existing) = self
-            .participants
-            .iter_mut()
-            .find(|p| p.id == participant.id)
-        {
-            *existing = participant.clone();
-        } else {
-            self.participants.push(participant.clone());
-        }
-        self.emit(WsEvent::ParticipantUpdated(participant.clone()));
-        self.finish_engine_effects(effects, &prev_queue, &prev_active)
-            .await;
-        Ok(participant)
-    }
-
-    async fn on_publish_context(
-        &mut self,
-        mut packet: ContextPacket,
-    ) -> Result<ContextPacket, ServerError> {
-        if self.engine.state() == RoomState::Archived {
-            return Err(OrchestratorError::RoomArchived.into());
-        }
-        let participant_id = packet.participant_id;
-        let Some(existing) = self.participants.iter().find(|p| p.id == participant_id) else {
-            return Err(ServerError::NotFound(format!(
-                "participant {participant_id} not found"
-            )));
-        };
-        let next_version = self
-            .contexts
-            .get(&participant_id)
-            .map_or(1, |prev| prev.version.saturating_add(1));
-        if packet.version < next_version {
-            packet.version = next_version;
-        }
-        let mut updated_participant = existing.clone();
-        updated_participant.has_approved_context = true;
-
-        self.repo.save_context_packet(&packet).await?;
-        self.repo.upsert_participant(&updated_participant).await?;
-
-        let effects = self
-            .engine
-            .handle(EngineInput::MarkContextApproved { participant_id })?;
-        if let Some(p) = self
-            .participants
-            .iter_mut()
-            .find(|p| p.id == participant_id)
-        {
-            p.has_approved_context = true;
-        }
-        self.emit(WsEvent::ParticipantUpdated(updated_participant));
-        self.contexts.insert(participant_id, packet.clone());
-        self.emit(WsEvent::ContextPublished(packet.clone()));
-        self.append_message(AppendMessageInput {
-            sender_participant_id: Some(participant_id),
-            kind: MessageKind::ContextCard,
-            content: packet.summary.clone(),
-            attachments: Vec::new(),
-            referenced_files: packet.files.clone(),
-            mentions: Vec::new(),
-            turn_run_id: None,
-            reply_to_seq: None,
-        })
-        .await?;
-        self.apply_effects(effects).await;
-        Ok(packet)
     }
 
     async fn on_send_human_message(

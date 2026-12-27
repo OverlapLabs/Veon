@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use veon_protocol::{MessageId, MessageKind, ParticipantKind, RoomMessage};
 
@@ -37,12 +38,11 @@ impl RoomActor {
             .map(|message| format_room_message(message))
             .collect();
 
-        let round_start_seq = self
-            .checkpoints
-            .iter()
-            .filter(|checkpoint| checkpoint.resets_context)
-            .max_by_key(|checkpoint| checkpoint.created_at)
-            .map_or(0, |checkpoint| {
+        let latest_reset = self.latest_reset_checkpoint();
+        let round_start_seq = latest_reset.map_or(0, |checkpoint| {
+            if checkpoint.boundary_seq > 0 {
+                checkpoint.boundary_seq
+            } else {
                 checkpoint
                     .source_message_ids
                     .iter()
@@ -50,11 +50,12 @@ impl RoomActor {
                     .map(|message| message.seq)
                     .max()
                     .unwrap_or(0)
-            });
-        let recent_messages: Vec<_> = self
+            }
+        });
+
+        let round_messages: Vec<_> = self
             .messages
             .iter()
-            .rev()
             .filter(|message| {
                 message.seq > round_start_seq && message.kind != MessageKind::Decision
             })
@@ -65,9 +66,82 @@ impl RoomActor {
             .map(|participant| (participant.id, participant.display_name.as_str()))
             .collect();
 
-        let discussion_lines: Vec<_> = recent_messages
+        let discussion_summary =
+            self.compose_discussion_summary(latest_reset, &round_messages, &participant_names);
+        let agent_conclusions = self.collect_agent_conclusions(&round_messages, &participant_names);
+        let referenced_files =
+            self.collect_referenced_files(&messages_by_id, &unique_source_ids, &round_messages);
+
+        Ok(DecisionHandoffContext {
+            source_message_ids: unique_source_ids,
+            selected_proposals,
+            discussion_summary,
+            agent_conclusions,
+            referenced_files,
+        })
+    }
+
+    fn compose_discussion_summary(
+        &self,
+        latest_reset: Option<&veon_protocol::Checkpoint>,
+        round_messages: &[&RoomMessage],
+        participant_names: &HashMap<veon_protocol::ParticipantId, &str>,
+    ) -> String {
+        let mut sections = Vec::new();
+        if let Some(cp) = latest_reset {
+            sections.push(format!(
+                "[最新封口检查点 #R{}] {}: {}",
+                cp.round_id,
+                cp.title,
+                cp.summary.trim()
+            ));
+        }
+
+        let baseline = self.active_decision_baseline();
+        if !baseline.is_empty() {
+            let mut block = String::from("[生效基线决策]\n");
+            for decision in &baseline {
+                let label = if decision.title.trim().is_empty() {
+                    decision.content.trim()
+                } else {
+                    decision.title.trim()
+                };
+                let _ = writeln!(block, "- v{}: {label}", decision.version.max(1));
+            }
+            sections.push(block.trim_end().to_owned());
+        }
+
+        let pinned = self.active_pinned_checkpoints(self.current_round_id());
+        if !pinned.is_empty() {
+            let mut block = String::from("[当前轮次钉选信号]\n");
+            for cp in &pinned {
+                let _ = writeln!(block, "- {:?}: {} — {}", cp.kind, cp.title, cp.summary);
+            }
+            sections.push(block.trim_end().to_owned());
+        }
+
+        if !self.contexts.is_empty() {
+            let mut block = String::from("[最新 L0 代码态]\n");
+            for ctx in self.contexts.values() {
+                let owner = participant_names
+                    .get(&ctx.participant_id)
+                    .copied()
+                    .unwrap_or(ctx.tool_name.as_str());
+                let _ = writeln!(
+                    block,
+                    "- {owner} (branch: {}, HEAD: {}, test: {}, build: {}): {}",
+                    ctx.branch_name.as_deref().unwrap_or("unknown"),
+                    ctx.head_commit.as_deref().unwrap_or("unknown"),
+                    ctx.test_status.as_deref().unwrap_or("unknown"),
+                    ctx.build_status.as_deref().unwrap_or("unknown"),
+                    ctx.summary.trim()
+                );
+            }
+            sections.push(block.trim_end().to_owned());
+        }
+
+        let msg_lines: Vec<_> = round_messages
             .iter()
-            .rev()
             .map(|message| {
                 let sender = message
                     .sender_participant_id
@@ -76,14 +150,25 @@ impl RoomActor {
                 format!("- {sender}: {}", format_room_message(message))
             })
             .collect();
-        let discussion_summary = if discussion_lines.is_empty() {
+        if !msg_lines.is_empty() {
+            sections.push(msg_lines.join("\n"));
+        }
+
+        if sections.is_empty() {
             "暂无可附带的群聊摘要。".to_owned()
         } else {
-            discussion_lines.join("\n")
-        };
+            sections.join("\n\n")
+        }
+    }
 
-        let mut agent_conclusions: Vec<_> = recent_messages
+    fn collect_agent_conclusions(
+        &self,
+        round_messages: &[&RoomMessage],
+        participant_names: &HashMap<veon_protocol::ParticipantId, &str>,
+    ) -> Vec<String> {
+        let mut conclusions: Vec<_> = round_messages
             .iter()
+            .rev()
             .filter(|message| {
                 message.sender_participant_id.is_some_and(|id| {
                     self.participants
@@ -100,22 +185,10 @@ impl RoomActor {
                 format!("{sender}: {}", format_room_message(message))
             })
             .collect();
-        agent_conclusions.reverse();
-
-        let referenced_files =
-            self.collect_referenced_files(&messages_by_id, &unique_source_ids, &recent_messages);
-
-        Ok(DecisionHandoffContext {
-            source_message_ids: unique_source_ids,
-            selected_proposals,
-            discussion_summary,
-            agent_conclusions,
-            referenced_files,
-        })
+        conclusions.reverse();
+        conclusions
     }
-}
 
-impl RoomActor {
     fn collect_referenced_files(
         &self,
         messages_by_id: &HashMap<MessageId, &RoomMessage>,

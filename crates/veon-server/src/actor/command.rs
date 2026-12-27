@@ -1,10 +1,11 @@
 use chrono::Utc;
 use tokio::sync::oneshot;
 use veon_protocol::{
-    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, MessageId,
-    MessageKind, ParticipantId, ParticipantSummary, ProjectId, RoomMessage, RoomSnapshotPayload,
-    RoomSummary, TurnActivityEntry, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
-    TurnRunId, TurnStatusPayload, UserId, WorkItemId,
+    Checkpoint, CheckpointId, ContextPacket, CreateCheckpointRequest, DecisionAckPayload,
+    DecisionRecord, DeviceId, EvidenceRecord, MessageAttachment, MessageId, MessageKind,
+    ParticipantId, ParticipantSummary, ProjectId, RoomMessage, RoomSnapshotPayload, RoomSummary,
+    TurnActivityEntry, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId,
+    TurnStatusPayload, UserId, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -53,6 +54,19 @@ pub enum RoomCommand {
         project_id: Option<ProjectId>,
         work_item_id: Option<WorkItemId>,
         reply: Reply<RoomSummary>,
+    },
+    SetUpstreamContext {
+        inherited_decisions: Vec<DecisionRecord>,
+        upstream_evidences: Vec<EvidenceRecord>,
+        reply: Reply<()>,
+    },
+    CreateCheckpoint {
+        request: CreateCheckpointRequest,
+        reply: Reply<Checkpoint>,
+    },
+    ResolveCheckpoint {
+        checkpoint_id: CheckpointId,
+        reply: Reply<Checkpoint>,
     },
     RelayTurnStatus {
         payload: TurnStatusPayload,

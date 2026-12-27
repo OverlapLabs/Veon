@@ -2,10 +2,10 @@ use chrono::Utc;
 use tokio::time::Instant;
 use tracing::warn;
 use veon_protocol::{
-    ActiveTurnSnapshot, DeviceId, EngineInput, MessageKind, OrchestratorError, ParticipantId,
-    QueuedAgentTurn, RoomMessage, RoomQueueUpdatedPayload, SessionAttachMode, TurnAbortPayload,
-    TurnAbortReason, TurnActivityEntry, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
-    TurnRun, TurnRunId, TurnRunStatus, TurnStartPayload, TurnStatusPayload, WsEvent,
+    DeviceId, EngineInput, MessageKind, OrchestratorError, ParticipantId, RoomMessage,
+    SessionAttachMode, TurnAbortPayload, TurnAbortReason, TurnActivityEntry, TurnDeltaPayload,
+    TurnDonePayload, TurnFailedPayload, TurnRun, TurnRunId, TurnRunStatus, TurnStartPayload,
+    TurnStatusPayload, WsEvent,
 };
 
 use crate::actor::command::{AppendMessageInput, push_turn_activity};
@@ -25,53 +25,6 @@ pub(crate) struct ActiveTurnRuntime {
 }
 
 impl RoomActor {
-    pub(super) fn sorted_active_turn_ids(&self) -> Vec<TurnRunId> {
-        let mut ids: Vec<TurnRunId> = self.active_turns.keys().copied().collect();
-        ids.sort();
-        ids
-    }
-
-    pub(super) fn active_turn_snapshots(&self) -> Vec<ActiveTurnSnapshot> {
-        let mut snapshots: Vec<ActiveTurnSnapshot> = self
-            .active_turns
-            .values()
-            .map(|rt| ActiveTurnSnapshot {
-                turn: rt.turn.clone(),
-                status_text: rt.status_text.clone(),
-                active_file: rt.active_file.clone(),
-                activity_log: rt.activity_log.clone(),
-                partial_content: rt.partial_content.clone(),
-                trigger_seq: rt.trigger_seq,
-            })
-            .collect();
-        snapshots.sort_by(|a, b| {
-            a.turn
-                .started_at
-                .cmp(&b.turn.started_at)
-                .then_with(|| a.turn.id.cmp(&b.turn.id))
-        });
-        snapshots
-    }
-
-    pub(super) fn queued_turn_snapshots(&self) -> Vec<QueuedAgentTurn> {
-        self.engine
-            .queued_turns()
-            .into_iter()
-            .map(|mut item| {
-                item.trigger_seq = self.queued_trigger_seqs.get(&item.participant_id).copied();
-                item
-            })
-            .collect()
-    }
-
-    pub(super) fn emit_queue_updated(&self) {
-        self.emit(WsEvent::RoomQueueUpdated(RoomQueueUpdatedPayload {
-            room_id: self.summary.id,
-            active_turns: self.active_turn_snapshots(),
-            queued_turns: self.queued_turn_snapshots(),
-        }));
-    }
-
     pub(super) fn on_relay_turn_status(
         &mut self,
         payload: TurnStatusPayload,
@@ -135,13 +88,21 @@ impl RoomActor {
                 reply_to_seq: completed.trigger_seq,
             })
             .await?;
+        let default_cursor = self.initial_context_cursor();
         self.context_cursor_by_agent
             .entry(payload.participant_id)
-            .and_modify(|cursor| cursor.last_seen_seq = cursor.last_seen_seq.max(message.seq))
+            .and_modify(|cursor| {
+                cursor.checkpoint_id = default_cursor.checkpoint_id;
+                cursor.round_id = default_cursor.round_id;
+                cursor.last_seen_seq = cursor
+                    .last_seen_seq
+                    .max(default_cursor.last_seen_seq)
+                    .max(message.seq);
+            })
             .or_insert(veon_protocol::RoundContextCursor {
-                checkpoint_id: None,
-                round_id: 0,
-                last_seen_seq: message.seq,
+                checkpoint_id: default_cursor.checkpoint_id,
+                round_id: default_cursor.round_id,
+                last_seen_seq: default_cursor.last_seen_seq.max(message.seq),
             });
         self.last_trigger_seq = Some(message.seq);
         for &mentioned_id in &resolved_mentions {
@@ -274,15 +235,21 @@ impl RoomActor {
             },
         );
 
-        let cursor = self
-            .context_cursor_by_agent
-            .entry(participant_id)
-            .or_insert(veon_protocol::RoundContextCursor {
-                checkpoint_id: None,
-                round_id: 0,
-                last_seen_seq: 0,
-            })
-            .clone();
+        let floor_cursor = self.initial_context_cursor();
+        let cursor = {
+            let entry = self
+                .context_cursor_by_agent
+                .entry(participant_id)
+                .or_insert_with(|| floor_cursor.clone());
+            if entry.round_id < floor_cursor.round_id
+                || entry.last_seen_seq < floor_cursor.last_seen_seq
+            {
+                entry.checkpoint_id = floor_cursor.checkpoint_id;
+                entry.round_id = floor_cursor.round_id;
+                entry.last_seen_seq = entry.last_seen_seq.max(floor_cursor.last_seen_seq);
+            }
+            entry.clone()
+        };
         let discussion_messages: Vec<_> = self
             .messages
             .iter()
@@ -309,7 +276,7 @@ impl RoomActor {
             trigger_seq,
             read_only: true,
             baseline_decisions: self.active_decision_baseline(),
-            upstream_evidences: Vec::new(),
+            upstream_evidences: self.upstream_evidences.clone(),
             pinned_checkpoints: self.active_pinned_checkpoints(cursor.round_id),
             code_contexts,
             discussion_messages,

@@ -1,9 +1,9 @@
 use chrono::Utc;
 use tracing::warn;
 use veon_protocol::{
-    DeviceId, EngineEffect, EngineInput, MessageId, MessageKind, ParticipantId, ParticipantKind,
-    ParticipantStatus, RoomMessage, RoomStateChangedPayload, TurnAbortReason, TurnRunId, UserId,
-    WsEvent,
+    ContextPacket, DeviceId, EngineEffect, EngineInput, EngineParticipant, MessageId, MessageKind,
+    OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary,
+    RoomMessage, RoomState, RoomStateChangedPayload, TurnAbortReason, TurnRunId, UserId, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -11,6 +11,102 @@ use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
 impl RoomActor {
+    pub(super) async fn on_upsert_participant(
+        &mut self,
+        participant: ParticipantSummary,
+    ) -> Result<ParticipantSummary, ServerError> {
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
+        }
+        self.repo.upsert_participant(&participant).await?;
+        let prev_queue = self.queued_turn_snapshots();
+        let prev_active = self.sorted_active_turn_ids();
+        let engine_participant = EngineParticipant {
+            id: participant.id,
+            kind: participant.kind,
+            device_id: participant.device_id,
+            capability_mode: participant.capability_mode,
+            status: participant.status,
+            has_approved_context: participant.has_approved_context,
+        };
+        let mut effects = self
+            .engine
+            .handle(EngineInput::UpsertParticipant(engine_participant))?;
+        if participant.status != ParticipantStatus::Live {
+            effects.extend(self.engine.handle(EngineInput::SetParticipantStatus {
+                participant_id: participant.id,
+                status: participant.status,
+            })?);
+        }
+        if let Some(existing) = self
+            .participants
+            .iter_mut()
+            .find(|p| p.id == participant.id)
+        {
+            *existing = participant.clone();
+        } else {
+            self.participants.push(participant.clone());
+        }
+        self.emit(WsEvent::ParticipantUpdated(participant.clone()));
+        self.finish_engine_effects(effects, &prev_queue, &prev_active)
+            .await;
+        Ok(participant)
+    }
+
+    pub(super) async fn on_publish_context(
+        &mut self,
+        mut packet: ContextPacket,
+    ) -> Result<ContextPacket, ServerError> {
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
+        }
+        let participant_id = packet.participant_id;
+        let Some(existing) = self.participants.iter().find(|p| p.id == participant_id) else {
+            return Err(ServerError::NotFound(format!(
+                "participant {participant_id} not found"
+            )));
+        };
+        let next_version = self
+            .contexts
+            .get(&participant_id)
+            .map_or(1, |prev| prev.version.saturating_add(1));
+        if packet.version < next_version {
+            packet.version = next_version;
+        }
+        let mut updated_participant = existing.clone();
+        updated_participant.has_approved_context = true;
+
+        self.repo.save_context_packet(&packet).await?;
+        self.repo.upsert_participant(&updated_participant).await?;
+
+        let effects = self
+            .engine
+            .handle(EngineInput::MarkContextApproved { participant_id })?;
+        if let Some(p) = self
+            .participants
+            .iter_mut()
+            .find(|p| p.id == participant_id)
+        {
+            p.has_approved_context = true;
+        }
+        self.emit(WsEvent::ParticipantUpdated(updated_participant));
+        self.contexts.insert(participant_id, packet.clone());
+        self.emit(WsEvent::ContextPublished(packet.clone()));
+        self.append_message(AppendMessageInput {
+            sender_participant_id: Some(participant_id),
+            kind: MessageKind::ContextCard,
+            content: packet.summary.clone(),
+            attachments: Vec::new(),
+            referenced_files: packet.files.clone(),
+            mentions: Vec::new(),
+            turn_run_id: None,
+            reply_to_seq: None,
+        })
+        .await?;
+        self.apply_effects(effects).await;
+        Ok(packet)
+    }
+
     pub(super) async fn append_message(
         &mut self,
         input: AppendMessageInput,

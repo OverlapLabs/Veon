@@ -16,6 +16,7 @@ use veon_protocol::{
 use crate::actor::RoomRegistry;
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
+use crate::http_checkpoints::{create_checkpoint, resolve_checkpoint};
 use crate::http_participants::{detach_participant, upsert_participant};
 use crate::http_project_rooms::{
     create_work_item_room, link_project_room, link_work_item_room, unlink_project_room,
@@ -56,6 +57,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(detach_participant),
         )
         .route("/api/v1/rooms/{room_id}/context", post(publish_context))
+        .route(
+            "/api/v1/rooms/{room_id}/checkpoints",
+            post(create_checkpoint),
+        )
+        .route(
+            "/api/v1/rooms/{room_id}/checkpoints/{checkpoint_id}/resolve",
+            post(resolve_checkpoint),
+        )
         .route("/api/v1/projects", get(list_projects).post(create_project))
         .route("/api/v1/projects/{project_id}", get(get_project))
         .route(
@@ -136,15 +145,25 @@ async fn create_room(
         ));
     }
 
+    let mode = if req.work_item_id.is_some() {
+        veon_protocol::RoomMode::WorkItem
+    } else {
+        req.mode
+    };
     let handle = state
         .rooms
         .create_room(
             req.title.trim().to_owned(),
-            req.mode,
+            mode,
             req.default_turn_limit,
             user.user_id,
         )
         .await?;
+    if req.project_id.is_some() || req.work_item_id.is_some() {
+        handle
+            .link_project(req.project_id, req.work_item_id)
+            .await?;
+    }
 
     let creator = ParticipantSummary {
         id: ParticipantId::new(),

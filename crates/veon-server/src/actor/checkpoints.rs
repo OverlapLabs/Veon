@@ -1,10 +1,45 @@
 use chrono::Utc;
-use veon_protocol::{Checkpoint, CheckpointId, CheckpointKind, DecisionRecord, MessageId};
+use veon_protocol::{
+    AiProvenance, Checkpoint, CheckpointId, CheckpointKind, DecisionRecord, MessageId,
+    OrchestratorError, RoomState, RoundContextCursor, WsEvent,
+};
 
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
 impl RoomActor {
+    pub(super) fn latest_reset_checkpoint(&self) -> Option<&Checkpoint> {
+        self.checkpoints
+            .iter()
+            .filter(|checkpoint| checkpoint.resets_context)
+            .max_by(|a, b| {
+                a.boundary_seq
+                    .cmp(&b.boundary_seq)
+                    .then_with(|| a.round_id.cmp(&b.round_id))
+                    .then_with(|| a.created_at.cmp(&b.created_at))
+            })
+    }
+
+    pub(super) fn current_round_id(&self) -> u32 {
+        self.latest_reset_checkpoint()
+            .map_or(0, |checkpoint| checkpoint.round_id)
+    }
+
+    pub(super) fn initial_context_cursor(&self) -> RoundContextCursor {
+        match self.latest_reset_checkpoint() {
+            Some(checkpoint) => RoundContextCursor {
+                checkpoint_id: Some(checkpoint.id),
+                round_id: checkpoint.round_id,
+                last_seen_seq: checkpoint.boundary_seq,
+            },
+            None => RoundContextCursor {
+                checkpoint_id: None,
+                round_id: 0,
+                last_seen_seq: 0,
+            },
+        }
+    }
+
     pub(super) async fn create_checkpoint(
         &mut self,
         kind: CheckpointKind,
@@ -12,14 +47,40 @@ impl RoomActor {
         summary: String,
         source_message_ids: Vec<MessageId>,
     ) -> Result<Checkpoint, ServerError> {
-        let round_id = self
-            .checkpoints
+        self.create_checkpoint_with_provenance(kind, title, summary, source_message_ids, None)
+            .await
+    }
+
+    pub(super) async fn create_checkpoint_with_provenance(
+        &mut self,
+        kind: CheckpointKind,
+        title: String,
+        summary: String,
+        source_message_ids: Vec<MessageId>,
+        ai_provenance: Option<AiProvenance>,
+    ) -> Result<Checkpoint, ServerError> {
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
+        }
+        let title = title.trim().to_owned();
+        let summary = summary.trim().to_owned();
+        if title.is_empty() || summary.is_empty() {
+            return Err(ServerError::InvalidPayload(
+                "checkpoint title and summary cannot be empty".to_owned(),
+            ));
+        }
+
+        let current_round = self.current_round_id();
+        let round_id = current_round.saturating_add(u32::from(kind.resets_context()));
+        let max_room_seq = self.messages.last().map_or(0, |message| message.seq);
+        let source_max_seq = source_message_ids
             .iter()
-            .filter(|checkpoint| checkpoint.resets_context)
-            .map(|checkpoint| checkpoint.round_id)
+            .filter_map(|id| self.messages.iter().find(|message| message.id == *id))
+            .map(|message| message.seq)
             .max()
-            .unwrap_or(0)
-            .saturating_add(u32::from(kind.resets_context()));
+            .unwrap_or(0);
+        let boundary_seq = max_room_seq.max(source_max_seq);
+
         let checkpoint = Checkpoint {
             id: CheckpointId::new(),
             room_id: self.summary.id,
@@ -28,34 +89,52 @@ impl RoomActor {
             title,
             summary,
             source_message_ids,
-            boundary_seq: self.messages.last().map_or(0, |m| m.seq),
+            boundary_seq,
             resets_context: kind.resets_context(),
-            ai_provenance: None,
+            ai_provenance,
             resolved_at: None,
             created_at: Utc::now(),
         };
         self.repo.save_checkpoint(&checkpoint).await?;
         self.checkpoints.push(checkpoint.clone());
-        let boundary = checkpoint
-            .source_message_ids
-            .iter()
-            .filter_map(|id| self.messages.iter().find(|message| message.id == *id))
-            .map(|message| message.seq)
-            .max()
-            .unwrap_or(0);
         if checkpoint.resets_context {
             for cursor in self.context_cursor_by_agent.values_mut() {
                 cursor.checkpoint_id = Some(checkpoint.id);
                 cursor.round_id = checkpoint.round_id;
-                cursor.last_seen_seq = cursor.last_seen_seq.max(boundary);
+                cursor.last_seen_seq = cursor.last_seen_seq.max(checkpoint.boundary_seq);
             }
         }
-        self.emit(veon_protocol::WsEvent::CheckpointCreated(
+        self.emit(WsEvent::CheckpointCreated(
             veon_protocol::CheckpointCreatedPayload {
                 checkpoint: checkpoint.clone(),
             },
         ));
         Ok(checkpoint)
+    }
+
+    pub(super) async fn on_resolve_checkpoint(
+        &mut self,
+        checkpoint_id: CheckpointId,
+    ) -> Result<Checkpoint, ServerError> {
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
+        }
+        let Some(existing) = self
+            .checkpoints
+            .iter_mut()
+            .find(|item| item.id == checkpoint_id)
+        else {
+            return Err(ServerError::NotFound(format!(
+                "checkpoint {checkpoint_id} not found"
+            )));
+        };
+        if existing.resolved_at.is_none() {
+            existing.resolved_at = Some(Utc::now());
+        }
+        let updated = existing.clone();
+        self.repo.save_checkpoint(&updated).await?;
+        self.emit(WsEvent::CheckpointUpdated(updated.clone()));
+        Ok(updated)
     }
 
     pub(super) fn active_pinned_checkpoints(&self, round_id: u32) -> Vec<Checkpoint> {
@@ -71,12 +150,19 @@ impl RoomActor {
     }
 
     pub(super) fn active_decision_baseline(&self) -> Vec<DecisionRecord> {
-        self.decisions
-            .iter()
-            .filter(|decision| {
-                !matches!(decision.status, veon_protocol::DecisionStatus::Superseded)
-            })
-            .cloned()
-            .collect()
+        let mut baseline = Vec::new();
+        for decision in &self.inherited_decisions {
+            if decision.status.is_effective_baseline() {
+                baseline.push(decision.clone());
+            }
+        }
+        for decision in &self.decisions {
+            if decision.status.is_effective_baseline()
+                && !baseline.iter().any(|existing| existing.id == decision.id)
+            {
+                baseline.push(decision.clone());
+            }
+        }
+        baseline
     }
 }

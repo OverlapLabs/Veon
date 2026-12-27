@@ -1,9 +1,10 @@
 use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
-    ContextPacket, DecisionAckPayload, DecisionRecord, DeviceId, MessageAttachment, ParticipantId,
-    ParticipantSummary, ProjectId, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId,
-    WorkItemId, WsEnvelope,
+    Checkpoint, CheckpointId, ContextPacket, CreateCheckpointRequest, DecisionAckPayload,
+    DecisionRecord, DeviceId, EvidenceRecord, MessageAttachment, ParticipantId, ParticipantSummary,
+    ProjectId, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload,
+    TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UserId, WorkItemId,
+    WsEnvelope,
 };
 
 use crate::actor::command::{Reply, RoomCommand};
@@ -136,6 +137,38 @@ impl RoomActorHandle {
         self.call(|reply| RoomCommand::LinkProject {
             project_id,
             work_item_id,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn set_upstream_context(
+        &self,
+        inherited_decisions: Vec<DecisionRecord>,
+        upstream_evidences: Vec<EvidenceRecord>,
+    ) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::SetUpstreamContext {
+            inherited_decisions,
+            upstream_evidences,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn create_checkpoint(
+        &self,
+        request: CreateCheckpointRequest,
+    ) -> Result<Checkpoint, ServerError> {
+        self.call(|reply| RoomCommand::CreateCheckpoint { request, reply })
+            .await
+    }
+
+    pub async fn resolve_checkpoint(
+        &self,
+        checkpoint_id: CheckpointId,
+    ) -> Result<Checkpoint, ServerError> {
+        self.call(|reply| RoomCommand::ResolveCheckpoint {
+            checkpoint_id,
             reply,
         })
         .await
