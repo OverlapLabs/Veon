@@ -57,6 +57,7 @@ interface RightDrawerProps {
   onToggleAgentDormant: (agent: ParticipantSummary) => Promise<void>;
   onResetAgentSession: (agent: ParticipantSummary) => Promise<void>;
   onDetachAgent: (agent: ParticipantSummary) => void;
+  onTakeDecision: (decision: DecisionRecord) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
@@ -84,6 +85,7 @@ export function RightDrawer({
   onToggleAgentDormant,
   onResetAgentSession,
   onDetachAgent,
+  onTakeDecision,
   onOpenDraftModal,
   onDecisionSaved,
   onCheckpointSaved,
@@ -476,6 +478,7 @@ export function RightDrawer({
             focus={decisionFocus}
             snapshot={snapshot}
             currentUserId={currentUserId}
+            onTakeDecision={onTakeDecision}
             onOpenDraftModal={onOpenDraftModal}
             onDecisionSaved={onDecisionSaved}
             onGenerateRoadmapPatch={onGenerateRoadmapPatch}

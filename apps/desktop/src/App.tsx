@@ -19,6 +19,8 @@ import { RightDrawer } from './components/RightDrawer';
 import { RoadmapPatchModal } from './components/RoadmapPatchModal';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
+import { TakeawayDialog, type TakeawaySeed } from './components/TakeawayDialog';
+import { decisionSourceText, messageSources } from './utils/takeaway';
 import { SettingsView } from './components/SettingsView';
 import { useVeonStore } from './store/useVeonStore';
 import type {
@@ -51,6 +53,7 @@ export function App() {
     participant: ParticipantSummary;
     context?: ContextPacket;
   } | null>(null);
+  const [takeaway, setTakeaway] = useState<TakeawaySeed | null>(null);
   const [draftModalSeed, setDraftModalSeed] = useState<DecisionDraftModalSeed | null>(null);
   const [roomPatchReview, setRoomPatchReview] = useState<{
     decision: DecisionRecord;
@@ -81,6 +84,7 @@ export function App() {
     setSelectedAgentId(null);
     setPendingMention(null);
     setDraftModalSeed(null);
+    setTakeaway(null);
     setDecisionFocus(null);
   }, [store.activeRoomId]);
 
@@ -322,6 +326,10 @@ export function App() {
                   onOpenInviteTeammate={() => void handleInviteTeammate()}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
+                  onTake={(messages, onDone) => {
+                    const roomId = activeSnapshot.room.id;
+                    setTakeaway({ roomId, sources: messageSources(messages, activeSnapshot.participants, roomId), onDone });
+                  }}
                   onSelectDecisionSource={selectDecisionSource}
                   onResolveCheckpoint={(checkpointId) => {
                     void veonClient
@@ -435,6 +443,9 @@ export function App() {
                 }
                 void store.unmountSession(activeSnapshot.room.id, agent.id);
               }}
+              onTakeDecision={(decision) => setTakeaway({
+                roomId: activeSnapshot.room.id, sources: [decisionSourceText(decision)],
+              })}
               onOpenDraftModal={(decision?: DecisionRecord) => {
                 if (decision) {
                   setDraftModalSeed({ roomId: decision.room_id, existingDecision: decision });
@@ -558,6 +569,12 @@ export function App() {
           }}
           onClose={() => setEditingAgent(null)}
         />
+      )}
+
+      {takeaway && activeSnapshot && takeaway.roomId === activeSnapshot.room.id && (
+        <TakeawayDialog seed={takeaway} participants={activeSnapshot.participants} userId={currentUser.user_id}
+          deviceId={store.connection.device_id} sessions={store.localSessions} onToast={store.showToast}
+          onClose={() => setTakeaway(null)} />
       )}
 
       {draftModalSeed && activeSnapshot && decisionAgent && draftModalSeed.roomId === activeSnapshot.room.id && (

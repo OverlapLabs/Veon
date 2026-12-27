@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -29,6 +30,7 @@ interface DrawerDecisionsTabProps {
   snapshot: RoomSnapshotPayload;
   focus: { id: string } | null;
   currentUserId: string;
+  onTakeDecision: (decision: DecisionRecord) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onGenerateRoadmapPatch?: (decision: DecisionRecord) => void;
@@ -39,6 +41,7 @@ export function DrawerDecisionsTab({
   snapshot,
   focus,
   currentUserId,
+  onTakeDecision,
   onOpenDraftModal,
   onDecisionSaved,
   onGenerateRoadmapPatch,
@@ -388,6 +391,9 @@ export function DrawerDecisionsTab({
                 )}
 
                 <div className="decision-action-row">
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onTakeDecision(d)}>
+                    <ArrowUpRight size={13} />带回我的 Agent
+                  </button>
                   {d.status === 'draft' && !isArchived && (
                     <button
                       type="button"

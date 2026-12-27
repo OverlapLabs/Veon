@@ -810,6 +810,14 @@ export const veonClient = {
     sendBrowserEvent({ type: 'room_unsubscribe', payload: { room_id: roomId } });
   },
 
+  async sendLocalHandoff(
+    roomId: string, participantId: string, expectedSessionId: string, requestId: string, text: string,
+  ): Promise<import('../utils/takeaway').LocalDelivery> {
+    // Never route a personal prompt through the browser's HTTP/WebSocket fallback.
+    if (!isTauriRuntime()) return 'manual';
+    return invoke('send_local_handoff', { roomId, participantId, expectedSessionId, requestId, text });
+  },
+
   async sendMessage(
     roomId: string,
     content: string,

@@ -69,6 +69,7 @@ interface MessageFeedProps {
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
+  onTake: (messages: RoomMessage[], onDone?: () => void) => void;
   onSelectDecisionSource: (messages: RoomMessage[]) => void;
   onResolveCheckpoint?: (checkpointId: string) => void;
   onStopTurn: (target?: StopTurnTarget) => Promise<void>;
@@ -239,6 +240,7 @@ export function MessageFeed({
   onOpenInviteTeammate,
   onOpenInviteAgent,
   onReplyToAgent,
+  onTake,
   onSelectDecisionSource,
   onResolveCheckpoint,
   onStopTurn,
@@ -1187,7 +1189,7 @@ export function MessageFeed({
     const attachments = msg.attachments ?? [];
     const hasAttachments = attachments.length > 0;
     const showReplyAgentBtn = Boolean(mentionsCurrentUser && isAgent && sender);
-    const selectable = msg.kind === 'chat' && hasText && !msg.is_interrupted && !isArchived;
+    const selectable = msg.kind === 'chat' && hasText && !msg.is_interrupted;
     const choosing = selectable && selectedIds !== null;
     const useAgentReplyCard = isAgent && msg.kind === 'chat' && !msg.is_interrupted && hasText;
 
@@ -1315,9 +1317,9 @@ export function MessageFeed({
             </>
           )}
           {selectable && !selectedIds && (
-            <MessageActions message={msg} onSelect={() => toggleMessage(msg.id)}
-              onReply={showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
-              onDraft={onSelectDecisionSource} />
+            <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
+              onReply={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
+              onDraft={isArchived ? undefined : onSelectDecisionSource} />
           )}
         </div>
       </article>
@@ -1611,7 +1613,7 @@ export function MessageFeed({
       )}
 
       {selectedIds && (
-        <SelectionBar messages={selectedMessages} onCancel={() => setSelectedIds(null)}
+        <SelectionBar messages={selectedMessages} onTake={onTake} onCancel={() => setSelectedIds(null)}
           onDraft={isArchived ? undefined : onSelectDecisionSource} />
       )}
 

@@ -1,9 +1,10 @@
-import { CheckSquare, Ellipsis, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, CheckSquare, Ellipsis, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { RoomMessage } from '../types/protocol';
 import { useDisclosure } from '../utils/useDisclosure';
 
 interface Actions {
+  onTake: (messages: RoomMessage[], onDone?: () => void) => void;
   onDraft?: (messages: RoomMessage[]) => void;
 }
 
@@ -13,7 +14,7 @@ interface MessageActionsProps extends Actions {
   onReply?: () => void;
 }
 
-export function MessageActions({ message, onSelect, onReply, onDraft }: MessageActionsProps) {
+export function MessageActions({ message, onSelect, onReply, onTake, onDraft }: MessageActionsProps) {
   const { rootRef, triggerRef, toggle, open, close } = useDisclosure();
   const id = useId();
   const [above, setAbove] = useState(false);
@@ -42,6 +43,9 @@ export function MessageActions({ message, onSelect, onReply, onDraft }: MessageA
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSelect(); }}>
             <CheckSquare size={15} />多选
           </button>
+          <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onTake([message]); }}>
+            <ArrowUpRight size={15} />带回我的 Agent
+          </button>
           {onDraft && (
             <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onDraft([message]); }}>
               <Sparkles size={15} />提炼为决策
@@ -53,7 +57,7 @@ export function MessageActions({ message, onSelect, onReply, onDraft }: MessageA
   );
 }
 
-export function SelectionBar({ messages, onCancel, onDraft }: Actions & {
+export function SelectionBar({ messages, onCancel, onTake, onDraft }: Actions & {
   messages: RoomMessage[];
   onCancel: () => void;
 }) {
@@ -69,9 +73,13 @@ export function SelectionBar({ messages, onCancel, onDraft }: Actions & {
   return (
     <div className="message-selection" role="group" aria-label="所选消息操作">
       <span aria-live="polite">已选 {messages.length} 条</span>
-      {onDraft && <button type="button" className="btn btn-secondary btn-sm"
+      <button type="button" className="btn btn-primary btn-sm" title="带回我的 Agent" aria-label="带回我的 Agent"
+        disabled={!messages.length} onClick={() => onTake(messages, onCancel)}>
+        <ArrowUpRight size={15} /><span>带回我的 Agent</span>
+      </button>
+      {onDraft && <button type="button" className="btn btn-secondary btn-sm" title="提炼为决策" aria-label="提炼为决策"
         disabled={!messages.length} onClick={() => onDraft(messages)}>
-        <Sparkles size={14} />提炼为决策
+        <Sparkles size={14} /><span>提炼为决策</span>
       </button>}
       <button type="button" className="icon-btn" title="取消多选" aria-label="取消多选" onClick={onCancel}>
         <X size={16} />
