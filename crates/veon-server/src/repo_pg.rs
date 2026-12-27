@@ -17,8 +17,8 @@ use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
 use crate::repo::{
-    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, RoadmapPatchBackup,
-    RoomRepository, TaskRoomCreation,
+    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, DraftWrite,
+    RoadmapPatchBackup, RoomRepository, TaskRoomCreation,
 };
 use crate::repo_pg_codec::{auth_mode_str, capability_str, parse_room_mode, parse_room_state};
 use crate::repo_pg_read::{
@@ -222,8 +222,8 @@ impl RoomRepository for PgRoomRepository {
         repo_pg_write::append_message(&mut *self.pool.acquire().await?, message).await
     }
 
-    async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError> {
-        repo_pg_decisions::save_decision(&self.pool, decision).await
+    async fn save_draft(&self, change: DraftWrite<'_>) -> Result<(), ServerError> {
+        repo_pg_decisions::save_draft(&self.pool, change).await
     }
 
     async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError> {

@@ -18,8 +18,8 @@ use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
 use crate::repo::{
-    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, RoadmapPatchBackup,
-    RoomRepository, TaskRoomCreation,
+    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, DraftWrite,
+    RoadmapPatchBackup, RoomRepository, TaskRoomCreation,
 };
 
 type Creations = HashMap<(UserId, RoomCreationId), RoomId>;
@@ -184,13 +184,8 @@ impl RoomRepository for InMemoryRoomRepository {
         Ok(())
     }
 
-    async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError> {
-        let mut guard = self.rooms.write().await;
-        let snap = guard
-            .get_mut(&decision.room_id)
-            .ok_or_else(|| ServerError::NotFound(format!("room {} not found", decision.room_id)))?;
-        room_writes::decision(snap, decision);
-        Ok(())
+    async fn save_draft(&self, change: DraftWrite<'_>) -> Result<(), ServerError> {
+        room_writes::save_draft(&mut *self.rooms.write().await, change)
     }
 
     async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError> {

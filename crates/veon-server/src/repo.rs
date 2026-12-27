@@ -126,6 +126,20 @@ impl DecisionConfirmation<'_> {
     }
 }
 
+/// A missing prior draft always means insert only. Signatures and review
+/// positions can change without advancing the draft revision.
+#[derive(Clone, Copy)]
+pub struct DraftWrite<'a> {
+    pub previous: Option<&'a DecisionRecord>,
+    pub draft: &'a DecisionRecord,
+}
+
+impl DraftWrite<'_> {
+    pub(crate) fn conflict() -> ServerError {
+        ServerError::Conflict("草案记录已变化，请刷新后核对。".into())
+    }
+}
+
 /// Append one assessment to a confirmed revision. Never replace its handoff receipts.
 #[derive(Clone, Copy)]
 pub struct Assessment<'a> {
@@ -184,7 +198,7 @@ pub trait RoomRepository: Send + Sync {
     async fn save_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), ServerError>;
     async fn save_turn_run(&self, turn: &TurnRun) -> Result<(), ServerError>;
     async fn append_message(&self, message: &RoomMessage) -> Result<(), ServerError>;
-    async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError>;
+    async fn save_draft(&self, change: DraftWrite<'_>) -> Result<(), ServerError>;
     async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError>;
     async fn assess_decision(&self, change: Assessment<'_>) -> Result<(), ServerError>;
     async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError>;

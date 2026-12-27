@@ -7,6 +7,7 @@ use veon_protocol::{
 use crate::actor::decision_lifecycle::default_decision_title;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
+use crate::repo::DraftWrite;
 
 impl RoomActor {
     pub(super) async fn on_create_decision(
@@ -192,7 +193,12 @@ impl RoomActor {
     }
 
     async fn save_draft(&mut self, record: DecisionRecord) -> Result<DecisionRecord, ServerError> {
-        self.repo.save_decision(&record).await?;
+        self.repo
+            .save_draft(DraftWrite {
+                previous: self.decisions.iter().find(|d| d.id == record.id),
+                draft: &record,
+            })
+            .await?;
         if let Some(current) = self.decisions.iter_mut().find(|d| d.id == record.id) {
             current.clone_from(&record);
         } else {

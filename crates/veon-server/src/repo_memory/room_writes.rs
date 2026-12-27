@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::error::ServerError;
-use crate::repo::{DecisionConfirmation, DiscussionCreation, TaskRoomCreation};
+use crate::repo::{DecisionConfirmation, DiscussionCreation, DraftWrite, TaskRoomCreation};
 use veon_protocol::{
     Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, ParticipantKind,
     ParticipantStatus, ParticipantSummary, ProjectId, ProjectSnapshot, RoomId, RoomInvite,
@@ -130,7 +130,34 @@ pub(super) fn message(snap: &mut RoomSnapshotPayload, message: &RoomMessage) {
     snap.messages.push(message.clone());
 }
 
-pub(super) fn decision(snap: &mut RoomSnapshotPayload, decision: &DecisionRecord) {
+pub(super) fn save_draft(
+    rooms: &mut HashMap<RoomId, RoomSnapshotPayload>,
+    change: DraftWrite<'_>,
+) -> Result<(), ServerError> {
+    let next = change.draft;
+    if change.previous.is_none()
+        && rooms
+            .values()
+            .any(|room| room.decisions.iter().any(|d| d.id == next.id))
+    {
+        return Err(DraftWrite::conflict());
+    }
+    let room = rooms
+        .get_mut(&next.room_id)
+        .ok_or_else(DraftWrite::conflict)?;
+    let stored = room.decisions.iter().find(|d| d.id == next.id);
+    if stored != change.previous
+        || stored.is_some_and(|d| {
+            d.status != DecisionStatus::Draft || d.author_user_id != next.author_user_id
+        })
+    {
+        return Err(DraftWrite::conflict());
+    }
+    decision(room, next);
+    Ok(())
+}
+
+fn decision(snap: &mut RoomSnapshotPayload, decision: &DecisionRecord) {
     if let Some(existing) = snap.decisions.iter_mut().find(|d| d.id == decision.id) {
         *existing = decision.clone();
     } else {
@@ -148,6 +175,9 @@ pub(super) fn confirm(
         d.id == next.id
             && d.status == DecisionStatus::Draft
             && d.draft_revision == next.draft_revision
+            && d.approved_by_user_ids
+                .iter()
+                .all(|id| next.approved_by_user_ids.contains(id))
     }) || snap.messages.last().map_or(0, |m| m.seq) != change.checkpoint.boundary_seq
     {
         return Err(DecisionConfirmation::conflict());

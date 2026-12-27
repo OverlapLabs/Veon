@@ -4,7 +4,7 @@ use uuid::Uuid;
 use veon_protocol::{CheckpointId, DecisionId, DecisionRecord, EvidenceRecord, UserId};
 
 use crate::error::ServerError;
-use crate::repo::{Assessment, DecisionConfirmation};
+use crate::repo::{Assessment, DecisionConfirmation, DraftWrite};
 use crate::repo_pg_codec::{decision_kind_str, decision_status_str, verification_status_str};
 use crate::repo_pg_write;
 
@@ -17,11 +17,17 @@ pub(crate) async fn confirm_decision(
     let next = change.decision;
     let draft = sqlx::query(
         "SELECT id FROM decisions WHERE id=$1 AND room_id=$2 AND status='draft'
-            AND draft_revision=$3 FOR UPDATE",
+            AND draft_revision=$3 AND approved_by_user_ids <@ $4 FOR UPDATE",
     )
     .bind(next.id.as_uuid())
     .bind(next.room_id.as_uuid())
     .bind(i64::from(next.draft_revision))
+    .bind(
+        next.approved_by_user_ids
+            .iter()
+            .map(|id| id.as_uuid())
+            .collect::<Vec<_>>(),
+    )
     .fetch_optional(&mut *tx)
     .await?;
     if draft.is_none() {
@@ -41,7 +47,10 @@ pub(crate) async fn confirm_decision(
         }
     }
     repo_pg_write::save_checkpoint(&mut *tx, change.checkpoint).await?;
-    write_decision(&mut tx, next).await?;
+    upsert_decision_row(&mut tx, next, true).await?;
+    for ack in &next.acks {
+        repo_pg_write::update_decision_ack(&mut *tx, next.id, ack).await?;
+    }
     // A concurrent room writer may have claimed the reviewed sequence. Propagate
     // that conflict without committing a seal, a replacement or any invitation.
     repo_pg_write::append_message(&mut tx, change.message)
@@ -56,30 +65,39 @@ pub(crate) async fn confirm_decision(
     Ok(())
 }
 
-pub(crate) async fn save_decision(
-    pool: &PgPool,
-    decision: &DecisionRecord,
-) -> Result<(), ServerError> {
+pub(crate) async fn save_draft(pool: &PgPool, change: DraftWrite<'_>) -> Result<(), ServerError> {
     let mut tx = pool.begin().await?;
-    write_decision(&mut tx, decision).await?;
-    tx.commit().await?;
-    Ok(())
-}
-
-async fn write_decision(
-    tx: &mut Transaction<'_, Postgres>,
-    decision: &DecisionRecord,
-) -> Result<(), ServerError> {
-    upsert_decision_row(tx, decision).await?;
-    for ack in &decision.acks {
-        repo_pg_write::update_decision_ack(&mut **tx, decision.id, ack).await?;
+    if let Some(prior) = change.previous {
+        let reviewers: Vec<_> = prior
+            .approved_by_user_ids
+            .iter()
+            .map(|id| id.as_uuid())
+            .collect();
+        let locked = sqlx::query(
+            "SELECT id FROM decisions WHERE id=$1 AND room_id=$2 AND status='draft'
+             AND draft_revision=$3 AND approved_by_user_ids=$4
+             AND discussion_review IS NOT DISTINCT FROM $5 FOR UPDATE",
+        )
+        .bind(change.draft.id.as_uuid())
+        .bind(change.draft.room_id.as_uuid())
+        .bind(i64::from(prior.draft_revision))
+        .bind(reviewers)
+        .bind(prior.discussion_review.as_ref().map(Json))
+        .fetch_optional(&mut *tx)
+        .await?;
+        if locked.is_none() {
+            return Err(DraftWrite::conflict());
+        }
     }
+    upsert_decision_row(&mut tx, change.draft, change.previous.is_some()).await?;
+    tx.commit().await?;
     Ok(())
 }
 
 async fn upsert_decision_row(
     tx: &mut Transaction<'_, Postgres>,
     d: &DecisionRecord,
+    replace: bool,
 ) -> Result<(), ServerError> {
     let source_ids: Vec<Uuid> = d.source_message_ids.iter().map(|x| x.as_uuid()).collect();
     let ev_ids: Vec<Uuid> = d.evidence_refs.iter().map(|x| x.as_uuid()).collect();
@@ -89,7 +107,7 @@ async fn upsert_decision_row(
         .map(|x| x.as_uuid())
         .collect();
     let app_ids: Vec<Uuid> = d.approved_by_user_ids.iter().map(|x| x.as_uuid()).collect();
-    sqlx::query(
+    let updated = sqlx::query(
         "INSERT INTO decisions (
              id, room_id, author_user_id, title, content, decision_kind, source_message_ids,
              selected_proposals, discussion_summary, agent_conclusions, referenced_files, version,
@@ -113,7 +131,9 @@ async fn upsert_decision_row(
              confirmed_by_user_id = EXCLUDED.confirmed_by_user_id, confirmed_at = EXCLUDED.confirmed_at,
              emergency_override = EXCLUDED.emergency_override, emergency_reason = EXCLUDED.emergency_reason,
              verification_status = EXCLUDED.verification_status, draft_revision = EXCLUDED.draft_revision,
-             discussion_review = EXCLUDED.discussion_review",
+             discussion_review = EXCLUDED.discussion_review
+         WHERE $31 AND decisions.room_id=EXCLUDED.room_id
+           AND decisions.author_user_id=EXCLUDED.author_user_id AND decisions.status='draft'",
     )
     .bind(d.id.as_uuid())
     .bind(d.room_id.as_uuid())
@@ -145,8 +165,12 @@ async fn upsert_decision_row(
     .bind(d.created_at)
     .bind(i64::from(d.draft_revision))
     .bind(d.discussion_review.as_ref().map(Json))
+    .bind(replace)
     .execute(&mut **tx)
     .await?;
+    if updated.rows_affected() != 1 {
+        return Err(DraftWrite::conflict());
+    }
     Ok(())
 }
 
