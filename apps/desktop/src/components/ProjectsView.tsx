@@ -25,6 +25,7 @@ import type {
   RoomSummary,
   UpdateWorkItemRequest,
 } from '../types/protocol';
+import { progressPercent, workItemProgress, type ProgressCounts } from '../utils/workItemProgress';
 import { RoadmapPatchModal } from './RoadmapPatchModal';
 import { WORK_ITEM_STATUS_LABEL, WorkItemCard } from './WorkItemCard';
 
@@ -165,33 +166,10 @@ export function ProjectsView({
     await loadSnapshot(projectId);
   };
 
-  const executionProgress = useMemo(() => {
-    if (!snapshot || snapshot.work_items.length === 0) return 0;
-    const complete = snapshot.work_items.filter((item) =>
-      ['in_review', 'verified', 'cancelled'].includes(item.status),
-    ).length;
-    return Math.round((complete / snapshot.work_items.length) * 100);
-  }, [snapshot]);
-
-  const verificationProgress = useMemo(() => {
-    if (!snapshot || snapshot.work_items.length === 0) return 0;
-    const verified = snapshot.work_items.filter((item) => item.status === 'verified').length;
-    return Math.round((verified / snapshot.work_items.length) * 100);
-  }, [snapshot]);
-
-  const workItemsByMilestone = useMemo(() => {
-    const counts: Record<string, { total: number; executed: number; verified: number }> = {};
-    if (!snapshot) return counts;
-    for (const item of snapshot.work_items) {
-      if (!item.milestone_id) continue;
-      const cur = counts[item.milestone_id] ?? { total: 0, executed: 0, verified: 0 };
-      cur.total += 1;
-      if (['in_review', 'verified', 'cancelled'].includes(item.status)) cur.executed += 1;
-      if (item.status === 'verified') cur.verified += 1;
-      counts[item.milestone_id] = cur;
-    }
-    return counts;
-  }, [snapshot]);
+  const { project: progress, milestones: workItemsByMilestone } = useMemo(
+    () => workItemProgress(snapshot?.work_items ?? []),
+    [snapshot?.work_items],
+  );
 
   const workItemById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -322,7 +300,9 @@ export function ProjectsView({
     try {
       const result = await veonClient.updateWorkItem(selectedProjectId, workItemId, request);
       setSnapshot(result.snapshot);
-      if (request.status && !request.title && !request.target_outcome) {
+      if (request.manual_signoff) {
+        onToast('success', '已记录人工验收，工单已通过验收');
+      } else if (request.status && !request.title && !request.target_outcome) {
         onToast('success', `工单状态已更新为「${WORK_ITEM_STATUS_LABEL[request.status]}」`);
       } else {
         onToast('success', '工单已更新');
@@ -573,10 +553,24 @@ export function ProjectsView({
 
             {activeView === 'roadmap' ? (
               <>
-                <section className="project-progress-grid" aria-label="项目进度">
-                  <ProgressCard label="执行完成度" value={executionProgress} tone="blue" />
-                  <ProgressCard label="验收完成度" value={verificationProgress} tone="green" />
-                </section>
+                {progress.total > 0 ? (
+                  <section className="project-progress-grid" aria-label="项目进度">
+                    <ProgressCard
+                      label="执行完成度"
+                      done={progress.executed}
+                      total={progress.total}
+                      tone="blue"
+                    />
+                    <ProgressCard
+                      label="验收完成度"
+                      done={progress.verified}
+                      total={progress.total}
+                      tone="green"
+                    />
+                  </section>
+                ) : (
+                  <div className="section-empty-hint">{workItemCountLabel(progress)}</div>
+                )}
 
                 <section className="project-section">
                   <div className="section-heading">
@@ -688,26 +682,16 @@ export function ProjectsView({
                   </div>
 
                   {snapshot.milestones.map((milestone) => {
-                    const stats = workItemsByMilestone[milestone.id];
-                    const execPct =
-                      stats && stats.total > 0
-                        ? Math.round((stats.executed / stats.total) * 100)
-                        : 0;
-                    const verifyPct =
-                      stats && stats.total > 0
-                        ? Math.round((stats.verified / stats.total) * 100)
-                        : 0;
+                    const stats = workItemsByMilestone.get(milestone.id);
+                    const execPct = stats ? progressPercent(stats.executed, stats.total) : 0;
+                    const verifyPct = stats ? progressPercent(stats.verified, stats.total) : 0;
                     return (
                       <article className="roadmap-card" key={milestone.id}>
                         <div className="roadmap-card-head">
                           <strong>{milestone.title}</strong>
                           <span className="work-meta-badge milestone">
                             <Flag size={11} />
-                            <span>
-                              {stats
-                                ? `${stats.total} 项工单 · 执行 ${execPct}% · 验收 ${verifyPct}%`
-                                : '0 项工单'}
-                            </span>
+                            <span>{workItemCountLabel(stats)}</span>
                           </span>
                         </div>
                         <p>{milestone.target_outcome}</p>
@@ -797,7 +781,7 @@ export function ProjectsView({
                       <span className="eyebrow">WORK ITEMS</span>
                       <h2>功能工单</h2>
                     </div>
-                    <span className="muted">{snapshot.work_items.length} 项</span>
+                    <span className="muted">{workItemCountLabel(progress)}</span>
                   </div>
 
                   <div className="work-item-list">
@@ -1085,19 +1069,30 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
+function workItemCountLabel(counts?: ProgressCounts) {
+  if (!counts || (!counts.total && !counts.cancelled)) return '暂无工单';
+  if (!counts.total) return `全部 ${counts.cancelled} 项工单已取消`;
+  return counts.cancelled
+    ? `${counts.total} 项计入进度 · ${counts.cancelled} 项已取消`
+    : `${counts.total} 项工单`;
+}
+
 function ProgressCard({
   label,
-  value,
+  done,
+  total,
   tone,
 }: {
   label: string;
-  value: number;
+  done: number;
+  total: number;
   tone: 'blue' | 'green';
 }) {
+  const value = progressPercent(done, total);
   return (
     <div className="progress-card">
       <div>
-        <span>{label}</span>
+        <span>{label} · {done}/{total}</span>
         <strong>{value}%</strong>
       </div>
       <div className={`progress-track ${tone}`}>

@@ -26,6 +26,7 @@ import type {
   WorkItem,
   WorkItemStatus,
 } from '../types/protocol';
+import { isVerifiedEvidence, scopeChanged } from '../utils/workItemProgress';
 
 export const WORK_ITEM_STATUSES: Array<{ value: WorkItemStatus; label: string }> = [
   { value: 'backlog', label: '待排期' },
@@ -98,7 +99,7 @@ export function WorkItemCard({
   const [draftDeps, setDraftDeps] = useState<string[]>(item.depends_on_work_item_ids);
   const [selectedRoomId, setSelectedRoomId] = useState('');
   const [evidenceOpen, setEvidenceOpen] = useState(false);
-  const [evKind, setEvKind] = useState('test_pass');
+  const [evKind, setEvKind] = useState('human_signoff');
   const [evRef, setEvRef] = useState('');
   const [evSummary, setEvSummary] = useState('');
   const [evSubmitting, setEvSubmitting] = useState(false);
@@ -134,9 +135,16 @@ export function WorkItemCard({
     item.uncertainty,
   ]);
 
-  const hasVerifiedEvidence = item.verification_evidences.some(
-    (ev) => ev.verification_status === 'verified',
-  );
+  const verifiedCount = item.verification_evidences.filter(isVerifiedEvidence).length;
+  const hasEvidence = verifiedCount > 0;
+  const manual = evKind === 'human_signoff';
+  const criteria = draftCriteriaText.split('\n').map((line) => line.trim()).filter(Boolean);
+  const needsReview = isEditing && scopeChanged(item, draftOutcome, criteria);
+  const canVerify = hasEvidence && !needsReview;
+  const editedStatus = draftStatus === 'verified' && !canVerify ? 'in_review' : draftStatus;
+  const canSubmitEvidence = !evSubmitting && !saving && !isEditing && !!evSummary.trim() &&
+    item.status !== 'cancelled' && (manual || !!evRef.trim());
+
   const otherWorkItems = allWorkItems.filter((w) => w.id !== item.id);
   const workItemTitleMap = new Map(allWorkItems.map((w) => [w.id, w.title]));
 
@@ -153,24 +161,38 @@ export function WorkItemCard({
     setStatusSaving(true);
     try {
       await onUpdate(item.id, { status: nextStatus });
+    } catch {
+      // ProjectsView reports the error and keeps the saved status.
     } finally {
       setStatusSaving(false);
     }
   };
 
   const handleAddEvidenceSubmit = async () => {
-    if (!evRef.trim() || !evSummary.trim() || evSubmitting) return;
+    if (!canSubmitEvidence) return;
     setEvSubmitting(true);
     try {
-      await onAddEvidence(item.id, {
-        kind: evKind,
-        reference: evRef.trim(),
-        summary: evSummary.trim(),
-        verification_status: 'verified',
-      });
+      if (manual) {
+        // Include the scope the reviewer saw so a stale view cannot sign off changed criteria.
+        await onUpdate(item.id, {
+          status: 'verified',
+          manual_signoff: evSummary.trim(),
+          target_outcome: item.target_outcome,
+          acceptance_criteria: item.acceptance_criteria,
+        });
+      } else {
+        await onAddEvidence(item.id, {
+          kind: evKind,
+          reference: evRef.trim(),
+          summary: evSummary.trim(),
+          verification_status: 'verified',
+        });
+      }
       setEvRef('');
       setEvSummary('');
       setEvidenceOpen(false);
+    } catch {
+      // Keep the note for retry after the error toast.
     } finally {
       setEvSubmitting(false);
     }
@@ -191,20 +213,22 @@ export function WorkItemCard({
       return;
     }
     setEditError(null);
-    await onUpdate(item.id, {
+    const request: UpdateWorkItemRequest = {
       title: trimmedTitle,
       target_outcome: trimmedOutcome,
-      acceptance_criteria: draftCriteriaText
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean),
-      status: draftStatus,
+      acceptance_criteria: criteria,
+      status: editedStatus,
       uncertainty: draftUncertainty,
       effort_estimate: draftEffort.trim() || undefined,
       depends_on_work_item_ids: draftDeps,
       ...(draftMilestoneId ? { milestone_id: draftMilestoneId } : { clear_milestone: true }),
-    });
-    onToggleEdit();
+    };
+    try {
+      await onUpdate(item.id, request);
+      onToggleEdit();
+    } catch {
+      // Keep the draft open for correction after the error toast.
+    }
   };
 
   return (
@@ -226,7 +250,9 @@ export function WorkItemCard({
         >
           <div className="work-item-title-row">
             <strong>{item.title}</strong>
-            {item.status === 'verified' && <CheckCircle2 size={15} className="verified-icon" />}
+            {item.status === 'verified' && hasEvidence && (
+              <CheckCircle2 size={15} className="verified-icon" />
+            )}
           </div>
           <p>{item.target_outcome}</p>
           <div className="work-item-meta">
@@ -259,14 +285,14 @@ export function WorkItemCard({
               </span>
             )}
             <span
-              className={`work-meta-badge${hasVerifiedEvidence ? ' verified-pill' : ''}`}
+              className={`work-meta-badge${hasEvidence ? ' verified-pill' : ''}`}
               title="已绑定验收证据数"
             >
               <ShieldCheck size={11} />
               <span>
-                {item.verification_evidences.length > 0
-                  ? `${item.verification_evidences.length} 条验收证据`
-                  : '待补验收证据'}
+                {item.status === 'cancelled' ? '不计入进度' : hasEvidence
+                  ? `${verifiedCount} 条有效证据`
+                  : item.verification_evidences.length > 0 ? '待复核' : '待补验收证据'}
               </span>
             </span>
           </div>
@@ -288,7 +314,7 @@ export function WorkItemCard({
             <select
               className={`work-status-select status-${item.status}`}
               value={item.status}
-              disabled={statusSaving || saving}
+              disabled={statusSaving || saving || isEditing}
               aria-label={`变更工单「${item.title}」状态`}
               title="点击切换工单状态"
               onChange={(event) => void handleQuickStatusChange(event.target.value as WorkItemStatus)}
@@ -297,10 +323,10 @@ export function WorkItemCard({
                 <option
                   key={option.value}
                   value={option.value}
-                  disabled={option.value === 'verified' && !hasVerifiedEvidence && item.status !== 'verified'}
+                  disabled={option.value === 'verified' && !hasEvidence}
                 >
-                  {option.value === 'verified' && !hasVerifiedEvidence && item.status !== 'verified'
-                    ? `${option.label}（需先添证据）`
+                  {option.value === 'verified' && !hasEvidence
+                    ? item.status === 'verified' ? '待复核' : '已验收（需有效证据）'
                     : option.label}
                 </option>
               ))}
@@ -312,10 +338,11 @@ export function WorkItemCard({
             type="button"
             className={`btn btn-sm ${evidenceOpen ? 'btn-filter-active' : 'btn-secondary'}`}
             onClick={() => setEvidenceOpen((v) => !v)}
-            title="查看或添加验收证据"
+            title="人工验收或添加证据"
+            aria-expanded={evidenceOpen}
           >
             <ShieldCheck size={12} />
-            <span>证据</span>
+            <span>{item.status === 'verified' || item.status === 'cancelled' ? '证据' : '验收'}</span>
           </button>
 
           <button
@@ -355,55 +382,74 @@ export function WorkItemCard({
               验收证据 ({item.verification_evidences.length})
             </strong>
             <span className="muted" style={{ fontSize: 11.5 }}>
-              须至少绑定 1 条已验证证据才可将工单标记为「已验收」
+              {isEditing ? '请先完成工单编辑'
+                : item.status === 'cancelled' ? '请先恢复工单再验收'
+                : !manual ? '添加有效证据后可将工单标记为已验收'
+                : '人工验收会记录签收人和时间'}
             </span>
           </div>
           {item.verification_evidences.length > 0 && (
             <ul className="evidence-list-v2">
               {item.verification_evidences.map((ev) => (
                 <li key={ev.id}>
-                  <span className="workflow-pill green">{ev.kind}</span>
+                  <span className={`workflow-pill ${isVerifiedEvidence(ev) ? 'green' : 'neutral'}`}>
+                    {ev.kind === 'human_signoff' ? '人工验收' : ev.kind}
+                    {!isVerifiedEvidence(ev) && (ev.verification_status === 'failed' ? ' · 未通过' : ' · 待复核')}
+                  </span>
                   <strong>{ev.summary}</strong>
                   <code>{ev.reference}</code>
+                  <time className="muted" dateTime={ev.created_at}>
+                    {new Date(ev.created_at).toLocaleString('zh-CN')}
+                  </time>
                 </li>
               ))}
             </ul>
           )}
-          <div className="evidence-inline-form">
-            <select
-              className="select"
-              value={evKind}
-              onChange={(e) => setEvKind(e.target.value)}
-            >
-              <option value="test_pass">测试通过 (test_pass)</option>
-              <option value="build_pass">构建通过 (build_pass)</option>
-              <option value="pr_merged">PR 已合并 (pr_merged)</option>
-              <option value="artifact">关键工件 (artifact)</option>
-              <option value="human_signoff">人工验收 (human_signoff)</option>
-              <option value="prod_verified">线上验证 (prod_verified)</option>
-            </select>
-            <input
-              className="input"
-              value={evRef}
-              onChange={(e) => setEvRef(e.target.value)}
-              placeholder="证据引用（测试命令 / PR / Commit）"
-            />
-            <input
-              className="input"
-              value={evSummary}
-              onChange={(e) => setEvSummary(e.target.value)}
-              placeholder="验收结果说明"
-            />
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={evSubmitting || !evRef.trim() || !evSummary.trim()}
-              onClick={() => void handleAddEvidenceSubmit()}
-            >
-              <Plus size={12} />
-              <span>{evSubmitting ? '提交中…' : '添加证据'}</span>
-            </button>
-          </div>
+          {item.status !== 'cancelled' && !isEditing && (
+            <div className={`evidence-inline-form${manual ? ' manual' : ''}`}>
+              <select
+                className="select"
+                value={evKind}
+                aria-label="验收方式"
+                disabled={evSubmitting}
+                onChange={(e) => setEvKind(e.target.value)}
+              >
+                <option value="human_signoff">人工验收</option>
+                <option value="test_pass">测试通过</option>
+                <option value="build_pass">构建通过</option>
+                <option value="pr_merged">PR 已合并</option>
+                <option value="artifact">关键工件</option>
+                <option value="prod_verified">线上验证</option>
+              </select>
+              {!manual && (
+                <input
+                  className="input"
+                  value={evRef}
+                  disabled={evSubmitting}
+                  onChange={(e) => setEvRef(e.target.value)}
+                  aria-label="证据引用"
+                  placeholder="测试命令、PR 或提交"
+                />
+              )}
+              <input
+                className="input"
+                value={evSummary}
+                disabled={evSubmitting}
+                onChange={(e) => setEvSummary(e.target.value)}
+                aria-label="验收说明"
+                placeholder={manual ? '简述你核对的标准和结果' : '验收结果说明'}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!canSubmitEvidence}
+                onClick={() => void handleAddEvidenceSubmit()}
+              >
+                {manual ? <Check size={12} /> : <Plus size={12} />}
+                <span>{evSubmitting ? '提交中…' : manual ? '确认验收' : '添加证据'}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -445,12 +491,16 @@ export function WorkItemCard({
             <label className="form-field">
               <span className="form-field-label">工单状态</span>
               <select
-                value={draftStatus}
+                value={editedStatus}
                 onChange={(event) => setDraftStatus(event.target.value as WorkItemStatus)}
               >
                 {WORK_ITEM_STATUSES.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
+                  <option
+                    key={option.value}
+                    value={option.value}
+                    disabled={option.value === 'verified' && !canVerify}
+                  >
+                    {option.value === 'verified' && !canVerify ? '已验收（需有效证据）' : option.label}
                   </option>
                 ))}
               </select>
@@ -503,6 +553,9 @@ export function WorkItemCard({
                 value={draftCriteriaText}
                 onChange={(e) => setDraftCriteriaText(e.target.value)}
               />
+              {needsReview && hasEvidence && (
+                <span className="muted" role="status">目标或验收标准已变更，保存后原证据需复核。</span>
+              )}
             </label>
 
             {otherWorkItems.length > 0 && (
