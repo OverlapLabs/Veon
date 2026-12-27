@@ -5,6 +5,7 @@ import type { ParticipantSummary, RoomMessage, SynthesizedCheckpoint } from '../
 import { summaryMessages } from '../utils/discussionSummary';
 import { SummarySources } from './SummarySources';
 import { MarkdownMessage } from './MarkdownMessage';
+import { DiscardChanges, useDiscardChanges } from './DiscardChanges';
 
 export interface SummarySeed {
   roomId: string;
@@ -24,12 +25,14 @@ interface Props {
 export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onTake }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<SynthesizedCheckpoint>();
+  const [original, setOriginal] = useState('');
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const summary = draft?.summary.trim() ?? '';
   const disabled = !summary || !draft?.source_message_ids.length || saving;
+  const close = useDiscardChanges(dialog, !!draft && draft.summary !== original, saving, onClose);
 
   useEffect(() => {
     const element = dialog.current!;
@@ -45,7 +48,9 @@ export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onT
       messages: summaryMessages(seed.messages).map((m) => ({ ...m, attachments: [] })),
       participants: seed.participants,
     }, seed.roomId).then((preview) => {
-      if (!ignore) setDraft(preview);
+      if (ignore) return;
+      setOriginal(preview.summary);
+      setDraft(preview);
     }).catch(() => {
       if (!ignore) setError('未能生成小结，请重试。');
     });
@@ -67,14 +72,15 @@ export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onT
 
   return (
     <dialog className="discussion-dialog summary-dialog" aria-labelledby="summary-title" ref={dialog}
-      onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
+      onCancel={(event) => { event.preventDefault(); close.cancel(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) close.requestClose(); }}>
       <div className="modal-card">
         <header className="modal-head">
           <h3 id="summary-title">讨论小结</h3>
-          <button type="button" className="icon-btn" aria-label="关闭" title="关闭" disabled={saving}
-            onClick={onClose}><X size={17} /></button>
+          <button type="button" className="icon-btn" aria-label="关闭" title="关闭 (Esc)" disabled={saving || close.confirming}
+            onClick={close.requestClose}><X size={17} /></button>
         </header>
-        <div className="modal-body">
+        <div className="modal-body" inert={close.confirming} onFocusCapture={close.rememberField}>
           {!draft && !error && <p role="status">正在本地整理…</p>}
           {draft && (
             <>
@@ -96,15 +102,17 @@ export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onT
           {error && <p role="alert">{error}</p>}
           {!draft && error && <button className="btn btn-secondary" onClick={() => setAttempt(attempt + 1)}>重试</button>}
         </div>
-        <footer className="modal-footer">
-          <button type="button" className="btn btn-ghost" disabled={saving} onClick={onClose}>取消</button>
-          <button type="button" className="btn btn-secondary" disabled={disabled} onClick={() => onTake(summary)}>
-            <ArrowUpRight size={15} />仅带回自己
-          </button>
-          <button type="button" className="btn btn-primary" disabled={disabled || archived} onClick={publish}>
-            <Send size={14} />{archived ? '已归档' : saving ? '发布中…' : '发到本群'}
-          </button>
-        </footer>
+        {close.confirming ? <DiscardChanges onResume={close.resume} onDiscard={onClose} /> : (
+          <footer className="modal-footer">
+            <button type="button" className="btn btn-ghost" disabled={saving} onClick={close.requestClose}>取消</button>
+            <button type="button" className="btn btn-secondary" disabled={disabled} onClick={() => onTake(summary)}>
+              <ArrowUpRight size={15} />仅带回自己
+            </button>
+            <button type="button" className="btn btn-primary" disabled={disabled || archived} onClick={publish}>
+              <Send size={14} />{archived ? '已归档' : saving ? '发布中…' : '发到本群'}
+            </button>
+          </footer>
+        )}
       </div>
     </dialog>
   );
