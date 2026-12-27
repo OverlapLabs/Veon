@@ -15,7 +15,8 @@ function TaskLine({ entry, onOpen }: { entry: QueueEntry; onOpen: QueueProps['on
     <button type="button" className={`task-line ${lane}`} onClick={() => onOpen(item.id)}>
       <i aria-hidden="true" />
       <strong>{item.title}</strong>
-      <span>{reason || lanes[lane]}</span>
+      <small>{entry.assignee}</small>
+      <span title={reason || lanes[lane]}>{reason || lanes[lane]}</span>
       <ChevronRight size={14} />
     </button>
   );
@@ -42,13 +43,13 @@ export function WorkQueue({ entries, onOpen }: QueueProps) {
   const [board, setBoard] = useState(false);
   const [filter, setFilter] = useState('');
   const [query, setQuery] = useState('');
-  const visible = entries.filter(({ item, lane }) => (!filter || filter === lane)
-    && item.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = entries.filter(({ item, lane, assignee }) => (!filter || filter === lane)
+    && [item.title, assignee].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const line = (e: QueueEntry) => <TaskLine key={e.item.id} entry={e} onOpen={onOpen} />;
   return (
     <>
       <div className="queue-toolbar">
-        <input className="input" type="search" value={query} aria-label="搜索工单" placeholder="搜索工单"
+        <input className="input" type="search" value={query} aria-label="搜索工单" placeholder="搜索工单或负责人"
           onChange={(event) => setQuery(event.target.value)} />
         <select className="select" aria-label="筛选工单" value={filter} onChange={(event) => setFilter(event.target.value)}>
           <option value="">全部状态</option>

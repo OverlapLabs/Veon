@@ -91,6 +91,8 @@ export function ProjectsView({
 
   const [workItemTitle, setWorkItemTitle] = useState('');
   const [workItemOutcome, setWorkItemOutcome] = useState('');
+  const [workItemOwner, setWorkItemOwner] = useState('');
+  const [workItemDue, setWorkItemDue] = useState('');
   const [workItemMilestoneId, setWorkItemMilestoneId] = useState('');
   const [workItemError, setWorkItemError] = useState<{
     field: 'title' | 'outcome';
@@ -103,7 +105,8 @@ export function ProjectsView({
   const [activeView, setActiveView] = useState<View>('overview');
   const [openedId, setOpenedId] = useState<string | null>(null);
   const main = useRef<HTMLElement | null>(null);
-  const queue = useMemo(() => snapshot ? projectQueue(snapshot) : [], [snapshot]);
+  const today = localDay();
+  const queue = useMemo(() => snapshot ? projectQueue(snapshot, today) : [], [snapshot, today]);
   const opened = queue.find((entry) => entry.item.id === openedId);
   function showView(view: View, itemId: string | null = null) {
     setSettings(false);
@@ -209,6 +212,8 @@ export function ProjectsView({
     setWorkItemTitle('');
     setWorkItemOutcome('');
     setWorkItemMilestoneId('');
+    setWorkItemOwner('');
+    setWorkItemDue('');
     setWorkItemError(null);
   }, [selectedProjectId]);
 
@@ -329,7 +334,8 @@ export function ProjectsView({
       target_outcome: workItemOutcome.trim(),
       acceptance_criteria: [],
       ...(workItemMilestoneId ? { milestone_id: workItemMilestoneId } : {}),
-      owner_user_id: undefined,
+      owner_user_id: workItemOwner || undefined,
+      due_date: workItemDue || undefined,
       uncertainty: 'medium',
       effort_estimate: undefined,
       depends_on_work_item_ids: [],
@@ -340,6 +346,8 @@ export function ProjectsView({
       setWorkItemTitle('');
       setWorkItemOutcome('');
       setWorkItemMilestoneId('');
+      setWorkItemOwner('');
+      setWorkItemDue('');
       setCreateForm(null);
       onToast('success', '功能工单已添加');
     } catch (err) {
@@ -597,7 +605,7 @@ export function ProjectsView({
                   <span>{projectStatuses[snapshot.project.status] ?? '进行中'}</span>
                   {ownerName && <span>负责人 {ownerName}</span>}
                   {snapshot.project.due_date && (
-                    <span className={!access.locked && snapshot.project.due_date < localDay() ? 'overdue' : ''}>
+                    <span className={!access.locked && snapshot.project.due_date < today ? 'overdue' : ''}>
                       {snapshot.project.due_date} 截止
                     </span>
                   )}
@@ -864,6 +872,24 @@ export function ProjectsView({
                           <Plus size={14} /> 添加工单
                         </button>
                       </div>
+                      <details className="milestone-tasks">
+                        <summary>分配负责人和截止日期</summary>
+                        <div className="work-editor-grid">
+                          <label className="form-field">
+                            <span className="form-field-label">工单负责人</span>
+                            <select value={workItemOwner} onChange={(e) => setWorkItemOwner(e.target.value)}>
+                              <option value="">未指派</option>
+                              {snapshot.project.members.map((m) => (
+                                <option key={m.user_id} value={m.user_id}>{m.display_name}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="form-field">
+                            <span className="form-field-label">截止日期</span>
+                            <input type="date" value={workItemDue} onChange={(e) => setWorkItemDue(e.target.value)} />
+                          </label>
+                        </div>
+                      </details>
                       {workItemError && (
                         <div className="form-error-hint" role="alert">
                           <AlertCircle size={14} />
@@ -882,11 +908,13 @@ export function ProjectsView({
                   <section className="work-detail">
                     <button type="button" className="btn btn-ghost btn-sm" autoFocus
                       onClick={() => showView('work')}><ArrowLeft size={14} /> 返回工单</button>
-                      <WorkItemCard
+                    <WorkItemCard
                         key={opened.item.id}
                         item={opened.item}
                         access={access}
-                        waiting={opened.waiting}
+                        entry={opened}
+                        members={snapshot.project.members}
+                        onReviewRevision={() => showView('decisions')}
                         allWorkItems={snapshot.work_items}
                         milestones={snapshot.milestones}
                         rooms={[...linkedRooms, ...linkableRooms]}

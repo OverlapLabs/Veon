@@ -1,3 +1,4 @@
+import type { QueueEntry } from '../utils/projectQueue';
 import type { ProjectAccess } from '../utils/projectAccess';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
@@ -21,6 +22,7 @@ import {
 import type {
   AddEvidenceRequest,
   Milestone,
+  ProjectMember,
   RoomSummary,
   UncertaintyLevel,
   UpdateWorkItemRequest,
@@ -52,7 +54,9 @@ export const WORK_ITEM_STATUS_LABEL: Record<WorkItemStatus, string> = {
 interface WorkItemCardProps {
   item: WorkItem;
   access: ProjectAccess;
-  waiting: string[];
+  entry: QueueEntry;
+  members: ProjectMember[];
+  onReviewRevision: () => void;
   allWorkItems: WorkItem[];
   milestones: Milestone[];
   rooms: RoomSummary[];
@@ -78,7 +82,9 @@ const UNCERTAINTY_LABELS: Record<UncertaintyLevel, string> = {
 export function WorkItemCard({
   item,
   access,
-  waiting,
+  entry,
+  members,
+  onReviewRevision,
   allWorkItems,
   milestones,
   rooms,
@@ -94,6 +100,11 @@ export function WorkItemCard({
   onUnlinkRoom,
   onOpenRoom,
 }: WorkItemCardProps) {
+  const { waiting, revision, assignee, overdue } = entry;
+  const [draftOwner, setDraftOwner] = useState(item.owner_user_id ?? '');
+  const [draftDue, setDraftDue] = useState(item.due_date ?? '');
+  const [blockOpen, setBlockOpen] = useState(false);
+  const [reason, setReason] = useState(item.blocked_reason ?? '');
   const [draftTitle, setDraftTitle] = useState(item.title);
   const [draftOutcome, setDraftOutcome] = useState(item.target_outcome);
   const [draftMilestoneId, setDraftMilestoneId] = useState(item.milestone_id ?? '');
@@ -119,6 +130,9 @@ export function WorkItemCard({
   useEffect(() => {
     if (!isEditing) return;
     setDraftTitle(item.title);
+    setDraftOwner(item.owner_user_id ?? '');
+    setDraftDue(item.due_date ?? '');
+    setReason(item.blocked_reason ?? '');
     setDraftOutcome(item.target_outcome);
     setDraftMilestoneId(item.milestone_id ?? '');
     setDraftStatus(item.status);
@@ -130,6 +144,9 @@ export function WorkItemCard({
     setEditError(null);
   }, [
     isEditing,
+    item.owner_user_id,
+    item.due_date,
+    item.blocked_reason,
     item.acceptance_criteria,
     item.depends_on_work_item_ids,
     item.effort_estimate,
@@ -150,7 +167,9 @@ export function WorkItemCard({
     return canAdvance || !['in_progress', 'in_review'].includes(value);
   };
   const criteria = draftCriteriaText.split('\n').map((line) => line.trim()).filter(Boolean);
-  const needsReview = isEditing && scopeChanged(item, draftOutcome, criteria);
+  const dependenciesChanged = draftDeps.length !== item.depends_on_work_item_ids.length ||
+    draftDeps.some((id) => !item.depends_on_work_item_ids.includes(id));
+  const needsReview = isEditing && (scopeChanged(item, draftOutcome, criteria) || dependenciesChanged);
   const canVerify = hasEvidence && !needsReview;
   const editedStatus = draftStatus === 'verified' && !canVerify ? 'in_review' : draftStatus;
   const canSubmitEvidence = canAdvance && access.evidence && !evSubmitting && !saving && !isEditing && !!evSummary.trim() &&
@@ -169,11 +188,19 @@ export function WorkItemCard({
 
   const handleQuickStatusChange = async (nextStatus: WorkItemStatus) => {
     if (nextStatus === item.status || statusSaving || !allowStatus(nextStatus)) return;
+    if (nextStatus === 'blocked' && !blockOpen) {
+      setReason('');
+      setBlockOpen(true);
+      setEvidenceOpen(false);
+      return;
+    }
+    if (nextStatus === 'blocked' && !reason.trim()) return;
     setStatusSaving(true);
     try {
       await onUpdate(item.id, nextStatus === 'verified' ? {
         status: nextStatus, target_outcome: item.target_outcome, acceptance_criteria: item.acceptance_criteria,
-      } : { status: nextStatus });
+      } : { status: nextStatus, blocked_reason: nextStatus === 'blocked' ? reason.trim() : undefined });
+      setBlockOpen(false);
     } catch {
       // ProjectsView reports the error and keeps the saved status.
     } finally {
@@ -232,7 +259,10 @@ export function WorkItemCard({
       acceptance_criteria: criteria,
       ...(editedStatus !== item.status ? { status: editedStatus } : {}),
       uncertainty: draftUncertainty,
-      effort_estimate: draftEffort.trim() || undefined,
+      effort_estimate: draftEffort.trim(),
+      ...(draftOwner ? { owner_user_id: draftOwner } : { clear_owner: true }),
+      due_date: draftDue,
+      blocked_reason: editedStatus === 'blocked' ? reason.trim() : undefined,
       depends_on_work_item_ids: draftDeps,
       ...(draftMilestoneId ? { milestone_id: draftMilestoneId } : { clear_milestone: true }),
     };
@@ -254,7 +284,16 @@ export function WorkItemCard({
               <CheckCircle2 size={15} className="verified-icon" />
             )}
           </div>
+          <div className="work-details-line">
+            {assignee || '未指派'}{item.due_date && ` · ${item.due_date} ${overdue ? '已逾期' : '截止'}`}
+          </div>
           <p>{item.target_outcome}</p>
+          {item.status === 'blocked' && <p className="waiting-note">阻塞原因 · {item.blocked_reason || '待补充'}</p>}
+          {revision && item.status !== 'cancelled' && (
+            <button className="btn btn-ghost btn-sm" type="button" onClick={onReviewRevision}>
+              上游决策已修订，查看决策 <ArrowUpRight size={12} />
+            </button>
+          )}
           {!canAdvance && item.status !== 'cancelled' && (
             <p className="waiting-note">等待前置验收 · {waiting.join('、')}</p>
           )}
@@ -269,9 +308,7 @@ export function WorkItemCard({
                 <span>{linkedRoom ? `群聊：${linkedRoom.title}` : '已关联任务群'}</span>
               </span>
             )}
-            <span className="work-meta-badge">
-              <span>{UNCERTAINTY_LABELS[item.uncertainty]}</span>
-            </span>
+            {item.uncertainty === 'high' && <span className="work-meta-badge">{UNCERTAINTY_LABELS.high}</span>}
             {item.effort_estimate && (
               <span className="work-meta-badge">
                 <span>估量：{item.effort_estimate}</span>
@@ -316,7 +353,7 @@ export function WorkItemCard({
             <select
               className={`work-status-select status-${item.status}`}
               value={item.status}
-              disabled={statusSaving || saving || isEditing}
+              disabled={statusSaving || saving || isEditing || blockOpen}
               aria-label={`变更工单「${item.title}」状态`}
               title="点击切换工单状态"
               onChange={(event) => void handleQuickStatusChange(event.target.value as WorkItemStatus)}
@@ -340,7 +377,7 @@ export function WorkItemCard({
           <button
             type="button"
             className={`btn btn-sm ${evidenceOpen ? 'btn-filter-active' : 'btn-secondary'}`}
-            disabled={isEditing}
+            disabled={isEditing || blockOpen}
             onClick={() => setEvidenceOpen((v) => !v)}
             title="人工验收或添加证据"
             aria-expanded={evidenceOpen}
@@ -352,6 +389,7 @@ export function WorkItemCard({
           {access.edit && <button
             type="button"
             className={`btn btn-sm work-edit-btn ${isEditing ? 'btn-filter-active' : 'btn-secondary'}`}
+            disabled={blockOpen || saving}
             onClick={() => { setEvidenceOpen(false); onToggleEdit(); }}
             aria-expanded={isEditing}
             title={isEditing ? '收起编辑' : '编辑工单、里程碑与关联群聊'}
@@ -379,6 +417,18 @@ export function WorkItemCard({
         </div>
       </div>
 
+      {blockOpen && access.edit && (
+        <form className="work-block-form" onSubmit={(e) => {
+          e.preventDefault();
+          void handleQuickStatusChange('blocked');
+        }}>
+          <input autoFocus className="input" required aria-label="阻塞原因"
+            value={reason} placeholder="说明卡在哪里，需要谁协助" onChange={(e) => setReason(e.target.value)} />
+          <button type="button" className="btn btn-secondary btn-sm" disabled={statusSaving}
+            onClick={() => setBlockOpen(false)}>取消</button>
+          <button className="btn btn-primary btn-sm" disabled={!reason.trim() || statusSaving}>确认阻塞</button>
+        </form>
+      )}
       {evidenceOpen && (
         <div className="work-item-evidence-panel">
           <div className="workflow-section-head" style={{ marginBottom: 6 }}>
@@ -535,6 +585,25 @@ export function WorkItemCard({
               />
             </label>
 
+            {editedStatus === 'blocked' && (
+              <label className="form-field form-field-wide">
+                <span className="form-field-label">阻塞原因</span>
+                <input required value={reason} onChange={(e) => setReason(e.target.value)} />
+              </label>
+            )}
+            <label className="form-field">
+              <span className="form-field-label">工单负责人</span>
+              <select value={draftOwner} onChange={(e) => setDraftOwner(e.target.value)}>
+                <option value="">未指派</option>
+                {draftOwner && !members.some((m) => m.user_id === draftOwner) &&
+                  <option value={draftOwner}>非项目成员</option>}
+                {members.map((m) => <option key={m.user_id} value={m.user_id}>{m.display_name}</option>)}
+              </select>
+            </label>
+            <label className="form-field">
+              <span className="form-field-label">截止日期</span>
+              <input type="date" value={draftDue} onChange={(e) => setDraftDue(e.target.value)} />
+            </label>
             <label className="form-field">
               <span className="form-field-label">不确定性</span>
               <select
@@ -565,13 +634,13 @@ export function WorkItemCard({
                 onChange={(e) => setDraftCriteriaText(e.target.value)}
               />
               {needsReview && hasEvidence && (
-                <span className="muted" role="status">目标或验收标准已变更，保存后原证据需复核。</span>
+                <span className="muted" role="status">目标、验收标准或依赖已变更，保存后原证据需复核。</span>
               )}
             </label>
 
             {otherWorkItems.length > 0 && (
               <div className="form-field form-field-wide">
-                <span className="form-field-label">前置依赖工单（服务端自动拦截循环依赖）</span>
+                <span className="form-field-label">前置工单 · 验收后解锁</span>
                 <div className="file-toggle-grid">
                   {otherWorkItems.map((other) => {
                     const on = draftDeps.includes(other.id);
@@ -579,6 +648,7 @@ export function WorkItemCard({
                       <button
                         key={other.id}
                         type="button"
+                        aria-pressed={on}
                         className={`file-toggle${on ? ' selected' : ''}`}
                         onClick={() =>
                           setDraftDeps((prev) =>
@@ -673,7 +743,8 @@ export function WorkItemCard({
             <button type="button" className="btn btn-secondary btn-sm" onClick={onToggleEdit}>
               取消
             </button>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+            <button type="submit" className="btn btn-primary btn-sm"
+              disabled={saving || (editedStatus === 'blocked' && !reason.trim())}>
               <Check size={13} />
               <span>保存修改</span>
             </button>

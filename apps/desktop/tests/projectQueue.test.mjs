@@ -25,3 +25,24 @@ test('only unaddressed revisions affect active work', () => {
   item.linked_decision_ids.push('v2');
   assert.equal(projectQueue(project)[0].lane, 'verified');
 });
+
+test('deadlines use local calendar days and never flag accepted or cancelled work', () => {
+  const item = { ...task('A', 'in_progress'), due_date: '2026-02-09', owner_user_id: 'me' };
+  const project = { decisions: [], project: { members: [{ user_id: 'me', display_name: 'Li' }] },
+    work_items: [item, { ...item, id: 'C', status: 'cancelled' }, { ...item, id: 'V', status: 'verified' }] };
+  assert.equal(projectQueue(project, '2026-02-09')[0].lane, 'ongoing');
+  const result = projectQueue(project, '2026-02-10');
+  assert.equal(result[0].assignee, 'Li');
+  assert.deepEqual(result.map(e => e.overdue), [true, false, false]);
+});
+
+test('a later revision still alerts work linked to a much older version', () => {
+  const item = { ...task('A', 'ready'), linked_decision_ids: ['1'] };
+  const project = { decisions: [
+    { id: '2', status: 'superseded', supersedes_decision_id: '1' },
+    { id: '3', status: 'confirmed', supersedes_decision_id: '2' },
+  ], work_items: [item] };
+  assert.equal(projectQueue(project)[0].revision, true);
+  item.linked_decision_ids.push('3');
+  assert.equal(projectQueue(project)[0].revision, false);
+});
