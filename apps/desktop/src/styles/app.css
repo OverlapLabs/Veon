@@ -6869,6 +6869,11 @@ ul.evidence-list {
 }
 #room-options { margin-top: 14px; }
 .room-entry-dialog [role="alert"] { overflow-wrap: anywhere; }
+.invite-dialog .modal-body { overflow-wrap: anywhere; }
+.invite-dialog .invite-hint { margin: 6px 0 0; color: var(--text-secondary); line-height: 1.6; }
+.invite-dialog .input { margin-top: 14px; font: 13px var(--font-mono); user-select: text; }
+.invite-dialog .modal-footer { justify-content: space-between; }
+.invite-dialog .modal-footer > :only-child { margin-left: auto; }
 .discussion-dialog [role="alert"], .discussion-dialog [role="status"] {
   margin: 12px 0 0;
   color: var(--status-amber-text);

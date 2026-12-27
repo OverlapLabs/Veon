@@ -20,6 +20,7 @@ import type {
   ContextPacketDraft,
   ContextStalenessReport,
   CreateCheckpointRequest,
+  CreateInviteRequest,
   CreateMilestoneRequest,
   CreateProjectRequest,
   CreateRoomRequest,
@@ -296,13 +297,15 @@ export const veonClient = {
     return browserFetch<RoomSummary>(`/api/v1/rooms/${roomId}/unarchive`, { method: 'POST' });
   },
 
-  async createInvite(roomId: string, ttlSeconds?: number): Promise<RoomInvite> {
+  async createInvite(roomId: string, request: CreateInviteRequest): Promise<RoomInvite> {
     if (isTauriRuntime()) {
-      return invoke<RoomInvite>('create_invite', { roomId, ttlSeconds: ttlSeconds ?? null });
+      return invoke<RoomInvite>('create_invite', {
+        roomId, ttlSeconds: request.ttl_seconds ?? null, reuseActive: request.reuse_active ?? false,
+      });
     }
     return browserFetch<RoomInvite>(`/api/v1/rooms/${roomId}/invites`, {
       method: 'POST',
-      body: JSON.stringify({ ttl_seconds: ttlSeconds ?? null }),
+      body: JSON.stringify(request),
     });
   },
 

@@ -18,6 +18,7 @@ import { MessageFeed } from './components/MessageFeed';
 import { ProjectsView } from './components/ProjectsView';
 import { RightDrawer } from './components/RightDrawer';
 import { RoadmapPatchModal } from './components/RoadmapPatchModal';
+import { RoomInviteDialog } from './components/RoomInviteDialog';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
 import { TakeawayDialog, type TakeawaySeed } from './components/TakeawayDialog';
@@ -46,6 +47,7 @@ export function App() {
   const [decisionFocus, setDecisionFocus] = useState<{ id: string } | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
+  const [roomInvite, setRoomInvite] = useState<{ id: string; quick: boolean } | null>(null);
   const [inviteModal, setInviteModal] = useState<{
     open: boolean;
     fromMention: boolean;
@@ -96,6 +98,7 @@ export function App() {
     setTakeaway(null);
     setSummary(null);
     setDecisionFocus(null);
+    setRoomInvite(null);
   }, [store.activeRoomId]);
 
   useEffect(() => {
@@ -123,27 +126,6 @@ export function App() {
   );
   const managedProjects = store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage);
   const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
-
-  const handleInviteTeammate = async () => {
-    if (!activeSnapshot) return;
-    try {
-      const invite = await veonClient.createInvite(activeSnapshot.room.id);
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(invite.invite_token);
-        store.showToast(
-          'success',
-          `邀请码已复制，发给队友在「邀请码加入」中输入即可进群：${invite.invite_token}`,
-        );
-      } else {
-        store.showToast(
-          'info',
-          `房间邀请码（发给队友在「邀请码加入」中输入）：${invite.invite_token}`,
-        );
-      }
-    } catch (err) {
-      store.showToast('error', `生成邀请码失败：${String(err)}`);
-    }
-  };
 
   const openInviteAgentModal = (options?: {
     fromMention?: boolean;
@@ -264,6 +246,7 @@ export function App() {
         theme={store.theme}
         onSelectSection={(next) => {
           setSection(next);
+          setRoomInvite(null);
           if (next === 'chats') setDrawerOpen(false);
           if (next === 'settings') void store.refreshLocalSessions();
         }}
@@ -326,7 +309,7 @@ export function App() {
                     setSelectedProjectId(projectId);
                     setSection('projects');
                   }}
-                  onInviteTeammate={() => void handleInviteTeammate()}
+                  onInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: true })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
                   onUnarchive={() => void store.unarchiveRoom(activeSnapshot.room.id)}
@@ -348,7 +331,7 @@ export function App() {
                     setDrawerTab('decisions');
                     setDrawerOpen(true);
                   }}
-                  onOpenInviteTeammate={() => void handleInviteTeammate()}
+                  onOpenInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
                   onSummary={openSummary}
@@ -471,7 +454,7 @@ export function App() {
               stalenessByParticipant={store.activeStaleness}
               onSelectTab={setDrawerTab}
               onSelectAgent={setSelectedAgentId}
-              onInviteTeammate={() => void handleInviteTeammate()}
+              onInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
               onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
               onMentionAgent={(agent) => triggerMentionInsert([agent])}
               onUpdateAgentContext={openUpdateContext}
@@ -544,6 +527,11 @@ export function App() {
             void store.openRoom(roomId);
           }}
         />
+      )}
+
+      {roomInvite && activeSnapshot?.room.id === roomInvite.id && (
+        <RoomInviteDialog room={activeSnapshot.room} quick={roomInvite.quick}
+          onClose={() => setRoomInvite(null)} onToast={store.showToast} />
       )}
 
       {roomModal && (
