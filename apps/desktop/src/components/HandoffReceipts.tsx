@@ -202,7 +202,9 @@ export function HandoffReceipts(props: Props) {
           {canSign && (
             <span className="handoff-owner">
               {mine.filter((choice) => choice.canSign).length > 1 ? '任选一个会话签收即可。' : ''}
-              {strategy === 'ack_only' ? '采纳后不会自动发送。' : '不会直接向原会话发消息。'}
+              {strategy !== 'ack_only' ? '不会直接向原会话发消息。'
+                : selected.delivery?.detail === 'veon:original' ? '采纳只记录签收，不会重复发送。'
+                : '采纳后不会自动发送。'}
             </span>
           )}
           {pending ? (
@@ -301,15 +303,14 @@ export function HandoffReceipts(props: Props) {
             const personal = entry.status === 'rejected' || entry.status === 'adopted';
             const status = handoffReceipt(entry);
             const historical = !signoffs.visible.includes(entry);
-            const label = entry.status === 'pending'
-              ? signoffs.covered.has(entry) ? '已通过其他会话签收' : '未单独签收'
-              : status.label;
+            const label = personal ? status.label
+              : signoffs.covered.has(entry) ? '已通过其他会话签收' : '未单独签收';
             return (
               <div className="handoff-history-item" key={entry.participant_id}>
                 {historical ? (
                   <span>{name} · {label}</span>
                 ) : <HandoffChip name={name} ack={entry} />}
-                {personal && delivery && <div>投递 · {handoffReceipt(delivery).label}</div>}
+                {(personal || historical) && delivery && <div>投递 · {handoffReceipt(delivery).label}</div>}
                 {status.detail && (!historical || entry.status === 'rejected') && <div>{status.detail}</div>}
               </div>
             );

@@ -115,6 +115,22 @@ test('an archived room shows only historical receipts and distinguishes other se
   assert.equal(handoffSignoffs({ ...record, verification_status: 'verified' }, team).open, false);
 });
 
+test('delivery never replaces the sign-off through a different session or an explicit refusal', () => {
+  const signed = respond(shared, sibling.id, 'adopted');
+  for (const status of ['delivered', 'failed']) {
+    const record = respond(respond(signed, agent.id, status), peer.id, status);
+    for (const verification_status of ['unknown', 'verified']) {
+      const progress = handoffSignoffs({ ...record, verification_status }, team);
+      assert.deepEqual([...progress.covered], [record.acks[0]]);
+      assert.equal(progress.signed.size, 1);
+      assert.equal(progress.history[0].status, status);
+      assert.deepEqual(progress.choices, verification_status === 'verified' ? [] : [peer]);
+    }
+  }
+  const rejected = respond(signed, agent.id, 'rejected');
+  assert.equal(handoffSignoffs(rejected, team).covered.size, 0);
+});
+
 test('lost answers reconcile against this invitation, owner and decision version before a retry', () => {
   const request = { participant_id: agent.id, status: 'adopted' };
   const inspect = (updated, changes = {}, answer = request) => inspectHandoffAnswer(

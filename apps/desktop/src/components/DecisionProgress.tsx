@@ -10,7 +10,7 @@ const deliveryReceipts = new Map([
   ['veon:new', { label: '已创建新会话', detail: '已写入文件并创建交接会话，原会话未更新。' }],
   ['veon:busy', { label: '会话忙', detail: '文件已写入。可稍后带回，或复制指令。', manual: true }],
   ['veon:no-session', { label: '未绑定会话', detail: '文件已写入。没有可用会话，请复制指令后手动继续。', manual: true }],
-  ['veon:unconfirmed', { label: '同步待确认', detail: '文件已写入。请先检查会话，若未收到，请复制指令后手动继续。', manual: true }],
+  ['veon:unconfirmed', { label: '未确认送达', detail: '文件已写入。请先检查会话，若未收到，请复制指令后手动继续。', manual: true }],
   ['veon:file', { label: '仅写入文件', detail: '请复制交接指令，粘贴到要继续的会话。', manual: true }],
 ]);
 

@@ -40,8 +40,9 @@ export function handoffSignoffs(decision: DecisionRecord, participants: Particip
     const adoption = receipts.find((ack) => ack.status === 'adopted');
     if (adoption) {
       signed.add(owner);
+      // File and session receipts carry no personal answer, even when delivery failed.
       for (const ack of receipts) {
-        if (ack.status === 'pending') covered.add(ack);
+        if (ack.status !== 'adopted' && ack.status !== 'rejected') covered.add(ack);
       }
       if (open) active.add(adoption);
     } else {
