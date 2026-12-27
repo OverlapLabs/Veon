@@ -513,6 +513,7 @@ export function RightDrawer({
             onTakeDecision={onTakeDecision}
             onOpenDraftModal={onOpenDraftModal}
             onDecisionSaved={onDecisionSaved}
+            onRefresh={onRefresh}
             onGenerateRoadmapPatch={onGenerateRoadmapPatch}
             onToast={onToast}
           />

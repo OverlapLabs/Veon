@@ -4331,7 +4331,8 @@ code {
 .checkpoint-controls .select { flex: 1; min-width: 0; }
 .checkpoint-controls .btn { flex: none; }
 .checkpoint-form-card > .btn { justify-self: start; }
-.checkpoint-form-card :is(.draft-replace, .draft-updates) {
+.checkpoint-form-card :is(.draft-replace, .draft-updates),
+.inline-verify-box .draft-updates {
   border-radius: var(--radius-sm);
   padding: 8px;
   font-size: 12px;
@@ -6161,7 +6162,15 @@ code {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
 }
+.verify-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.inline-verify-box .select { height: 31px; padding-inline: 5px; font-size: 12px; }
+.inline-verify-box .textarea { min-height: 60px; }
+.inline-verify-box [role="alert"] { color: var(--status-amber-text); }
+.inline-verify-box > .decision-action-row { justify-content: flex-end; margin-top: 0; }
 
 .handoff-signoff-bar {
   display: flex;

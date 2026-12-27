@@ -35,6 +35,7 @@ interface DrawerDecisionsTabProps {
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
+  onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onGenerateRoadmapPatch?: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
@@ -46,6 +47,7 @@ export function DrawerDecisionsTab({
   onTakeDecision,
   onOpenDraftModal,
   onDecisionSaved,
+  onRefresh,
   onGenerateRoadmapPatch,
   onToast,
 }: DrawerDecisionsTabProps) {
@@ -67,7 +69,7 @@ export function DrawerDecisionsTab({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [autoWriteback, setAutoWriteback] = useState<boolean | null>(null);
   const [settingsError, setSettingsError] = useState(false);
-  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [verifyingIds, setVerifyingIds] = useState<string[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -161,6 +163,7 @@ export function DrawerDecisionsTab({
           const signoffs = handoffSignoffs(d, participants);
           const mine = isArchived ? [] : personalHandoffs(d, participants, currentUserId, signoffs);
           const expanded = expandedId === d.id;
+          const verifying = verifyingIds.includes(d.id);
           const signatures = draftSignatures(snapshot, d, currentUserId);
           const { assigned } = signoffs;
           const assigneeName = (pid: string | null, owner: string | null) => {
@@ -189,6 +192,7 @@ export function DrawerDecisionsTab({
               </button>
               <div className="governance-summary-pills">
                 <DecisionProgress decision={d} signoffs={signoffs} />
+                {verifying && !expanded && <span className="workflow-pill neutral">验收表单</span>}
                 {d.emergency_override && (
                   <span className="workflow-pill red" title={d.emergency_reason ?? ''}>
                     紧急覆盖
@@ -265,7 +269,7 @@ export function DrawerDecisionsTab({
                       <span>审阅草案</span>
                     </button>
                   )}
-                  {isEffective && !isArchived && (
+                  {isEffective && !isArchived && !verifying && (
                     <button type="button" className="drawer-inline-toggle" aria-expanded={moreId === d.id}
                       onClick={() => setMoreId(moreId === d.id ? null : d.id)}>
                       更多 {moreId === d.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -287,13 +291,14 @@ export function DrawerDecisionsTab({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
+                      disabled={Boolean(busyKey)}
                       onClick={() => {
                         setMoreId(null);
-                        setVerifyingId(verifyingId === d.id ? null : d.id);
+                        setVerifyingIds((ids) => [...ids, d.id]);
                       }}
                     >
                       <ShieldCheck size={12} />
-                      <span>验收</span>
+                      <span>{d.evidences.length ? '复验' : '验收'}</span>
                     </button>
                     {room.project_id && onGenerateRoadmapPatch && (
                       <button
@@ -308,10 +313,11 @@ export function DrawerDecisionsTab({
                   </div>
                 )}
 
-                {verifyingId === d.id && isEffective && !isArchived && (
-                  <DecisionVerification roomId={room.id} decision={d} currentUserId={currentUserId}
-                    busyKey={busyKey} setBusyKey={setBusyKey} onClose={() => setVerifyingId(null)}
-                    onDecisionSaved={onDecisionSaved} onToast={onToast} />
+                {verifying && (
+                  <DecisionVerification snapshot={snapshot} decision={d} currentUserId={currentUserId}
+                    busyKey={busyKey} setBusyKey={setBusyKey}
+                    onClose={() => setVerifyingIds((ids) => ids.filter((id) => id !== d.id))}
+                    onRefresh={onRefresh} onDecisionSaved={onDecisionSaved} onToast={onToast} />
                 )}
               </div>
             </div>
