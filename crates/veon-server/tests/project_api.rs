@@ -1525,6 +1525,54 @@ async fn open_rooms_drop_withdrawn_dependencies_and_unlinked_contracts() -> Resu
 }
 
 #[tokio::test]
+async fn cancelled_work_keeps_existing_rooms_but_rejects_both_create_paths() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let project: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Closed tasks"}))
+        .await?;
+    let id = project.snapshot.project.id;
+    let items = format!("/api/v1/projects/{id}/work-items");
+    let created: ProjectResponse = server
+        .post(
+            &items,
+            owner,
+            json!({"title":"Search","target_outcome":"Find messages"}),
+        )
+        .await?;
+    let item = created.snapshot.work_items[0].id;
+    let path = format!("{items}/{item}");
+    let room = format!("{path}/room");
+    let cancel = json!({"status":"cancelled"});
+    let _: ProjectResponse = server.patch(&path, owner, cancel.clone()).await?;
+    let body = json!({"title":"Search discussion","project_id":id,"work_item_id":item});
+    for (url, payload) in [(room.as_str(), json!({})), ("/api/v1/rooms", body.clone())] {
+        let response = server
+            .client
+            .post(server.url(url))
+            .bearer_auth(owner)
+            .json(&payload)
+            .send()
+            .await?;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+        assert!(response.text().await?.contains("工单已取消"));
+    }
+    let rooms: RoomListResponse = server.get("/api/v1/rooms", owner).await?;
+    assert_eq!(rooms.rooms.len(), 0);
+    let reopened: ProjectResponse = server
+        .patch(&path, owner, json!({"status":"backlog"}))
+        .await?;
+    assert_eq!(reopened.snapshot.work_items[0].task_room_id, None);
+    let initial: RoomSnapshotPayload = server.post(&room, owner, json!({})).await?;
+    let _: ProjectResponse = server.patch(&path, owner, cancel).await?;
+    let existing: RoomSnapshotPayload = server.post(&room, owner, json!({})).await?;
+    let other: RoomSnapshotPayload = server.post("/api/v1/rooms", owner, body).await?;
+    assert_eq!(existing.room, initial.room);
+    assert_eq!(other.room, initial.room);
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancelled_items_keep_history_but_need_reopening_before_review() -> Result<()> {
     let server = TestServer::start().await?;
     let owner = "dev:lin:Lin";

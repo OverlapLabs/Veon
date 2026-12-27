@@ -86,6 +86,7 @@ pub(crate) async fn open_task_room(
     let room_id = if let Some(id) = item.task_room_id {
         id
     } else {
+        crate::work_item_verification::require_open(item)?;
         let title = title.unwrap_or_else(|| format!("{} · {}", project.project.name, item.title));
         let mut room = RoomRegistry::new_summary(title, RoomMode::WorkItem, turn_limit, user_id);
         room.project_id = Some(project_id);
