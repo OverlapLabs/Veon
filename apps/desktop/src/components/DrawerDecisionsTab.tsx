@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { decisionAgentName, decisionSource } from '../utils/decisionAgent';
+import { draftSignatures } from '../utils/decisionReviewers';
 import { pendingAmendment } from '../utils/draftReview';
 import { HandoffReceipts } from './HandoffReceipts';
 import { handoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
@@ -143,13 +144,6 @@ export function DrawerDecisionsTab({
     }
   };
 
-  const isDraftOverdue = (d: DecisionRecord): boolean => {
-    const limitMin = room.governance_policy.escalation_timeout_minutes;
-    if (d.status !== 'draft' || !limitMin) return false;
-    const elapsedMin = (Date.now() - new Date(d.created_at).getTime()) / 60_000;
-    return elapsedMin >= limitMin;
-  };
-
   return (
     <>
       {!isArchived && (
@@ -198,7 +192,7 @@ export function DrawerDecisionsTab({
           const signoffs = handoffSignoffs(d, participants);
           const mine = isArchived ? [] : personalHandoffs(d, participants, currentUserId, signoffs);
           const expanded = expandedId === d.id;
-          const overdue = isDraftOverdue(d);
+          const signatures = draftSignatures(snapshot, d, currentUserId);
           const { assigned } = signoffs;
           const assigneeName = (pid: string | null, owner: string | null) => {
             if (pid) {
@@ -231,10 +225,10 @@ export function DrawerDecisionsTab({
                     紧急覆盖
                   </span>
                 )}
-                {overdue && (
-                  <span className="workflow-pill red">
-                    <AlertTriangle size={11} />
-                    会签已超时
+                {signatures && (
+                  <span className={`workflow-pill ${signatures.overdue ? 'red' : 'amber'}`}>
+                    {signatures.overdue && <AlertTriangle size={11} />}
+                    {signatures.label}{signatures.overdue && ' · 已超时'}
                   </span>
                 )}
                 {expanded && d.ai_provenance && (

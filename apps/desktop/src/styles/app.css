@@ -5795,6 +5795,9 @@ code {
 .draft-replace > span { flex: 1 1 220px; }
 .draft-fields { padding-block: 14px; }
 .draft-fields .field { margin-bottom: 14px; }
+.draft-fields .file-toggle[aria-pressed] { font-family: inherit; }
+.draft-fields .file-toggle[aria-pressed]:disabled { opacity: 1; cursor: default; }
+.draft-fields .file-toggle small { color: var(--text-secondary); }
 .draft-fields .workflow-section-head, .draft-invites, .draft-fields details, .draft-impact {
   font-size: 12.5px;
   color: var(--text-secondary);

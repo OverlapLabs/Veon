@@ -138,7 +138,7 @@ export function DrawerGovernancePanel({
         )}
         {room.governance_policy.escalation_timeout_minutes && (
           <span className="workflow-pill amber">
-            超时升级 {room.governance_policy.escalation_timeout_minutes}m
+            会签提醒 {room.governance_policy.escalation_timeout_minutes} 分钟
           </span>
         )}
       </div>
@@ -177,7 +177,7 @@ export function DrawerGovernancePanel({
           </label>
 
           <label className="agent-runtime-field">
-            <span>会签超时升级阈值（分钟，留空不启用）</span>
+            <span>草案超时提示（分钟，留空关闭）</span>
             <input
               type="number"
               min={5}

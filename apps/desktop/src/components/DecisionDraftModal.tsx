@@ -12,6 +12,7 @@ import {
 import { decisionSource, type DecisionAgent } from '../utils/decisionAgent';
 import { DecisionAssignments } from './DecisionAssignments';
 import { handoffTargets } from '../utils/handoff';
+import { decisionReviewers } from '../utils/decisionReviewers';
 import { draftReview, draftOrigin } from '../utils/draftReview';
 import { discussionForDraft, discussionPosition, discussionUpdates } from '../utils/round';
 import { DraftUpdates } from './DraftUpdates';
@@ -125,10 +126,9 @@ export function DecisionDraftModal({
     seed.existingDecision?.agent_actions ?? [],
   );
   const [invitations, setInvitations] = useState<string[]>([]);
-  const [requiredApprovers, setRequiredApprovers] = useState<string[]>(
-    seed.existingDecision?.required_approver_user_ids ??
-      room.governance_policy.required_reviewer_user_ids ??
-      [],
+  const [chosenReviewers, setChosenReviewers] = useState(seed.existingDecision?.required_approver_user_ids ?? []);
+  const { required: requiredApprovers, reasons } = decisionReviewers(
+    room.governance_policy, decisionKind, selectedFiles, chosenReviewers,
   );
   const [aiProvenance, setAiProvenance] = useState<AiProvenance | null>(
     saved?.ai_provenance ?? null,
@@ -189,18 +189,6 @@ export function DecisionDraftModal({
     () => new Set(aiProvenance?.inferred_fields ?? []),
     [aiProvenance],
   );
-
-  const matchedCodeowners = useMemo(() => {
-    const matched = new Set<string>();
-    for (const rule of room.governance_policy.codeowner_rules) {
-      if (selectedFiles.some((f) => f.startsWith(rule.path_prefix))) {
-        for (const uid of rule.required_reviewer_user_ids) {
-          matched.add(uid);
-        }
-      }
-    }
-    return Array.from(matched);
-  }, [room.governance_policy.codeowner_rules, selectedFiles]);
 
   const handleSynthesize = async () => {
     if (!canSynthesize) return;
@@ -279,7 +267,7 @@ export function DecisionDraftModal({
     }
     const saved = await veonClient.upsertDecisionDraft(room.id, request);
     setSavedDraft(saved);
-    setRequiredApprovers(saved.required_approver_user_ids);
+    setChosenReviewers(saved.required_approver_user_ids);
     onDecisionSaved(saved);
     return saved;
   };
@@ -359,7 +347,7 @@ export function DecisionDraftModal({
   };
 
   const nameForUser = (uid: string) =>
-    humans.find((h) => h.owner_user_id === uid)?.display_name ?? uid.slice(0, 8);
+    humans.find((h) => h.owner_user_id === uid)?.display_name ?? '原成员';
 
   return (
     <dialog
@@ -593,24 +581,23 @@ export function DecisionDraftModal({
 
             {!isSingleHuman && (
               <div className="field">
-                <label>
-                  会签人（决策人 {nameForUser(driUserId)}
-                  {matchedCodeowners.length > 0
-                    ? ` · Codeowners 自动命中 ${matchedCodeowners.map(nameForUser).join('、')}`
-                    : ''}
-                  ）
-                </label>
+                <label>会签人 · 由 {nameForUser(driUserId)} 或代理人确认</label>
                 <div className="file-toggle-grid">
                   {humans.map((h) => {
                     const selected = requiredApprovers.includes(h.owner_user_id);
-                    const approved = signed.includes(h.owner_user_id);
+                    const approved = selected && signed.includes(h.owner_user_id);
+                    const rules = reasons.get(h.owner_user_id);
+                    const reason = rules && [...rules].join('、');
                     return (
                       <button
                         key={h.owner_user_id}
                         type="button"
                         className={`file-toggle${selected ? ' selected' : ''}`}
+                        disabled={!!rules}
+                        aria-pressed={selected}
+                        title={reason ? reason + '要求会签' : undefined}
                         onClick={() =>
-                          setRequiredApprovers((prev) =>
+                          setChosenReviewers((prev) =>
                             selected
                               ? prev.filter((id) => id !== h.owner_user_id)
                               : [...prev, h.owner_user_id],
@@ -618,7 +605,8 @@ export function DecisionDraftModal({
                         }
                       >
                         <span>{h.display_name}</span>
-                        {approved && <span className="workflow-pill green">已会签</span>}
+                        {approved ? <span className="workflow-pill green">已会签</span>
+                          : reason && <small>{reason}必签</small>}
                       </button>
                     );
                   })}
@@ -658,9 +646,6 @@ export function DecisionDraftModal({
               </div>
             )}
           </details>
-          {matchedCodeowners.length > 0 && (
-            <p role="status">文件需 {matchedCodeowners.map(nameForUser).join('、')} 会签</p>
-          )}
           {!isSingleHuman && !isDriOrDelegate && <p>由 {nameForUser(driUserId)} 或代理人确认</p>}
         </fieldset>
 
@@ -680,7 +665,9 @@ export function DecisionDraftModal({
           ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
             <span role="status">内容已改动，保存后需重新会签。</span>
           ) : !isSingleHuman && pending.length > 0 ? (
-            <span role="status" title={pending.map(nameForUser).join('、')}>待 {pending.length} 人会签</span>
+            <span role="status" title={pending.map(nameForUser).join('、')}>
+              待 {pending.length === 1 ? nameForUser(pending[0]) : pending.length + ' 人'} 会签
+            </span>
           ) : null}
           <button type="button" className="btn btn-secondary" disabled={submitting} onClick={onClose}>
             取消
