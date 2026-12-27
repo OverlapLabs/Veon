@@ -18,7 +18,6 @@ import {
   PauseCircle,
   Pin,
   Sparkles,
-  Square,
   X,
   XCircle,
   ZoomIn,
@@ -47,6 +46,7 @@ import {
   stableOwnerTone,
 } from './Avatar';
 import { MarkdownMessage } from './MarkdownMessage';
+import { TurnActivity, turnKey } from './TurnActivity';
 import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
 
 export interface StopTurnTarget {
@@ -953,38 +953,11 @@ export function MessageFeed({
     }
   };
 
-  const primaryTurn = useMemo(() => {
-    if (streamingTurns.length === 0) return null;
-    if (selectedAgentId) {
-      const matched = streamingTurns.find((t) => t.participant_id === selectedAgentId);
-      if (matched) return matched;
-    }
-    return streamingTurns[0];
-  }, [streamingTurns, selectedAgentId]);
-
-  const primaryQueued = useMemo(() => {
-    if (primaryTurn || allQueuedTurns.length === 0) return null;
-    if (selectedAgentId) {
-      const matched = allQueuedTurns.find((q) => q.participant_id === selectedAgentId);
-      if (matched) return matched;
-    }
-    return allQueuedTurns[0];
-  }, [primaryTurn, allQueuedTurns, selectedAgentId]);
-
-  const primaryParticipantId = primaryTurn?.participant_id ?? primaryQueued?.participant_id ?? null;
-  const primaryParticipant = primaryParticipantId
-    ? participantById.get(primaryParticipantId)
-    : undefined;
-  const primaryParticipantMounted = primaryParticipant
-    ? mountedAgents.some((a) => a.id === primaryParticipant.id)
-    : false;
-
-  const floatStopKey = primaryTurn
-    ? `turn:${primaryTurn.turn_run_id}`
-    : primaryQueued
-      ? `queued:${primaryQueued.participant_id}`
-      : null;
-  const floatStopping = floatStopKey ? Boolean(stoppingKeys[floatStopKey]) : false;
+  const stopTurn = (turn: StreamingTurnState | QueuedAgentTurn) =>
+    void handleStopTurn(turnKey(turn), {
+      participantId: turn.participant_id,
+      ...('turn_run_id' in turn ? { turnRunId: turn.turn_run_id } : {}),
+    });
 
   const renderAttachments = (msg: RoomMessage, attachments: MessageAttachment[]) => (
     <div className={`msg-attachments${attachments.length === 1 ? ' single' : ''}`}>
@@ -1580,7 +1553,6 @@ export function MessageFeed({
             case 'preserved':
               return renderPreservedTurn(item.turn, item.isAnchored, item.key);
             case 'streaming': {
-              const stopKey = `turn:${item.turn.turn_run_id}`;
               return (
                 <div key={item.key} data-timeline-key={item.key}>
                   <WorkingTurnCard
@@ -1589,19 +1561,13 @@ export function MessageFeed({
                     participants={participants}
                     currentUserId={currentUserId}
                     participantNames={participantNames}
-                    stopping={Boolean(stoppingKeys[stopKey])}
-                    onStop={() =>
-                      void handleStopTurn(stopKey, {
-                        participantId: item.turn.participant_id,
-                        turnRunId: item.turn.turn_run_id,
-                      })
-                    }
+                    stopping={Boolean(stoppingKeys[turnKey(item.turn)])}
+                    onStop={() => stopTurn(item.turn)}
                   />
                 </div>
               );
             }
             case 'queued': {
-              const stopKey = `queued:${item.queued.participant_id}`;
               return (
                 <div key={item.key} data-timeline-key={item.key}>
                   <QueuedTurnCard
@@ -1609,12 +1575,8 @@ export function MessageFeed({
                     participant={participantById.get(item.queued.participant_id)}
                     participants={participants}
                     currentUserId={currentUserId}
-                    stopping={Boolean(stoppingKeys[stopKey])}
-                    onStop={() =>
-                      void handleStopTurn(stopKey, {
-                        participantId: item.queued.participant_id,
-                      })
-                    }
+                    stopping={Boolean(stoppingKeys[turnKey(item.queued)])}
+                    onStop={() => stopTurn(item.queued)}
                   />
                 </div>
               );
@@ -1625,144 +1587,31 @@ export function MessageFeed({
         <div ref={bottomRef} className="feed-bottom-anchor" />
       </div>
 
-      {showScrollToBottom && !hasWorkingFloat && (
-        <div className="feed-scroll-bottom-wrap">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm feed-scroll-bottom-btn"
-            onClick={() => jumpToBottom('smooth')}
-            title="回到底部查看最新消息"
-          >
-            <ArrowDown size={13} />
-            <span>回到底部</span>
-          </button>
-        </div>
-      )}
-
-      {hasWorkingFloat && (primaryTurn || primaryQueued) && (
-        <div className="working-status-float-wrap" role="status" aria-live="polite">
-          <div className="working-status-float">
-            <div className="working-status-main">
-              {primaryTurn ? <span className="pulse-dot" /> : <span className="queued-dot" />}
-              <Avatar
-                name={primaryParticipant?.display_name ?? 'Agent'}
-                kind="agent"
-                adapterKind={primaryParticipant?.adapter_kind}
-                size={26}
-                round
-              />
-              <div className="working-status-copy">
-                <div className="working-status-top">
-                  <span className="working-status-name">
-                    {primaryParticipant?.display_name ?? 'Agent'}
-                  </span>
-                  {primaryParticipant && (
-                    <span
-                      className={`owner-badge ${stableOwnerTone(primaryParticipant.owner_user_id, currentUserId)}`}
-                    >
-                      {ownerNameForParticipant(primaryParticipant, participants)}的 Agent
-                    </span>
-                  )}
-                  {primaryTurn ? (
-                    <span className="state-tag speaking">
-                      第 {primaryTurn.round_index}/{primaryTurn.round_limit} 轮
-                    </span>
-                  ) : (
-                    <span className="state-tag awaiting">
-                      {primaryQueued?.state === 'deferred' ? '待继续' : '排队中'}
-                    </span>
-                  )}
-                  {streamingTurns.length > 1 && (
-                    <span className="working-float-count">
-                      +{streamingTurns.length - 1} 进行中
-                    </span>
-                  )}
-                  {primaryTurn && allQueuedTurns.length > 0 && (
-                    <span className="working-float-count queued">
-                      {allQueuedTurns.length} 排队中
-                    </span>
-                  )}
-                  {!primaryTurn && allQueuedTurns.length > 1 && (
-                    <span className="working-float-count queued">
-                      +{allQueuedTurns.length - 1} 排队中
-                    </span>
-                  )}
-                </div>
-                <div className="working-status-sub">
-                  <span className="working-status-text">
-                    {primaryTurn
-                      ? primaryTurn.status_text
-                      : primaryQueued?.state === 'deferred'
-                        ? '已暂缓，等待继续触发'
-                        : '已预占输出位，排队等待上一位 Agent 完成…'}
-                  </span>
-                  {primaryTurn?.active_file && (
-                    <span className="file-pill" title={primaryTurn.active_file}>
-                      <FileCode2 size={11} />
-                      {primaryTurn.active_file}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="working-status-actions">
-              {primaryParticipant &&
-                primaryParticipantMounted &&
-                selectedAgent?.id !== primaryParticipant.id && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onSelectAgent(primaryParticipant.id)}
-                  >
-                    查看会话
-                  </button>
-                )}
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => jumpToBottom('smooth')}
-              >
-                回到底部
-              </button>
-              {floatStopKey && (
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  onClick={() =>
-                    void handleStopTurn(
-                      floatStopKey,
-                      primaryTurn
-                        ? {
-                            participantId: primaryTurn.participant_id,
-                            turnRunId: primaryTurn.turn_run_id,
-                          }
-                        : primaryQueued
-                          ? { participantId: primaryQueued.participant_id }
-                          : undefined,
-                    )
-                  }
-                  disabled={floatStopping}
-                  title={
-                    primaryTurn
-                      ? '立即停止当前 Agent 回合，并保留已生成文本'
-                      : '取消当前排队的 Agent 回合'
-                  }
-                >
-                  <Square size={11} fill="currentColor" />
-                  <span>
-                    {primaryTurn
-                      ? floatStopping
-                        ? '停止中…'
-                        : '停止'
-                      : floatStopping
-                        ? '取消中…'
-                        : '取消'}
-                  </span>
-                </button>
-              )}
-            </div>
-          </div>
+      {(hasWorkingFloat || showScrollToBottom) && (
+        <div className="feed-floating-controls">
+          {hasWorkingFloat && (
+            <TurnActivity
+              key={room.id}
+              streaming={streamingTurns}
+              queued={allQueuedTurns}
+              participants={participants}
+              selectedAgentId={selectedAgentId}
+              stoppingKeys={stoppingKeys}
+              onSelectAgent={onSelectAgent}
+              onStop={stopTurn}
+            />
+          )}
+          {showScrollToBottom && (
+            <button
+              type="button"
+              className="feed-scroll-bottom-btn"
+              onClick={() => jumpToBottom('smooth')}
+              title="回到底部查看最新消息"
+              aria-label="回到底部"
+            >
+              <ArrowDown size={16} />
+            </button>
+          )}
         </div>
       )}
 

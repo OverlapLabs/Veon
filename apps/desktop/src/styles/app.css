@@ -2215,17 +2215,12 @@ code {
 }
 
 .message-feed.has-working-float {
-  padding-bottom: 96px;
+  padding-bottom: 56px;
 }
 
 .feed-bottom-anchor {
   height: 1px;
   flex: none;
-}
-
-.message-feed.has-working-float .feed-bottom-anchor {
-  height: 24px;
-  scroll-margin-bottom: 96px;
 }
 
 .room-welcome-card {
@@ -3126,139 +3121,193 @@ code {
   border-radius: var(--radius-xs);
 }
 
-/* Floating Working Status Overlay */
-.working-status-float-wrap {
+/* Floating room activity, independent of the reading position. */
+.feed-floating-controls {
   position: absolute;
-  left: 28px;
-  right: 28px;
-  bottom: 16px;
+  inset: 0 12px 8px;
   z-index: 15;
   pointer-events: none;
   display: flex;
+  align-items: flex-end;
   justify-content: center;
+  gap: 8px;
 }
 
-/* Standalone Scroll-to-Bottom Pill */
-.feed-scroll-bottom-wrap {
-  position: absolute;
-  right: 28px;
-  bottom: 16px;
-  z-index: 14;
-  pointer-events: none;
+.turn-activity {
   display: flex;
-  justify-content: flex-end;
+  justify-content: center;
+  min-width: 0;
+}
+
+.turn-activity-pill,
+.feed-scroll-bottom-btn,
+.turn-activity-panel {
+  pointer-events: auto;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+.turn-activity-pill,
+.feed-scroll-bottom-btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  height: 36px;
+  border-radius: 999px;
+  transition: border-color var(--dur-fast), color var(--dur-fast);
 }
 
 .feed-scroll-bottom-btn {
-  pointer-events: auto;
-  height: 32px;
-  padding: 0 13px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
-  color: var(--text-primary);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-md);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  font-size: 12px;
-  font-weight: 550;
+  flex: 0 0 36px;
 }
 
-.feed-scroll-bottom-btn:hover:not(:disabled) {
-  background: var(--bg-elevated);
-  border-color: var(--accent-primary);
+.turn-activity-pill {
+  min-width: 0;
+  gap: 8px;
+  padding: 0 12px 0 14px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-activity-pill > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.turn-activity-pill svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.turn-activity-pill .spin {
   color: var(--accent-primary);
 }
 
-.working-status-float {
-  pointer-events: auto;
-  width: 100%;
-  max-width: var(--feed-max-w);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 11px 16px;
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--accent-primary) 28%, var(--border-subtle));
-  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: var(--shadow-md);
-  transition:
-    border-color var(--dur-fast) var(--ease-semi),
-    box-shadow var(--dur-fast) var(--ease-semi);
+.turn-activity-pill[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
 }
 
-.working-status-main {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-width: 0;
-  flex: 1;
+.turn-activity-pill:hover,
+.feed-scroll-bottom-btn:hover {
+  color: var(--accent-primary);
+  border-color: var(--border-accent-subtle);
 }
 
-.working-status-copy {
+.turn-activity-pill:focus-visible,
+.feed-scroll-bottom-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.turn-activity-panel {
+  position: absolute;
+  bottom: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(418px, 100%);
+  max-height: min(340px, 100% - 50px);
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  font-size: 12px;
 }
 
-.working-status-top {
+.turn-activity-panel header {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  flex-wrap: wrap;
+  padding: 6px 10px;
+  color: var(--text-muted);
+}
+
+.turn-activity-panel ul {
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.turn-activity-panel li {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  padding: 8px;
+}
+
+.turn-activity-panel li:hover {
+  background: var(--fill-0);
+}
+
+.turn-activity-info {
+  flex: 1;
+  min-width: 0;
+  margin: 0 6px;
+  color: var(--text-muted);
+}
+
+.turn-activity-info > div {
+  display: flex;
+  align-items: baseline;
   gap: 7px;
 }
 
-.working-status-name {
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--text-primary);
-  white-space: nowrap;
-}
-
-.working-status-sub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.working-status-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.working-status-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.turn-activity-info small {
   flex: none;
-}
-
-.working-float-count {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
+  margin-left: auto;
   font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  background: var(--accent-primary-soft);
-  color: var(--accent-primary);
-  flex: none;
 }
 
-.working-float-count.queued {
-  background: var(--status-amber-bg);
+.turn-activity strong {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.turn-activity strong,
+.turn-activity-info span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.turn-activity-info .running span:first-child {
+  color: var(--accent-primary);
+}
+
+.turn-activity-info .waiting {
   color: var(--status-amber-text);
+}
+
+.turn-activity-stop:hover:not(:disabled) {
+  background: var(--status-red-bg);
+  color: var(--status-red);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .turn-activity-panel {
+    animation: veon-activity-in var(--dur-fast) var(--ease-semi);
+  }
+
+  @keyframes veon-activity-in {
+    from { opacity: 0; transform: translate(-50%, 5px); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-activity .spin,
+  .pulse-dot,
+  .queued-dot {
+    animation: none;
+  }
 }
 
 /* Preserved Stopped-Turn Card */
@@ -6141,14 +6190,6 @@ code {
     padding-right: 20px;
   }
 
-  .working-status-float-wrap {
-    left: 20px;
-    right: 20px;
-  }
-
-  .feed-scroll-bottom-wrap {
-    right: 20px;
-  }
 }
 
 @media (max-width: 960px) {
