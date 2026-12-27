@@ -1,3 +1,4 @@
+import { later } from './timestamp.ts';
 import type { AgentActionItem, DecisionAck, DecisionDelivery, DecisionRecord, ParticipantSummary } from '../types/protocol';
 
 export function deliveryOf(ack: DecisionAck): DecisionDelivery | undefined {
@@ -5,16 +6,6 @@ export function deliveryOf(ack: DecisionAck): DecisionDelivery | undefined {
   if (ack.status === 'delivered' || ack.status === 'failed') {
     return { status: ack.status, detail: ack.detail, updated_at: ack.updated_at };
   }
-}
-
-// UTC timestamps can omit their fractional part. Compare sub-millisecond
-// digits too, since two receipts often arrive within a single millisecond.
-function later(a: string, b: string) {
-  const millis = Date.parse(a) - Date.parse(b);
-  if (millis) return millis > 0;
-  if (Number.isNaN(millis)) return a > b;
-  const fraction = (time: string) => (time.match(/\.(\d+)/)?.[1] ?? '').padEnd(9, '0');
-  return fraction(a) > fraction(b);
 }
 
 export function mergeHandoffReceipt(current: DecisionAck | undefined, incoming: DecisionAck): DecisionAck {
