@@ -1,5 +1,5 @@
 import type { MentionDraft } from '../utils/draftMentions';
-import { mergeDecision } from '../utils/draftReview';
+import { mergeRoomDecisions } from '../utils/draftReview';
 import { mergeCheckpoints } from '../utils/round';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
@@ -343,6 +343,7 @@ export function useVeonStore() {
             ...snap,
             room: { ...snap.room, updated_at: updatedAt },
             messages: mergedMessages,
+            decisions: mergeRoomDecisions(roomId, existing?.decisions ?? [], snap.decisions),
             checkpoints: mergeCheckpoints(existing?.checkpoints ?? [], snap.checkpoints),
           },
         };
@@ -555,14 +556,11 @@ export function useVeonStore() {
       updateSnapshots((prev) => {
         const existing = prev[decision.room_id];
         if (!existing) return prev;
-        const current = existing.decisions.find((d) => d.id === decision.id);
-        const next = mergeDecision(current, decision);
-        if (current === next) return prev;
         return {
           ...prev,
           [decision.room_id]: {
             ...existing,
-            decisions: upsertById(existing.decisions, next),
+            decisions: mergeRoomDecisions(decision.room_id, existing.decisions, [decision]),
           },
         };
       });
@@ -960,8 +958,11 @@ export function useVeonStore() {
         }
         case 'decision_confirmed':
         case 'decision_verified':
+          // Wait for the matching full record. A compact status can't identify
+          // the reviewed terms or distinguish verification from a stale replay.
+          break;
         case 'decision_superseded': {
-          const { decision_id, status } = env.payload;
+          const { decision_id } = env.payload;
           updateSnapshots((prev) => {
             let changed = false;
             const next: Record<string, RoomSnapshotPayload> = { ...prev };
@@ -971,7 +972,7 @@ export function useVeonStore() {
                 next[rid] = {
                   ...snap,
                   decisions: snap.decisions.map((d) =>
-                    d.id === decision_id ? { ...d, status } : d,
+                    d.id === decision_id ? { ...d, status: 'superseded' } : d,
                   ),
                 };
               }

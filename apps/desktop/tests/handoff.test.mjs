@@ -60,3 +60,11 @@ test('invite only explicit, consistent, in-room assignments once per session', (
   assert.match(handoffInstruction({ ...decision, agent_actions: tasks }, agent), /补测试/);
   assert.throws(() => handoffInstruction({ ...decision, acks: [{ participant_id: 'codex', status: 'rejected' }] }, agent));
 });
+
+test('fractional UTC receipts sort after whole seconds and preserve microsecond order', () => {
+  const ack = (time) => ({ participant_id: 'a', status: 'adopted', updated_at: '2026-12-27T05:00:01' + time + 'Z' });
+  for (const [older, newer] of [['', '.000001'], ['.132100', '.132101'], ['.500', '.500001']]) {
+    assert.deepEqual(mergeHandoffReceipt(ack(newer), ack(older)), ack(newer));
+    assert.deepEqual(mergeHandoffReceipt(ack(older), ack(newer)), ack(newer));
+  }
+});

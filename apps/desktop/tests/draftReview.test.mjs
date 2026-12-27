@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftOrigin, draftReview, mergeDecision, pendingAmendment } from '../src/utils/draftReview.ts';
+import { draftOrigin, draftReview, mergeDecision, mergeRoomDecisions, pendingAmendment } from '../src/utils/draftReview.ts';
 
 const draft = {
   status: 'draft', title: 'Pagination', content: 'Cursor',
@@ -60,4 +60,30 @@ test('opening an amendment starts locally and resumes an existing draft for that
     { ...pending, supersedes_decision_id: 'v1' }, { ...pending, status: 'confirmed' }]);
   assert.deepEqual(draftOrigin(found), { saved: pending, baseId: 'v2' });
   assert.deepEqual(draftOrigin(), { saved: undefined, baseId: undefined });
+});
+
+test('old snapshots cannot revive a predecessor, lose a signed draft or reinsert inherited work', () => {
+  const old = { ...draft, id: 'v1', room_id: 'r', status: 'confirmed', created_at: '2026-03-01' };
+  const next = { ...old, id: 'v2', supersedes_decision_id: old.id, created_at: '2026-03-02' };
+  const review = { ...draft, id: 'd', room_id: 'r', draft_revision: 2, created_at: '2026-03-03',
+    approved_by_user_ids: ['lin'], discussion_review: { round_id: 2, through_seq: 12 } };
+  const late = { ...review, discussion_review: { round_id: 1, through_seq: 10 }, approved_by_user_ids: [] };
+  const unrelated = { ...old, room_id: 'foreign', id: 'private' };
+  const live = mergeRoomDecisions('r', [old, review], [next]);
+  assert.deepEqual(live.map(d => d.status), ['superseded', 'confirmed', 'draft']);
+  const after = mergeRoomDecisions('r', live, [old, late, unrelated]);
+  assert.deepEqual(after, live);
+  assert.deepEqual(mergeRoomDecisions('r', [next, unrelated], [old, review]), live);
+  assert.equal(mergeRoomDecisions('r', [old], [{ ...next, status: 'draft' }])[0].status, 'confirmed');
+});
+
+test('a complete receipt and a later failed reassessment survive stale or partial room snapshots', () => {
+  const pending = { participant_id: 'a', status: 'pending' };
+  const signed = { ...pending, status: 'adopted', updated_at: '2026-03-03T10:00:00Z' };
+  const verified = { ...draft, id: 'v', room_id: 'r', status: 'confirmed', acks: [pending],
+    evidences: [{ id: 'pass' }], verification_status: 'verified' };
+  const failed = { ...verified, acks: [signed], evidences: [...verified.evidences, { id: 'fail' }], verification_status: 'failed' };
+  for (const stale of [verified, { ...verified, acks: [] }, { ...verified, status: 'draft' }]) {
+    assert.deepEqual(mergeRoomDecisions('r', [failed], [stale]), [failed]);
+  }
 });

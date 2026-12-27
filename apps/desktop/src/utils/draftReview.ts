@@ -17,20 +17,42 @@ export function pendingAmendment(base: DecisionRecord, decisions: DecisionRecord
 export function mergeDecision(current: DecisionRecord | undefined, incoming: DecisionRecord) {
   if (!current) return incoming;
   if (current.status === 'superseded' && incoming.status !== 'superseded') return current;
-  if (current.status === 'confirmed' && incoming.status === 'confirmed') {
-    // A slow HTTP response to adoption must not erase a newer session receipt or verification.
+  if (current.status !== 'draft' && incoming.status !== 'draft') {
+    // Evidence is append-only. A delayed acknowledgement may carry fewer assessments.
     const byAgent = new Map((current.acks ?? []).map((ack) => [ack.participant_id, ack]));
-    const acks = (incoming.acks ?? []).map((ack) => mergeHandoffReceipt(byAgent.get(ack.participant_id), ack));
+    for (const ack of incoming.acks ?? []) {
+      byAgent.set(ack.participant_id, mergeHandoffReceipt(byAgent.get(ack.participant_id), ack));
+    }
     const latest = (current.evidences?.length ?? 0) > (incoming.evidences?.length ?? 0) ? current : incoming;
-    return { ...latest, acks };
+    return { ...latest, status: incoming.status, acks: [...byAgent.values()] };
   }
   if (incoming.status !== 'draft') return incoming;
   if (current.status !== 'draft' || current.draft_revision > incoming.draft_revision) return current;
   if (current.draft_revision === incoming.draft_revision && reviewTerms(current) === reviewTerms(incoming)) {
     const approved = new Set([...current.approved_by_user_ids, ...incoming.approved_by_user_ids]);
-    return { ...incoming, approved_by_user_ids: [...approved] };
+    const a = current.discussion_review;
+    const b = incoming.discussion_review;
+    const usePrior = a && (!b || a.round_id > b.round_id ||
+      (a.round_id === b.round_id && a.through_seq > b.through_seq));
+    return { ...incoming, ...(usePrior && { discussion_review: a }), approved_by_user_ids: [...approved] };
   }
   return incoming;
+}
+
+/** Local decisions are append-only. Inherited contracts are revocable and must
+ * always come from the latest authorized room snapshot, never this merge. */
+export function mergeRoomDecisions(roomId: string, current: DecisionRecord[], received: DecisionRecord[]) {
+  const local = new Map(current.filter((d) => d.room_id === roomId).map((d) => [d.id, d]));
+  for (const d of received) {
+    if (d.room_id === roomId) local.set(d.id, mergeDecision(local.get(d.id), d));
+  }
+  // The HTTP confirmation can reach the client before the retirement event.
+  for (const d of local.values()) {
+    if (d.status === 'draft' || !d.supersedes_decision_id) continue;
+    const old = local.get(d.supersedes_decision_id);
+    if (old && old.status !== 'superseded') local.set(old.id, { ...old, status: 'superseded' });
+  }
+  return [...local.values()].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 }
 
 // Match the reviewable terms in veon-server's governance::same_review_terms.

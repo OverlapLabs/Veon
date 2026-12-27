@@ -7,15 +7,25 @@ export function deliveryOf(ack: DecisionAck): DecisionDelivery | undefined {
   }
 }
 
+// UTC timestamps can omit their fractional part. Compare sub-millisecond
+// digits too, since two receipts often arrive within a single millisecond.
+function later(a: string, b: string) {
+  const millis = Date.parse(a) - Date.parse(b);
+  if (millis) return millis > 0;
+  if (Number.isNaN(millis)) return a > b;
+  const fraction = (time: string) => (time.match(/\.(\d+)/)?.[1] ?? '').padEnd(9, '0');
+  return fraction(a) > fraction(b);
+}
+
 export function mergeHandoffReceipt(current: DecisionAck | undefined, incoming: DecisionAck): DecisionAck {
   if (!current) return incoming;
   const explicit = (a: DecisionAck) => a.status === 'adopted' || a.status === 'rejected';
   const preferCurrent = explicit(current) !== explicit(incoming) ? explicit(current)
-    : current.status !== 'pending' && (incoming.status === 'pending' || current.updated_at > incoming.updated_at);
+    : current.status !== 'pending' && (incoming.status === 'pending' || later(current.updated_at, incoming.updated_at));
   const response = preferCurrent ? current : incoming;
   const prior = deliveryOf(current);
   const next = deliveryOf(incoming);
-  const delivery = prior && (!next || prior.updated_at > next.updated_at) ? prior : next;
+  const delivery = prior && (!next || later(prior.updated_at, next.updated_at)) ? prior : next;
   return delivery ? { ...response, delivery } : response;
 }
 
