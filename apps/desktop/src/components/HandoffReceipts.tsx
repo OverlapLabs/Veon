@@ -6,6 +6,7 @@ import { decisionAgentName } from '../utils/decisionAgent';
 import { deliveryOf, handoffInstruction } from '../utils/handoff';
 import type { HandoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
 import { HandoffChip, handoffReceipt } from './DecisionProgress';
+import { useHandoffAnswer } from './useHandoffAnswer';
 
 type Signoff = HandoffStrategy | 'ack_only';
 
@@ -19,12 +20,15 @@ interface Props {
   setBusyKey: (key: string | null) => void;
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
+  onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
 
-export function HandoffReceipts({
-  snapshot, decision: d, signoffs, mine, currentUserId, busyKey, setBusyKey, onTakeDecision, onDecisionSaved, onToast,
-}: Props) {
+export function HandoffReceipts(props: Props) {
+  const {
+    snapshot, decision: d, signoffs, mine, currentUserId, busyKey, setBusyKey, onTakeDecision, onToast,
+  } = props;
+  const answer = useHandoffAnswer(props);
   const { room, participants } = snapshot;
   const [selectedId, setSelectedId] = useState('');
   const selected = mine.find((choice) => choice.id === selectedId) ?? mine[0];
@@ -35,7 +39,8 @@ export function HandoffReceipts({
   const [rejectingKey, setRejectingKey] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [expandedAck, setExpandedAck] = useState<string | null>(null);
-  const canSign = selected?.canSign;
+  const pending = selected?.canSign && selected.id === answer.pending?.request.participant_id ? answer.pending : null;
+  const canSign = selected?.canSign && !pending;
   const ack = selected?.ack;
   const key = selected ? d.id + '::' + selected.id : '';
   const advanced = Boolean(key && expandedAck === key);
@@ -91,18 +96,18 @@ export function HandoffReceipts({
         copied = await copyInstruction(key, res.resume_instruction);
         detail = copied ? '已写入文件并复制指令，请粘贴到会话继续。' : '已写入文件，请手动复制交接指令。';
       }
-      const updated = await veonClient.reportHandoffAck(room.id, decision.id, {
+      const recorded = await answer.report({
         participant_id: participantId,
         status: 'adopted',
         file_written: strategy === 'continue_in_place' || strategy === 'fork_new_session',
         detail,
         handoff_strategy: strategy === 'ack_only' ? undefined : strategy,
       });
-      onDecisionSaved(updated);
+      if (!recorded) return;
       setExpandedAck(null);
       onToast('success', strategy === 'ack_only' ? '已采纳分工' : copied ? '已采纳并复制交接指令' : '已采纳并写入文件，请手动复制下方指令');
     } catch (err) {
-      onToast('error', `采纳交接失败：${String(err)}`);
+      onToast('error', `本地交接失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusyKey(null);
     }
@@ -115,23 +120,39 @@ export function HandoffReceipts({
       return;
     }
     const key = `${decision.id}::${participantId}`;
+    setSelectedId(participantId);
     setBusyKey(`reject:${key}`);
     try {
-      const updated = await veonClient.reportHandoffAck(room.id, decision.id, {
+      const recorded = await answer.report({
         participant_id: participantId,
         status: 'rejected',
         detail: rejectReason.trim(),
       });
-      onDecisionSaved(updated);
+      if (!recorded) return;
       setRejectingKey(null);
       setRejectReason('');
-      onToast('info', '已报告拒绝交接，系统已在群内广播提醒');
-    } catch (err) {
-      onToast('error', `拒绝交接失败：${String(err)}`);
+      onToast('info', '已拒绝此会话的交接');
     } finally {
       setBusyKey(null);
     }
   };
+
+  async function recoverAnswer() {
+    if (busy || !pending) return;
+    setBusyKey('check:' + key);
+    try {
+      if (!pending.checked) {
+        await answer.check(pending.request);
+      } else if (await answer.report(pending.request)) {
+        setExpandedAck(null);
+        setRejectingKey(null);
+        setRejectReason('');
+        onToast('success', pending.request.status === 'adopted' ? '已采纳分工' : '已拒绝此会话的交接');
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  }
 
   const toggleAdvanced = () => {
     setExpandedAck(advanced ? null : key);
@@ -148,7 +169,7 @@ export function HandoffReceipts({
             {signed && <span className="workflow-pill green">已签收</span>}
           </div>
           {mine.length > 1 ? (
-            <select className="select" aria-label="选择我的分工" title={selected.label} value={selected.id} disabled={busy}
+            <select className="select" aria-label="选择我的分工" title={selected.label} value={selected.id} disabled={busy || !!pending}
               onChange={(event) => {
                 setSelectedId(event.target.value);
                 setExpandedAck(null);
@@ -184,7 +205,25 @@ export function HandoffReceipts({
               {strategy === 'ack_only' ? '采纳后不会自动发送。' : '不会直接向原会话发消息。'}
             </span>
           )}
-          <div className="handoff-actions">
+          {pending ? (
+            <>
+              <div className="handoff-attention" role="alert">
+                {pending.request.file_written ? '文件已写入。' :
+                  pending.request.handoff_strategy === 'gui_handoff_only' ? '指令已复制。' : ''}
+                {pending.checked ? '尚未记录本次回应。' : '提交结果未确认，请先核对记录。'}
+              </div>
+              {pending.request.status === 'rejected' && <div>拒绝原因 · {pending.request.detail}</div>}
+              <div className="handoff-actions">
+                <button type="button" className="btn btn-primary btn-sm" disabled={busy}
+                  onClick={() => void recoverAnswer()}>
+                  {busy ? '处理中…' : !pending.checked ? '刷新记录'
+                    : pending.request.status === 'rejected' ? '重新提交拒绝' : '仅重试签收'}
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+                  onClick={answer.cancel}>返回</button>
+              </div>
+            </>
+          ) : <div className="handoff-actions">
             {canSign && ack && (
               <button type="button" className="btn btn-primary btn-sm" disabled={busy}
                 onClick={() => void handleAdoptHandoff(d, ack)}>
@@ -209,7 +248,7 @@ export function HandoffReceipts({
                 <Copy size={14} />
               </button>
             )}
-          </div>
+          </div>}
           {canSign && advanced && ack && (
             <>
               <select className="select" aria-label="交接方式" value={strategy} disabled={busy}
@@ -234,7 +273,7 @@ export function HandoffReceipts({
               </div>
               {rejectingKey === key && (
                 <div className="handoff-signoff-bar">
-                  <input className="input" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)}
+                  <input className="input" value={rejectReason} disabled={busy} onChange={(e) => setRejectReason(e.target.value)}
                     aria-label="拒绝交接原因" placeholder="原因将发到群聊" />
                   <button type="button" className="btn btn-danger btn-sm" disabled={busy || !rejectReason.trim()}
                     onClick={() => void handleRejectHandoff(d, ack.participant_id)}>提交</button>

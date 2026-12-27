@@ -1,4 +1,6 @@
-import type { DecisionAck, DecisionRecord, ParticipantSummary } from '../types/protocol';
+import type {
+  DecisionAck, DecisionRecord, ParticipantSummary, ReportHandoffAckRequest, RoomSnapshotPayload,
+} from '../types/protocol';
 import { assignmentChoices } from './takeaway.ts';
 import { deliveryOf, handoffTargets, showHandoffProgress } from './handoff.ts';
 
@@ -59,6 +61,27 @@ export function handoffSignoffs(decision: DecisionRecord, participants: Particip
 }
 
 export type HandoffSignoffs = ReturnType<typeof handoffSignoffs>;
+
+export function inspectHandoffAnswer(
+  snapshot: RoomSnapshotPayload, original: DecisionRecord, userId: string, request: ReportHandoffAckRequest,
+) {
+  const { room, participants, decisions } = snapshot;
+  const decision = decisions.find((d) => d.id === original.id && d.room_id === room.id && d.version === original.version);
+  if (!decision || room.id !== original.room_id || room.state === 'archived' || !showHandoffProgress(decision) ||
+    decisions.some((d) => d.status === 'confirmed' && d.supersedes_decision_id === decision.id)) return 'closed';
+  const id = request.participant_id;
+  const agent = participants.find((p) => p.id === id);
+  const entries = decision.acks.filter((a) => a.participant_id === id);
+  if (entries.length !== 1 || receiptOwner(decision, id, agent) !== userId) return 'closed';
+  const ack = entries[0];
+  if (ack.status === 'adopted' || ack.status === 'rejected') {
+    return ack.status === request.status && (ack.status !== 'rejected' || ack.detail === request.detail)
+      ? 'recorded' : 'answered';
+  }
+  const signoffs = handoffSignoffs(decision, participants);
+  if (signoffs.signed.has(userId)) return 'signed';
+  return signoffs.choices.some((p) => p.id === id) ? 'retry' : 'closed';
+}
 
 /** A signed owner can still take each session's tasks home. This is not a new invitation. */
 export function personalHandoffs(

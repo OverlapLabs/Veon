@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { handoffSignoffs, personalHandoffs } from '../src/utils/handoffSignoffs.ts';
+import { handoffSignoffs, inspectHandoffAnswer, personalHandoffs } from '../src/utils/handoffSignoffs.ts';
 import { pendingHandoffs } from '../src/utils/pendingHandoffs.ts';
 
 const room = { id: 'r', state: 'idle' };
@@ -98,6 +98,30 @@ const shared = {
 function respond(record, id, status) {
   return { ...record, acks: record.acks.map((ack) => ack.participant_id === id ? { ...ack, status } : ack) };
 }
+
+test('lost answers reconcile against this invitation, owner and decision version before a retry', () => {
+  const request = { participant_id: agent.id, status: 'adopted' };
+  const inspect = (updated, changes = {}, answer = request) => inspectHandoffAnswer(
+    { room, decisions: [updated], participants: team, ...changes }, shared, 'me', answer,
+  );
+  assert.equal(inspect(shared), 'retry');
+  assert.equal(inspect(respond(shared, agent.id, 'delivered')), 'retry');
+  assert.equal(inspect(respond(shared, agent.id, 'adopted')), 'recorded');
+  assert.equal(inspect(respond(shared, sibling.id, 'adopted')), 'signed');
+  assert.equal(inspect(respond(shared, peer.id, 'adopted')), 'retry');
+  const refused = respond(shared, agent.id, 'rejected');
+  assert.equal(inspect(refused), 'answered');
+  assert.equal(inspect(refused, {}, { ...request, status: 'rejected' }), 'recorded');
+  assert.equal(inspect(refused, {}, { ...request, status: 'rejected', detail: 'other' }), 'answered');
+  assert.equal(inspect(shared, {}, { ...request, participant_id: peer.id }), 'closed');
+  assert.equal(inspect(shared, { room: { ...room, state: 'archived' } }), 'closed');
+  assert.equal(inspect(shared, { participants: [peer] }), 'closed');
+  assert.equal(inspect(shared, { decisions: [shared, { ...shared, id: 'new', supersedes_decision_id: 'd' }] }), 'closed');
+  for (const changes of [{ verification_status: 'verified' }, { version: 3 }, { id: 'other' },
+    { status: 'superseded' }, { acks: [...shared.acks, receipt] }]) {
+    assert.equal(inspect({ ...shared, ...changes }), 'closed');
+  }
+});
 
 test('my own delivery failures remain actionable without asking for another signature', () => {
   const assigned = { ...shared, agent_actions: shared.agent_actions.map((a) => ({

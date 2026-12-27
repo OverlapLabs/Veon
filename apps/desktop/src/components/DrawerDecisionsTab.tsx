@@ -217,7 +217,7 @@ export function DrawerDecisionsTab({
 
                 <HandoffReceipts decision={d} mine={mine} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
                   busyKey={busyKey} setBusyKey={setBusyKey} onTakeDecision={onTakeDecision}
-                  onDecisionSaved={onDecisionSaved} onToast={onToast} />
+                  onDecisionSaved={onDecisionSaved} onRefresh={onRefresh} onToast={onToast} />
 
                 {d.rejected_options.length > 0 && (
                   <details className="decision-subblock">
