@@ -9,8 +9,8 @@ use veon_protocol::{
 };
 
 use crate::adapter::{
-    AdapterCliStatus, AgentAdapter, LocalHandoffStatus, LocalTurnEvent, SessionDelivery,
-    WriteBackOutcome,
+    AdapterCliStatus, AgentAdapter, LocalHandoffStatus, LocalHandoffTarget, LocalTurnEvent,
+    SessionDelivery, WriteBackOutcome,
 };
 use crate::discovery::{
     DiscoveryConfig,
@@ -167,6 +167,10 @@ impl AgentAdapter for CodexAdapter {
             &cancel,
         )
         .await
+    }
+
+    fn local_handoff_target(&self, session_id: &str) -> Option<LocalHandoffTarget> {
+        crate::discovery::codex::handoff_target(&self.home_dir, session_id)
     }
 
     async fn send_local_handoff(

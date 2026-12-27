@@ -129,25 +129,17 @@ async fn deliver(
     let Ok(policy) = ReadOnlySandboxPolicy::new(binding.workspace_root.clone()) else {
         return LocalHandoffStatus::Manual;
     };
-    let Ok(sessions) = adapter.discover_sessions().await else {
-        return LocalHandoffStatus::Manual;
-    };
-    let Some(session) = sessions
-        .iter()
-        .find(|s| s.session_id == session_id && s.adapter_kind == adapter.kind())
+    let lookup = adapter.clone();
+    let id = session_id.to_owned();
+    let Ok(Some(target)) =
+        tokio::task::spawn_blocking(move || lookup.local_handoff_target(&id)).await
     else {
         return LocalHandoffStatus::Manual;
     };
-    if session.active_writer_detected {
+    if target.active_writer_detected {
         return LocalHandoffStatus::Busy;
     }
-    if session
-        .workspace_path
-        .as_deref()
-        .and_then(|path| path.canonicalize().ok())
-        .as_deref()
-        != Some(policy.workspace_root())
-    {
+    if target.workspace.canonicalize().ok().as_deref() != Some(policy.workspace_root()) {
         return LocalHandoffStatus::Manual;
     }
     if !receipt.reserve() {
@@ -157,7 +149,7 @@ async fn deliver(
     }
     let status = tokio::time::timeout(
         DELIVERY_TIMEOUT,
-        adapter.send_local_handoff(policy.workspace_root(), &session.session_id, text),
+        adapter.send_local_handoff(policy.workspace_root(), session_id, text),
     )
     .await
     .unwrap_or(LocalHandoffStatus::Unconfirmed);

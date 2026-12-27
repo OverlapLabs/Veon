@@ -89,6 +89,12 @@ pub enum LocalHandoffStatus {
     Manual,
 }
 
+/// Exact local lookup for a mounted session, independent of the recent-session list.
+pub struct LocalHandoffTarget {
+    pub workspace: PathBuf,
+    pub active_writer_detected: bool,
+}
+
 impl SessionDelivery {
     pub(crate) fn resumed(payload: &DecisionSyncPayload, session: &str) -> Self {
         if payload.local_session_ref.as_deref().map(str::trim) == Some(session) {
@@ -184,6 +190,11 @@ pub trait AgentAdapter: Send + Sync {
         events_tx: mpsc::Sender<LocalTurnEvent>,
         cancel: CancellationToken,
     ) -> Result<(), BridgeError>;
+
+    /// Verify an original session by ID on a blocking worker. Ambiguous or missing targets fail closed.
+    fn local_handoff_target(&self, _session_id: &str) -> Option<LocalHandoffTarget> {
+        None
+    }
 
     /// Send exactly the approved prompt to the original session. Never fork, publish or project.
     async fn send_local_handoff(

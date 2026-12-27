@@ -6,6 +6,7 @@ use chrono::Utc;
 use serde_json::Value;
 use veon_protocol::{AdapterCapabilityMode, AdapterKind, SessionAttachMode};
 
+use crate::adapter::LocalHandoffTarget;
 use crate::discovery::{parse_flexible_timestamp, truncate_preview};
 use crate::error::BridgeError;
 use crate::session::{DiscoveredSession, RefreshMechanism, SessionSurface};
@@ -48,6 +49,51 @@ pub fn discover_claude_sessions(
     sessions.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
     sessions.truncate(limit);
     Ok(sessions)
+}
+
+/// Inspect only the selected JSONL file. A duplicate ID across projects is ambiguous.
+pub(crate) fn handoff_target(home: &Path, id: &str) -> Option<LocalHandoffTarget> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Metadata {
+        session_id: String,
+        cwd: PathBuf,
+    }
+
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    let mut target = None;
+    let file_name = format!("{id}.jsonl");
+    for project in fs::read_dir(home.join(".claude/projects")).ok()? {
+        let project = project.ok()?;
+        if !project.file_type().ok()?.is_dir() {
+            continue;
+        }
+        let file = project.path().join(&file_name);
+        if !file.try_exists().ok()? {
+            continue;
+        }
+        if target.is_some() || !file.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        let session = BufReader::new(File::open(&file).ok()?)
+            .lines()
+            .take(MAX_METADATA_LINES)
+            .find_map(|line| serde_json::from_str::<Metadata>(&line.ok()?).ok())?;
+        if session.session_id != id || !session.cwd.is_absolute() {
+            return None;
+        }
+        target = Some(LocalHandoffTarget {
+            workspace: session.cwd,
+            active_writer_detected: false,
+        });
+    }
+    target
 }
 
 fn parse_claude_jsonl_metadata(path: &Path) -> Result<Option<DiscoveredSession>, BridgeError> {
@@ -160,6 +206,45 @@ fn extract_claude_message_text(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handoff_uses_exact_metadata_even_for_old_sessions() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        let projects = home.join(".claude/projects");
+        let project = projects.join("one");
+        fs::create_dir_all(&project)?;
+        for index in 0..21 {
+            let id = format!("old-{index}");
+            fs::write(
+                project.join(format!("{id}.jsonl")),
+                serde_json::json!({
+                    "sessionId": id, "cwd": home, "timestamp": (1_700_000_000 + index).to_string()
+                })
+                .to_string(),
+            )?;
+        }
+        assert!(
+            discover_claude_sessions(home, 20)?
+                .iter()
+                .all(|s| s.session_id != "old-0")
+        );
+        assert_eq!(
+            handoff_target(home, "old-0").ok_or("missing")?.workspace,
+            home
+        );
+        assert!(handoff_target(home, "../one/old-0").is_none());
+        fs::copy(project.join("old-0.jsonl"), project.join("wrong.jsonl"))?;
+        assert!(handoff_target(home, "wrong").is_none());
+        fs::create_dir(projects.join("two"))?;
+        fs::copy(
+            project.join("old-0.jsonl"),
+            projects.join("two/old-0.jsonl"),
+        )?;
+        assert!(handoff_target(home, "old-0").is_none());
+        Ok(())
+    }
 
     #[test]
     fn discovers_claude_code_jsonl_sessions() -> Result<(), Box<dyn std::error::Error>> {

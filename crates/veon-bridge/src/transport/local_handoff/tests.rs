@@ -150,6 +150,77 @@ mod cli {
     }
 
     #[tokio::test]
+    async fn codex_checks_old_binding_and_does_not_retry_after_a_late_writer_error() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let adapter = Arc::new(CodexAdapter::with_home(root.to_path_buf()));
+        install_fake(
+            root,
+            adapter.as_ref(),
+            r"#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg['method'] == 'initialize':
+        print(json.dumps({'id':1, 'result':{}}), flush=True)
+    elif msg['method'] == 'thread/resume':
+        print(json.dumps({'id':2, 'result':{'thread':{'id':'original'}}}), flush=True)
+    elif msg['method'] == 'turn/start':
+        with open('sent','a') as log: log.write(msg['params']['input'][0]['text'])
+        print(json.dumps({'id':3,'error':{'message':'already has an active writer'}}), flush=True)
+",
+        )?;
+        let codex = root.join(".codex");
+        fs::create_dir_all(codex.join("sqlite"))?;
+        let db = rusqlite::Connection::open(codex.join("state_5.sqlite"))?;
+        db.execute_batch("CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, archived INTEGER,
+            updated_at INTEGER, updated_at_ms INTEGER, title TEXT DEFAULT '', preview TEXT DEFAULT '',
+            source TEXT DEFAULT 'cli', git_branch TEXT, model TEXT);")?;
+        db.execute(
+            "INSERT INTO threads (id,cwd,archived,updated_at) VALUES ('original',?1,0,10)",
+            [root.to_str()],
+        )?;
+        for index in 0..20 {
+            db.execute(
+                "INSERT INTO threads (id,cwd,archived,updated_at) VALUES (?1,?2,0,20)",
+                params![index, root.to_str()],
+            )?;
+        }
+        assert!(
+            adapter
+                .discover_sessions()
+                .await?
+                .iter()
+                .all(|s| s.session_id != "original")
+        );
+        let writer = rusqlite::Connection::open(codex.join("sqlite/codex.db"))?;
+        writer.execute_batch(
+            "CREATE TABLE active_chat_turns (thread_id TEXT PRIMARY KEY);
+            INSERT INTO active_chat_turns VALUES ('original');",
+        )?;
+        let (p, binding) = target(root, adapter.clone());
+        let store = LocalStateStore::open(root.join("bridge.db"))?;
+        let receipt = Receipt::new(&store, &p.id.to_string(), &p, "once");
+        assert_eq!(
+            deliver(&binding, "original", "once", &receipt).await,
+            LocalHandoffStatus::Busy
+        );
+        assert!(receipt.previous().is_none());
+        assert!(!root.join("sent").exists());
+        writer.execute("DELETE FROM active_chat_turns", [])?;
+        for _ in 0..2 {
+            assert_eq!(
+                deliver(&binding, "original", "once", &receipt).await,
+                LocalHandoffStatus::Unconfirmed
+            );
+        }
+        assert_eq!(fs::read_to_string(root.join("sent"))?, "once");
+        db.execute("UPDATE threads SET archived = 1 WHERE id = 'original'", [])?;
+        assert!(adapter.local_handoff_target("original").is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn codex_checks_thread_before_exactly_one_private_read_only_turn() -> TestResult {
         let dir = tempfile::tempdir()?;
         let root = dir.path();

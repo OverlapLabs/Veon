@@ -5,6 +5,7 @@ use chrono::Utc;
 use rusqlite::{Connection, OpenFlags};
 use veon_protocol::{AdapterCapabilityMode, AdapterKind, SessionAttachMode};
 
+use crate::adapter::LocalHandoffTarget;
 use crate::discovery::{timestamp_from_epoch, truncate_preview};
 use crate::error::BridgeError;
 use crate::session::{DiscoveredSession, RefreshMechanism, SessionSurface};
@@ -109,6 +110,38 @@ pub fn discover_codex_sessions(
         });
     }
     Ok(out)
+}
+
+/// A bound thread can be older than the recent list. Avoid loading titles or previews.
+pub(crate) fn handoff_target(home: &Path, id: &str) -> Option<LocalHandoffTarget> {
+    let codex = home.join(".codex");
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(codex.join("state_5.sqlite"), flags).ok()?;
+    let cwd: String = conn
+        .query_row(
+            "SELECT cwd FROM threads WHERE id = ?1 AND archived = 0",
+            [id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let workspace = PathBuf::from(cwd);
+    if !workspace.is_absolute() {
+        return None;
+    }
+    let writer_db = codex.join("sqlite/codex.db");
+    let active_writer_detected = writer_db.try_exists().ok()?
+        && Connection::open_with_flags(writer_db, flags)
+            .ok()?
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM active_chat_turns WHERE thread_id = ?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .ok()?;
+    Some(LocalHandoffTarget {
+        workspace,
+        active_writer_detected,
+    })
 }
 
 /// Returns true when a previously created `codex exec` thread carries GUI metadata but is still

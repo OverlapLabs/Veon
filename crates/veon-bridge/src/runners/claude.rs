@@ -12,8 +12,8 @@ use veon_protocol::{
 };
 
 use crate::adapter::{
-    AdapterCliStatus, AgentAdapter, LocalHandoffStatus, LocalTurnEvent, SessionDelivery,
-    WriteBackOutcome,
+    AdapterCliStatus, AgentAdapter, LocalHandoffStatus, LocalHandoffTarget, LocalTurnEvent,
+    SessionDelivery, WriteBackOutcome,
 };
 use crate::discovery::{DiscoveryConfig, claude::discover_claude_sessions};
 use crate::error::BridgeError;
@@ -192,6 +192,10 @@ impl AgentAdapter for ClaudeCodeAdapter {
             parse_claude_stream_line,
         )
         .await
+    }
+
+    fn local_handoff_target(&self, session_id: &str) -> Option<LocalHandoffTarget> {
+        crate::discovery::claude::handoff_target(&self.home_dir, session_id)
     }
 
     async fn send_local_handoff(
