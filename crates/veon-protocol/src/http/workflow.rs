@@ -55,6 +55,10 @@ pub struct UpsertDecisionDraftRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ConfirmDecisionRequest {
+    // Only these explicitly assigned room agents receive a handoff on confirmation.
+    #[serde(default)]
+    #[ts(optional)]
+    pub handoff_participant_ids: Option<Vec<ParticipantId>>,
     #[serde(default)]
     pub emergency_override: bool,
     #[serde(default)]

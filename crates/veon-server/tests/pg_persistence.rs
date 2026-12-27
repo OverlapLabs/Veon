@@ -14,7 +14,7 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, ClientCapability, ContextPacket, ContextPacketId,
-    DEFAULT_TURN_LIMIT, DecisionAckPayload, DecisionAckStatus, DecisionCreatePayload, DeviceId,
+    DEFAULT_TURN_LIMIT, DecisionAckPayload, DecisionAckStatus, DecisionRecord, DeviceId,
     HelloPayload, MessageSendPayload, ParticipantId, ParticipantKind, ParticipantStatus,
     ParticipantSummary, RoomId, RoomMode, RoomSnapshotPayload, RoomState, RoomSubscribePayload,
     SessionAttachMode, TurnDonePayload, UserId, WsEnvelope, WsEvent,
@@ -280,8 +280,9 @@ async fn run_ws_turn_and_decision(
     server: &ManagedServer,
     room_id: RoomId,
     dev_a: DeviceId,
-    agent_id: ParticipantId,
+    agent: &ParticipantSummary,
 ) -> Result<i64> {
+    let agent_id = agent.id;
     let mut ws = connect_ws(&server.ws_url(), "dev:pg_lin:PG Lin", dev_a, room_id).await?;
     send_ws(
         &mut ws,
@@ -316,15 +317,28 @@ async fn run_ws_turn_and_decision(
     })
     .await?;
 
-    send_ws(
-        &mut ws,
-        WsEvent::DecisionCreate(DecisionCreatePayload {
-            room_id,
-            content: "Ship PgRoomRepository with restart recovery.".to_owned(),
-            source_message_ids: Vec::new(),
-        }),
-    )
-    .await?;
+    let decisions = format!("/api/v1/rooms/{room_id}/decisions");
+    let draft: DecisionRecord = server
+        .post_json(
+            &format!("{decisions}/draft"),
+            "dev:pg_lin:PG Lin",
+            &json!({
+                "content": "Ship PgRoomRepository with restart recovery.",
+                "agent_actions": [{
+                    "participant_id": agent.id, "owner_user_id": agent.owner_user_id,
+                    "title": "Update repository", "expected_output": "Restart recovery"
+                }]
+            }),
+        )
+        .await?;
+    let confirmed: DecisionRecord = server
+        .post_json(
+            &format!("{decisions}/{}/confirm", draft.id),
+            "dev:pg_lin:PG Lin",
+            &json!({"handoff_participant_ids": [agent.id]}),
+        )
+        .await?;
+    assert_eq!(confirmed.acks.len(), 1);
     let sync = wait_for_event(&mut ws, |ev| match ev {
         WsEvent::DecisionSync(s) => Some(s),
         _ => None,
@@ -410,7 +424,7 @@ async fn run_phase_before_restart(
         .await?;
     assert_eq!(ctx.version, 1);
 
-    let max_seq = run_ws_turn_and_decision(server, room_id, dev_a, agent.id).await?;
+    let max_seq = run_ws_turn_and_decision(server, room_id, dev_a, &agent).await?;
     Ok((room_id, invite.invite_token, agent, max_seq))
 }
 

@@ -1,10 +1,13 @@
 use chrono::Utc;
 use veon_protocol::{
-    AmendDecisionRequest, CheckpointKind, DecisionAck, DecisionAckPayload, DecisionAckStatus,
+    AmendDecisionRequest, CheckpointKind, DecisionAck, DecisionAckPayload,
+    DecisionAckStatus::{Adopted, Rejected},
     DecisionId, DecisionKind, DecisionRecord, DecisionStatusPayload, DecisionSyncPayload,
     EvidenceId, EvidenceRecord, HandoffStatusUpdatedPayload, MessageKind, OrchestratorError,
-    RoomState, UpsertDecisionDraftRequest, UserId, VerificationStatus, VerifyDecisionRequest,
-    WsEvent,
+    ParticipantKind,
+    ParticipantStatus::{Live, Offline},
+    ParticipantSummary, RoomState, UpsertDecisionDraftRequest, UserId, VerificationStatus,
+    VerifyDecisionRequest, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -169,34 +172,30 @@ impl RoomActor {
             detail: payload.detail.clone(),
             updated_at: now,
         };
-        let Some(record) = self
+        let id = payload.decision_id;
+        let record = self
             .decisions
             .iter_mut()
-            .find(|d| d.id == payload.decision_id)
-        else {
-            return Err(ServerError::NotFound(format!(
-                "decision {} not found",
-                payload.decision_id
-            )));
-        };
+            .find(|d| d.id == id && d.room_id == payload.room_id)
+            .ok_or_else(|| ServerError::NotFound(format!("decision {id} not found")))?;
         if !record.status.is_effective_baseline() {
             return Err(ServerError::InvalidPayload(
                 "handoff is no longer active".to_owned(),
             ));
         }
+        let recipient = self
+            .participants
+            .iter()
+            .find(|p| p.id == ack.participant_id && matches_assignment(record, p))
+            .ok_or_else(|| ServerError::InvalidPayload("invalid handoff assignment".into()))?;
         let existing = record
             .acks
             .iter_mut()
             .find(|a| a.participant_id == ack.participant_id)
             .ok_or_else(|| ServerError::InvalidPayload("not a handoff recipient".to_owned()))?;
         // Late delivery receipts must not erase a participant's explicit response.
-        if matches!(
-            existing.status,
-            DecisionAckStatus::Adopted | DecisionAckStatus::Rejected
-        ) && !matches!(
-            ack.status,
-            DecisionAckStatus::Adopted | DecisionAckStatus::Rejected
-        ) {
+        let explicit = |status| matches!(status, Adopted | Rejected);
+        if explicit(existing.status) && !explicit(ack.status) {
             return Ok(record.clone());
         }
         self.repo
@@ -212,7 +211,7 @@ impl RoomActor {
         }));
         self.emit(WsEvent::DecisionUpdated(updated.clone()));
 
-        if payload.status == DecisionAckStatus::Adopted
+        if payload.status == Adopted
             && let Some(ctx) = self.contexts.get_mut(&payload.participant_id)
         {
             ctx.last_handoff_at = Some(now);
@@ -220,12 +219,8 @@ impl RoomActor {
             let _ = self.repo.save_context_packet(&ctx_clone).await;
             self.emit(WsEvent::ContextPublished(ctx_clone));
         }
-        if payload.status == DecisionAckStatus::Rejected {
-            let agent_name = self
-                .participants
-                .iter()
-                .find(|p| p.id == payload.participant_id)
-                .map_or("Agent", |p| p.display_name.as_str());
+        if payload.status == Rejected {
+            let agent_name = &recipient.display_name;
             let reason = payload
                 .detail
                 .as_deref()
@@ -291,9 +286,22 @@ pub(super) fn default_decision_title(content: &str) -> String {
     }
 }
 
+pub(super) fn matches_assignment(draft: &DecisionRecord, agent: &ParticipantSummary) -> bool {
+    let mut tasks = draft
+        .agent_actions
+        .iter()
+        .filter(|a| a.participant_id == Some(agent.id))
+        .peekable();
+    agent.room_id == draft.room_id
+        && agent.kind == ParticipantKind::Agent
+        && matches!(agent.status, Live | Offline)
+        && tasks.peek().is_some()
+        && tasks.all(|a| a.owner_user_id == Some(agent.owner_user_id))
+}
+
 pub(super) fn decision_sync_payload(
     record: &DecisionRecord,
-    agent: &veon_protocol::ParticipantSummary,
+    agent: &ParticipantSummary,
     active_decisions: &[DecisionRecord],
 ) -> DecisionSyncPayload {
     DecisionSyncPayload {
@@ -314,7 +322,26 @@ pub(super) fn decision_sync_payload(
         version: record.version,
         status: record.status,
         rejected_options: record.rejected_options.clone(),
-        agent_actions: record.agent_actions.clone(),
+        // Legacy bridges treat unassigned items as a broadcast. Include only
+        // the recipient's work and module boundaries for other assignees.
+        agent_actions: record
+            .agent_actions
+            .iter()
+            .filter_map(|action| {
+                if action.participant_id == Some(agent.id) {
+                    return Some(action.clone());
+                }
+                if (action.participant_id.is_none() && action.owner_user_id.is_none())
+                    || action.target_modules.is_empty()
+                {
+                    return None;
+                }
+                let mut boundary = action.clone();
+                boundary.title.clear();
+                boundary.expected_output.clear();
+                Some(boundary)
+            })
+            .collect(),
         source_checkpoint_id: record.source_checkpoint_id,
         active_decisions: active_decisions.to_vec(),
     }

@@ -13,10 +13,10 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use veon_protocol::{
     ClientCapability, ContextPacket, DecisionAckPayload, DecisionAckStatus, DecisionCreatePayload,
-    DeviceId, HelloPayload, MessageSendPayload, ParticipantId, ParticipantKind, ParticipantStatus,
-    ParticipantSummary, RoomId, RoomSnapshotPayload, RoomState, RoomSubscribePayload,
-    SessionAttachMode, TurnAbortReason, TurnDeltaPayload, TurnDonePayload, TurnStatusPayload,
-    WsEnvelope, WsEvent,
+    DecisionRecord, DeviceId, HelloPayload, MessageSendPayload, ParticipantId, ParticipantKind,
+    ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload, RoomState,
+    RoomSubscribePayload, SessionAttachMode, TurnAbortReason, TurnDeltaPayload, TurnDonePayload,
+    TurnStatusPayload, WsEnvelope, WsEvent,
 };
 use veon_server::actor::{RoomInvite, RoomRegistry};
 use veon_server::auth::DevTokenAuthProvider;
@@ -319,11 +319,13 @@ async fn mount_agents_and_publish_contexts(
 }
 
 async fn verify_decision_sync_roundtrip(
+    server: &TestServer,
     ws_a: &mut WsStream,
     ws_b: &mut WsStream,
     room_id: RoomId,
-    agent_a_id: ParticipantId,
+    agent: &ParticipantSummary,
 ) -> Result<()> {
+    let agent_a_id = agent.id;
     send_ws(
         ws_a,
         WsEvent::DecisionCreate(DecisionCreatePayload {
@@ -333,11 +335,42 @@ async fn verify_decision_sync_roundtrip(
         }),
     )
     .await?;
+    // A legacy one-shot confirmation does not ask for a handoff.
+    let legacy = wait_for_event(ws_a, |ev| match ev {
+        WsEvent::DecisionUpdated(d) => Some(d),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(legacy.acks.len(), 0);
+
+    let decisions = format!("/api/v1/rooms/{room_id}/decisions");
+    let draft: DecisionRecord = server
+        .post_json(
+            &format!("{decisions}/draft"),
+            "dev:lin:Lin",
+            &json!({
+                "content": "Integrate next_cursor in the feed.",
+                "agent_actions": [{
+                    "participant_id": agent.id, "owner_user_id": agent.owner_user_id,
+                    "title": "Update feed", "expected_output": "Cursor integration"
+                }]
+            }),
+        )
+        .await?;
+    let confirmed: DecisionRecord = server
+        .post_json(
+            &format!("{decisions}/{}/confirm", draft.id),
+            "dev:lin:Lin",
+            &json!({"handoff_participant_ids": [agent.id]}),
+        )
+        .await?;
+    assert_eq!(confirmed.acks.len(), 1);
     let sync = wait_for_event(ws_a, |ev| match ev {
         WsEvent::DecisionSync(s) if s.participant_id == agent_a_id => Some(s),
         _ => None,
     })
     .await?;
+    assert_eq!(sync.decision_id, confirmed.id);
     send_ws(
         ws_a,
         WsEvent::DecisionAck(DecisionAckPayload {
@@ -487,7 +520,7 @@ async fn http_and_ws_e2e_invite_context_mention_handoff_and_decision() -> Result
     let mut ws_b = connect_ws(&server.ws_url(), "dev:zhou:Zhou", dev_b, room_id, caps).await?;
 
     run_two_turn_mention_handoff(&mut ws_a, &mut ws_b, room_id, agent_a.id, agent_b.id).await?;
-    verify_decision_sync_roundtrip(&mut ws_a, &mut ws_b, room_id, agent_a.id).await
+    verify_decision_sync_roundtrip(&server, &mut ws_a, &mut ws_b, room_id, &agent_a).await
 }
 
 async fn setup_lifecycle_agent(

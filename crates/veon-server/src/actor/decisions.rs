@@ -1,13 +1,17 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use veon_protocol::{
     CheckpointKind, ConfirmDecisionRequest, DecisionAck, DecisionAckStatus, DecisionId,
     DecisionRecord, DecisionStatus, DecisionStatusPayload, HandoffCreatedPayload, MessageId,
-    MessageKind, OrchestratorError, ParticipantKind, ParticipantStatus, RoomState,
+    MessageKind, OrchestratorError, ParticipantId, ParticipantKind, ParticipantSummary, RoomState,
     UpsertDecisionDraftRequest, UserId, VerificationStatus, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
-use crate::actor::decision_lifecycle::{decision_sync_payload, default_decision_title};
+use crate::actor::decision_lifecycle::{
+    decision_sync_payload, default_decision_title, matches_assignment,
+};
 use crate::actor::governance::check_confirm_authorization;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
@@ -174,13 +178,13 @@ impl RoomActor {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
-        let existing = self
+        let index = self
             .decisions
             .iter()
-            .find(|d| d.id == decision_id)
-            .cloned()
+            .position(|d| d.id == decision_id)
             .ok_or_else(|| ServerError::NotFound(format!("decision {decision_id} not found")))?;
-        if existing.status != DecisionStatus::Draft {
+        let mut confirmed = self.decisions[index].clone();
+        if confirmed.status != DecisionStatus::Draft {
             return Err(ServerError::InvalidPayload(
                 "decision has already been confirmed or superseded".to_owned(),
             ));
@@ -188,43 +192,34 @@ impl RoomActor {
         check_confirm_authorization(
             &self.summary,
             &self.participants,
-            &existing,
+            &confirmed,
             actor_user_id,
             &req,
         )?;
 
-        if let Some(old_id) = existing.supersedes_decision_id {
+        // Reject the entire request before changing a baseline or sealing a round.
+        let requested = req.handoff_participant_ids.as_deref().unwrap_or_default();
+        let target_agents = self.handoff_targets(&confirmed, requested)?;
+        if let Some(old_id) = confirmed.supersedes_decision_id {
             self.mark_decision_superseded(old_id).await?;
         }
 
-        let cp_title = if existing.title.trim().is_empty() {
+        let cp_title = if confirmed.title.trim().is_empty() {
             "Decision confirmed".to_owned()
         } else {
-            existing.title.clone()
+            confirmed.title.clone()
         };
         let checkpoint = self
             .create_checkpoint(
                 CheckpointKind::Decision,
                 cp_title,
-                existing.content.trim().to_owned(),
-                existing.source_message_ids.clone(),
+                confirmed.content.trim().to_owned(),
+                confirmed.source_message_ids.clone(),
             )
             .await?;
 
         let now = Utc::now();
-        let target_agents: Vec<_> = self
-            .participants
-            .iter()
-            .filter(|p| {
-                p.kind == ParticipantKind::Agent
-                    && matches!(
-                        p.status,
-                        ParticipantStatus::Live | ParticipantStatus::Offline
-                    )
-            })
-            .cloned()
-            .collect();
-        let acks: Vec<_> = target_agents
+        confirmed.acks = target_agents
             .iter()
             .map(|agent| DecisionAck {
                 participant_id: agent.id,
@@ -234,30 +229,42 @@ impl RoomActor {
             })
             .collect();
 
-        let confirmed = {
-            let slot = self
-                .decisions
-                .iter_mut()
-                .find(|d| d.id == decision_id)
-                .ok_or_else(|| {
-                    ServerError::NotFound(format!("decision {decision_id} not found"))
-                })?;
-            slot.status = DecisionStatus::Confirmed;
-            slot.source_checkpoint_id = Some(checkpoint.id);
-            slot.confirmed_by_user_id = Some(actor_user_id);
-            slot.confirmed_at = Some(now);
-            slot.emergency_override = req.emergency_override;
-            slot.emergency_reason = req.emergency_reason.map(|s| s.trim().to_owned());
-            if !slot.approved_by_user_ids.contains(&actor_user_id) {
-                slot.approved_by_user_ids.push(actor_user_id);
-            }
-            slot.acks = acks;
-            slot.clone()
-        };
+        confirmed.status = DecisionStatus::Confirmed;
+        confirmed.source_checkpoint_id = Some(checkpoint.id);
+        confirmed.confirmed_by_user_id = Some(actor_user_id);
+        confirmed.confirmed_at = Some(now);
+        confirmed.emergency_override = req.emergency_override;
+        confirmed.emergency_reason = req.emergency_reason.map(|s| s.trim().to_owned());
+        if !confirmed.approved_by_user_ids.contains(&actor_user_id) {
+            confirmed.approved_by_user_ids.push(actor_user_id);
+        }
         self.repo.save_decision(&confirmed).await?;
+        self.decisions[index] = confirmed.clone();
         self.broadcast_confirmed_decision(actor_user_id, &confirmed, &target_agents)
             .await?;
         Ok(confirmed)
+    }
+
+    fn handoff_targets(
+        &self,
+        draft: &DecisionRecord,
+        requested: &[ParticipantId],
+    ) -> Result<Vec<ParticipantSummary>, ServerError> {
+        let mut seen = HashSet::new();
+        let mut targets = Vec::new();
+        for &id in requested.iter().filter(|&&id| seen.insert(id)) {
+            let Some(agent) = self
+                .participants
+                .iter()
+                .find(|p| p.id == id && matches_assignment(draft, p))
+            else {
+                return Err(ServerError::InvalidPayload(format!(
+                    "handoff target {id} requires a matching room agent and assignment owner"
+                )));
+            };
+            targets.push(agent.clone());
+        }
+        Ok(targets)
     }
 
     async fn mark_decision_superseded(&mut self, old_id: DecisionId) -> Result<(), ServerError> {
@@ -286,7 +293,7 @@ impl RoomActor {
         &mut self,
         actor_user_id: UserId,
         confirmed: &DecisionRecord,
-        target_agents: &[veon_protocol::ParticipantSummary],
+        target_agents: &[ParticipantSummary],
     ) -> Result<(), ServerError> {
         let author_participant = self
             .participants
@@ -319,6 +326,9 @@ impl RoomActor {
         }));
         self.emit(WsEvent::DecisionUpdated(confirmed.clone()));
 
+        if target_agents.is_empty() {
+            return Ok(());
+        }
         let active_decisions = self.active_decision_baseline();
         for agent in target_agents {
             self.emit(WsEvent::HandoffCreated(HandoffCreatedPayload {
