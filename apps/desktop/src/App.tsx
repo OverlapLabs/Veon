@@ -524,9 +524,9 @@ export function App() {
           onLinkProjectRoom={store.linkRoomToProject}
           onUnlinkProjectRoom={store.unlinkRoomFromProject}
           onToast={store.showToast}
-          onOpenRoom={(roomId) => {
+          onOpenRoom={(roomId, initial) => {
             setSection('chats');
-            void store.openRoom(roomId);
+            void store.openRoom(roomId, initial);
           }}
         />
       )}

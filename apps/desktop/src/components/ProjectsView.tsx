@@ -39,6 +39,7 @@ import { WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
 import { WorkItemCard } from './WorkItemCard';
 import { useRoomLinkReview } from './RoomLinkDialog';
 import { roomUnlinkReview } from '../utils/roomLinkReview';
+import { resolveTaskRoom } from '../utils/taskRoom';
 import {
   hasNewWorkEvidence, type WorkEvidenceDraft, type WorkEvidenceRequest, type WorkEvidenceResult,
 } from '../utils/workItemVerification';
@@ -69,7 +70,7 @@ interface ProjectsViewProps {
   onLinkProjectRoom: (projectId: string, roomId: string, expected: RoomLinkReview) => Promise<RoomSnapshotPayload>;
   onUnlinkProjectRoom: (projectId: string, roomId: string, expected: RoomUnlinkReview) => Promise<RoomSnapshotPayload>;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
-  onOpenRoom: (roomId: string) => void;
+  onOpenRoom: (roomId: string, initial?: RoomSnapshotPayload) => void;
 }
 
 export function ProjectsView({
@@ -142,14 +143,20 @@ export function ProjectsView({
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [createForm, setCreateForm] = useState<'milestone' | 'work' | null>(null);
   // A visit ends even when the next selection eventually comes back to the same project.
-  const visit = useMemo(() => ({ active: false, list: 0, detail: 0 }), [selectedProjectId]);
+  const visit = useMemo(() => ({ active: false, list: 0, detail: 0, screen: 0 }), [selectedProjectId]);
   useLayoutEffect(() => {
     visit.active = true;
     setSnapshotLoading(false);
     return () => { visit.active = false; visit.list++; visit.detail++; };
   }, [visit]);
+  useLayoutEffect(() => { visit.screen++; }, [visit, openedId, settings, editingWorkItemId]);
   const [saving, setSaving] = useState(false);
-  const [roomLoadingId, setRoomLoadingId] = useState<string | null>(null);
+  const [pendingRooms, setPendingRooms] = useState<string[]>([]);
+  function markRoomPending(id: string, pending: boolean) {
+    setPendingRooms((ids) => pending ? [...ids, id] : ids.filter((item) => item !== id));
+    // The request may have committed after leaving the project. Only reload the current account's list.
+    if (!pending && !visit.active) void onRefreshRooms().catch(() => undefined);
+  }
   const [patchReview, setPatchReview] = useState<{ decision: DecisionRecord; workItemId?: string } | null>(null);
   const [confirmRollback, setConfirmRollback] = useState<string | null>(null);
   const latestPatch = snapshot?.patches.filter((p) => !p.rolled_back_at).at(-1);
@@ -493,34 +500,48 @@ export function ProjectsView({
   };
 
   const openWorkItemRoom = async (workItemId: string) => {
-    if (!selectedProjectId || roomLoadingId) return;
-    setRoomLoadingId(workItemId);
+    if (!selectedProjectId || pendingRooms.includes(workItemId)) return;
+    const screen = visit.screen;
+    markRoomPending(workItemId, true);
     try {
-      const room = await veonClient.createWorkItemRoom(selectedProjectId, workItemId);
+      let failure: unknown;
+      const created = await veonClient.createWorkItemRoom(selectedProjectId, workItemId)
+        .catch((error) => { failure = error; return undefined; });
       if (!visit.active) return;
-      onRoomSnapshot(room);
-      await refreshSnapshot(selectedProjectId);
+      const latest = await refreshSnapshot();
       if (!visit.active) return;
-      onOpenRoom(room.room.id);
-      onToast('success', '已打开任务群');
-    } catch (err) {
-      onToast('error', `打开任务群失败：${String(err)}`);
+      const current = latest?.work_items.find((w) => w.id === workItemId);
+      const result = await resolveTaskRoom(current, created, (id) => veonClient.getRoomSnapshot(id));
+      if (!visit.active) return;
+      if (!result.snapshot) {
+        if (created || current?.task_room_id) void onRefreshRooms().catch(() => undefined);
+        if (screen === visit.screen) {
+          onToast('error', failure && !connectionError(failure) ? linkError(failure) : result.error);
+        }
+        return;
+      }
+      if (screen !== visit.screen) {
+        onRoomSnapshot(result.snapshot);
+        return;
+      }
+      onOpenRoom(result.snapshot.room.id, result.snapshot);
+      onToast('success', created ? '已打开任务群' : '已核对，已打开任务群');
     } finally {
-      setRoomLoadingId(null);
+      markRoomPending(workItemId, false);
     }
   };
 
   const handleLinkWorkItemRoom = async (workItemId: string, roomId: string) => {
     const item = snapshot?.work_items.find((w) => w.id === workItemId);
     const source = rooms.find((r) => r.id === roomId);
-    if (!selectedProjectId || !snapshot || !item || !source || roomLoadingId || item.status === 'cancelled') return false;
+    if (!selectedProjectId || !snapshot || !item || !source || pendingRooms.includes(workItemId) || item.status === 'cancelled') return false;
     const expected = await link.review({
       room: source, fromProject: source.project_id ? projectNameById[source.project_id] : undefined,
       fromTask: source.work_item_id ? workItemById[source.work_item_id] : undefined,
       toProject: snapshot.project, toTask: item, replacedRoom: rooms.find((r) => r.id === item.task_room_id)?.title,
     });
     if (!expected || !visit.active) return false;
-    setRoomLoadingId(workItemId);
+    markRoomPending(workItemId, true);
     try {
       const room = await veonClient.linkWorkItemRoom(selectedProjectId, workItemId, {
         room_id: roomId, expected_link: expected,
@@ -548,13 +569,13 @@ export function ProjectsView({
       onToast('error', `未确认任务群关联：${linkError(err)}`);
       return false;
     } finally {
-      setRoomLoadingId(null);
+      markRoomPending(workItemId, false);
     }
   };
 
   const handleUnlinkWorkItemRoom = async (workItemId: string) => {
     const item = snapshot?.work_items.find((w) => w.id === workItemId);
-    if (!selectedProjectId || !snapshot || !item?.task_room_id || roomLoadingId) return;
+    if (!selectedProjectId || !snapshot || !item?.task_room_id || pendingRooms.includes(workItemId)) return;
     const room = {
       id: item.task_room_id, title: rooms.find((r) => r.id === item.task_room_id)?.title ?? '已关联任务群',
       project_id: selectedProjectId, work_item_id: workItemId,
@@ -563,7 +584,7 @@ export function ProjectsView({
       room, fromTask: item.title, fromProject: snapshot.project.name, toProject: snapshot.project,
     });
     if (!confirmed || !visit.active) return;
-    setRoomLoadingId(workItemId);
+    markRoomPending(workItemId, true);
     try {
       const result = await veonClient.unlinkWorkItemRoom(selectedProjectId, workItemId, roomUnlinkReview(room));
       if (!acceptChange(result.snapshot)) return;
@@ -580,7 +601,7 @@ export function ProjectsView({
         onToast('error', `未确认解除任务群关联：${linkError(err)}`);
       }
     } finally {
-      setRoomLoadingId(null);
+      markRoomPending(workItemId, false);
     }
   };
 
@@ -697,7 +718,7 @@ export function ProjectsView({
                 key={project.id}
                 type="button"
                 className={`project-list-item${project.id === selectedProjectId ? ' active' : ''}`}
-                disabled={saving || linkingRoom || !!roomLoadingId || !!rollingBackPatchId}
+                disabled={saving || linkingRoom || !!rollingBackPatchId}
                 onClick={() => { if (selectedProjectId === project.id) showView('overview'); else onSelectProjectId(project.id); }}
               >
                 <FolderKanban size={16} />
@@ -1063,7 +1084,7 @@ export function ProjectsView({
                         projectNameById={projectNameById}
                         isEditing={editingWorkItemId === opened.item.id}
                         saving={saving}
-                        roomBusy={roomLoadingId === opened.item.id}
+                        roomBusy={pendingRooms.includes(opened.item.id)}
                         onToggleEdit={(open) => setEditingWorkItemId((current) =>
                           open ? opened.item.id : current === opened.item.id ? null : current)}
                         onUpdate={handleUpdateWorkItem}
