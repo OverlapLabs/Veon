@@ -799,6 +799,7 @@ export function Composer({
   const trimmedText = text.trim();
   const canSubmit = attachments.length > 0 || (trimmedText.length > 0 && trimmedText !== '@');
   const continuing = room.state === 'awaiting_human';
+  const alignLabel = aligning ? '启动中…' : continuing ? `继续 ${room.default_turn_limit} 轮` : '对齐';
   const align = async () => {
     if (aligning) return;
     setAligning(true);
@@ -1077,12 +1078,13 @@ export function Composer({
               <button
                 type="button"
                 className="tool-btn align-action"
+                aria-label={alignLabel}
                 disabled={aligning}
                 onClick={() => void align()}
                 title={`${continuing ? '继续' : '发起'} Agent 只读对齐，最多 ${room.default_turn_limit} 轮`}
               >
                 {continuing ? <FastForward size={14} /> : <Play size={13} />}
-                <span>{aligning ? '启动中…' : continuing ? `继续 ${room.default_turn_limit} 轮` : '对齐'}</span>
+                <span>{alignLabel}</span>
               </button>
             )}
             <button

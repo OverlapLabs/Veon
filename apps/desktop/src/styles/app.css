@@ -6352,6 +6352,10 @@ code {
     padding: 0 10px;
   }
 
+  .member-info > .member-actions .btn-sm {
+    padding-inline: 4px;
+  }
+
   .drawer-tab {
     padding: 0 4px;
     font-size: 12px;
@@ -6407,6 +6411,12 @@ code {
   .tool-btn { padding: 0 5px; }
   .composer-toolbar { padding-inline: 6px; }
   .composer-attachments { max-height: 136px; overflow-y: auto; }
+}
+
+@container chat (max-width: 320px) {
+  .composer-toolbar .tool-btn { white-space: nowrap; }
+  .composer-toolbar .align-action span { display: none; }
+  .round-tools .feishu-dropdown { left: -64px; }
 }
 
 .handoff-ack-row .handoff-copy {
