@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addPathOwner, ruleDraft, ruleReview } from '../src/utils/governance.ts';
+import { addPathOwner, reconcileRules, ruleDraft, ruleReview } from '../src/utils/governance.ts';
 
 const policy = {
   decision_agent_id: null, required_reviewer_user_ids: [], delegate_user_id: null,
@@ -59,4 +59,32 @@ test('multiple reviewers for one path are merged once, without touching the save
   assert.equal(addPathOwner(next, 'app/', 'l'), next);
   assert.equal(addPathOwner(next, './', 'l'), next);
   assert.deepEqual(initial[0].required_reviewer_user_ids, ['z']);
+});
+
+test('reconciling two edits carries over only my changes, preserves other reviewers and flags overlapping fields', () => {
+  const previous = { ...policy, emergency_override_user_ids: ['l', 'z'], codeowner_rules: addPathOwner([], 'api/', 'z') };
+  const mine = {
+    ...ruleDraft({ ...room, governance_policy: previous }), timeout: '12', prefix: 'client/',
+    policy: { ...previous, emergency_override_user_ids: ['l'], required_reviewer_user_ids: ['z'], codeowner_rules: [] },
+  };
+  const saved = {
+    ...policy, escalation_timeout_minutes: 30, required_reviewer_user_ids: ['l'],
+    delegate_user_id: 'z', emergency_override_user_ids: ['z'], decision_agent_id: 'new',
+    codeowner_rules: addPathOwner(addPathOwner(previous.codeowner_rules, 'api/', 'l'), 'app/', 'l'),
+  };
+  const latest = { ...room, governance_policy: saved };
+  const { next, conflicts } = reconcileRules(latest, mine);
+  assert.deepEqual(conflicts, ['提醒时间']);
+  assert.equal(next.timeout, '12');
+  assert.equal(next.prefix, 'client/');
+  assert.equal(next.policy.delegate_user_id, 'z');
+  assert.deepEqual(next.policy.required_reviewer_user_ids, ['l', 'z']);
+  assert.deepEqual(next.policy.emergency_override_user_ids, []);
+  assert.deepEqual(next.policy.codeowner_rules, addPathOwner(addPathOwner([], 'app/', 'l'), 'api/', 'l'));
+  assert.equal(ruleReview(latest, next).request, undefined);
+  const { request } = ruleReview(latest, { ...next, prefix: '' });
+  assert.deepEqual(request.expected_governance_policy, saved);
+  assert.equal(request.governance_policy.decision_agent_id, 'new');
+  assert.equal(request.governance_policy.escalation_timeout_minutes, 12);
+  assert.equal(ruleReview({ ...latest, dri_user_id: 'z' }, next).stale, true);
 });

@@ -65,3 +65,55 @@ export function ruleReview(room: Settings, draft: RuleDraft) {
   };
   return { changed, stale, issue, applied, request };
 }
+
+// Replay only the toggles made by this editor. In particular, do not drop a
+// newly required reviewer or restore an emergency permission another editor removed.
+function mergeMembers(base: string[], mine: string[], current: string[]) {
+  const kept = current.filter((id) => !base.includes(id) || mine.includes(id));
+  const added = mine.filter((id) => !base.includes(id) && !kept.includes(id));
+  return [...kept, ...added];
+}
+
+function mergePaths(base: CodeownerRule[], mine: CodeownerRule[], current: CodeownerRule[]) {
+  const key = (r: CodeownerRule) => normalizedPrefix(r.path_prefix);
+  const reviewers = (rules: CodeownerRule[], path: string) =>
+    rules.filter((r) => key(r) === path).flatMap((r) => r.required_reviewer_user_ids);
+  let result = current;
+  for (const path of new Set([...base, ...mine].map(key))) {
+    const before = reviewers(base, path);
+    const after = reviewers(mine, path);
+    if (JSON.stringify(before) === JSON.stringify(after)) continue;
+    const retained = mergeMembers(before, after, reviewers(current, path));
+    result = result.filter((r) => key(r) !== path);
+    if (retained.length) result.push({ path_prefix: path, required_reviewer_user_ids: retained });
+  }
+  return result;
+}
+
+export function reconcileRules(room: Settings, draft: RuleDraft) {
+  const latest = ruleDraft(room);
+  const { base, policy } = draft;
+  const previous = base.policy;
+  const active = latest.policy;
+  const conflicts: string[] = [];
+  function choose<T>(name: string, initial: T, local: T, remote: T) {
+    if (local === initial) return remote;
+    if (remote !== initial && local !== remote) conflicts.push(name);
+    return local;
+  }
+  const next: RuleDraft = {
+    ...draft, base: latest.base,
+    dri: choose('拍板人', base.dri, draft.dri, latest.dri),
+    timeout: choose('提醒时间', String(previous.escalation_timeout_minutes ?? ''), draft.timeout, latest.timeout),
+    policy: {
+      ...active,
+      delegate_user_id: choose('代理人', previous.delegate_user_id, policy.delegate_user_id, active.delegate_user_id),
+      required_reviewer_user_ids: mergeMembers(previous.required_reviewer_user_ids,
+        policy.required_reviewer_user_ids, active.required_reviewer_user_ids),
+      emergency_override_user_ids: mergeMembers(previous.emergency_override_user_ids,
+        policy.emergency_override_user_ids, active.emergency_override_user_ids),
+      codeowner_rules: mergePaths(previous.codeowner_rules, policy.codeowner_rules, active.codeowner_rules),
+    },
+  };
+  return { next, conflicts };
+}

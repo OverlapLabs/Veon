@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Shield, Trash2 } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
 import type { ParticipantSummary, RoomGovernancePolicy, RoomSummary } from '../types/protocol';
-import { addPathOwner, normalizedPrefix, ruleDraft, ruleReview, type RuleDraft } from '../utils/governance';
+import { addPathOwner, normalizedPrefix, reconcileRules, ruleDraft, ruleReview, type RuleDraft } from '../utils/governance';
 import { useRoomRuleEdit } from './RoomRuleEdits';
 
 interface DrawerGovernancePanelProps {
@@ -53,6 +53,7 @@ export function DrawerGovernancePanel({
     ? edit.draft : { ...ruleDraft(room), owner: edit?.draft.owner ?? '' };
   const { policy, prefix } = draft;
   const { stale, applied, changed, issue, request } = ruleReview(room, draft);
+  const merge = stale && !edit?.busy ? reconcileRules(room, draft) : undefined;
   const busy = edit?.busy;
   const owner = draft.owner || humans[0]?.owner_user_id || '';
   const nextRules = addPathOwner(policy.codeowner_rules, prefix, owner);
@@ -207,14 +208,23 @@ export function DrawerGovernancePanel({
           </fieldset>
 
           {busy ? <span role="status">{busy === 'saving' ? '正在保存…' : '正在刷新…'}</span>
-            : stale ? <span role="alert">他人已更新群规则。已保留你的编辑，载入新版会放弃这些修改。</span>
+            : merge ? <span role="alert">他人已更新群规则。{merge.conflicts.length
+              ? `双方都修改了${merge.conflicts.join('、')}，继续编辑会保留你的选择。`
+              : '可将你的改动带入新版。'}核对后再保存。</span>
             : changed && applied ? <span role="status">相同设置已生效，无需重复保存。</span>
             : edit?.error ? <span role="alert">{edit.error}</span>
             : issue && <span role="alert">{duplicate ? '该路径已指定此人，请清空输入或更换成员。' : issue}</span>}
           <div className="governance-actions">
-            {stale || (changed && applied) ? (
+            {merge ? (
+              <>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEdit()}>放弃修改</button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEdit({ draft: merge.next })}>
+                  在新版上继续编辑
+                </button>
+              </>
+            ) : changed && applied ? (
               <button type="button" className="btn btn-secondary btn-sm" disabled={!!busy} onClick={() => setEdit()}>
-                {stale ? '放弃修改，载入新版' : '使用已保存设置'}
+                使用已保存设置
               </button>
             ) : (
               <>

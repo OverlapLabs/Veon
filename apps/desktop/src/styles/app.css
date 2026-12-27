@@ -6059,7 +6059,7 @@ code {
 .governance-editor summary:hover { color: var(--accent-primary); }
 .governance-editor details > :not(summary) { margin-top: 10px; }
 .governance-editor [role="alert"] { color: var(--status-amber-text); }
-.governance-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.governance-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 5px; }
 .governance-paths { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); }
 .governance-path-input {
   display: grid;
