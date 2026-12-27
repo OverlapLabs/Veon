@@ -347,3 +347,103 @@ async fn room_assessments_are_independent_but_invalid_receipts_cannot_be_reused(
     );
     Ok(())
 }
+
+impl Project {
+    async fn assess(
+        &self,
+        room: veon_protocol::RoomId,
+        decision: DecisionId,
+        status: &str,
+    ) -> Result<veon_protocol::DecisionRecord> {
+        Ok(verify_decision(
+            self.state.clone(),
+            owner(),
+            Path((room, decision)),
+            body(json!({"evidences":[evidence(status)]}))?,
+        )
+        .await?
+        .0)
+    }
+
+    async fn revise(
+        &self,
+        room: veon_protocol::RoomId,
+        previous: DecisionId,
+    ) -> Result<DecisionId> {
+        let Json(draft) = upsert_decision_draft(
+            self.state.clone(),
+            owner(),
+            Path(room),
+            body(json!({"content":"Revised terms", "supersedes_decision_id":previous}))?,
+        )
+        .await?;
+        let _ = confirm_decision(
+            self.state.clone(),
+            owner(),
+            Path((room, draft.id)),
+            Bytes::new(),
+        )
+        .await?;
+        Ok(draft.id)
+    }
+}
+
+#[tokio::test]
+async fn assessing_new_room_terms_neither_adopts_nor_invalidates_an_unreviewed_revision()
+-> Result<()> {
+    let project = Project::new().await?;
+    let api = project.create("API", &[]).await?.id;
+    let ui = project.create("UI", &[api]).await?.id;
+    let (room, first) = project.decision(api).await?;
+    project.assess(room, first, "verified").await?;
+    project.edit(api, json!({"status":"verified"})).await?;
+    let before = project.sign(ui).await?;
+    assert_eq!(before.work_items[0].linked_decision_ids, vec![first]);
+
+    let second = project.revise(room, first).await?;
+    for status in ["verified", "failed", "pending"] {
+        let assessment = project.assess(room, second, status).await?;
+        assert_eq!(json!(assessment.verification_status), status);
+        assert_eq!(project.snapshot().await?.work_items, before.work_items);
+    }
+    let third = project.revise(room, second).await?;
+    project.assess(room, third, "verified").await?;
+    assert_eq!(project.snapshot().await?.work_items, before.work_items);
+
+    let updated = project
+        .patch(
+            third,
+            json!([{"UpdateWorkItemScope":{
+                "work_item_id":api, "target_outcome":"API", "acceptance_criteria":[]
+            }}]),
+        )
+        .await?;
+    assert_eq!(updated.work_items[0].linked_decision_ids, vec![third]);
+    for item in updated.work_items {
+        assert_eq!(item.status, WorkItemStatus::InReview);
+        assert_eq!(item.verification_evidences.len(), 1);
+        assert_eq!(
+            item.verification_evidences[0].verification_status,
+            VerificationStatus::Pending
+        );
+    }
+    rejected(project.edit(api, json!({"status":"verified"})).await);
+    let assessment = project.assess(room, third, "verified").await?;
+    let accepted = project.edit(api, json!({"status":"verified"})).await?;
+    let receipts = &accepted.work_items[0].verification_evidences;
+    assert_eq!(receipts.len(), 2);
+    assert_eq!(receipts[1].id, assessment.evidences[1].id);
+    assert_eq!(accepted.work_items[1].status, WorkItemStatus::InReview);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_work_never_reopens_or_acquires_receipts_from_a_room_assessment() -> Result<()> {
+    let project = Project::new().await?;
+    let api = project.create("API", &[]).await?.id;
+    let (room, decision) = project.decision(api).await?;
+    let before = project.edit(api, json!({"status":"cancelled"})).await?;
+    project.assess(room, decision, "verified").await?;
+    assert_eq!(project.snapshot().await?.work_items, before.work_items);
+    Ok(())
+}

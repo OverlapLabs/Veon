@@ -116,7 +116,8 @@ pub(crate) async fn verify_decision(
     let submitted = req.evidences.len();
     let verified = handle.verify_decision(decision_id, req).await?;
 
-    // Sync verification evidences onto the linked work item when this room belongs to one.
+    // A room may assess new terms before its project owner adopts them. Do not
+    // change the work item's contract or evidence until the patch is reviewed.
     if let (Some(project_id), Some(work_item_id)) =
         (snapshot.room.project_id, snapshot.room.work_item_id)
         && let Some(mut project) = state
@@ -129,6 +130,9 @@ pub(crate) async fn verify_decision(
             .work_items
             .iter_mut()
             .find(|w| w.id == work_item_id && w.task_room_id == Some(room_id))
+        && item.status != veon_protocol::WorkItemStatus::Cancelled
+        && (verified.supersedes_decision_id.is_none()
+            || item.linked_decision_ids.contains(&verified.id))
     {
         // Earlier assessments may predate the current work item's scope or room link.
         for ev in verified.evidences.iter().rev().take(submitted).rev() {
