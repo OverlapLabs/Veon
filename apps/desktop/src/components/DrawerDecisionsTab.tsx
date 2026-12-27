@@ -15,7 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { decisionAgentName, decisionSource } from '../utils/decisionAgent';
-import { handoffInstruction, handoffTargets } from '../utils/handoff';
+import { handoffInstruction, handoffTargets, showHandoffProgress } from '../utils/handoff';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   DecisionAck,
@@ -305,6 +305,7 @@ export function DrawerDecisionsTab({
       ) : (
         [...decisions].reverse().map((d) => {
           const isEffective = d.status === 'confirmed';
+          const showReceipts = showHandoffProgress(d);
           const expanded = expandedId === d.id;
           const overdue = isDraftOverdue(d);
           const assigned = handoffTargets(d.agent_actions, participants, room.id);
@@ -490,7 +491,28 @@ export function DrawerDecisionsTab({
                   </div>
                 )}
 
-                {d.acks.length > 0 && (
+                {d.acks.length > 0 && !showReceipts && (
+                  <details className="decision-subblock handoff-history">
+                    <summary>交接记录 ({d.acks.length})</summary>
+                    <div>{d.acks.filter((ack) => ack.status === 'adopted').length}/{d.acks.length} 已采纳</div>
+                    <ul>
+                      {d.acks.map((ack) => {
+                        const agent = participantById.get(ack.participant_id);
+                        const name = agent ? decisionAgentName(agent, participants) : 'Agent';
+                        const receipt = handoffReceipt(ack);
+                        return (
+                          <li key={ack.participant_id}>
+                            {name} · {ack.status === 'pending' ? '未签收' : receipt.label}
+                            {(ack.status === 'rejected' || ack.status === 'adopted') && receipt.detail && (
+                              <div>{receipt.detail}</div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </details>
+                )}
+                {showReceipts && (
                   <div className="decision-receipts" role="group" aria-label="Agent 交接回执">
                     {d.acks.map((ack) => {
                       const target = participantById.get(ack.participant_id);
@@ -500,16 +522,12 @@ export function DrawerDecisionsTab({
                       const ackKey = `${d.id}::${ack.participant_id}`;
                       const detailExpanded = expandedAck === ackKey;
                       const receipt = handoffReceipt(ack);
-                      const canSignOff =
-                        isOwnedByMe &&
-                        !isArchived &&
-                        isEffective &&
-                        ack.status !== 'adopted';
+                      const canSignOff = isOwnedByMe && !isArchived && ack.status !== 'adopted';
                       return (
                         <div key={ack.participant_id} className="handoff-ack-row">
                           <div className="handoff-ack-head">
                             <HandoffChip name={ackAgentName} ack={ack} />
-                            {isEffective && isOwnedByMe && (
+                            {isOwnedByMe && (
                               <button type="button" className="icon-btn handoff-copy"
                                 title={`复制 ${ackAgentName} 的交接指令`}
                                 aria-label={`复制 ${ackAgentName} 的交接指令`}
@@ -535,7 +553,7 @@ export function DrawerDecisionsTab({
                           {detailExpanded && receipt.detail && (
                             <div className="handoff-receipt-note">{receipt.detail}</div>
                           )}
-                          {isEffective && manualCopy?.key === ackKey && (
+                          {manualCopy?.key === ackKey && (
                             <textarea className="input handoff-instruction" readOnly
                               aria-label={`${ackAgentName} 的交接指令`} value={manualCopy.text}
                               onFocus={(e) => e.currentTarget.select()} />

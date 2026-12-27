@@ -6530,6 +6530,11 @@ code {
 .decision-settings [role="alert"] { color: var(--status-red); }
 .decision-settings .btn { justify-self: start; }
 
+.handoff-history { color: var(--text-secondary); overflow-wrap: anywhere; }
+.handoff-history summary { cursor: pointer; }
+.handoff-history[open] summary { margin-bottom: 6px; }
+.handoff-history li { margin-top: 4px; }
+
 .decision-receipts {
   margin-top: 10px;
   border-top: 1px solid var(--border-subtle);

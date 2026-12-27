@@ -16,7 +16,7 @@ const decision = {
 const summary = (overrides = {}, target = agent) =>
   pendingHandoffs(room, [{ ...decision, ...overrides }], [target], 'me');
 
-test('a pending, delivered or failed invitation is actionable until the owner responds', () => {
+test('before verification, a pending, delivered or failed invitation is actionable until the owner responds', () => {
   for (const status of ['pending', 'delivered', 'failed']) {
     assert.equal(summary({ acks: [{ ...receipt, status }] })[0].count, 1);
   }
@@ -61,4 +61,27 @@ test('the invitation uses owner names when two people mount agents with identica
   const team = [agent, { ...agent, id: 'another', owner_user_id: 'other' },
     { id: 'h', kind: 'human', owner_user_id: 'me', display_name: '林夕' }];
   assert.deepEqual(pendingHandoffs(room, [decision], team, 'me')[0].agents, ['Codex · 林夕']);
+});
+
+test('verification clears only that decision’s outstanding work without changing any receipt', () => {
+  const tasks = { ...decision, agent_actions: [action, action] };
+  const other = { ...tasks, id: 'other', verification_status: 'unknown' };
+  const pending = (...items) => pendingHandoffs(room, items, [agent], 'me').map((item) => [item.decisionId, item.count]);
+  assert.deepEqual(pending(tasks, other), [['other', 2], ['d', 2]]);
+  for (const status of ['pending', 'delivered', 'failed']) {
+    const ack = Object.freeze({ ...receipt, status });
+    const done = { ...tasks, acks: Object.freeze([ack]), verification_status: 'verified' };
+    assert.deepEqual(pending(done, other), [['other', 2]]);
+    assert.deepEqual(pending(done, { ...other, verification_status: 'verified' }), []);
+    assert.equal(done.acks[0].status, status);
+  }
+});
+
+test('reassessment follows the latest verdict, and a verified successor still retires the old version', () => {
+  const past = [{ verification_status: 'verified' }];
+  for (const verification_status of ['pending', 'failed']) {
+    assert.equal(summary({ evidences: past, verification_status })[0].count, 1);
+  }
+  const successor = { ...decision, id: 'new', supersedes_decision_id: decision.id, verification_status: 'verified' };
+  assert.deepEqual(pendingHandoffs(room, [decision, successor], [agent], 'me'), []);
 });

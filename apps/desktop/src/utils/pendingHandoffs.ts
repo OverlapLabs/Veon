@@ -1,6 +1,6 @@
 import type { DecisionRecord, ParticipantSummary, RoomSummary } from '../types/protocol';
 import { decisionAgentName } from './decisionAgent.ts';
-import { handoffTargets } from './handoff.ts';
+import { handoffTargets, showHandoffProgress } from './handoff.ts';
 
 export interface PendingHandoff {
   decisionId: string;
@@ -23,7 +23,7 @@ export function pendingHandoffs(
   const replaced = new Set(confirmed.map((d) => d.supersedes_decision_id));
   const pending: PendingHandoff[] = [];
   for (const decision of confirmed) {
-    if (replaced.has(decision.id)) continue;
+    if (replaced.has(decision.id) || !showHandoffProgress(decision)) continue;
     const agents = handoffTargets(decision.agent_actions, mine, room.id).filter((agent) => {
       const acks = decision.acks.filter((ack) => ack.participant_id === agent.id);
       return acks.length === 1 && ['pending', 'delivered', 'failed'].includes(acks[0].status);

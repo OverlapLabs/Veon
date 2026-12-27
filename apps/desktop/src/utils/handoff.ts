@@ -1,5 +1,10 @@
 import type { AgentActionItem, DecisionRecord, ParticipantSummary } from '../types/protocol';
 
+// Passing verification ends reminders for this version, without changing anyone's receipt.
+export function showHandoffProgress(decision: DecisionRecord) {
+  return decision.status === 'confirmed' && decision.verification_status !== 'verified' && decision.acks.length > 0;
+}
+
 // Match the server's matches_assignment. An ambiguous row invalidates the whole recipient bundle.
 export function handoffTargets(actions: AgentActionItem[], participants: ParticipantSummary[], roomId: string) {
   const targets = new Map<string, ParticipantSummary>();

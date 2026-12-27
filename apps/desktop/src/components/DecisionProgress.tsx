@@ -1,4 +1,5 @@
 import { CheckCircle2, Clock, FileCheck2, MessageSquare, XCircle } from 'lucide-react';
+import { showHandoffProgress } from '../utils/handoff';
 import type { DecisionAck, DecisionRecord } from '../types/protocol';
 
 const consensus = { draft: '草案', confirmed: '已确认', superseded: '已替代' };
@@ -38,7 +39,8 @@ export const verification = {
 };
 
 export function DecisionProgress({ decision }: { decision: DecisionRecord }) {
-  const { status, version, acks, verification_status: result } = decision;
+  const { status, version, verification_status: result } = decision;
+  const acks = showHandoffProgress(decision) ? decision.acks : [];
   const adopted = acks.filter((ack) => ack.status === 'adopted').length;
   const attention = acks.filter((ack) => {
     const receipt = handoffReceipt(ack);
