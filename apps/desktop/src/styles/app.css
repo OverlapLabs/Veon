@@ -6512,7 +6512,11 @@ code {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  font-size: 12.5px;
+  container-type: inline-size;
 }
+.work-item-evidence-panel .workflow-section-head { flex-wrap: wrap; }
+.work-item-evidence-panel .muted { font-size: 11.5px; }
 
 ul.evidence-list {
   margin: 0;
@@ -6559,7 +6563,7 @@ ul.evidence-list {
   grid-template-columns: 120px minmax(0, 1fr) auto;
 }
 
-@media (max-width: 900px) {
+@container (max-width: 570px) {
   .evidence-inline-form,
   .evidence-inline-form.manual {
     grid-template-columns: minmax(0, 1fr);

@@ -118,7 +118,8 @@ export function WorkItemCard({
   const [draftDeps, setDraftDeps] = useState<string[]>(item.depends_on_work_item_ids);
   const [selectedRoomId, setSelectedRoomId] = useState('');
   const [evidenceOpen, setEvidenceOpen] = useState(false);
-  const [evKind, setEvKind] = useState(access.review ? 'human_signoff' : 'test_pass');
+  const [addingEvidence, setAddingEvidence] = useState(false);
+  const [evKind, setEvKind] = useState(access.review && item.status !== 'verified' ? 'human_signoff' : 'test_pass');
   const [evRef, setEvRef] = useState('');
   const [evSummary, setEvSummary] = useState('');
   const [evSubmitting, setEvSubmitting] = useState(false);
@@ -164,6 +165,9 @@ export function WorkItemCard({
   const hasEvidence = verifiedCount > 0;
   const manual = access.review && evKind === 'human_signoff';
   const canAdvance = !waiting.length;
+  const accepted = item.status === 'verified' && hasEvidence && canAdvance;
+  const canAdd = canAdvance && access.evidence && item.status !== 'cancelled' && !isEditing;
+  const showForm = canAdd && (!accepted || addingEvidence);
   const allowStatus = (value: WorkItemStatus) => {
     if (value === 'verified') return access.review && canAdvance && hasEvidence;
     if (!access.edit) return false;
@@ -175,8 +179,8 @@ export function WorkItemCard({
   const needsReview = isEditing && (scopeChanged(item, draftOutcome, criteria) || dependenciesChanged);
   const canVerify = hasEvidence && !needsReview;
   const editedStatus = draftStatus === 'verified' && !canVerify ? 'in_review' : draftStatus;
-  const canSubmitEvidence = canAdvance && access.evidence && !evSubmitting && !saving && !isEditing && !!evSummary.trim() &&
-    item.status !== 'cancelled' && (manual || !!evRef.trim());
+  const canSubmitEvidence = showForm && !evSubmitting && !saving && !statusSaving && !!evSummary.trim() &&
+    (manual || (evKind !== 'human_signoff' && !!evRef.trim()));
 
   const otherWorkItems = allWorkItems.filter((w) => w.id !== item.id);
   const workItemTitleMap = new Map(allWorkItems.map((w) => [w.id, w.title]));
@@ -233,6 +237,8 @@ export function WorkItemCard({
       }
       setEvRef('');
       setEvSummary('');
+      setEvKind('test_pass');
+      setAddingEvidence(false);
       setEvidenceOpen(false);
     } catch {
       // Keep the note for retry after the error toast.
@@ -283,7 +289,7 @@ export function WorkItemCard({
         <div className="work-item-summary">
           <div className="work-item-title-row">
             <strong>{item.title}</strong>
-            {item.status === 'verified' && hasEvidence && (
+            {accepted && (
               <CheckCircle2 size={15} className="verified-icon" />
             )}
           </div>
@@ -381,13 +387,13 @@ export function WorkItemCard({
           <button
             type="button"
             className={`btn btn-sm ${evidenceOpen ? 'btn-filter-active' : 'btn-secondary'}`}
-            disabled={isEditing || blockOpen}
-            onClick={() => setEvidenceOpen((v) => !v)}
-            title="人工验收或添加证据"
+            disabled={isEditing || blockOpen || evSubmitting}
+            onClick={() => { setAddingEvidence(false); setEvidenceOpen((v) => !v); }}
+            title={accepted || !canAdd ? '查看验收证据' : '人工验收或添加证据'}
             aria-expanded={evidenceOpen}
           >
             <ShieldCheck size={12} />
-            <span>{!access.review || item.status === 'verified' || item.status === 'cancelled' ? '证据' : '验收'}</span>
+            <span>{!access.review || accepted || !canAdd ? '证据' : '验收'}</span>
           </button>
 
           {access.edit && <button
@@ -435,28 +441,32 @@ export function WorkItemCard({
       )}
       {evidenceOpen && (
         <div className="work-item-evidence-panel">
-          <div className="workflow-section-head" style={{ marginBottom: 6 }}>
-            <strong style={{ fontSize: 12.5 }}>
-              验收证据 ({item.verification_evidences.length})
-            </strong>
-            <span className="muted" style={{ fontSize: 11.5 }}>
-              {!access.evidence ? '只读'
+          <div className="workflow-section-head">
+            <strong>验收证据 ({item.verification_evidences.length})</strong>
+            {accepted && canAdd ? (
+              <button type="button" className="btn btn-ghost btn-sm" aria-expanded={addingEvidence}
+                disabled={evSubmitting} onClick={() => setAddingEvidence(!addingEvidence)}>
+                {addingEvidence ? '收起表单' : evSummary.trim() || evRef.trim() ? '继续填写' : '补充证据'}
+              </button>
+            ) : <span className="muted">
+              {item.status === 'cancelled' ? '已取消，不计入进度'
+                : !access.evidence ? '只读'
                 : !canAdvance ? '请先完成前置验收'
                 : !access.review ? '提交证据后由验收人确认'
                 : isEditing ? '请先完成工单编辑'
-                : item.status === 'cancelled' ? '请先恢复工单再验收'
                 : !manual ? '添加有效证据后可将工单标记为已验收'
-                : '人工验收会记录签收人和时间'}
-            </span>
+                : '人工验收会记录验收人和时间'}
+            </span>}
           </div>
           {item.verification_evidences.length > 0 && (
             <EvidenceList records={item.verification_evidences} people={members} workItem />
           )}
+          {!showForm && !item.verification_evidences.length && <span className="muted">暂无验收证据</span>}
           {access.review && canAdvance && hasEvidence && item.status !== 'cancelled' && item.status !== 'verified' && (
             <button className="btn btn-secondary btn-sm" type="button" disabled={statusSaving || saving}
               onClick={() => void handleQuickStatusChange('verified')}>按已有证据通过验收</button>
           )}
-          {access.evidence && canAdvance && item.status !== 'cancelled' && !isEditing && (
+          {showForm && (
             <div className={`evidence-inline-form${manual ? ' manual' : ''}`}>
               <select
                 className="select"
@@ -465,7 +475,7 @@ export function WorkItemCard({
                 disabled={evSubmitting}
                 onChange={(e) => setEvKind(e.target.value)}
               >
-                {access.review && <option value="human_signoff">人工验收</option>}
+                {access.review && <option value="human_signoff">{accepted ? '人工复验' : '人工验收'}</option>}
                 <option value="test_pass">测试通过</option>
                 <option value="build_pass">构建通过</option>
                 <option value="pr_merged">PR 已合并</option>
@@ -497,7 +507,7 @@ export function WorkItemCard({
                 onClick={() => void handleAddEvidenceSubmit()}
               >
                 {manual ? <Check size={12} /> : <Plus size={12} />}
-                <span>{evSubmitting ? '提交中…' : manual ? '确认验收' : '添加证据'}</span>
+                <span>{evSubmitting ? '提交中…' : !manual ? '添加证据' : accepted ? '记录复验' : '确认验收'}</span>
               </button>
             </div>
           )}

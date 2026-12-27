@@ -385,7 +385,9 @@ export function ProjectsView({
     try {
       const result = await veonClient.addWorkItemEvidence(selectedProjectId, workItemId, request);
       setSnapshot(result.snapshot);
-      onToast('success', access.review ? '已添加验收证据，可以确认验收' : '已添加证据，等待验收人确认');
+      const accepted = result.snapshot.work_items.some((w) => w.id === workItemId && w.status === 'verified');
+      onToast('success', accepted ? '已补充证据，工单已验收'
+        : access.review ? '已添加验收证据，可以确认验收' : '已添加证据，等待验收人确认');
     } catch (err) {
       onToast('error', `添加验收证据失败：${String(err)}`);
       throw err;
