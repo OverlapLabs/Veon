@@ -10,7 +10,7 @@ This document defines the v1 system architecture, server/client capability bound
 
 1. **Data sovereignty & minimal cloud footprint**: Source repositories, local credentials, and full private AI chat histories **never leave the user's machine**. The server stores only room metadata, human-approved L0 context packets, public group messages (L1), and team decisions.
 2. **Absolute human priority**: Whenever any human sends a message or triggers stop, the server immediately aborts active and queued agent turns (`turn.abort`), and the local bridge kills the entire child process group.
-3. **Read-only during group chat; write locally after decision**: During group A2A turns (including L2 on-demand local code inspection), local agents run under a **strict Read-Only sandbox**. Code edits happen only back in the user's editor/terminal after a `Decision` is synced locally.
+3. **Read-only group turns**. Local agents run in a read-only sandbox during group A2A turns, including on-demand L2 code inspection. Only the owner can authorize code changes in their local workspace. A discussion may end without a decision or handoff.
 4. **Single-source protocol truth**: All wire frames, domain IDs, and deterministic room state transitions live in `crates/veon-protocol` and export TypeScript bindings via `ts-rs`.
 
 ---
@@ -80,7 +80,7 @@ Dependency rules:
 | **Turn Orchestration** | Sole authority: Floor Lock, `@mention` baton, 2-turn circuit breaker, `turn.abort` | Executes `turn.start` on command, streams deltas, kills process group on abort | Shows `1/2`, interrupt input, Stop / Continue +2 | Client never self-schedules public turns |
 | **Agent Adapters** | Tool-agnostic (`participant_id`, `adapter_kind`, `capability_mode`) | Implements registered Active adapters and the supported Antigravity read-only shadow path | Shows ownership badges ("Lin's agent") & live/offline dots | Server never couples to local CLI flags or paths |
 | **Message Ordering** | Monotonic room `seq`, persistence, `sync_since(last_seq)` | Reconnect backoff, incremental catch-up, local SQLite cache | Renders timeline, tool progress, unread state | Client never invents authoritative `seq` |
-| **Decision Write-back** | Stores the structured decision bundle, broadcasts `decision.sync`, tracks per-session acks | Projects the bundle to `.veon/rooms/<id>/decision.md` and exposes a resume or handoff instruction | Selects a human or Agent proposal, confirms the final decision, and shows sync receipts | Write-back never auto-edits repository source code |
+| **Decision Write-back** | Stores versioned decisions, emits `DecisionSync` and records participant acknowledgments | Builds local contract and handoff files and attempts session delivery when authorized | Separates human confirmation, file creation, session receipts and verification | Write-back never auto-edits repository source code |
 
 ---
 
@@ -94,7 +94,7 @@ Dependency rules:
    - **Zero-randomness scheduling**: explicit `@mention` handoff (baton passing) + default 2-turn budget circuit breaker (`AWAITING_HUMAN`).
    - **Instant human preemption**: any human message aborts the active turn and clears queued turns.
 4. **Timeline & L1 Feed**: 4 message kinds (`chat`, `context_card`, `decision`, `system`), `referenced_files`, monotonic `(room_id, seq)` index, lazy delta injection to agents only when granted the floor.
-5. **Context & Decision Sync**: Versioned L0 packets and per-participant `decision_acks` (`pending | delivered | failed`).
+5. **Context & Decision Sync**. The server maintains versioned L0 packets, decision checkpoints and per-participant acknowledgments (`pending`, `delivered`, `adopted`, `rejected` or `failed`).
 6. **Unified WS Gateway**: Heartbeats, bounded outbound channels, in-memory streaming relay (`turn.status` / `turn.delta`), atomic persistence on `turn.done`.
 
 ### 4.2 Local Engine (`veon-bridge` / `veon-daemon`)
@@ -102,19 +102,21 @@ Dependency rules:
 2. **L0 Extractor & Secret Scrubber**: Extracts concise ~500–800 token L0 drafts and scans all outbound L0/A2A payloads for API keys, private keys, tokens, and `.env` secrets. A2A findings automatically escalate to human approval before publishing.
 3. **Dual-Mode `AgentAdapter` Trait**:
    - `Active`: Push-driven headless resume over stdio NDJSON / JSON-RPC (Claude Code, Codex CLI).
-   - `Passive`: Pull/MCP or read-only Shadow Runner when an adapter advertises that capability. Antigravity GUI currently uses the workspace handoff path.
+   - `Passive`: Pull/MCP or read-only Shadow Runner when an adapter advertises that capability. Antigravity GUI uses a read-only CLI shadow for group turns.
 4. **Read-Only L2 Sandbox & Process-Group Guard**: Enforces read-only tool flags, workspace root containment, denied secret paths, status translation (`turn.status` + `referenced_files`), and OS process-group termination on abort/timeout.
-5. **Decision Write-back**: Persists the structured decision bundle to the server, then generates `.veon/rooms/<room_id>/decision.md` as a local handoff projection. Session/MCP hooks receive the handoff without executing code edits.
+5. **Decision Write-back**. The Bridge can rebuild local projections from authorized server records. Under `.veon/rooms/<room_id>/`, `current.md` indexes effective contracts in `decisions/<decision_id>/v<version>.md`. Each participant has a separate `handoffs/<participant_id>/<decision_id>-v<version>.md`. Removing a projection leaves the server record intact.
 
 ### 4.3 Decision lifecycle and handoff boundary
 
-A decision always becomes final through an explicit human action. The proposal source may be any visible human or Agent chat message. Selecting an Agent message identifies the proposal, while the human confirmation creates the authoritative decision.
+**Current behavior.** A draft can reference human or Agent messages and remains editable until an authorized human confirms it. The server retains the proposal, source message IDs, bounded discussion summary, Agent conclusions and file references. A revision supersedes the effective contract only after confirmation. Consensus, participant acknowledgments and verification have separate [protocol fields](../crates/veon-protocol/src/domain/decision.rs).
 
-The server record is the canonical bundle. It contains the final human confirmation, selected message IDs, captured proposal text, a bounded discussion summary, recent Agent conclusions, and deduplicated referenced files. Those decision fields are immutable after creation, while delivery acknowledgments remain mutable. Each Agent receives the same context in `decision.sync`.
+On confirmation the [room actor](../crates/veon-server/src/actor/decisions.rs) closes the round and emits a sync event for every live or offline Agent, even when the decision contains no assignments. Creating a project work item requires a separate action.
 
-`decision.md` is a regenerable local projection of that bundle. It helps an editor or terminal session consume the decision and includes session references, resume commands when available, and a copyable GUI instruction. Deleting the file does not delete the server decision. A later sync can recreate it.
+The [manual projection command](../apps/desktop/src-tauri/src/commands_local_ops.rs) writes files. With automatic write-back enabled locally for the room, the [Bridge](../crates/veon-bridge/src/transport/executor.rs) invokes the bound adapter. A `delivered` acknowledgment confirms file creation. The adapter receipt distinguishes the original session, a runtime session, a new conversation and unconfirmed delivery. Adoption is a separate human action. Neither receipt establishes that code changed.
 
-Synchronization and code execution remain separate steps. A delivered acknowledgment means the handoff was written or exposed to the selected session. It does not mean that source files were changed. Codex and Claude Code can continue in a real fork or the original session according to their selected attach mode. Antigravity GUI uses a read-only discussion copy and returns to the original GUI through the generated handoff because its GUI and CLI stores are isolated.
+Codex and Claude Code can resume an existing thread for a follow-up. [Antigravity](../crates/veon-bridge/src/runners/antigravity_followup.rs) uses distinct GUI and CLI identifiers. For a GUI binding, it tries to create a new GUI conversation and can fall back to a CLI shadow or a file handoff.
+
+**Proposed workflow.** The [v2 design](decision-driven-workflow.zh-CN.md#45-按需投递与跟踪) makes dispatch explicit. A user can send selected messages once to their own session without creating a shared decision, acknowledgment or workspace file. A confirmed decision can have zero recipients. Team handoffs require an explicit target and the owner's authorization. Only selected assignments participate in delivery tracking. The [acceptance scenarios](decision-driven-workflow.zh-CN.md#8-按用户任务安排交付) cover both one-off discussions and tracked work.
 
 ---
 
