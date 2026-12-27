@@ -1,5 +1,5 @@
 import type { AdapterKind, DiscoveredSession } from '../types/protocol';
-import { adapterLabel } from '../components/Avatar';
+import { adapterLabel } from './adapterLabel.ts';
 
 export interface ProjectSessionGroup {
   projectKey: string;
