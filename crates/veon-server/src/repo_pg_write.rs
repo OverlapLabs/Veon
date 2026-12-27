@@ -3,17 +3,75 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 use veon_protocol::{
-    Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, ParticipantId, RoomMessage,
-    TurnRun, TurnRunId,
+    Checkpoint, ContextPacket, DecisionAck, DecisionId, DeviceId, ParticipantId,
+    ParticipantSummary, RoomMessage, TurnRun, TurnRunId,
 };
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
-    abort_reason_str, checkpoint_kind_str, decision_ack_status_str, decision_status_str,
-    message_kind_str, turn_status_str, verification_status_str,
+    abort_reason_str, adapter_kind_str, attach_mode_str, capability_mode_str, checkpoint_kind_str,
+    decision_ack_status_str, message_kind_str, participant_kind_str, participant_status_str,
+    turn_status_str,
 };
 
 const DEFAULT_TURN_LEASE_SECONDS: i64 = 120;
+
+pub(crate) async fn upsert_participant(
+    pool: &PgPool,
+    participant: &ParticipantSummary,
+) -> Result<(), ServerError> {
+    if let Some(device_id) = participant.device_id {
+        sqlx::query(
+            "INSERT INTO devices (id, user_id, hostname, os, capabilities, last_seen_at)
+             VALUES ($1, $2, 'pending-device', 'unknown', ARRAY['bridge']::TEXT[], NOW())
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(device_id.as_uuid())
+        .bind(participant.owner_user_id.as_uuid())
+        .execute(pool)
+        .await?;
+    }
+
+    sqlx::query(
+        "INSERT INTO room_participants (
+             id, room_id, kind, display_name, owner_user_id, device_id,
+             adapter_kind, capability_mode, attach_mode, local_session_ref,
+             role_tag, model, reasoning_effort, status, has_approved_context, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
+         ON CONFLICT (id) DO UPDATE SET
+             display_name = EXCLUDED.display_name,
+             device_id = EXCLUDED.device_id,
+             adapter_kind = EXCLUDED.adapter_kind,
+             capability_mode = EXCLUDED.capability_mode,
+             attach_mode = EXCLUDED.attach_mode,
+             local_session_ref = EXCLUDED.local_session_ref,
+             role_tag = EXCLUDED.role_tag,
+             model = EXCLUDED.model,
+             reasoning_effort = EXCLUDED.reasoning_effort,
+             status = EXCLUDED.status,
+             has_approved_context = EXCLUDED.has_approved_context,
+             updated_at = NOW()",
+    )
+    .bind(participant.id.as_uuid())
+    .bind(participant.room_id.as_uuid())
+    .bind(participant_kind_str(participant.kind))
+    .bind(&participant.display_name)
+    .bind(participant.owner_user_id.as_uuid())
+    .bind(participant.device_id.map(DeviceId::as_uuid))
+    .bind(participant.adapter_kind.map(adapter_kind_str))
+    .bind(participant.capability_mode.map(capability_mode_str))
+    .bind(participant.attach_mode.map(attach_mode_str))
+    .bind(&participant.local_session_ref)
+    .bind(&participant.role_tag)
+    .bind(&participant.model)
+    .bind(&participant.reasoning_effort)
+    .bind(participant_status_str(participant.status))
+    .bind(participant.has_approved_context)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 
 pub(crate) async fn save_context_packet(
     pool: &PgPool,
@@ -111,9 +169,12 @@ pub(crate) async fn save_checkpoint(
     sqlx::query(
         "INSERT INTO checkpoints (
              id, room_id, round_id, kind, title, summary, source_message_ids,
-             resets_context, resolved_at, created_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             boundary_seq, resets_context, ai_provenance, resolved_at, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT (id) DO UPDATE SET
+             title = EXCLUDED.title,
+             summary = EXCLUDED.summary,
+             boundary_seq = EXCLUDED.boundary_seq,
              resolved_at = EXCLUDED.resolved_at",
     )
     .bind(checkpoint.id.as_uuid())
@@ -129,7 +190,9 @@ pub(crate) async fn save_checkpoint(
             .map(|id| id.as_uuid())
             .collect::<Vec<_>>(),
     )
+    .bind(checkpoint.boundary_seq)
     .bind(checkpoint.resets_context)
+    .bind(checkpoint.ai_provenance.as_ref().map(Json))
     .bind(checkpoint.resolved_at)
     .bind(checkpoint.created_at)
     .execute(pool)
@@ -177,82 +240,6 @@ pub(crate) async fn append_message(
         .bind(message.created_at)
         .execute(pool)
         .await?;
-    Ok(())
-}
-
-pub(crate) async fn save_decision(
-    pool: &PgPool,
-    decision: &DecisionRecord,
-) -> Result<(), ServerError> {
-    let mut tx = pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO decisions (
-             id, room_id, author_user_id, content, source_message_ids,
-             selected_proposals, discussion_summary, agent_conclusions,
-             referenced_files, version, status, rejected_options, agent_actions,
-             source_checkpoint_id, evidence_refs, ai_provenance, supersedes_decision_id,
-             verification_status, created_at
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 $15, $16, $17, $18, $19, $20)",
-    )
-    .bind(decision.id.as_uuid())
-    .bind(decision.room_id.as_uuid())
-    .bind(decision.author_user_id.as_uuid())
-    .bind(&decision.content)
-    .bind(
-        decision
-            .source_message_ids
-            .iter()
-            .map(|id| id.as_uuid())
-            .collect::<Vec<_>>(),
-    )
-    .bind(Json(&decision.selected_proposals))
-    .bind(&decision.discussion_summary)
-    .bind(Json(&decision.agent_conclusions))
-    .bind(Json(&decision.referenced_files))
-    .bind(i32::try_from(decision.version.max(1)).unwrap_or(i32::MAX))
-    .bind(decision_status_str(decision.status))
-    .bind(Json(&decision.rejected_options))
-    .bind(Json(&decision.agent_actions))
-    .bind(
-        decision
-            .source_checkpoint_id
-            .map(veon_protocol::CheckpointId::as_uuid),
-    )
-    .bind(
-        decision
-            .evidence_refs
-            .iter()
-            .map(|id| id.as_uuid())
-            .collect::<Vec<_>>(),
-    )
-    .bind(decision.ai_provenance.as_ref().map(Json))
-    .bind(decision.supersedes_decision_id.map(DecisionId::as_uuid))
-    .bind(verification_status_str(decision.verification_status))
-    .bind(decision.created_at)
-    .execute(&mut *tx)
-    .await?;
-
-    for ack in &decision.acks {
-        sqlx::query(
-            "INSERT INTO decision_acks (decision_id, participant_id, status, detail, updated_at)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (decision_id, participant_id) DO UPDATE SET
-                 status = EXCLUDED.status,
-                 detail = EXCLUDED.detail,
-                 updated_at = EXCLUDED.updated_at",
-        )
-        .bind(decision.id.as_uuid())
-        .bind(ack.participant_id.as_uuid())
-        .bind(decision_ack_status_str(ack.status))
-        .bind(&ack.detail)
-        .bind(ack.updated_at)
-        .execute(&mut *tx)
-        .await?;
-    }
-
-    tx.commit().await?;
     Ok(())
 }
 

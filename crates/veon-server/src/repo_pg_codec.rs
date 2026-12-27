@@ -1,7 +1,7 @@
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, CheckpointKind, ClientCapability, DecisionAckStatus,
-    DecisionStatus, MessageKind, ParticipantKind, ParticipantStatus, RoomMode, RoomState,
-    SessionAttachMode, TurnAbortReason, TurnRunStatus, VerificationStatus,
+    DecisionKind, DecisionStatus, MessageKind, ParticipantKind, ParticipantStatus, RoomMode,
+    RoomState, SessionAttachMode, TurnAbortReason, TurnRunStatus, VerificationStatus,
 };
 
 use crate::config::AuthMode;
@@ -300,6 +300,25 @@ pub(crate) fn parse_verification_status(raw: &str) -> Result<VerificationStatus,
         "failed" => Ok(VerificationStatus::Failed),
         other => Err(ServerError::Internal(format!(
             "unexpected verification status in database: {other}"
+        ))),
+    }
+}
+
+pub(crate) const fn decision_kind_str(kind: DecisionKind) -> &'static str {
+    match kind {
+        DecisionKind::Implementation => "implementation",
+        DecisionKind::ApiContract => "api_contract",
+        DecisionKind::ArchitectureMigration => "architecture_migration",
+    }
+}
+
+pub(crate) fn parse_decision_kind(raw: &str) -> Result<DecisionKind, ServerError> {
+    match raw {
+        "implementation" => Ok(DecisionKind::Implementation),
+        "api_contract" => Ok(DecisionKind::ApiContract),
+        "architecture_migration" => Ok(DecisionKind::ArchitectureMigration),
+        other => Err(ServerError::Internal(format!(
+            "unexpected decision kind in database: {other}"
         ))),
     }
 }

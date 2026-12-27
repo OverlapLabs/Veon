@@ -1,26 +1,26 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use sqlx::types::Json;
 use sqlx::{PgPool, Row};
+use uuid::Uuid;
 use veon_protocol::{
-    Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
-    ParticipantSummary, Project, ProjectId, ProjectSnapshot, RoomId, RoomMessage,
-    RoomSnapshotPayload, RoomState, RoomSummary, TurnRun, UserId, WorkItemId,
+    Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, EvidenceRecord,
+    ParticipantSummary, Project, ProjectId, ProjectSnapshot, RoadmapPatchId, RoomGovernancePolicy,
+    RoomId, RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary, TurnRun, UserId, WorkItemId,
 };
 
 use crate::actor::RoomInvite;
 use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
-use crate::repo::{DeviceRecord, RoomRepository};
+use crate::repo::{DeviceRecord, RoadmapPatchBackup, RoomRepository};
 use crate::repo_pg_codec::{
-    adapter_kind_str, attach_mode_str, auth_mode_str, capability_mode_str, capability_str,
-    parse_room_mode, parse_room_state, participant_kind_str, participant_status_str, room_mode_str,
-    room_state_str,
+    auth_mode_str, capability_str, parse_room_mode, parse_room_state, room_mode_str, room_state_str,
 };
+use crate::repo_pg_decisions;
 use crate::repo_pg_projects;
 use crate::repo_pg_read::{
-    list_rooms_for_user, load_checkpoints, load_contexts, load_decisions, load_messages,
-    load_participants,
+    list_rooms_for_user, load_checkpoints, load_contexts, load_messages, load_participants,
 };
 use crate::repo_pg_write;
 
@@ -91,14 +91,17 @@ impl RoomRepository for PgRoomRepository {
         sqlx::query(
             "INSERT INTO rooms (
                  id, title, mode, state, default_turn_limit, created_by,
-                 project_id, work_item_id, created_at, updated_at, archived_at
+                 dri_user_id, governance_policy, project_id, work_item_id,
+                 created_at, updated_at, archived_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
              ON CONFLICT (id) DO UPDATE SET
                  title = EXCLUDED.title,
                  mode = EXCLUDED.mode,
                  state = EXCLUDED.state,
                  default_turn_limit = EXCLUDED.default_turn_limit,
+                 dri_user_id = EXCLUDED.dri_user_id,
+                 governance_policy = EXCLUDED.governance_policy,
                  project_id = EXCLUDED.project_id,
                  work_item_id = EXCLUDED.work_item_id,
                  updated_at = EXCLUDED.updated_at,
@@ -110,6 +113,8 @@ impl RoomRepository for PgRoomRepository {
         .bind(room_state_str(room.state))
         .bind(i16::from(room.default_turn_limit.clamp(1, 20)))
         .bind(room.created_by.as_uuid())
+        .bind(room.dri_user_id.map(UserId::as_uuid))
+        .bind(Json(&room.governance_policy))
         .bind(room.project_id.map(ProjectId::as_uuid))
         .bind(room.work_item_id.map(WorkItemId::as_uuid))
         .bind(room.created_at)
@@ -123,7 +128,8 @@ impl RoomRepository for PgRoomRepository {
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {
         let maybe_room = sqlx::query(
             "SELECT id, title, mode, state, default_turn_limit, created_by,
-                    project_id, work_item_id, created_at, updated_at
+                    dri_user_id, governance_policy, project_id, work_item_id,
+                    created_at, updated_at
              FROM rooms
              WHERE id = $1",
         )
@@ -143,13 +149,17 @@ impl RoomRepository for PgRoomRepository {
             state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
             default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
             created_by: UserId::from_uuid(row.try_get("created_by")?),
-            dri_user_id: None,
-            governance_policy: veon_protocol::RoomGovernancePolicy::default(),
+            dri_user_id: row
+                .try_get::<Option<Uuid>, _>("dri_user_id")?
+                .map(UserId::from_uuid),
+            governance_policy: row
+                .try_get::<Json<RoomGovernancePolicy>, _>("governance_policy")?
+                .0,
             project_id: row
-                .try_get::<Option<uuid::Uuid>, _>("project_id")?
+                .try_get::<Option<Uuid>, _>("project_id")?
                 .map(ProjectId::from_uuid),
             work_item_id: row
-                .try_get::<Option<uuid::Uuid>, _>("work_item_id")?
+                .try_get::<Option<Uuid>, _>("work_item_id")?
                 .map(WorkItemId::from_uuid),
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
@@ -169,7 +179,7 @@ impl RoomRepository for PgRoomRepository {
         let participants = load_participants(&self.pool, room_id).await?;
         let contexts = load_contexts(&self.pool, room_id).await?;
         let messages = load_messages(&self.pool, room_id).await?;
-        let decisions = load_decisions(&self.pool, room_id).await?;
+        let decisions = repo_pg_decisions::load_decisions(&self.pool, room_id).await?;
         let checkpoints = load_checkpoints(&self.pool, room_id).await?;
 
         Ok(Some(RoomSnapshotPayload {
@@ -236,57 +246,7 @@ impl RoomRepository for PgRoomRepository {
         &self,
         participant: &ParticipantSummary,
     ) -> Result<(), ServerError> {
-        if let Some(device_id) = participant.device_id {
-            sqlx::query(
-                "INSERT INTO devices (id, user_id, hostname, os, capabilities, last_seen_at)
-                 VALUES ($1, $2, 'pending-device', 'unknown', ARRAY['bridge']::TEXT[], NOW())
-                 ON CONFLICT (id) DO NOTHING",
-            )
-            .bind(device_id.as_uuid())
-            .bind(participant.owner_user_id.as_uuid())
-            .execute(&self.pool)
-            .await?;
-        }
-
-        sqlx::query(
-            "INSERT INTO room_participants (
-                 id, room_id, kind, display_name, owner_user_id, device_id,
-                 adapter_kind, capability_mode, attach_mode, local_session_ref,
-                 role_tag, model, reasoning_effort, status, has_approved_context, updated_at
-             )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
-             ON CONFLICT (id) DO UPDATE SET
-                 display_name = EXCLUDED.display_name,
-                 device_id = EXCLUDED.device_id,
-                 adapter_kind = EXCLUDED.adapter_kind,
-                 capability_mode = EXCLUDED.capability_mode,
-                 attach_mode = EXCLUDED.attach_mode,
-                 local_session_ref = EXCLUDED.local_session_ref,
-                 role_tag = EXCLUDED.role_tag,
-                 model = EXCLUDED.model,
-                 reasoning_effort = EXCLUDED.reasoning_effort,
-                 status = EXCLUDED.status,
-                 has_approved_context = EXCLUDED.has_approved_context,
-                 updated_at = NOW()",
-        )
-        .bind(participant.id.as_uuid())
-        .bind(participant.room_id.as_uuid())
-        .bind(participant_kind_str(participant.kind))
-        .bind(&participant.display_name)
-        .bind(participant.owner_user_id.as_uuid())
-        .bind(participant.device_id.map(DeviceId::as_uuid))
-        .bind(participant.adapter_kind.map(adapter_kind_str))
-        .bind(participant.capability_mode.map(capability_mode_str))
-        .bind(participant.attach_mode.map(attach_mode_str))
-        .bind(&participant.local_session_ref)
-        .bind(&participant.role_tag)
-        .bind(&participant.model)
-        .bind(&participant.reasoning_effort)
-        .bind(participant_status_str(participant.status))
-        .bind(participant.has_approved_context)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        repo_pg_write::upsert_participant(&self.pool, participant).await
     }
 
     async fn save_context_packet(&self, packet: &ContextPacket) -> Result<(), ServerError> {
@@ -306,7 +266,11 @@ impl RoomRepository for PgRoomRepository {
     }
 
     async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError> {
-        repo_pg_write::save_decision(&self.pool, decision).await
+        repo_pg_decisions::save_decision(&self.pool, decision).await
+    }
+
+    async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError> {
+        repo_pg_decisions::save_evidence(&self.pool, evidence).await
     }
 
     async fn update_decision_ack(
@@ -316,6 +280,20 @@ impl RoomRepository for PgRoomRepository {
         ack: &DecisionAck,
     ) -> Result<(), ServerError> {
         repo_pg_write::update_decision_ack(&self.pool, decision_id, ack).await
+    }
+
+    async fn list_decisions_for_project(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Vec<DecisionRecord>, ServerError> {
+        repo_pg_decisions::list_decisions_for_project(&self.pool, project_id).await
+    }
+
+    async fn load_decisions_by_ids(
+        &self,
+        decision_ids: &[DecisionId],
+    ) -> Result<Vec<DecisionRecord>, ServerError> {
+        repo_pg_decisions::load_decisions_by_ids(&self.pool, decision_ids).await
     }
 
     async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError> {
@@ -331,5 +309,20 @@ impl RoomRepository for PgRoomRepository {
         project_id: ProjectId,
     ) -> Result<Option<ProjectSnapshot>, ServerError> {
         repo_pg_projects::load_snapshot(&self.pool, project_id).await
+    }
+
+    async fn save_roadmap_patch_backup(
+        &self,
+        patch_id: RoadmapPatchId,
+        backup: &RoadmapPatchBackup,
+    ) -> Result<(), ServerError> {
+        repo_pg_projects::save_patch_backup(&self.pool, patch_id, backup).await
+    }
+
+    async fn load_roadmap_patch_backup(
+        &self,
+        patch_id: RoadmapPatchId,
+    ) -> Result<Option<RoadmapPatchBackup>, ServerError> {
+        repo_pg_projects::load_patch_backup(&self.pool, patch_id).await
     }
 }
