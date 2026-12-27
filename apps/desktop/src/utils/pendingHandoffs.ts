@@ -1,4 +1,5 @@
 import type { DecisionRecord, ParticipantSummary, RoomSummary } from '../types/protocol';
+import { decisionAgentName } from './decisionAgent.ts';
 import { handoffTargets } from './handoff.ts';
 
 export interface PendingHandoff {
@@ -33,7 +34,7 @@ export function pendingHandoffs(
       decisionId: decision.id,
       title: decision.title.trim() || decision.content.split('\n')[0] || '团队决策',
       version: decision.version,
-      agents: agents.map((agent) => agent.display_name),
+      agents: agents.map((agent) => decisionAgentName(agent, participants)),
       count: decision.agent_actions.filter((a) => a.participant_id && recipients.has(a.participant_id)).length,
     });
   }

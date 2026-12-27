@@ -79,7 +79,7 @@ export function DecisionAssignments({ actions, participants, targets, invited, o
       {targets.length > 0 && (
         <div className="draft-invites">
           <span>邀请接收分工</span>
-          <span className="field-hint">仅通知勾选的会话，同一会话的分工合并发送。已开启自动回写的成员会自动接收。</span>
+          <span className="field-hint">同一会话合并为一份邀请。已信任本群的设备会尝试自动接收。</span>
           <div>
             {targets.map((p) => (
               <label key={p.id}>

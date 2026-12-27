@@ -2,6 +2,7 @@ import { ChevronRight, Copy, LockKeyhole, Send, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { DecisionRecord, DiscoveredSession, ParticipantSummary } from '../types/protocol';
+import { decisionAgentName } from '../utils/decisionAgent';
 import { extractProjectName, sessionDisplayTitle } from '../utils/sessionTree';
 import {
   assignmentChoices, localTargets, MAX_TAKEAWAY_LENGTH, takeawayText, type LocalDelivery, type TakeawaySource,
@@ -120,8 +121,8 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
   function targetLabel(p: ParticipantSummary) {
     const session = sessions.find((s) => s.session_id === p.local_session_ref && s.adapter_kind === p.adapter_kind);
     const project = session?.workspace_path ? extractProjectName(session.workspace_path) : '';
-    const name = session ? sessionDisplayTitle(session) : p.display_name;
-    return [...new Set([adapterLabel(p.adapter_kind), project, name, p.display_name].filter(Boolean))].join(' · ');
+    const name = session ? sessionDisplayTitle(session) : '';
+    return [...new Set([adapterLabel(p.adapter_kind), project, name, decisionAgentName(p, participants)].filter(Boolean))].join(' · ');
   }
 
   return (
@@ -146,7 +147,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
                   resetAttempt();
                 }}>
                 <option value="">仅结论与否决理由</option>
-                {choices.map((item) => <option key={item.id} value={item.id}>结论与分工 · {item.label}</option>)}
+                {choices.map((item) => <option key={item.id} value={item.id}>结论 + {item.label}</option>)}
               </select>
             </div>
           )}
@@ -172,7 +173,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
           <div className="field">
             <label htmlFor="take-note">补充说明 <span className="field-hint">选填</span></label>
             <textarea id="take-note" className="textarea" rows={3} value={instruction} disabled={locked}
-              placeholder="例如，帮我分析这两个想法的可行性。"
+              placeholder={choice ? '默认请 Agent 复述任务、边界和待确认的问题。' : '例如，帮我分析这两个想法的可行性。'}
               onChange={(e) => { setInstruction(e.target.value); resetAttempt(); }} />
           </div>
           <button className="discussion-preview-toggle" type="button" aria-expanded={expanded}

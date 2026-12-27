@@ -45,14 +45,20 @@ test('archive, inactive versions, unrelated rooms and invalid assignments stay s
 
 test('one decision row counts only my invited work across live and offline sessions', () => {
   const team = [agent, { ...agent, id: 'b', display_name: 'Claude', status: 'offline' },
-    { ...agent, id: 'c', owner_user_id: 'other' }];
+    { ...agent, id: 'c', display_name: 'Peer', owner_user_id: 'other' }];
   const draft = {
     ...decision,
     agent_actions: [action, action, { ...action, participant_id: 'b' },
-      { participant_id: 'c', owner_user_id: 'other' }, { participant_id: null, owner_user_id: null }],
+      { participant_id: 'c', display_name: 'Peer', owner_user_id: 'other' }, { participant_id: null, owner_user_id: null }],
     acks: [receipt, { ...receipt, participant_id: 'b' }, { ...receipt, participant_id: 'c' }],
   };
   assert.deepEqual(pendingHandoffs(room, [draft], team, 'me'), [{
     decisionId: 'd', title: '分页方案', version: 2, agents: ['Codex', 'Claude'], count: 3,
   }]);
+});
+
+test('the invitation uses owner names when two people mount agents with identical names', () => {
+  const team = [agent, { ...agent, id: 'another', owner_user_id: 'other' },
+    { id: 'h', kind: 'human', owner_user_id: 'me', display_name: '林夕' }];
+  assert.deepEqual(pendingHandoffs(room, [decision], team, 'me')[0].agents, ['Codex · 林夕']);
 });

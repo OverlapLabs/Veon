@@ -17,6 +17,7 @@ export function decisionAgentFor(
   else if (selected.status !== 'live') reason = '决策 Agent 已离线';
   else if (selected.owner_user_id !== currentUserId) reason = '仅拥有者可调用此 Agent';
   else if (selected.device_id !== localDeviceId) reason = '此 Agent 未接入本机';
+  else if (selected.adapter_kind !== 'codex') reason = '此 Agent 暂不支持独立提炼';
   return {
     agents, selected, pinnedId: pinned?.id ?? '',
     target: selected && !reason ? decisionAgentName(selected, participants) : '本地规则',
@@ -37,7 +38,7 @@ export function decisionAgentName(agent: ParticipantSummary, participants: Parti
   const ambiguous = !owner || participants.some((p) =>
     p.kind === 'human' && p.owner_user_id !== owner.owner_user_id && p.display_name === label) ||
     sameName.some((p) => p.id !== agent.id && p.owner_user_id === agent.owner_user_id);
-  return [agent.display_name, label, ambiguous && agent.id.slice(0, 6)].filter(Boolean).join(' · ');
+  return [agent.display_name, label, ambiguous && agent.id.slice(-6)].filter(Boolean).join(' · ');
 }
 
 // A saved draft can predate the current assignment, or even the provenance id field.
