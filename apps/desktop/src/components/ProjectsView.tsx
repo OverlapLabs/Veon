@@ -46,6 +46,14 @@ import {
 const views = { overview: '概览', roadmap: '路线图', work: '工单', decisions: '决策', rooms: '群聊' };
 type View = keyof typeof views;
 
+function connectionError(error: unknown) {
+  return /failed to fetch|networkerror|load failed|request failed:|failed to read server response|HTTP 5\d\d/i.test(String(error));
+}
+
+function linkError(error: unknown) {
+  return connectionError(error) ? '请检查连接，刷新后重试。' : error instanceof Error ? error.message : String(error);
+}
+
 interface ProjectsViewProps {
   currentUserId: string;
   projects: Project[];
@@ -192,7 +200,7 @@ export function ProjectsView({
       }
     } catch (err) {
       if (request !== visit.detail) return;
-      if (snapshot && /failed to fetch|networkerror|load failed|request failed:|failed to read server response|HTTP 5\d\d/i.test(String(err))) {
+      if (snapshot && connectionError(err)) {
         onToast('error', '刷新失败，已保留当前内容。请检查连接后重试。');
       } else {
         setSnapshot(null);
@@ -503,33 +511,74 @@ export function ProjectsView({
   };
 
   const handleLinkWorkItemRoom = async (workItemId: string, roomId: string) => {
-    if (!selectedProjectId || roomLoadingId) return;
+    const item = snapshot?.work_items.find((w) => w.id === workItemId);
+    const source = rooms.find((r) => r.id === roomId);
+    if (!selectedProjectId || !snapshot || !item || !source || roomLoadingId || item.status === 'cancelled') return false;
+    const expected = await link.review({
+      room: source, fromProject: source.project_id ? projectNameById[source.project_id] : undefined,
+      fromTask: source.work_item_id ? workItemById[source.work_item_id] : undefined,
+      toProject: snapshot.project, toTask: item, replacedRoom: rooms.find((r) => r.id === item.task_room_id)?.title,
+    });
+    if (!expected || !visit.active) return false;
     setRoomLoadingId(workItemId);
     try {
       const room = await veonClient.linkWorkItemRoom(selectedProjectId, workItemId, {
-        room_id: roomId,
+        room_id: roomId, expected_link: expected,
       });
-      if (!visit.active) return;
+      if (!visit.active) return true;
       onRoomSnapshot(room);
-      await refreshSnapshot(selectedProjectId);
-      onToast('success', `已将群聊「${room.room.title}」关联到工单`);
+      const latest = await refreshSnapshot();
+      if (!visit.active) return true;
+      if (item.task_room_id) void onRefreshRooms().catch(() => onToast('error', '任务群已关联，群聊列表刷新失败。'));
+      if (latest?.work_items.find((w) => w.id === workItemId)?.task_room_id === roomId) {
+        onToast('success', `已将群聊「${room.room.title}」关联到工单`);
+      } else if (latest) {
+        onToast('info', '任务群关联又有变化，请查看最新工单。');
+      }
+      return true;
     } catch (err) {
-      onToast('error', `关联工单群聊失败：${String(err)}`);
+      if (!visit.active) return false;
+      const [latest, current] = await Promise.all([refreshSnapshot(), onRefreshRooms().catch(() => [])]);
+      if (!visit.active) return false;
+      if (latest?.work_items.find((w) => w.id === workItemId)?.task_room_id === roomId &&
+        current.some((r) => r.id === roomId && r.work_item_id === workItemId && r.project_id === selectedProjectId)) {
+        onToast('info', '已核对，任务群已关联。');
+        return true;
+      }
+      onToast('error', `未确认任务群关联：${linkError(err)}`);
+      return false;
     } finally {
       setRoomLoadingId(null);
     }
   };
 
   const handleUnlinkWorkItemRoom = async (workItemId: string) => {
-    if (!selectedProjectId || roomLoadingId) return;
+    const item = snapshot?.work_items.find((w) => w.id === workItemId);
+    if (!selectedProjectId || !snapshot || !item?.task_room_id || roomLoadingId) return;
+    const room = {
+      id: item.task_room_id, title: rooms.find((r) => r.id === item.task_room_id)?.title ?? '已关联任务群',
+      project_id: selectedProjectId, work_item_id: workItemId,
+    };
+    const confirmed = await link.review({
+      room, fromTask: item.title, fromProject: snapshot.project.name, toProject: snapshot.project,
+    });
+    if (!confirmed || !visit.active) return;
     setRoomLoadingId(workItemId);
     try {
-      const result = await veonClient.unlinkWorkItemRoom(selectedProjectId, workItemId);
+      const result = await veonClient.unlinkWorkItemRoom(selectedProjectId, workItemId, roomUnlinkReview(room));
       if (!acceptChange(result.snapshot)) return;
-      await onRefreshRooms();
       onToast('info', '已取消工单的任务群关联');
+      void onRefreshRooms().catch(() => onToast('error', '任务群关联已解除，群聊列表刷新失败。'));
     } catch (err) {
-      onToast('error', `取消工单群聊关联失败：${String(err)}`);
+      if (!visit.active) return;
+      const [latest, current] = await Promise.all([refreshSnapshot(), onRefreshRooms().catch(() => null)]);
+      if (!visit.active) return;
+      if (latest?.work_items.find((w) => w.id === workItemId)?.task_room_id === null &&
+        current && !current.some((r) => r.id === room.id && r.work_item_id === workItemId)) {
+        onToast('info', '已核对，当前工单未关联任务群。');
+      } else {
+        onToast('error', `未确认解除任务群关联：${linkError(err)}`);
+      }
     } finally {
       setRoomLoadingId(null);
     }
@@ -554,7 +603,7 @@ export function ProjectsView({
     } catch (err) {
       if (!visit.active) return;
       refreshLinks();
-      onToast('error', `关联群聊失败：${err instanceof Error ? err.message : String(err)}`);
+      onToast('error', `关联群聊失败：${linkError(err)}`);
     } finally {
       setLinkingRoom(false);
     }
@@ -575,7 +624,7 @@ export function ProjectsView({
     } catch (err) {
       if (!visit.active) return;
       refreshLinks();
-      onToast('error', `取消关联失败：${err instanceof Error ? err.message : String(err)}`);
+      onToast('error', `取消关联失败：${linkError(err)}`);
     } finally {
       setLinkingRoom(false);
     }

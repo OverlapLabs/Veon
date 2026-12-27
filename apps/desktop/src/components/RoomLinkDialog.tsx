@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
 import type { DecisionRecord, RoomLinkReview } from '../types/protocol';
-import { type RoomLinkPlan, sharedDecisions, roomLinkReview } from '../utils/roomLinkReview';
+import { needsLinkReview, type RoomLinkPlan, sharedDecisions, roomLinkReview } from '../utils/roomLinkReview';
 
 type Resolve = (review?: RoomLinkReview) => void;
 
@@ -20,6 +20,7 @@ export function useRoomLinkReview(scope: string | null, refresh: () => void) {
     return () => { resolve.current?.(); resolve.current = undefined; };
   }, [scope]);
   function review(change: RoomLinkPlan) {
+    if (!needsLinkReview(change)) return Promise.resolve(roomLinkReview(change));
     return new Promise<RoomLinkReview | undefined>((done) => {
       resolve.current?.();
       resolve.current = done;
@@ -36,13 +37,15 @@ function RoomLinkDialog({ plan, close, refresh }: {
   refresh: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { room, fromProject, fromTask, toProject } = plan;
+  const { room, fromProject, fromTask, toProject, toTask, replacedRoom } = plan;
   const [versions, setVersions] = useState<DecisionRecord[]>();
   const [error, setError] = useState<'changed' | 'offline'>();
   const [attempt, setAttempt] = useState(0);
   const publish = !!toProject && toProject.id !== room.project_id;
   const moving = publish && !!room.project_id;
-  const title = !toProject ? '取消项目关联' : moving ? '移动到其他项目' : '关联项目';
+  const unlinkTask = !!toProject && !publish && !toTask;
+  const title = unlinkTask ? '解除任务群关联' : !toProject ? '取消项目关联'
+    : moving ? '移动到其他项目' : toTask?.task_room_id ? '替换任务群' : toTask ? '关联任务群' : '关联项目';
   const ready = !publish || !!versions;
 
   useEffect(() => {
@@ -78,9 +81,16 @@ function RoomLinkDialog({ plan, close, refresh }: {
         </header>
         <div className="modal-body">
           <strong>{room.title}</strong>
-          <p>{fromProject || '独立群聊'} → {toProject?.name || '独立群聊'}</p>
-          {room.work_item_id && (
-            <p className="handoff-attention">将同时解除与{fromTask ? `工单「${fromTask}」` : '原工单'}的关联。</p>
+          {(publish || !toProject) && <p>{fromProject || '独立群聊'} → {toProject?.name || '独立群聊'}</p>}
+          {toTask && <p>将关联工单「{toTask.title}」。</p>}
+          {room.work_item_id && room.work_item_id !== toTask?.id && (
+            <p className="handoff-attention">将解除与{fromTask ? `工单「${fromTask}」` : '原工单'}的关联。</p>
+          )}
+          {toTask?.task_room_id && (
+            <p className="handoff-attention">{replacedRoom ? `「${replacedRoom}」` : '原任务群'}会留在项目中，不再关联此工单。</p>
+          )}
+          {toTask && (!!toTask.depends_on_work_item_ids.length || !!toTask.linked_decision_ids.length) && (
+            <p>此群会接收工单关联的生效决策和前置验收回执。</p>
           )}
           {publish ? (
             <>
@@ -101,7 +111,8 @@ function RoomLinkDialog({ plan, close, refresh }: {
                   </details>
                 )}
             </>
-          ) : <p>群聊和消息会保留，项目不再从本群同步决策。已创建的工单和已带回的内容会保留。</p>}
+          ) : unlinkTask ? <p>群聊仍在项目中，正式决策继续共享。工单和消息都会保留。</p>
+            : !toProject && <p>群聊和消息会保留，项目不再从本群同步决策。已创建的工单和已带回的内容会保留。</p>}
         </div>
         <footer className="modal-footer">
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => close()}>取消</button>
@@ -113,7 +124,8 @@ function RoomLinkDialog({ plan, close, refresh }: {
           ) : (
             <button type="button" className="btn btn-primary btn-sm" disabled={!ready}
               onClick={() => close(roomLinkReview(plan, versions))}>
-              {!toProject ? '确认取消关联' : moving ? '确认移动' : '确认关联'}
+              {unlinkTask ? '确认解除' : !toProject ? '确认取消关联' : moving ? '确认移动'
+                : toTask?.task_room_id ? '确认替换' : '确认关联'}
             </button>
           )}
         </footer>

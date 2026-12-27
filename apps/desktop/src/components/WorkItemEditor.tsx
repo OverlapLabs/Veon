@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowUpRight, Check, Link2, Unlink } from 'lucide-react';
+import { AlertCircle, Check, Link2, Unlink } from 'lucide-react';
 import type { ProjectAccess } from '../utils/projectAccess';
 import type {
   Milestone, ProjectMember, RoomSummary, UncertaintyLevel, UpdateWorkItemRequest, WorkItem, WorkItemStatus,
@@ -22,7 +22,7 @@ export interface WorkItemEditorProps {
   roomBusy: boolean;
   onToggleEdit: (open: boolean) => void;
   onUpdate: (workItemId: string, request: UpdateWorkItemRequest) => Promise<void>;
-  onLinkExistingRoom: (workItemId: string, roomId: string) => Promise<void>;
+  onLinkExistingRoom: (workItemId: string, roomId: string) => Promise<boolean>;
   onUnlinkRoom: (workItemId: string) => Promise<void>;
   onOpenRoom: (roomId: string) => void;
 }
@@ -35,7 +35,7 @@ interface Props extends WorkItemEditorProps {
 
 export function WorkItemEditor({
   item, access, members, allWorkItems, milestones, rooms, projectNameById, saving, roomBusy,
-  onToggleEdit, onUpdate, onLinkExistingRoom, onUnlinkRoom, onOpenRoom, linkedRoom, hasEvidence, allowStatus,
+  onToggleEdit, onUpdate, onLinkExistingRoom, onUnlinkRoom, linkedRoom, hasEvidence, allowStatus,
 }: Props) {
   const [savedEdit, setEdit] = useWorkItemEdit(item);
   const edit = savedEdit ?? beginWorkEdit(item);
@@ -279,14 +279,6 @@ export function WorkItemEditor({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => onOpenRoom(item.task_room_id!)}
-              >
-                <ArrowUpRight size={12} />
-                <span>进入群聊</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
                 disabled={busy || stale}
                 onClick={() => void onUnlinkRoom(item.id)}
               >
@@ -303,6 +295,7 @@ export function WorkItemEditor({
           <div className="work-editor-room-link">
             <select
               value={selectedRoomId}
+              disabled={busy || stale}
               onChange={(event) => setSelectedRoomId(event.target.value)}
               aria-label="选择要关联到此工单的已有群聊"
             >
@@ -316,6 +309,8 @@ export function WorkItemEditor({
                   <option key={room.id} value={room.id}>
                     {room.title}
                     {otherProject ? `（当前属：${otherProject}）` : ''}
+                    {room.work_item_id && `（${allWorkItems.find((w) => w.id === room.work_item_id)?.title ?? '已关联工单'}）`}
+                    {room.state === 'archived' && '（已归档）'}
                   </option>
                 );
               })}
@@ -323,11 +318,10 @@ export function WorkItemEditor({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={!selectedRoomId || busy || stale}
+              disabled={!selectableRooms.some((room) => room.id === selectedRoomId) || busy || stale}
               onClick={async () => {
                 if (!selectedRoomId) return;
-                await onLinkExistingRoom(item.id, selectedRoomId);
-                setSelectedRoomId('');
+                if (await onLinkExistingRoom(item.id, selectedRoomId)) setSelectedRoomId('');
               }}
             >
               <Link2 size={13} />
