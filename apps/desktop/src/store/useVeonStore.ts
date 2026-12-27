@@ -12,6 +12,7 @@ import type {
   ConnectionInfo,
   ContextPacket,
   ContextStalenessReport,
+  CreateRoomRequest,
   DecisionRecord,
   DiscoveredSession,
   MessageAttachment,
@@ -20,7 +21,6 @@ import type {
   PreservedTurn,
   Project,
   RoomMessage,
-  RoomMode,
   RoomSnapshotPayload,
   RoomState,
   RoomSummary,
@@ -1108,24 +1108,8 @@ export function useVeonStore() {
   }, []);
 
   const createRoom = useCallback(
-    async (
-      title: string,
-      mode: RoomMode,
-      defaultTurnLimit: number,
-      projectId?: string | null,
-    ) => {
-      let snap = await veonClient.createRoom({
-        title,
-        mode,
-        default_turn_limit: defaultTurnLimit,
-      });
-      if (projectId) {
-        try {
-          snap = await veonClient.linkProjectRoom(projectId, { room_id: snap.room.id });
-        } catch (err) {
-          showToast('info', `群聊已创建，但关联项目失败：${String(err)}`);
-        }
-      }
+    async (request: CreateRoomRequest) => {
+      const snap = await veonClient.createRoom(request);
       setRooms((prev) => [snap.room, ...prev.filter((r) => r.id !== snap.room.id)]);
       storeRoomSnapshot(snap);
       setActiveRoomId(snap.room.id);

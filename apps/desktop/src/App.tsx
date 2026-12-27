@@ -536,13 +536,13 @@ export function App() {
         <CreateJoinRoomModal
           initialTab={roomModal}
           projects={managedProjects}
-          onCreate={async (title, mode, limit, projectId) => {
-            await store.createRoom(title, mode, limit, projectId);
+          onCreate={async (request) => {
+            await store.createRoom(request);
             setSelectedAgentId(null);
             setSection('chats');
           }}
-          onJoin={async (token, name) => {
-            await store.joinRoomByInvite(token, name);
+          onJoin={async (token) => {
+            await store.joinRoomByInvite(token);
             setSelectedAgentId(null);
             setSection('chats');
           }}
