@@ -3,6 +3,7 @@ import type { RoomOpenState } from '../utils/roomEntry';
 import { mergeRoomDecisions } from '../utils/draftReview';
 import { applyRules, latestRules } from '../utils/governance';
 import { later } from '../utils/timestamp';
+import { refreshProjectRows, updateProjectRow } from '../utils/projectList';
 import { mergeCheckpoints, preserveRoundActivity, queueAfterCheckpoint } from '../utils/round';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
@@ -116,6 +117,8 @@ export function useVeonStore() {
   const [connection, setConnection] = useState<ConnectionInfo | null>(null);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const projectRows = useRef<Project[]>([]);
+  const listRequest = useRef(0);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [snapshots, setSnapshots] = useState<Record<string, RoomSnapshotPayload>>({});
@@ -507,19 +510,27 @@ export function useVeonStore() {
   }, []);
 
   const refreshProjects = useCallback(async () => {
+    const request = ++listRequest.current;
+    const before = projectRows.current;
     setProjectsLoading(true);
     try {
       const res = await veonClient.listProjects();
-      setProjects(res.projects);
-      return res.projects;
+      if (request === listRequest.current) {
+        projectRows.current = refreshProjectRows(before, projectRows.current, res.projects);
+        setProjects(projectRows.current);
+      }
+      return projectRows.current;
     } finally {
-      setProjectsLoaded(true);
-      setProjectsLoading(false);
+      if (request === listRequest.current) {
+        setProjectsLoaded(true);
+        setProjectsLoading(false);
+      }
     }
   }, []);
 
   const upsertProject = useCallback((project: Project) => {
-    setProjects((prev) => [project, ...prev.filter((p) => p.id !== project.id)]);
+    projectRows.current = updateProjectRow(projectRows.current, project);
+    setProjects(projectRows.current);
     setProjectsLoaded(true);
   }, []);
 
@@ -1121,6 +1132,8 @@ export function useVeonStore() {
     streamingByRoomRef.current = {};
     preservedTurnsRef.current = {};
     setRooms([]);
+    listRequest.current++;
+    projectRows.current = [];
     setProjects([]);
     setProjectsLoading(false);
     setProjectsLoaded(false);

@@ -1,9 +1,10 @@
 import { ProjectSettings } from './ProjectSettings';
 import { projectAccess, projectRoles, projectStatuses, localDay } from '../utils/projectAccess';
 import { projectQueue } from '../utils/projectQueue';
+import { newestProject } from '../utils/projectList';
 import { NextActions, WorkQueue } from './ProjectQueue';
 import { DecisionProgress } from './DecisionProgress';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -74,7 +75,8 @@ export function ProjectsView({
   onToast,
   onOpenRoom,
 }: ProjectsViewProps) {
-  const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
+  const [loaded, setSnapshot] = useState<ProjectSnapshot | null>(null);
+  const snapshot = loaded?.project.id === selectedProjectId ? loaded : null;
   const [settings, setSettings] = useState(false);
   const access = projectAccess(snapshot?.project, currentUserId);
   const ownerName = snapshot?.project.members?.find((m) => m.role === 'owner')?.display_name;
@@ -125,7 +127,13 @@ export function ProjectsView({
   }
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [createForm, setCreateForm] = useState<'milestone' | 'work' | null>(null);
-  const latestLoad = useRef(0);
+  // A visit ends even when the next selection eventually comes back to the same project.
+  const visit = useMemo(() => ({ active: false, list: 0, detail: 0 }), [selectedProjectId]);
+  useLayoutEffect(() => {
+    visit.active = true;
+    setSnapshotLoading(false);
+    return () => { visit.active = false; visit.list++; visit.detail++; };
+  }, [visit]);
   const [saving, setSaving] = useState(false);
   const [roomLoadingId, setRoomLoadingId] = useState<string | null>(null);
   const [patchReview, setPatchReview] = useState<{ decision: DecisionRecord; workItemId?: string } | null>(null);
@@ -149,8 +157,20 @@ export function ProjectsView({
     return map;
   }, [projects]);
 
+  function acceptChange(next: ProjectSnapshot) {
+    if (!visit.active || next.project.id !== selectedProjectId) return false;
+    // In-flight GETs may have observed the project before this successful write.
+    visit.detail++;
+    visit.list++;
+    setSnapshotLoading(false);
+    setSnapshot((current) => newestProject(current?.project, next.project) === next.project ? next : current);
+    onProjectCreated(next.project);
+    return true;
+  }
+
   const loadSnapshot = async (projectId: string | null) => {
-    const request = ++latestLoad.current;
+    if (!visit.active || projectId !== selectedProjectId) return;
+    const request = ++visit.detail;
     if (!projectId) {
       setSnapshot(null);
       setSnapshotLoading(false);
@@ -159,22 +179,28 @@ export function ProjectsView({
     setSnapshotLoading(true);
     try {
       const result = await veonClient.getProject(projectId);
-      if (request === latestLoad.current) {
+      if (request === visit.detail && result.snapshot.project.id === projectId) {
         setSnapshot(result.snapshot);
         onProjectCreated(result.snapshot.project);
       }
     } catch (err) {
-      if (request !== latestLoad.current) return;
-      setSnapshot(null);
-      onToast('error', `加载项目详情失败：${String(err)}`);
+      if (request !== visit.detail) return;
+      if (snapshot && /failed to fetch|networkerror|load failed|request failed:|failed to read server response|HTTP 5\d\d/i.test(String(err))) {
+        onToast('error', '刷新失败，已保留当前内容。请检查连接后重试。');
+      } else {
+        setSnapshot(null);
+        onToast('error', `加载项目详情失败：${String(err)}`);
+      }
     } finally {
-      if (request === latestLoad.current) setSnapshotLoading(false);
+      if (request === visit.detail) setSnapshotLoading(false);
     }
   };
 
   const loadProjects = async () => {
+    const request = ++visit.list;
     try {
       const list = await onRefreshProjects();
+      if (request !== visit.list || !visit.active) return;
       const nextId =
         selectedProjectId && list.some((project) => project.id === selectedProjectId)
           ? selectedProjectId
@@ -182,7 +208,7 @@ export function ProjectsView({
       if (selectedProjectId === nextId) await loadSnapshot(nextId);
       else onSelectProjectId(nextId);
     } catch (err) {
-      onToast('error', `加载项目失败：${String(err)}`);
+      if (request === visit.list) onToast('error', `加载项目失败：${String(err)}`);
     }
   };
 
@@ -264,6 +290,7 @@ export function ProjectsView({
         name: projectName.trim(),
         ...(repository.trim() ? { repository: repository.trim() } : {}),
       });
+      if (!visit.active) return;
       setShowProjectForm(false);
       setProjectName('');
       setRepository('');
@@ -301,7 +328,7 @@ export function ProjectsView({
         title: milestoneTitle.trim(),
         target_outcome: milestoneOutcome.trim(),
       });
-      setSnapshot(result.snapshot);
+      if (!acceptChange(result.snapshot)) return;
       setMilestoneTitle('');
       setMilestoneOutcome('');
       setCreateForm(null);
@@ -344,7 +371,7 @@ export function ProjectsView({
     };
     try {
       const result = await veonClient.createWorkItem(selectedProjectId, request);
-      setSnapshot(result.snapshot);
+      if (!acceptChange(result.snapshot)) return;
       setWorkItemTitle('');
       setWorkItemOutcome('');
       setWorkItemMilestoneId('');
@@ -364,7 +391,7 @@ export function ProjectsView({
     setSaving(true);
     try {
       const result = await veonClient.updateWorkItem(selectedProjectId, workItemId, request);
-      setSnapshot(result.snapshot);
+      if (!acceptChange(result.snapshot)) return;
       if (request.manual_signoff) {
         onToast('success', '已记录人工验收，工单已通过验收');
       } else if (request.status && !request.title && !request.target_outcome) {
@@ -385,7 +412,7 @@ export function ProjectsView({
     setSaving(true);
     try {
       const result = await veonClient.addWorkItemEvidence(selectedProjectId, workItemId, request);
-      setSnapshot(result.snapshot);
+      if (!acceptChange(result.snapshot)) return;
       const accepted = result.snapshot.work_items.some((w) => w.id === workItemId && w.status === 'verified');
       onToast('success', accepted ? '已补充证据，工单已验收'
         : access.review ? '已添加验收证据，可以确认验收' : '已添加证据，等待验收人确认');
@@ -402,7 +429,7 @@ export function ProjectsView({
     setRollingBackPatchId(patchId);
     try {
       const result = await veonClient.rollbackRoadmapPatch(selectedProjectId, patchId);
-      setSnapshot(result.snapshot);
+      if (!acceptChange(result.snapshot)) return;
       onToast('success', '已回滚路线图变更，关联群聊已保留');
       void onRefreshRooms().catch(() => onToast('error', '群聊列表刷新失败，请重试'));
     } catch (err) {
@@ -418,8 +445,10 @@ export function ProjectsView({
     setRoomLoadingId(workItemId);
     try {
       const room = await veonClient.createWorkItemRoom(selectedProjectId, workItemId);
+      if (!visit.active) return;
       onRoomSnapshot(room);
       await refreshSnapshot(selectedProjectId);
+      if (!visit.active) return;
       onOpenRoom(room.room.id);
       onToast('success', '已打开任务群');
     } catch (err) {
@@ -436,6 +465,7 @@ export function ProjectsView({
       const room = await veonClient.linkWorkItemRoom(selectedProjectId, workItemId, {
         room_id: roomId,
       });
+      if (!visit.active) return;
       onRoomSnapshot(room);
       await refreshSnapshot(selectedProjectId);
       onToast('success', `已将群聊「${room.room.title}」关联到工单`);
@@ -451,7 +481,7 @@ export function ProjectsView({
     setRoomLoadingId(workItemId);
     try {
       const result = await veonClient.unlinkWorkItemRoom(selectedProjectId, workItemId);
-      setSnapshot(result.snapshot);
+      if (!acceptChange(result.snapshot)) return;
       await onRefreshRooms();
       onToast('info', '已取消工单的任务群关联');
     } catch (err) {
@@ -467,6 +497,7 @@ export function ProjectsView({
     setLinkingRoom(true);
     try {
       const room = await onLinkProjectRoom(selectedProjectId, selectedRoomToLink);
+      if (!visit.active) return;
       setSelectedRoomToLink('');
       await refreshSnapshot(selectedProjectId);
       onToast('success', `已将已有群聊「${room.room.title}」关联到当前项目`);
@@ -596,8 +627,7 @@ export function ProjectsView({
             canComplete={progress.total > 0 && progress.verified === progress.total}
             onBusy={setSaving} onClose={() => setSettings(false)}
             onSaved={(next, message) => {
-              setSnapshot(next);
-              onProjectCreated(next.project);
+              if (!acceptChange(next)) return;
               onToast('success', message);
             }} />
         ) : snapshot ? (
@@ -1203,7 +1233,7 @@ export function ProjectsView({
           decision={patchReview.decision}
           workItemId={patchReview.workItemId}
           projectSnapshot={snapshot}
-          onApplied={(nextSnap) => setSnapshot(nextSnap)}
+          onApplied={acceptChange}
           onToast={onToast}
           onClose={() => setPatchReview(null)}
         />
