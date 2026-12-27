@@ -14,6 +14,8 @@ import { DecisionAssignments } from './DecisionAssignments';
 import { handoffTargets } from '../utils/handoff';
 import { decisionReviewers } from '../utils/decisionReviewers';
 import { draftReview, draftOrigin } from '../utils/draftReview';
+import { draftEditKey } from '../utils/draftEdits';
+import { DiscardChanges, useDiscardChanges } from './DiscardChanges';
 import { discussionForDraft, discussionPosition, discussionUpdates } from '../utils/round';
 import { DraftUpdates } from './DraftUpdates';
 import { veonClient } from '../api/veonClient';
@@ -142,8 +144,17 @@ export function DecisionDraftModal({
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [emergencyReason, setEmergencyReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const editKey = draftEditKey({
+    title, content, decision_kind: decisionKind, referenced_files: selectedFiles,
+    rejected_options: rejectedOptions, agent_actions: agentActions,
+  });
+  const [original, setOriginal] = useState({ editKey, reviewers: chosenReviewers });
+  const changed = editKey !== original.editKey || !!newFileInput.trim() || !!emergencyReason.trim() ||
+    invitations.length > 0 || JSON.stringify(chosenReviewers) !== JSON.stringify(original.reviewers);
 
   const dialog = useRef<HTMLDialogElement>(null);
+  const close = useDiscardChanges(dialog, changed, submitting, onClose,
+    replacePrompt ? () => setReplacePrompt(false) : undefined);
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -224,6 +235,7 @@ export function DecisionDraftModal({
       setRejectedOptions(synth.rejected_options);
       setAgentActions(synth.agent_actions);
       setInvitations([]);
+      setOriginal((previous) => ({ ...previous, editKey: draftEditKey(synth) }));
       setAiProvenance(synth.ai_provenance);
       setFallbackNote(synth.ai_provenance.synthesizer === 'local_runner'
         ? reason || `${target} 未返回可用草案` : '');
@@ -268,6 +280,7 @@ export function DecisionDraftModal({
     const saved = await veonClient.upsertDecisionDraft(room.id, request);
     setSavedDraft(saved);
     setChosenReviewers(saved.required_approver_user_ids);
+    setOriginal({ editKey, reviewers: saved.required_approver_user_ids });
     onDecisionSaved(saved);
     return saved;
   };
@@ -356,15 +369,14 @@ export function DecisionDraftModal({
       aria-labelledby="draft-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (replacePrompt) setReplacePrompt(false);
-        else if (!submitting) onClose();
+        close.cancel();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget && !submitting) onClose();
+        if (event.target === event.currentTarget) close.requestClose();
       }}
     >
       <div className="modal-card modal-card-wide">
-        <div className="modal-head">
+        <div className="modal-head" inert={close.confirming}>
           <h3 id="draft-title">{baseId ? '修订决策' : decisionId ? '审阅决策' : '起草决策'}</h3>
           <div className="draft-tools">
             <button
@@ -373,7 +385,7 @@ export function DecisionDraftModal({
               title={reason ? `${reason}，使用本地规则` : `使用 ${target} 只读提炼，可在群信息的成员页更换`}
               disabled={synthesizing || submitting || stale || replacePrompt || !canSynthesize}
               onClick={() => {
-                if (title.trim() || content.trim() || agentActions.length || rejectedOptions.length || decisionId) {
+                if (changed || title.trim() || content.trim() || agentActions.length || rejectedOptions.length || decisionId) {
                   setReplacePrompt(true);
                 } else {
                   void handleSynthesize();
@@ -387,7 +399,7 @@ export function DecisionDraftModal({
             <button
               type="button"
               className="icon-btn"
-              onClick={onClose}
+              onClick={close.requestClose}
               disabled={submitting}
               aria-label="关闭"
               title="关闭 (Esc)"
@@ -398,7 +410,7 @@ export function DecisionDraftModal({
         </div>
 
         {error && (
-          <div className="connect-error" role="alert">
+          <div className="connect-error" role="alert" inert={close.confirming}>
             {error}
             <button type="button" className="btn btn-ghost btn-sm" disabled={submitting}
               onClick={() => void refreshReview()}>刷新群聊</button>
@@ -414,10 +426,11 @@ export function DecisionDraftModal({
           </div>
         )}
         {updates.pending && !stale && !replacePrompt && (
-          <DraftUpdates updates={updates} snapshot={snapshot} disabled={synthesizing || submitting}
+          <DraftUpdates updates={updates} snapshot={snapshot} disabled={synthesizing || submitting || close.confirming}
             onReviewed={() => { setReviewed(discussionPosition(snapshot)); setError(null); }} />
         )}
-        <fieldset className="modal-body modal-body-scroll draft-fields" disabled={synthesizing || submitting || stale || replacePrompt}>
+        <fieldset className="modal-body modal-body-scroll draft-fields" inert={close.confirming}
+          onFocusCapture={close.rememberField} disabled={synthesizing || submitting || stale || replacePrompt}>
           {synthesizing && <p role="status">{progressText}</p>}
           {base && !baseChanged && (
             <p className="draft-empty">v{base.version} 仍生效，确认后由 v{base.version + 1} 替代。</p>
@@ -649,61 +662,63 @@ export function DecisionDraftModal({
           {!isSingleHuman && !isDriOrDelegate && <p>由 {nameForUser(driUserId)} 或代理人确认</p>}
         </fieldset>
 
-        <div className="modal-footer draft-footer">
-          {canConfirm && !stale && !answering && !updates.pending && (
-            <div className="draft-impact">
-              确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
-              {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
-            </div>
-          )}
-          {stale ? (
-            <span role="alert">{baseChanged ? '原版本已失效，请从最新结论发起修订。' : '草案已更新，请关闭后重新审阅。'}</span>
-          ) : incomplete >= 0 ? (
-            <span role="alert">请补充分工 {incomplete + 1} 的任务或预期产出。</span>
-          ) : answering && (canConfirm || canEmergencyOverride) ? (
-            <span role="status">Agent 仍在回答，可先保存草案。</span>
-          ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
-            <span role="status">内容已改动，保存后需重新会签。</span>
-          ) : !isSingleHuman && pending.length > 0 ? (
-            <span role="status" title={pending.map(nameForUser).join('、')}>
-              待 {pending.length === 1 ? nameForUser(pending[0]) : pending.length + ' 人'} 会签
-            </span>
-          ) : null}
-          <button type="button" className="btn btn-secondary" disabled={submitting} onClick={onClose}>
-            取消
-          </button>
-          <button
-            type="button"
-            className={canConfirm || canSign ? 'btn btn-secondary' : 'btn btn-primary'}
-            disabled={disabled || replacePrompt}
-            onClick={() => void handleSaveDraftOnly()}
-          >
-            保存草案
-          </button>
-          {canSign && (
+        {close.confirming ? <DiscardChanges onResume={close.resume} onDiscard={onClose} /> : (
+          <div className="modal-footer draft-footer">
+            {canConfirm && !stale && !answering && !updates.pending && (
+              <div className="draft-impact">
+                确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
+                {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
+              </div>
+            )}
+            {stale ? (
+              <span role="alert">{baseChanged ? '原版本已失效，请从最新结论发起修订。' : '草案已更新，请关闭后重新审阅。'}</span>
+            ) : incomplete >= 0 ? (
+              <span role="alert">请补充分工 {incomplete + 1} 的任务或预期产出。</span>
+            ) : answering && (canConfirm || canEmergencyOverride) ? (
+              <span role="status">Agent 仍在回答，可先保存草案。</span>
+            ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
+              <span role="status">内容已改动，保存后需重新会签。</span>
+            ) : !isSingleHuman && pending.length > 0 ? (
+              <span role="status" title={pending.map(nameForUser).join('、')}>
+                待 {pending.length === 1 ? nameForUser(pending[0]) : pending.length + ' 人'} 会签
+              </span>
+            ) : null}
+            <button type="button" className="btn btn-secondary" disabled={submitting} onClick={close.requestClose}>
+              取消
+            </button>
             <button
               type="button"
-              className={canConfirm ? 'btn btn-secondary' : 'btn btn-primary'}
-              disabled={disabled || updates.pending || replacePrompt}
-              onClick={() => void handleApprove()}
+              className={canConfirm || canSign ? 'btn btn-secondary' : 'btn btn-primary'}
+              disabled={disabled || replacePrompt}
+              onClick={() => void handleSaveDraftOnly()}
             >
-              <CheckCircle2 size={14} />
-              <span>会签同意</span>
+              保存草案
             </button>
-          )}
-          {canConfirm && (
-            <button
-              type="button"
-              className="btn btn-decision"
-              disabled={confirmDisabled}
-              title="确认结论，开启新一轮讨论"
-              onClick={() => void handleConfirm(false)}
-            >
-              <CheckCircle2 size={14} />
-              <span>{submitting ? '处理中…' : invited.length ? `确认并邀请 ${invited.length} 个会话` : '确认结论'}</span>
-            </button>
-          )}
-        </div>
+            {canSign && (
+              <button
+                type="button"
+                className={canConfirm ? 'btn btn-secondary' : 'btn btn-primary'}
+                disabled={disabled || updates.pending || replacePrompt}
+                onClick={() => void handleApprove()}
+              >
+                <CheckCircle2 size={14} />
+                <span>会签同意</span>
+              </button>
+            )}
+            {canConfirm && (
+              <button
+                type="button"
+                className="btn btn-decision"
+                disabled={confirmDisabled}
+                title="确认结论，开启新一轮讨论"
+                onClick={() => void handleConfirm(false)}
+              >
+                <CheckCircle2 size={14} />
+                <span>{submitting ? '处理中…' : invited.length ? `确认并邀请 ${invited.length} 个会话` : '确认结论'}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </dialog>
   );
