@@ -1,3 +1,4 @@
+import { discussionSummary } from '../utils/discussionSummary';
 import { browserRoadmapPatch } from '../utils/roadmapPatch';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -37,6 +38,8 @@ import type {
   ProjectListResponse,
   ProjectResponse,
   PublishContextRequest,
+  PublishSummaryRequest,
+  RoomMessage,
   ReportHandoffAckRequest,
   RoadmapSynthesisInput,
   RoomInvite,
@@ -528,6 +531,13 @@ export const veonClient = {
     );
   },
 
+  async publishSummary(roomId: string, request: PublishSummaryRequest): Promise<RoomMessage> {
+    if (isTauriRuntime()) return invoke('publish_summary', { roomId, request });
+    return browserFetch<RoomMessage>(`/api/v1/rooms/${roomId}/summaries`, {
+      method: 'POST', body: JSON.stringify(request),
+    });
+  },
+
   async createCheckpoint(roomId: string, request: CreateCheckpointRequest): Promise<Checkpoint> {
     if (isTauriRuntime()) {
       return invoke<Checkpoint>('create_checkpoint', { roomId, request });
@@ -758,6 +768,7 @@ export const veonClient = {
         input,
       });
     }
+    if (input.kind === 'manual_checkpoint') return discussionSummary(input);
     const chat = input.messages.filter((m) => m.kind === 'chat' && m.content.trim());
     const summary =
       chat

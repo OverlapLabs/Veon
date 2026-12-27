@@ -69,6 +69,7 @@ interface MessageFeedProps {
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
+  onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
   onTake: (messages: RoomMessage[], onDone?: () => void) => void;
   onSelectDecisionSource: (messages: RoomMessage[]) => void;
   onResolveCheckpoint?: (checkpointId: string) => void;
@@ -241,6 +242,7 @@ export function MessageFeed({
   onOpenInviteAgent,
   onReplyToAgent,
   onTake,
+  onSummary,
   onSelectDecisionSource,
   onResolveCheckpoint,
   onStopTurn,
@@ -1319,7 +1321,7 @@ export function MessageFeed({
           {selectable && !selectedIds && (
             <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
               onReply={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
-              onDraft={isArchived ? undefined : onSelectDecisionSource} />
+              onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
           )}
         </div>
       </article>
@@ -1614,7 +1616,7 @@ export function MessageFeed({
 
       {selectedIds && (
         <SelectionBar messages={selectedMessages} onTake={onTake} onCancel={() => setSelectedIds(null)}
-          onDraft={isArchived ? undefined : onSelectDecisionSource} />
+          onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
       )}
 
       {lightbox && activeLightboxAttachment && (

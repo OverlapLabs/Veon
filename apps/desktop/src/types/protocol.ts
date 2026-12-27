@@ -47,6 +47,7 @@ export type { ProjectResponse } from '../../../../crates/veon-protocol/bindings/
 export type { ProjectRole } from '../../../../crates/veon-protocol/bindings/ProjectRole';
 export type { ProjectSnapshot } from '../../../../crates/veon-protocol/bindings/ProjectSnapshot';
 export type { ProjectStatus } from '../../../../crates/veon-protocol/bindings/ProjectStatus';
+export type { PublishSummaryRequest } from '../../../../crates/veon-protocol/bindings/PublishSummaryRequest';
 export type { PublishContextRequest } from '../../../../crates/veon-protocol/bindings/PublishContextRequest';
 export type { QueuedAgentTurn } from '../../../../crates/veon-protocol/bindings/QueuedAgentTurn';
 export type { RejectedOption } from '../../../../crates/veon-protocol/bindings/RejectedOption';

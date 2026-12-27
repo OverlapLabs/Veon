@@ -1,10 +1,11 @@
-import { ArrowUpRight, CheckSquare, Ellipsis, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, CheckSquare, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { RoomMessage } from '../types/protocol';
 import { useDisclosure } from '../utils/useDisclosure';
 
 interface Actions {
   onTake: (messages: RoomMessage[], onDone?: () => void) => void;
+  onSummary?: (messages: RoomMessage[], onDone?: () => void) => void;
   onDraft?: (messages: RoomMessage[]) => void;
 }
 
@@ -14,7 +15,7 @@ interface MessageActionsProps extends Actions {
   onReply?: () => void;
 }
 
-export function MessageActions({ message, onSelect, onReply, onTake, onDraft }: MessageActionsProps) {
+export function MessageActions({ message, onSelect, onReply, onTake, onSummary, onDraft }: MessageActionsProps) {
   const { rootRef, triggerRef, toggle, open, close } = useDisclosure();
   const id = useId();
   const [above, setAbove] = useState(false);
@@ -46,6 +47,11 @@ export function MessageActions({ message, onSelect, onReply, onTake, onDraft }: 
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onTake([message]); }}>
             <ArrowUpRight size={15} />带回我的 Agent
           </button>
+          {onSummary && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSummary([message]); }}>
+              <NotebookPen size={15} />保存小结
+            </button>
+          )}
           {onDraft && (
             <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onDraft([message]); }}>
               <Sparkles size={15} />提炼为决策
@@ -57,7 +63,7 @@ export function MessageActions({ message, onSelect, onReply, onTake, onDraft }: 
   );
 }
 
-export function SelectionBar({ messages, onCancel, onTake, onDraft }: Actions & {
+export function SelectionBar({ messages, onCancel, onTake, onSummary, onDraft }: Actions & {
   messages: RoomMessage[];
   onCancel: () => void;
 }) {
@@ -77,6 +83,10 @@ export function SelectionBar({ messages, onCancel, onTake, onDraft }: Actions & 
         disabled={!messages.length} onClick={() => onTake(messages, onCancel)}>
         <ArrowUpRight size={15} /><span>带回我的 Agent</span>
       </button>
+      {onSummary && <button type="button" className="btn btn-secondary btn-sm" title="保存小结" aria-label="保存小结"
+        disabled={!messages.length} onClick={() => onSummary(messages, onCancel)}>
+        <NotebookPen size={14} /><span>保存小结</span>
+      </button>}
       {onDraft && <button type="button" className="btn btn-secondary btn-sm" title="提炼为决策" aria-label="提炼为决策"
         disabled={!messages.length} onClick={() => onDraft(messages)}>
         <Sparkles size={14} /><span>提炼为决策</span>

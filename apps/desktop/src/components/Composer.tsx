@@ -73,6 +73,7 @@ interface ComposerProps {
     fromMention?: boolean;
     preselected?: DiscoveredSession;
   }) => void;
+  onSummary: (messages: import('../types/protocol').RoomMessage[]) => void;
   onOpenStructuredDraft: (autoSynthesize: boolean, text?: string) => void;
   onOpenDecisions: () => void;
   onOpenCheckpoints: () => void;
@@ -168,6 +169,7 @@ export function Composer({
   onStartAlignment,
   onContinueAlignment,
   onOpenInviteModal,
+  onSummary,
   onOpenStructuredDraft,
   onOpenDecisions,
   onOpenCheckpoints,
@@ -1068,6 +1070,7 @@ export function Composer({
               text={text}
               onOpen={() => setPopoverOpen(false)}
               decisionTarget={decisionTarget}
+              onSummary={onSummary}
               onDraft={onOpenStructuredDraft}
               onDecisions={onOpenDecisions}
               onCheckpoints={onOpenCheckpoints}

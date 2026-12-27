@@ -10,6 +10,7 @@ import {
   DecisionDraftModal,
   type DecisionDraftModalSeed,
 } from './components/DecisionDraftModal';
+import { DiscussionSummaryDialog, type SummarySeed } from './components/DiscussionSummaryDialog';
 import { EditContextModal } from './components/EditContextModal';
 import { InviteAgentModal } from './components/InviteAgentModal';
 import { LeftRail } from './components/LeftRail';
@@ -53,6 +54,7 @@ export function App() {
     participant: ParticipantSummary;
     context?: ContextPacket;
   } | null>(null);
+  const [summary, setSummary] = useState<SummarySeed | null>(null);
   const [takeaway, setTakeaway] = useState<TakeawaySeed | null>(null);
   const [draftModalSeed, setDraftModalSeed] = useState<DecisionDraftModalSeed | null>(null);
   const [roomPatchReview, setRoomPatchReview] = useState<{
@@ -85,6 +87,7 @@ export function App() {
     setPendingMention(null);
     setDraftModalSeed(null);
     setTakeaway(null);
+    setSummary(null);
     setDecisionFocus(null);
   }, [store.activeRoomId]);
 
@@ -203,6 +206,17 @@ export function App() {
 
   const openStructuredDraftFromRound = (autoSynthesize: boolean, text?: string) => {
     if (activeSnapshot) setDraftModalSeed({ roomId: activeSnapshot.room.id, autoSynthesize, text });
+  };
+
+  const openSummary = (messages: RoomMessage[], onDone?: () => void) => {
+    if (activeSnapshot && messages.length) {
+      setSummary({ roomId: activeSnapshot.room.id, messages, participants: activeSnapshot.participants, onDone });
+    }
+  };
+
+  const closeSummary = () => {
+    summary?.onDone?.();
+    setSummary(null);
   };
 
   const selectDecisionSource = (messages: RoomMessage[]) => {
@@ -326,6 +340,7 @@ export function App() {
                   onOpenInviteTeammate={() => void handleInviteTeammate()}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
+                  onSummary={openSummary}
                   onTake={(messages, onDone) => {
                     const roomId = activeSnapshot.room.id;
                     setTakeaway({ roomId, sources: messageSources(messages, activeSnapshot.participants, roomId), onDone });
@@ -380,6 +395,7 @@ export function App() {
                     veonClient.continueAlignment(activeSnapshot.room.id, extra)
                   }
                   onOpenInviteModal={openInviteAgentModal}
+                  onSummary={openSummary}
                   onOpenStructuredDraft={openStructuredDraftFromRound}
                   onOpenDecisions={() => {
                     setDecisionFocus(null);
@@ -569,6 +585,19 @@ export function App() {
           }}
           onClose={() => setEditingAgent(null)}
         />
+      )}
+
+      {summary && activeSnapshot && summary.roomId === activeSnapshot.room.id && (
+        <DiscussionSummaryDialog seed={summary} archived={activeSnapshot.room.state === 'archived'}
+          onClose={() => setSummary(null)}
+          onShared={() => {
+            closeSummary();
+            store.showToast('success', '小结已发到本群');
+          }}
+          onTake={(content) => setTakeaway({
+            roomId: summary.roomId, sources: [{ id: 'summary', label: '讨论小结 · 未定案', content }],
+            onDone: closeSummary,
+          })} />
       )}
 
       {takeaway && activeSnapshot && takeaway.roomId === activeSnapshot.room.id && (
