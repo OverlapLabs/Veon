@@ -51,8 +51,19 @@ export function RoomListPane({
   onOpenJoinModal,
 }: RoomListPaneProps) {
   const [query, setQuery] = useState('');
-  const [archivedOpen, setArchivedOpen] = useState(false);
-  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ archived: true });
+  const [searchCollapsed, setSearchCollapsed] = useState<Record<string, boolean>>({});
+  const searching = !!query.trim();
+  const folded = searching ? searchCollapsed : collapsed;
+  function toggleGroup(key: string) {
+    const update = searching ? setSearchCollapsed : setCollapsed;
+    update((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+  function selectRoom(room: RoomSummary) {
+    const group = room.state === 'archived' ? 'archived' : room.project_id;
+    if (searching && group) setCollapsed((prev) => ({ ...prev, [group]: false }));
+    onSelectRoom(room.id);
+  }
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const firstMatch = useRef(false);
   const resultsId = useId();
@@ -119,11 +130,11 @@ export function RoomListPane({
     () => filtered.filter((room) => room.state === 'archived'),
     [filtered],
   );
-  const isArchivedExpanded = archivedOpen || Boolean(query.trim());
+  const isArchivedExpanded = !folded.archived;
   const visibleRooms = useMemo(() => {
     const list: RoomSummary[] = [];
     for (const group of projectGroups) {
-      if (query.trim() || !collapsedProjects[group.projectId]) {
+      if (!folded[group.projectId]) {
         list.push(...group.rooms);
       }
     }
@@ -132,7 +143,7 @@ export function RoomListPane({
       list.push(...archivedRooms);
     }
     return list;
-  }, [archivedRooms, collapsedProjects, isArchivedExpanded, projectGroups, query, standaloneRooms]);
+  }, [archivedRooms, folded, isArchivedExpanded, projectGroups, standaloneRooms]);
 
   // New queries start at the first match. Later messages can reorder that same result set.
   useLayoutEffect(() => {
@@ -147,6 +158,10 @@ export function RoomListPane({
     if (!highlightedRoom) return;
     roomItemRefs.current[highlightedRoom.id]?.scrollIntoView({ block: 'nearest' });
   }, [highlightedRoom, visibleRooms]);
+
+  useEffect(() => {
+    if (!searching && activeRoomId) roomItemRefs.current[activeRoomId]?.scrollIntoView({ block: 'nearest' });
+  }, [searching, activeRoomId]);
 
   const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.key === 'Process') return;
@@ -172,7 +187,7 @@ export function RoomListPane({
 
     if (e.key === 'Enter' && highlightedRoom) {
       e.preventDefault();
-      onSelectRoom(highlightedRoom.id);
+      selectRoom(highlightedRoom);
     }
   };
 
@@ -203,7 +218,7 @@ export function RoomListPane({
           }}
           type="button"
           className={`room-item${activeRoomId === room.id ? ' active' : ''}${isHighlighted ? ' highlighted' : ''}${isArchived ? ' archived' : ''}`}
-          onClick={() => onSelectRoom(room.id)}
+          onClick={() => selectRoom(room)}
         >
           <GroupAvatar
             title={title}
@@ -316,6 +331,7 @@ export function RoomListPane({
             onChange={(e) => {
               const next = e.target.value;
               setQuery(next);
+              setSearchCollapsed({});
               firstMatch.current = !!next.trim();
               setHighlightedId(null);
             }}
@@ -332,18 +348,13 @@ export function RoomListPane({
 
       <div className="room-list-scroll" id={resultsId}>
         {projectGroups.map((group) => {
-          const isOpen = Boolean(query.trim()) || !collapsedProjects[group.projectId];
+          const isOpen = !folded[group.projectId];
           return (
             <div key={group.projectId} className="room-list-section">
               <button
                 type="button"
                 className="room-list-section-toggle"
-                onClick={() =>
-                  setCollapsedProjects((prev) => ({
-                    ...prev,
-                    [group.projectId]: !prev[group.projectId],
-                  }))
-                }
+                onClick={() => toggleGroup(group.projectId)}
                 aria-expanded={isOpen}
               >
                 <span className="room-list-section-label">
@@ -365,9 +376,9 @@ export function RoomListPane({
           </div>
           {standaloneRooms.length > 0 ? (
             standaloneRooms.map(renderRoom)
-          ) : projectGroups.length === 0 ? (
-            <div className="room-list-empty">{query.trim() ? '没有匹配的群聊' : '暂无群聊'}</div>
-          ) : null}
+          ) : (
+            <div className="room-list-empty">{searching ? '没有匹配的群聊' : '暂无群聊'}</div>
+          )}
         </div>}
 
         {archivedRooms.length > 0 && (
@@ -375,7 +386,7 @@ export function RoomListPane({
             <button
               type="button"
               className="room-list-section-toggle"
-              onClick={() => setArchivedOpen((open) => !open)}
+              onClick={() => toggleGroup('archived')}
               aria-expanded={isArchivedExpanded}
             >
               <span className="room-list-section-label">
