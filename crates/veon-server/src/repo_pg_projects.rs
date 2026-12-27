@@ -2,8 +2,8 @@ use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
-    Milestone, MilestoneId, Project, ProjectId, ProjectSnapshot, RoadmapPatch, RoadmapPatchId,
-    UserId, WorkItem,
+    Milestone, MilestoneId, Project, ProjectId, ProjectMember, ProjectMemberCandidate,
+    ProjectSnapshot, ProjectStatus, RoadmapPatch, RoadmapPatchId, UserId, WorkItem,
 };
 
 use crate::error::ServerError;
@@ -16,10 +16,13 @@ pub(crate) async fn list_projects(
     user_id: UserId,
 ) -> Result<Vec<Project>, ServerError> {
     let rows = sqlx::query(
-        "SELECT id, name, repository, created_by, created_at, updated_at
-         FROM projects WHERE created_by = $1 ORDER BY updated_at DESC, id DESC",
+        "SELECT id, name, repository, created_by, created_at, updated_at,
+                goal, to_jsonb(status) AS status, start_date, due_date, members
+         FROM projects WHERE created_by = $1 OR members @> $2
+         ORDER BY updated_at DESC, id DESC",
     )
     .bind(user_id.as_uuid())
+    .bind(Json(serde_json::json!([{"user_id":user_id}])))
     .fetch_all(pool)
     .await?;
     rows.into_iter().map(|row| project_from_row(&row)).collect()
@@ -31,9 +34,12 @@ pub(crate) async fn save_snapshot(
 ) -> Result<(), ServerError> {
     let mut tx = pool.begin().await?;
     sqlx::query(
-        "INSERT INTO projects (id, name, repository, created_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO projects (id, name, repository, created_by, created_at, updated_at,
+                               goal, status, start_date, due_date, members)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, repository = EXCLUDED.repository,
+         goal = EXCLUDED.goal, status = EXCLUDED.status, start_date = EXCLUDED.start_date,
+         due_date = EXCLUDED.due_date, members = EXCLUDED.members,
          updated_at = EXCLUDED.updated_at",
     )
     .bind(snapshot.project.id.as_uuid())
@@ -42,6 +48,18 @@ pub(crate) async fn save_snapshot(
     .bind(snapshot.project.created_by.as_uuid())
     .bind(snapshot.project.created_at)
     .bind(snapshot.project.updated_at)
+    .bind(&snapshot.project.goal)
+    .bind(match snapshot.project.status {
+        ProjectStatus::Planning => "planning",
+        ProjectStatus::Active => "active",
+        ProjectStatus::Paused => "paused",
+        ProjectStatus::InReview => "in_review",
+        ProjectStatus::Completed => "completed",
+        ProjectStatus::Archived => "archived",
+    })
+    .bind(snapshot.project.start_date)
+    .bind(snapshot.project.due_date)
+    .bind(Json(&snapshot.project.members))
     .execute(&mut *tx)
     .await?;
 
@@ -180,7 +198,8 @@ pub(crate) async fn load_snapshot(
     project_id: ProjectId,
 ) -> Result<Option<ProjectSnapshot>, ServerError> {
     let project = sqlx::query(
-        "SELECT id, name, repository, created_by, created_at, updated_at
+        "SELECT id, name, repository, created_by, created_at, updated_at,
+                goal, to_jsonb(status) AS status, start_date, due_date, members
          FROM projects WHERE id = $1",
     )
     .bind(project_id.as_uuid())
@@ -214,6 +233,7 @@ pub(crate) async fn load_snapshot(
     let decisions = list_decisions_for_project(pool, project_id).await?;
     Ok(Some(ProjectSnapshot {
         project,
+        member_candidates: Vec::new(),
         milestones,
         work_items,
         patches,
@@ -258,8 +278,44 @@ fn project_from_row(row: &sqlx::postgres::PgRow) -> Result<Project, ServerError>
         id: ProjectId::from_uuid(row.try_get("id")?),
         name: row.try_get("name")?,
         repository: row.try_get("repository")?,
+        goal: row.try_get("goal")?,
+        status: row.try_get::<Json<ProjectStatus>, _>("status")?.0,
+        start_date: row.try_get("start_date")?,
+        due_date: row.try_get("due_date")?,
+        members: row.try_get::<Json<Vec<ProjectMember>>, _>("members")?.0,
         created_by: UserId::from_uuid(row.try_get("created_by")?),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
+}
+
+pub(crate) async fn member_candidates(
+    pool: &PgPool,
+    project_id: ProjectId,
+    owner: UserId,
+) -> Result<Vec<ProjectMemberCandidate>, ServerError> {
+    sqlx::query(
+        "SELECT DISTINCT ON (p.owner_user_id) p.owner_user_id, p.display_name
+         FROM rooms r
+         JOIN room_participants p ON p.room_id = r.id
+         WHERE r.project_id = $1 AND p.kind = 'human' AND p.status <> 'detached'
+           AND p.owner_user_id <> $2 AND EXISTS (
+             SELECT 1 FROM room_participants o
+             WHERE o.room_id = r.id AND o.kind = 'human' AND o.status <> 'detached'
+               AND o.owner_user_id = $2
+           )
+         ORDER BY p.owner_user_id, p.updated_at DESC, p.id",
+    )
+    .bind(project_id.as_uuid())
+    .bind(owner.as_uuid())
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok(ProjectMemberCandidate {
+            user_id: UserId::from_uuid(row.try_get("owner_user_id")?),
+            display_name: row.try_get("display_name")?,
+        })
+    })
+    .collect()
 }

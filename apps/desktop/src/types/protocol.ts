@@ -41,8 +41,12 @@ export type { ParticipantStatus } from '../../../../crates/veon-protocol/binding
 export type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
 export type { Project } from '../../../../crates/veon-protocol/bindings/Project';
 export type { ProjectListResponse } from '../../../../crates/veon-protocol/bindings/ProjectListResponse';
+export type { ProjectMember } from '../../../../crates/veon-protocol/bindings/ProjectMember';
+export type { ProjectMemberCandidate } from '../../../../crates/veon-protocol/bindings/ProjectMemberCandidate';
 export type { ProjectResponse } from '../../../../crates/veon-protocol/bindings/ProjectResponse';
+export type { ProjectRole } from '../../../../crates/veon-protocol/bindings/ProjectRole';
 export type { ProjectSnapshot } from '../../../../crates/veon-protocol/bindings/ProjectSnapshot';
+export type { ProjectStatus } from '../../../../crates/veon-protocol/bindings/ProjectStatus';
 export type { PublishContextRequest } from '../../../../crates/veon-protocol/bindings/PublishContextRequest';
 export type { QueuedAgentTurn } from '../../../../crates/veon-protocol/bindings/QueuedAgentTurn';
 export type { RejectedOption } from '../../../../crates/veon-protocol/bindings/RejectedOption';
@@ -59,6 +63,7 @@ export type { RoomSnapshotPayload } from '../../../../crates/veon-protocol/bindi
 export type { RoomState } from '../../../../crates/veon-protocol/bindings/RoomState';
 export type { RoomSummary } from '../../../../crates/veon-protocol/bindings/RoomSummary';
 export type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
+export type { SetProjectMemberRequest } from '../../../../crates/veon-protocol/bindings/SetProjectMemberRequest';
 export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';
 export type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
 export type { TurnActivityEntry } from '../../../../crates/veon-protocol/bindings/TurnActivityEntry';
@@ -66,6 +71,7 @@ export type { TurnRun } from '../../../../crates/veon-protocol/bindings/TurnRun'
 export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/TurnRunStatus';
 export type { TurnStopPayload } from '../../../../crates/veon-protocol/bindings/TurnStopPayload';
 export type { UncertaintyLevel } from '../../../../crates/veon-protocol/bindings/UncertaintyLevel';
+export type { UpdateProjectRequest } from '../../../../crates/veon-protocol/bindings/UpdateProjectRequest';
 export type { UpdateRoomGovernanceRequest } from '../../../../crates/veon-protocol/bindings/UpdateRoomGovernanceRequest';
 export type { UpdateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/UpdateWorkItemRequest';
 export type { UpsertDecisionDraftRequest } from '../../../../crates/veon-protocol/bindings/UpsertDecisionDraftRequest';

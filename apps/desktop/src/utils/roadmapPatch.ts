@@ -31,6 +31,8 @@ export function browserRoadmapPatch(input: RoadmapSynthesisInput): SynthesizedRo
         target_outcome: decision.content.slice(0, 180),
         acceptance_criteria: ['满足已确认决策契约并通过自动化测试'],
         status: 'ready',
+        due_date: null,
+        blocked_reason: null,
         owner_user_id: decision.author_user_id === anonymousAuthor ? null : decision.author_user_id,
         linked_decision_ids: [decision.id],
         task_room_id: null,

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -7,12 +7,60 @@ use crate::ids::{
     ArtifactId, DecisionId, MilestoneId, ProjectId, RoadmapPatchId, RoomId, UserId, WorkItemId,
 };
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ProjectStatus {
+    Planning,
+    #[default]
+    Active,
+    Paused,
+    InReview,
+    Completed,
+    Archived,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ProjectRole {
+    Owner,
+    Member,
+    Reviewer,
+    Viewer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectMember {
+    pub user_id: UserId,
+    pub display_name: String,
+    pub role: ProjectRole,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectMemberCandidate {
+    pub user_id: UserId,
+    pub display_name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Project {
     pub id: ProjectId,
     pub name: String,
     pub repository: Option<String>,
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub status: ProjectStatus,
+    #[serde(default)]
+    pub start_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub due_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub members: Vec<ProjectMember>,
     pub created_by: UserId,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -22,10 +70,12 @@ pub struct Project {
 #[ts(export)]
 pub struct ProjectSnapshot {
     pub project: Project,
+    #[serde(default)]
+    pub member_candidates: Vec<ProjectMemberCandidate>,
     pub milestones: Vec<Milestone>,
     pub work_items: Vec<WorkItem>,
     pub patches: Vec<RoadmapPatch>,
-    /// Aggregated project-level decision ledger across linked task rooms.
+    // Aggregated project-level decision ledger across linked task rooms.
     #[serde(default)]
     pub decisions: Vec<DecisionRecord>,
 }
@@ -72,6 +122,10 @@ pub struct WorkItem {
     pub target_outcome: String,
     pub acceptance_criteria: Vec<String>,
     pub status: WorkItemStatus,
+    #[serde(default)]
+    pub due_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub blocked_reason: Option<String>,
     pub owner_user_id: Option<UserId>,
     pub linked_decision_ids: Vec<DecisionId>,
     pub task_room_id: Option<RoomId>,
@@ -86,7 +140,7 @@ pub struct WorkItem {
 #[ts(export)]
 pub enum RoadmapPatchOp {
     CreateMilestone(Milestone),
-    CreateWorkItem(WorkItem),
+    CreateWorkItem(Box<WorkItem>),
     UpdateWorkItemScope {
         work_item_id: WorkItemId,
         target_outcome: String,

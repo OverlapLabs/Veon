@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 use veon_protocol::{
     Checkpoint, ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
-    EvidenceRecord, Milestone, ParticipantSummary, Project, ProjectId, ProjectSnapshot,
-    RoadmapPatchId, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnRun, UserId,
-    WorkItem,
+    EvidenceRecord, Milestone, ParticipantSummary, Project, ProjectId, ProjectMemberCandidate,
+    ProjectSnapshot, RoadmapPatchId, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
+    TurnRun, UserId, WorkItem,
 };
 
 use crate::actor::RoomInvite;
@@ -60,6 +60,11 @@ pub trait RoomRepository: Send + Sync {
         &self,
         decision_ids: &[DecisionId],
     ) -> Result<Vec<DecisionRecord>, ServerError>;
+    async fn project_member_candidates(
+        &self,
+        project_id: ProjectId,
+        owner: UserId,
+    ) -> Result<Vec<ProjectMemberCandidate>, ServerError>;
     async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError>;
     async fn save_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ServerError>;
     async fn load_project_snapshot(

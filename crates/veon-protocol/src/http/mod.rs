@@ -8,7 +8,8 @@ use ts_rs::TS;
 
 use crate::domain::{
     AdapterCapabilityMode, AdapterKind, DEFAULT_TURN_LIMIT, ParticipantStatus, Project,
-    ProjectSnapshot, RoomMode, RoomSummary, SessionAttachMode, UncertaintyLevel, WorkItemStatus,
+    ProjectRole, ProjectSnapshot, ProjectStatus, RoomMode, RoomSummary, SessionAttachMode,
+    UncertaintyLevel, WorkItemStatus,
 };
 use crate::ids::{
     DecisionId, DeviceId, MilestoneId, ParticipantId, ProjectId, RoomId, UserId, WorkItemId,
@@ -169,6 +170,50 @@ pub struct CreateProjectRequest {
     #[serde(default)]
     #[ts(optional)]
     pub repository: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub status: Option<ProjectStatus>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub due_date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateProjectRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub repository: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub status: Option<ProjectStatus>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub due_date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetProjectMemberRequest {
+    pub user_id: UserId,
+    #[serde(default)]
+    #[ts(optional)]
+    pub role: Option<ProjectRole>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -187,6 +232,9 @@ pub struct CreateMilestoneRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CreateWorkItemRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub due_date: Option<String>,
     pub title: String,
     pub target_outcome: String,
     #[serde(default)]
@@ -209,6 +257,12 @@ pub struct CreateWorkItemRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct UpdateWorkItemRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub blocked_reason: Option<String>,
     #[serde(default)]
     #[ts(optional)]
     pub title: Option<String>,

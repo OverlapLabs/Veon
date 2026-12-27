@@ -59,6 +59,8 @@ pub fn run() {
             commands_projects::list_projects,
             commands_projects::create_project,
             commands_projects::get_project,
+            commands_projects::update_project,
+            commands_projects::set_project_member,
             commands_projects::create_milestone,
             commands_projects::create_work_item,
             commands_projects::update_work_item,

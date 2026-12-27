@@ -23,6 +23,7 @@ pub(super) fn check_rollback(
 
     let mut expected = ProjectSnapshot {
         project: current.project.clone(),
+        member_candidates: Vec::new(),
         milestones: milestones.to_vec(),
         work_items: items.to_vec(),
         patches: Vec::new(),

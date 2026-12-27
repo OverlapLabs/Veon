@@ -123,7 +123,7 @@ fn append_feature_work_items(
             decision.title.trim().to_owned()
         };
         inferred_fields.push("work_items[0].uncertainty".to_owned());
-        operations.push(RoadmapPatchOp::CreateWorkItem(WorkItem {
+        operations.push(RoadmapPatchOp::CreateWorkItem(Box::new(WorkItem {
             id: WorkItemId::new(),
             project_id,
             milestone_id: target_milestone_id,
@@ -131,6 +131,8 @@ fn append_feature_work_items(
             target_outcome: scrub(&first_sentence(&decision.content, 180)),
             acceptance_criteria: derive_acceptance_criteria(decision),
             status: WorkItemStatus::Ready,
+            due_date: None,
+            blocked_reason: None,
             owner_user_id: (!decision.author_user_id.as_uuid().is_nil())
                 .then_some(decision.author_user_id),
             linked_decision_ids: vec![decision.id],
@@ -140,7 +142,7 @@ fn append_feature_work_items(
             verification_evidences: Vec::new(),
             effort_estimate: None,
             uncertainty: UncertaintyLevel::Medium,
-        }));
+        })));
         return 1;
     }
 
@@ -160,7 +162,7 @@ fn append_feature_work_items(
         {
             criteria.push(format!("遵守边界：{}", scrub(boundary)));
         }
-        operations.push(RoadmapPatchOp::CreateWorkItem(WorkItem {
+        operations.push(RoadmapPatchOp::CreateWorkItem(Box::new(WorkItem {
             id: item_id,
             project_id,
             milestone_id: target_milestone_id,
@@ -168,6 +170,8 @@ fn append_feature_work_items(
             target_outcome: scrub(&action.expected_output),
             acceptance_criteria: criteria,
             status: WorkItemStatus::Ready,
+            due_date: None,
+            blocked_reason: None,
             owner_user_id: action.owner_user_id,
             linked_decision_ids: vec![decision.id],
             task_room_id: None,
@@ -176,7 +180,7 @@ fn append_feature_work_items(
             verification_evidences: Vec::new(),
             effort_estimate: None,
             uncertainty: UncertaintyLevel::Medium,
-        }));
+        })));
         created_ids.push(item_id);
     }
     created_ids.len()

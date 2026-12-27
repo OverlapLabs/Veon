@@ -337,23 +337,9 @@ mod tests {
             acks: Vec::new(),
         };
 
-        let project_id = ProjectId::new();
         let mut input = RoadmapSynthesisInput {
             decision,
-            project_snapshot: ProjectSnapshot {
-                project: Project {
-                    id: project_id,
-                    name: "Veon".to_owned(),
-                    repository: None,
-                    created_by: uid,
-                    created_at: Utc::now(),
-                    updated_at: Utc::now(),
-                },
-                milestones: Vec::new(),
-                work_items: Vec::new(),
-                patches: Vec::new(),
-                decisions: Vec::new(),
-            },
+            project_snapshot: sample_project(uid),
         };
         let patch = synth.synthesize_roadmap_patch(&input).await?;
 
@@ -374,6 +360,30 @@ mod tests {
         Ok(())
     }
 
+    fn sample_project(uid: UserId) -> ProjectSnapshot {
+        let project_id = ProjectId::new();
+        ProjectSnapshot {
+            member_candidates: Vec::new(),
+            project: Project {
+                id: project_id,
+                name: "Veon".to_owned(),
+                repository: None,
+                status: veon_protocol::ProjectStatus::Active,
+                goal: None,
+                start_date: None,
+                due_date: None,
+                members: Vec::new(),
+                created_by: uid,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            },
+            milestones: Vec::new(),
+            work_items: Vec::new(),
+            patches: Vec::new(),
+            decisions: Vec::new(),
+        }
+    }
+
     async fn check_roadmap_replay(
         synth: &DeterministicLocalSynthesizer,
         input: &mut RoadmapSynthesisInput,
@@ -386,7 +396,10 @@ mod tests {
             return Err("expected a work item".into());
         };
         assert_eq!(item.owner_user_id, None);
-        input.project_snapshot.work_items.push(item.clone());
+        input
+            .project_snapshot
+            .work_items
+            .push(item.as_ref().clone());
         let same = synth.synthesize_roadmap_patch(input).await?;
         assert_eq!(same.operations.len(), 0);
         input.decision.supersedes_decision_id = Some(input.decision.id);

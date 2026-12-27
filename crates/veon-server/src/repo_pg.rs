@@ -5,8 +5,9 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
     Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, EvidenceRecord,
-    ParticipantSummary, Project, ProjectId, ProjectSnapshot, RoadmapPatchId, RoomGovernancePolicy,
-    RoomId, RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary, TurnRun, UserId, WorkItemId,
+    ParticipantSummary, Project, ProjectId, ProjectMemberCandidate, ProjectSnapshot,
+    RoadmapPatchId, RoomGovernancePolicy, RoomId, RoomMessage, RoomSnapshotPayload, RoomState,
+    RoomSummary, TurnRun, UserId, WorkItemId,
 };
 
 use crate::actor::RoomInvite;
@@ -294,6 +295,14 @@ impl RoomRepository for PgRoomRepository {
         decision_ids: &[DecisionId],
     ) -> Result<Vec<DecisionRecord>, ServerError> {
         repo_pg_decisions::load_decisions_by_ids(&self.pool, decision_ids).await
+    }
+
+    async fn project_member_candidates(
+        &self,
+        project_id: ProjectId,
+        owner: UserId,
+    ) -> Result<Vec<ProjectMemberCandidate>, ServerError> {
+        repo_pg_projects::member_candidates(&self.pool, project_id, owner).await
     }
 
     async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError> {

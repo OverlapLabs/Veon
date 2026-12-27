@@ -4,4 +4,4 @@ import type { UncertaintyLevel } from "./UncertaintyLevel";
 import type { UserId } from "./UserId";
 import type { WorkItemId } from "./WorkItemId";
 
-export type CreateWorkItemRequest = { title: string, target_outcome: string, acceptance_criteria: Array<string>, milestone_id?: MilestoneId, owner_user_id?: UserId, uncertainty: UncertaintyLevel | null, effort_estimate?: string, depends_on_work_item_ids: Array<WorkItemId>, };
+export type CreateWorkItemRequest = { due_date?: string, title: string, target_outcome: string, acceptance_criteria: Array<string>, milestone_id?: MilestoneId, owner_user_id?: UserId, uncertainty: UncertaintyLevel | null, effort_estimate?: string, depends_on_work_item_ids: Array<WorkItemId>, };

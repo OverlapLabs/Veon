@@ -5,8 +5,9 @@ use async_trait::async_trait;
 use tokio::sync::RwLock;
 use veon_protocol::{
     Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, EvidenceId, EvidenceRecord,
-    ParticipantKind, ParticipantSummary, Project, ProjectId, ProjectSnapshot, RoadmapPatchId,
-    RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary, TurnRun, UserId,
+    ParticipantKind, ParticipantSummary, Project, ProjectId, ProjectMemberCandidate,
+    ProjectSnapshot, RoadmapPatchId, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
+    TurnRun, UserId,
 };
 
 use crate::actor::RoomInvite;
@@ -251,13 +252,55 @@ impl RoomRepository for InMemoryRoomRepository {
         Ok(found)
     }
 
+    async fn project_member_candidates(
+        &self,
+        project_id: ProjectId,
+        owner: UserId,
+    ) -> Result<Vec<ProjectMemberCandidate>, ServerError> {
+        let active = |p: &ParticipantSummary| {
+            p.kind == ParticipantKind::Human
+                && p.status != veon_protocol::ParticipantStatus::Detached
+        };
+        let mut candidates = HashMap::new();
+        for room in self.rooms.read().await.values() {
+            if room.room.project_id != Some(project_id)
+                || !room
+                    .participants
+                    .iter()
+                    .any(|p| active(p) && p.owner_user_id == owner)
+            {
+                continue;
+            }
+            for p in room
+                .participants
+                .iter()
+                .filter(|p| active(p) && p.owner_user_id != owner)
+            {
+                candidates
+                    .entry(p.owner_user_id)
+                    .or_insert_with(|| ProjectMemberCandidate {
+                        user_id: p.owner_user_id,
+                        display_name: p.display_name.clone(),
+                    });
+            }
+        }
+        Ok(candidates.into_values().collect())
+    }
+
     async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError> {
         let mut projects: Vec<_> = self
             .projects
             .read()
             .await
             .values()
-            .filter(|snapshot| snapshot.project.created_by == user_id)
+            .filter(|snapshot| {
+                snapshot.project.created_by == user_id
+                    || snapshot
+                        .project
+                        .members
+                        .iter()
+                        .any(|m| m.user_id == user_id)
+            })
             .map(|snapshot| snapshot.project.clone())
             .collect();
         projects.sort_by_key(|project| std::cmp::Reverse(project.updated_at));
@@ -265,10 +308,12 @@ impl RoomRepository for InMemoryRoomRepository {
     }
 
     async fn save_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ServerError> {
+        let mut stored = snapshot.clone();
+        stored.member_candidates.clear();
         self.projects
             .write()
             .await
-            .insert(snapshot.project.id, snapshot.clone());
+            .insert(stored.project.id, stored);
         Ok(())
     }
 

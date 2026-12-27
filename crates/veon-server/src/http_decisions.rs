@@ -116,6 +116,7 @@ pub(crate) async fn verify_decision(
             .repository()
             .load_project_snapshot(project_id)
             .await?
+        && crate::project_access::can_contribute(&project.project, user.user_id)
         && let Some(item) = project
             .work_items
             .iter_mut()

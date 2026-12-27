@@ -3,7 +3,7 @@ use veon_protocol::{
     AddEvidenceRequest, ApplyRoadmapPatchRequest, CreateMilestoneRequest, CreateProjectRequest,
     CreateWorkItemRequest, LinkProjectRoomRequest, LinkWorkItemRoomRequest, ProjectId,
     ProjectListResponse, ProjectResponse, RoadmapPatchId, RoomId, RoomSnapshotPayload,
-    UpdateWorkItemRequest, WorkItemId,
+    SetProjectMemberRequest, UpdateProjectRequest, UpdateWorkItemRequest, WorkItemId,
 };
 
 use crate::http_proxy::{delete_json, get_json, patch_json, post_empty, post_json};
@@ -28,6 +28,29 @@ pub async fn get_project(
     project_id: ProjectId,
 ) -> Result<ProjectResponse, String> {
     get_json(&state, &format!("/api/v1/projects/{project_id}")).await
+}
+
+#[tauri::command]
+pub async fn update_project(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    request: UpdateProjectRequest,
+) -> Result<ProjectResponse, String> {
+    patch_json(&state, &format!("/api/v1/projects/{project_id}"), &request).await
+}
+
+#[tauri::command]
+pub async fn set_project_member(
+    state: State<'_, DesktopState>,
+    project_id: ProjectId,
+    request: SetProjectMemberRequest,
+) -> Result<ProjectResponse, String> {
+    patch_json(
+        &state,
+        &format!("/api/v1/projects/{project_id}/members"),
+        &request,
+    )
+    .await
 }
 
 #[tauri::command]

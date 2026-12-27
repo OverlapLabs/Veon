@@ -18,8 +18,8 @@ pub(crate) async fn upsert_work_item(
         "INSERT INTO work_items
          (id, project_id, milestone_id, title, target_outcome, acceptance_criteria, status,
           owner_user_id, linked_decision_ids, task_room_id, deliverables, effort_estimate,
-          uncertainty, verification_evidences)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+          uncertainty, verification_evidences, due_date, blocked_reason)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
          ON CONFLICT (id) DO UPDATE SET
           milestone_id = EXCLUDED.milestone_id, title = EXCLUDED.title,
           target_outcome = EXCLUDED.target_outcome, acceptance_criteria = EXCLUDED.acceptance_criteria,
@@ -27,6 +27,7 @@ pub(crate) async fn upsert_work_item(
           linked_decision_ids = EXCLUDED.linked_decision_ids, task_room_id = EXCLUDED.task_room_id,
           deliverables = EXCLUDED.deliverables, effort_estimate = EXCLUDED.effort_estimate,
           uncertainty = EXCLUDED.uncertainty, verification_evidences = EXCLUDED.verification_evidences,
+          due_date = EXCLUDED.due_date, blocked_reason = EXCLUDED.blocked_reason,
           updated_at = NOW()",
     )
     .bind(item.id.as_uuid())
@@ -53,6 +54,8 @@ pub(crate) async fn upsert_work_item(
     .bind(&item.effort_estimate)
     .bind(uncertainty_str(item.uncertainty))
     .bind(Json(&item.verification_evidences))
+    .bind(item.due_date)
+    .bind(&item.blocked_reason)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -65,7 +68,7 @@ pub(crate) async fn load_work_items(
     let rows = sqlx::query(
         "SELECT id, project_id, milestone_id, title, target_outcome, acceptance_criteria, status,
                 owner_user_id, linked_decision_ids, task_room_id, deliverables, effort_estimate,
-                uncertainty, verification_evidences
+                uncertainty, verification_evidences, due_date, blocked_reason
          FROM work_items WHERE project_id = $1 ORDER BY created_at, id",
     )
     .bind(project_id.as_uuid())
@@ -109,6 +112,8 @@ fn decode_work_item(
             .try_get::<Json<Vec<String>>, _>("acceptance_criteria")?
             .0,
         status: parse_work_item_status(row.try_get::<String, _>("status")?.as_str())?,
+        due_date: row.try_get("due_date")?,
+        blocked_reason: row.try_get("blocked_reason")?,
         owner_user_id: row
             .try_get::<Option<Uuid>, _>("owner_user_id")?
             .map(UserId::from_uuid),

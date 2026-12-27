@@ -14,6 +14,8 @@ use crate::auth::AuthenticatedUser;
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
 use crate::http_project_patches::validate_dependencies;
+use crate::project_access::{Access, authorize_update, load_project};
+use crate::project_lifecycle::{date, set_blocked_reason, validate_project};
 use crate::work_item_verification::{manual_signoff, update_scope, validate_status};
 
 pub(crate) async fn list_projects(
@@ -46,17 +48,28 @@ pub(crate) async fn create_project(
         id: ProjectId::new(),
         name,
         repository: trim(req.repository),
+        goal: trim(req.goal),
+        start_date: date(req.start_date.as_deref())?,
+        due_date: date(req.due_date.as_deref())?,
+        status: req.status.unwrap_or_default(),
+        members: vec![veon_protocol::ProjectMember {
+            user_id: user.user_id,
+            display_name: user.display_name,
+            role: veon_protocol::ProjectRole::Owner,
+        }],
         created_by: user.user_id,
         created_at: now,
         updated_at: now,
     };
     let snapshot = ProjectSnapshot {
         project,
+        member_candidates: Vec::new(),
         milestones: Vec::new(),
         work_items: Vec::new(),
         patches: Vec::new(),
         decisions: Vec::new(),
     };
+    validate_project(&snapshot)?;
     state
         .rooms
         .repository()
@@ -71,7 +84,7 @@ pub(crate) async fn get_project(
     Path(project_id): Path<ProjectId>,
 ) -> Result<Json<ProjectResponse>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
-    let snapshot = load_owned_project(&state, project_id, user.user_id).await?;
+    let snapshot = load_project(&state, project_id, user.user_id, Access::Read).await?;
     Ok(Json(snapshot.into()))
 }
 
@@ -82,7 +95,7 @@ pub(crate) async fn create_milestone(
     Json(req): Json<CreateMilestoneRequest>,
 ) -> Result<Json<ProjectResponse>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
-    let mut snapshot = load_owned_project(&state, project_id, user.user_id).await?;
+    let mut snapshot = load_project(&state, project_id, user.user_id, Access::Edit).await?;
     let title = req.title.trim().to_owned();
     let target_outcome = req.target_outcome.trim().to_owned();
     if title.is_empty() || target_outcome.is_empty() {
@@ -108,7 +121,7 @@ pub(crate) async fn create_work_item(
     Json(req): Json<CreateWorkItemRequest>,
 ) -> Result<Json<ProjectResponse>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
-    let mut snapshot = load_owned_project(&state, project_id, user.user_id).await?;
+    let mut snapshot = load_project(&state, project_id, user.user_id, Access::Edit).await?;
     let title = req.title.trim().to_owned();
     let target_outcome = req.target_outcome.trim().to_owned();
     if title.is_empty() || target_outcome.is_empty() {
@@ -126,6 +139,8 @@ pub(crate) async fn create_work_item(
         target_outcome,
         acceptance_criteria: req.acceptance_criteria,
         status: WorkItemStatus::Backlog,
+        due_date: date(req.due_date.as_deref())?,
+        blocked_reason: None,
         owner_user_id: req.owner_user_id,
         linked_decision_ids: Vec::new(),
         task_room_id: None,
@@ -146,7 +161,8 @@ pub(crate) async fn update_work_item(
     Json(req): Json<UpdateWorkItemRequest>,
 ) -> Result<Json<ProjectResponse>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
-    let mut snapshot = load_owned_project(&state, project_id, user.user_id).await?;
+    let mut snapshot = load_project(&state, project_id, user.user_id, Access::Contribute).await?;
+    authorize_update(&snapshot, work_item_id, &user, &req)?;
     if req.clear_milestone != Some(true) {
         validate_milestone(&snapshot, req.milestone_id)?;
     }
@@ -174,7 +190,11 @@ fn apply_work_item_updates(
         }
         item.title = trimmed;
     }
+    if let Some(value) = req.due_date {
+        item.due_date = date(Some(&value))?;
+    }
     let scope_changed = update_scope(item, req.target_outcome, req.acceptance_criteria)?;
+    set_blocked_reason(item, req.status, req.blocked_reason)?;
     if req.clear_milestone == Some(true) {
         item.milestone_id = None;
     } else if let Some(milestone_id) = req.milestone_id {
@@ -214,20 +234,7 @@ pub(crate) async fn load_owned_project(
     project_id: ProjectId,
     user_id: veon_protocol::UserId,
 ) -> Result<ProjectSnapshot, ServerError> {
-    let mut snapshot = state
-        .rooms
-        .repository()
-        .load_project_snapshot(project_id)
-        .await?
-        .ok_or_else(|| ServerError::NotFound(format!("project {project_id} not found")))?;
-    if snapshot.project.created_by != user_id {
-        return Err(ServerError::Forbidden(
-            "user does not own this project".to_owned(),
-        ));
-    }
-    crate::project_contracts::publish_ledger(state.rooms.repository().as_ref(), &mut snapshot)
-        .await?;
-    Ok(snapshot)
+    load_project(state, project_id, user_id, Access::Manage).await
 }
 
 pub(crate) async fn save_updated_snapshot(
@@ -269,7 +276,7 @@ pub(crate) fn invalid_patch(message: impl Into<String>) -> ServerError {
     ServerError::InvalidPayload(message.into())
 }
 
-fn trim(value: Option<String>) -> Option<String> {
+pub(crate) fn trim(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())

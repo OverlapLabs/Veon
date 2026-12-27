@@ -100,8 +100,24 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/v1/rooms/{room_id}/governance",
             patch(update_room_governance),
         )
+        .merge(project_routes())
+        .route("/ws", get(ws_upgrade))
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+fn project_routes() -> Router<Arc<AppState>> {
+    Router::new()
         .route("/api/v1/projects", get(list_projects).post(create_project))
-        .route("/api/v1/projects/{project_id}", get(get_project))
+        .route(
+            "/api/v1/projects/{project_id}",
+            get(get_project).patch(crate::project_lifecycle::update_project),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/members",
+            patch(crate::project_lifecycle::set_member),
+        )
         .route(
             "/api/v1/projects/{project_id}/rooms",
             post(link_project_room),
@@ -142,10 +158,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/v1/projects/{project_id}/patches/{patch_id}/rollback",
             post(rollback_roadmap_patch),
         )
-        .route("/ws", get(ws_upgrade))
-        .layer(CorsLayer::permissive())
-        .layer(TraceLayer::new_for_http())
-        .with_state(state)
 }
 
 async fn healthz(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
@@ -261,3 +273,6 @@ async fn get_room_snapshot(
 async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
+
+#[cfg(test)]
+mod project_lifecycle_tests;

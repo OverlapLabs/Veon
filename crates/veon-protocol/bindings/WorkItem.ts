@@ -10,4 +10,4 @@ import type { UserId } from "./UserId";
 import type { WorkItemId } from "./WorkItemId";
 import type { WorkItemStatus } from "./WorkItemStatus";
 
-export type WorkItem = { id: WorkItemId, project_id: ProjectId, milestone_id: MilestoneId | null, title: string, target_outcome: string, acceptance_criteria: Array<string>, status: WorkItemStatus, owner_user_id: UserId | null, linked_decision_ids: Array<DecisionId>, task_room_id: RoomId | null, depends_on_work_item_ids: Array<WorkItemId>, deliverables: Array<ArtifactId>, verification_evidences: Array<EvidenceRecord>, effort_estimate: string | null, uncertainty: UncertaintyLevel, };
+export type WorkItem = { id: WorkItemId, project_id: ProjectId, milestone_id: MilestoneId | null, title: string, target_outcome: string, acceptance_criteria: Array<string>, status: WorkItemStatus, due_date: string | null, blocked_reason: string | null, owner_user_id: UserId | null, linked_decision_ids: Array<DecisionId>, task_room_id: RoomId | null, depends_on_work_item_ids: Array<WorkItemId>, deliverables: Array<ArtifactId>, verification_evidences: Array<EvidenceRecord>, effort_estimate: string | null, uncertainty: UncertaintyLevel, };

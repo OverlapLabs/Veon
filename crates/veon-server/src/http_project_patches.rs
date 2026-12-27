@@ -28,7 +28,13 @@ pub(crate) async fn add_work_item_evidence(
     Json(req): Json<AddEvidenceRequest>,
 ) -> Result<Json<ProjectResponse>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
-    let mut snapshot = load_owned_project(&state, project_id, user.user_id).await?;
+    let mut snapshot = crate::project_access::load_project(
+        &state,
+        project_id,
+        user.user_id,
+        crate::project_access::Access::Contribute,
+    )
+    .await?;
     if req.kind.trim().is_empty()
         || req.reference.trim().is_empty()
         || req.summary.trim().is_empty()
@@ -182,7 +188,12 @@ fn apply_operation(
                 ));
             }
             validate_status(item, item.status)?;
-            let mut next_item = item.clone();
+            let mut next_item = item.as_ref().clone();
+            crate::project_lifecycle::set_blocked_reason(
+                &mut next_item,
+                Some(item.status),
+                item.blocked_reason.clone(),
+            )?;
             if !next_item.linked_decision_ids.contains(&source_decision_id) {
                 next_item.linked_decision_ids.push(source_decision_id);
             }
@@ -233,10 +244,13 @@ fn apply_operation(
             work_item_id,
             reason,
         } => {
-            if reason.trim().is_empty() {
-                return Err(invalid_patch("blocked reason cannot be empty"));
-            }
-            find_work_item(snapshot, *work_item_id)?.status = WorkItemStatus::Blocked;
+            let item = find_work_item(snapshot, *work_item_id)?;
+            crate::project_lifecycle::set_blocked_reason(
+                item,
+                Some(WorkItemStatus::Blocked),
+                Some(reason.clone()),
+            )?;
+            item.status = WorkItemStatus::Blocked;
         }
         RoadmapPatchOp::CloseOrCancelWorkItem {
             work_item_id,
@@ -250,6 +264,7 @@ fn apply_operation(
                 WorkItemStatus::Verified
             };
             validate_status(item, status)?;
+            item.blocked_reason = None;
             item.status = status;
         }
     }

@@ -46,6 +46,8 @@ import type {
   SynthesizedCheckpoint,
   SynthesizedDecisionDraft,
   SynthesizedRoadmapPatch,
+  SetProjectMemberRequest,
+  UpdateProjectRequest,
   UpdateRoomGovernanceRequest,
   UpdateWorkItemRequest,
   UpsertDecisionDraftRequest,
@@ -360,6 +362,29 @@ export const veonClient = {
       return invoke<ProjectResponse>('get_project', { projectId });
     }
     return browserFetch<ProjectResponse>(`/api/v1/projects/${projectId}`);
+  },
+
+  async updateProject(projectId: string, request: UpdateProjectRequest): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('update_project', { projectId, request });
+    }
+    return browserFetch<ProjectResponse>(`/api/v1/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async setProjectMember(
+    projectId: string,
+    request: SetProjectMemberRequest,
+  ): Promise<ProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectResponse>('set_project_member', { projectId, request });
+    }
+    return browserFetch<ProjectResponse>(`/api/v1/projects/${projectId}/members`, {
+      method: 'PATCH',
+      body: JSON.stringify(request),
+    });
   },
 
   async createMilestone(projectId: string, request: CreateMilestoneRequest): Promise<ProjectResponse> {

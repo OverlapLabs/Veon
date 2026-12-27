@@ -2,11 +2,8 @@
 import type { DecisionRecord } from "./DecisionRecord";
 import type { Milestone } from "./Milestone";
 import type { Project } from "./Project";
+import type { ProjectMemberCandidate } from "./ProjectMemberCandidate";
 import type { RoadmapPatch } from "./RoadmapPatch";
 import type { WorkItem } from "./WorkItem";
 
-export type ProjectSnapshot = { project: Project, milestones: Array<Milestone>, work_items: Array<WorkItem>, patches: Array<RoadmapPatch>, 
-/**
- * Aggregated project-level decision ledger across linked task rooms.
- */
-decisions: Array<DecisionRecord>, };
+export type ProjectSnapshot = { project: Project, member_candidates: Array<ProjectMemberCandidate>, milestones: Array<Milestone>, work_items: Array<WorkItem>, patches: Array<RoadmapPatch>, decisions: Array<DecisionRecord>, };
