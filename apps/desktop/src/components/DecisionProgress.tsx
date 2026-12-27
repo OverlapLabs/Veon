@@ -53,7 +53,7 @@ export function DecisionProgress({ decision }: { decision: DecisionRecord }) {
         <>
           {acks.length > 0 && <span>{adopted}/{acks.length} 已采纳</span>}
           {attention > 0 && <span className="handoff-attention">{attention} 项需关注</span>}
-          <span className={`verification-result ${result}`}>{verification[result]}</span>
+          {result !== 'unknown' && <span className={`verification-result ${result}`}>{verification[result]}</span>}
         </>
       )}
     </span>

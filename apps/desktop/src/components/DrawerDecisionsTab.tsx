@@ -14,8 +14,8 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
-import { decisionSource } from '../utils/decisionAgent';
-import { handoffInstruction } from '../utils/handoff';
+import { decisionAgentName, decisionSource } from '../utils/decisionAgent';
+import { handoffInstruction, handoffTargets } from '../utils/handoff';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   DecisionAck,
@@ -281,7 +281,7 @@ export function DrawerDecisionsTab({
                 信任此群，自动回写
               </label>
               {settingsError ? <span role="alert">读取失败，请重新展开设置重试</span> : (
-                <span>{autoWriteback === null ? '读取中…' : '确认后写入本地文件，尝试同步会话。采纳仍需本人确认。'}</span>
+                <span>{autoWriteback === null ? '读取中…' : '仅收到本人分工邀请时写入文件并尝试送入原会话，采纳仍需本人确认。'}</span>
               )}
               {myAgents.length > 0 && (
                 <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(busyKey)}
@@ -304,6 +304,7 @@ export function DrawerDecisionsTab({
           const isEffective = d.status === 'confirmed';
           const expanded = expandedId === d.id;
           const overdue = isDraftOverdue(d);
+          const assigned = handoffTargets(d.agent_actions, participants, room.id);
           return (
             <div
               key={d.id}
@@ -359,13 +360,15 @@ export function DrawerDecisionsTab({
 
                 {d.agent_actions.length > 0 && (
                   <div className="decision-subblock">
-                    <strong>分 Agent 行动 ({d.agent_actions.length})</strong>
+                    <strong>分工 ({d.agent_actions.length})</strong>
                     <ul>
                       {d.agent_actions.map((act, idx) => (
                         <li key={idx}>
                           <b>{act.participant_id
-                            ? participantById.get(act.participant_id)?.display_name ?? '原会话'
-                            : '全体 Agent'} · {act.title}</b>
+                            ? assigned.find((p) => p.id === act.participant_id)?.display_name ?? '会话不可用'
+                            : act.owner_user_id
+                              ? participants.find((p) => p.kind === 'human' && p.owner_user_id === act.owner_user_id)?.display_name ?? '原成员'
+                              : '待分配'} · {act.title}</b>
                           {act.target_modules.length > 0 && <div>{act.target_modules.join('、')}</div>}
                           {act.expected_output && <div>交付 · {act.expected_output}</div>}
                           {act.boundary && <div>边界 · {act.boundary}</div>}
@@ -484,8 +487,9 @@ export function DrawerDecisionsTab({
                   <div className="decision-receipts" role="group" aria-label="Agent 交接回执">
                     {d.acks.map((ack) => {
                       const target = participantById.get(ack.participant_id);
-                      const ackAgentName = target?.display_name ?? 'Agent';
-                      const isOwnedByMe = target?.owner_user_id === currentUserId && target.status !== 'detached';
+                      const ackAgentName = target ? decisionAgentName(target, participants) : 'Agent';
+                      const isOwnedByMe = target?.owner_user_id === currentUserId && ack.status !== 'rejected' &&
+                        assigned.some((p) => p.id === target.id);
                       const ackKey = `${d.id}::${ack.participant_id}`;
                       const detailExpanded = expandedAck === ackKey;
                       const receipt = handoffReceipt(ack);
