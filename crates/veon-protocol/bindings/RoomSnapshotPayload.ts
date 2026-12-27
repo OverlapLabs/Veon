@@ -3,10 +3,19 @@ import type { ActiveTurnSnapshot } from "./ActiveTurnSnapshot";
 import type { Checkpoint } from "./Checkpoint";
 import type { ContextPacket } from "./ContextPacket";
 import type { DecisionRecord } from "./DecisionRecord";
+import type { EvidenceRecord } from "./EvidenceRecord";
 import type { ParticipantSummary } from "./ParticipantSummary";
 import type { QueuedAgentTurn } from "./QueuedAgentTurn";
 import type { RoomMessage } from "./RoomMessage";
 import type { RoomSummary } from "./RoomSummary";
 import type { TurnRun } from "./TurnRun";
 
-export type RoomSnapshotPayload = { room: RoomSummary, participants: Array<ParticipantSummary>, contexts: Array<ContextPacket>, messages: Array<RoomMessage>, active_turn: TurnRun | null, active_turns: Array<ActiveTurnSnapshot>, queued_turns: Array<QueuedAgentTurn>, decisions: Array<DecisionRecord>, checkpoints: Array<Checkpoint>, };
+export type RoomSnapshotPayload = { room: RoomSummary, participants: Array<ParticipantSummary>, contexts: Array<ContextPacket>, messages: Array<RoomMessage>, active_turn: TurnRun | null, active_turns: Array<ActiveTurnSnapshot>, queued_turns: Array<QueuedAgentTurn>, decisions: Array<DecisionRecord>, checkpoints: Array<Checkpoint>, 
+/**
+ * Effective decisions inherited from upstream work items / linked decisions.
+ */
+inherited_decisions: Array<DecisionRecord>, 
+/**
+ * Verification evidences / artifacts inherited from prerequisite work items.
+ */
+upstream_evidences: Array<EvidenceRecord>, };

@@ -23,15 +23,15 @@ pub(crate) const fn capability_str(cap: ClientCapability) -> &'static str {
 
 pub(crate) const fn room_mode_str(mode: RoomMode) -> &'static str {
     match mode {
-        RoomMode::Ephemeral => "ephemeral",
-        RoomMode::Persistent => "persistent",
+        RoomMode::Standalone => "standalone",
+        RoomMode::WorkItem => "work_item",
     }
 }
 
 pub(crate) fn parse_room_mode(raw: &str) -> Result<RoomMode, ServerError> {
     match raw {
-        "ephemeral" => Ok(RoomMode::Ephemeral),
-        "persistent" => Ok(RoomMode::Persistent),
+        "standalone" | "ephemeral" => Ok(RoomMode::Standalone),
+        "work_item" | "persistent" => Ok(RoomMode::WorkItem),
         other => Err(ServerError::Internal(format!(
             "unexpected room mode in database: {other}"
         ))),
@@ -139,6 +139,7 @@ pub(crate) const fn participant_status_str(status: ParticipantStatus) -> &'stati
     match status {
         ParticipantStatus::Live => "live",
         ParticipantStatus::Offline => "offline",
+        ParticipantStatus::Dormant => "dormant",
         ParticipantStatus::Detached => "detached",
     }
 }
@@ -147,6 +148,7 @@ pub(crate) fn parse_participant_status(raw: &str) -> Result<ParticipantStatus, S
     match raw {
         "live" => Ok(ParticipantStatus::Live),
         "offline" => Ok(ParticipantStatus::Offline),
+        "dormant" => Ok(ParticipantStatus::Dormant),
         "detached" => Ok(ParticipantStatus::Detached),
         other => Err(ServerError::Internal(format!(
             "unexpected participant status in database: {other}"

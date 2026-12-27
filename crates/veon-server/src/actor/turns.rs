@@ -309,6 +309,7 @@ impl RoomActor {
             trigger_seq,
             read_only: true,
             baseline_decisions: self.active_decision_baseline(),
+            upstream_evidences: Vec::new(),
             pinned_checkpoints: self.active_pinned_checkpoints(cursor.round_id),
             code_contexts,
             discussion_messages,

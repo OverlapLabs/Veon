@@ -176,7 +176,7 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
     let handle = registry_before
         .create_room(
             "Restart Recovery".to_owned(),
-            RoomMode::Persistent,
+            RoomMode::WorkItem,
             DEFAULT_TURN_LIMIT,
             lin,
         )

@@ -43,12 +43,7 @@ pub(crate) async fn create_work_item_room(
     let title = format!("{} · {}", project.project.name, item.title);
     let handle = state
         .rooms
-        .create_room(
-            title,
-            RoomMode::Persistent,
-            DEFAULT_TURN_LIMIT,
-            user.user_id,
-        )
+        .create_room(title, RoomMode::WorkItem, DEFAULT_TURN_LIMIT, user.user_id)
         .await?;
     handle
         .upsert_participant(ParticipantSummary {

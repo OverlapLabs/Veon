@@ -167,6 +167,7 @@ pub(crate) async fn load_snapshot(
             ai_provenance: row
                 .try_get::<Option<Json<veon_protocol::AiProvenance>>, _>("ai_provenance")?
                 .map(|value| value.0),
+            rolled_back_at: None,
             created_at: row.try_get("created_at")?,
         })
     })
@@ -176,6 +177,7 @@ pub(crate) async fn load_snapshot(
         milestones,
         work_items: items,
         patches,
+        decisions: Vec::new(),
     }))
 }
 

@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::domain::governance::DecisionKind;
 use crate::ids::{CheckpointId, DecisionId, EvidenceId, MessageId, ParticipantId, RoomId, UserId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -25,6 +26,12 @@ pub enum DecisionStatus {
     HandedOff,
     Verified,
     Superseded,
+}
+
+impl DecisionStatus {
+    pub const fn is_effective_baseline(self) -> bool {
+        matches!(self, Self::Confirmed | Self::HandedOff | Self::Verified)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
@@ -104,7 +111,11 @@ pub struct DecisionRecord {
     pub id: DecisionId,
     pub room_id: RoomId,
     pub author_user_id: UserId,
+    #[serde(default)]
+    pub title: String,
     pub content: String,
+    #[serde(default)]
+    pub decision_kind: DecisionKind,
     /// Messages selected as the proposal or evidence for this human-approved decision.
     #[serde(default)]
     pub source_message_ids: Vec<MessageId>,
@@ -133,9 +144,23 @@ pub struct DecisionRecord {
     #[serde(default)]
     pub evidence_refs: Vec<EvidenceId>,
     #[serde(default)]
+    pub evidences: Vec<EvidenceRecord>,
+    #[serde(default)]
     pub ai_provenance: Option<AiProvenance>,
     #[serde(default)]
     pub supersedes_decision_id: Option<DecisionId>,
+    #[serde(default)]
+    pub required_approver_user_ids: Vec<UserId>,
+    #[serde(default)]
+    pub approved_by_user_ids: Vec<UserId>,
+    #[serde(default)]
+    pub confirmed_by_user_id: Option<UserId>,
+    #[serde(default)]
+    pub confirmed_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub emergency_override: bool,
+    #[serde(default)]
+    pub emergency_reason: Option<String>,
     #[serde(default)]
     pub verification_status: VerificationStatus,
     pub created_at: DateTime<Utc>,

@@ -4,9 +4,9 @@ use ts_rs::TS;
 
 use crate::domain::{
     ActiveTurnSnapshot, AdapterKind, AgentActionItem, Checkpoint, ClientCapability, ContextPacket,
-    DecisionAckStatus, DecisionRecord, DecisionStatus, MessageAttachment, ParticipantSummary,
-    QueuedAgentTurn, RejectedOption, RoomMessage, RoomState, RoomSummary, RoundContextCursor,
-    SessionAttachMode, TurnAbortReason, TurnRun,
+    DecisionAckStatus, DecisionRecord, DecisionStatus, EvidenceRecord, MessageAttachment,
+    ParticipantSummary, QueuedAgentTurn, RejectedOption, RoomMessage, RoomState, RoomSummary,
+    RoundContextCursor, SessionAttachMode, TurnAbortReason, TurnRun,
 };
 use crate::ids::{
     CheckpointId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId,
@@ -60,6 +60,12 @@ pub struct RoomSnapshotPayload {
     pub decisions: Vec<DecisionRecord>,
     #[serde(default)]
     pub checkpoints: Vec<Checkpoint>,
+    /// Effective decisions inherited from upstream work items / linked decisions.
+    #[serde(default)]
+    pub inherited_decisions: Vec<DecisionRecord>,
+    /// Verification evidences / artifacts inherited from prerequisite work items.
+    #[serde(default)]
+    pub upstream_evidences: Vec<EvidenceRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -139,6 +145,8 @@ pub struct TurnStartPayload {
     /// Four-segment context assembly for the turn.
     #[serde(default)]
     pub baseline_decisions: Vec<DecisionRecord>,
+    #[serde(default)]
+    pub upstream_evidences: Vec<EvidenceRecord>,
     #[serde(default)]
     pub pinned_checkpoints: Vec<Checkpoint>,
     #[serde(default)]
@@ -223,6 +231,8 @@ pub struct DecisionSyncPayload {
     pub participant_id: ParticipantId,
     pub local_session_ref: Option<String>,
     pub attach_mode: SessionAttachMode,
+    #[serde(default)]
+    pub title: String,
     pub content: String,
     #[serde(default)]
     pub source_message_ids: Vec<MessageId>,
@@ -249,6 +259,9 @@ pub struct DecisionSyncPayload {
     pub agent_actions: Vec<AgentActionItem>,
     #[serde(default)]
     pub source_checkpoint_id: Option<CheckpointId>,
+    /// Complete list of effective (non-superseded) decisions in the room for regenerating `current.md`.
+    #[serde(default)]
+    pub active_decisions: Vec<DecisionRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

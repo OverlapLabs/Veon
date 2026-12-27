@@ -143,6 +143,8 @@ impl RoomRepository for PgRoomRepository {
             state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
             default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
             created_by: UserId::from_uuid(row.try_get("created_by")?),
+            dri_user_id: None,
+            governance_policy: veon_protocol::RoomGovernancePolicy::default(),
             project_id: row
                 .try_get::<Option<uuid::Uuid>, _>("project_id")?
                 .map(ProjectId::from_uuid),
@@ -180,6 +182,8 @@ impl RoomRepository for PgRoomRepository {
             queued_turns: Vec::new(),
             decisions,
             checkpoints,
+            inherited_decisions: Vec::new(),
+            upstream_evidences: Vec::new(),
         }))
     }
 

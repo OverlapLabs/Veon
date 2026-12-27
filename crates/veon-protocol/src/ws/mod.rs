@@ -7,7 +7,8 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::domain::{
-    ContextPacket, DecisionRecord, PROTOCOL_VERSION, ParticipantSummary, RoadmapPatch, RoomMessage,
+    Checkpoint, ContextPacket, DecisionRecord, PROTOCOL_VERSION, ParticipantSummary, RoadmapPatch,
+    RoomMessage, RoomSummary,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -76,6 +77,7 @@ pub enum WsEvent {
     RoomSnapshot(RoomSnapshotPayload),
     RoomStateChanged(RoomStateChangedPayload),
     RoomQueueUpdated(RoomQueueUpdatedPayload),
+    RoomGovernanceUpdated(RoomSummary),
     ParticipantUpdated(ParticipantSummary),
     ContextPublished(ContextPacket),
 
@@ -94,12 +96,13 @@ pub enum WsEvent {
     TurnAbort(TurnAbortPayload),
     TurnFailed(TurnFailedPayload),
 
-    // Decisions
+    // Decisions & Checkpoints
     DecisionCreate(DecisionCreatePayload),
     DecisionSync(DecisionSyncPayload),
     DecisionAck(DecisionAckPayload),
     DecisionUpdated(DecisionRecord),
     CheckpointCreated(CheckpointCreatedPayload),
+    CheckpointUpdated(Checkpoint),
     DecisionDraftUpdated(DecisionRecord),
     DecisionConfirmed(DecisionStatusPayload),
     HandoffCreated(HandoffCreatedPayload),

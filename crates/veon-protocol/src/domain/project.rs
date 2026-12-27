@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::domain::decision::{AiProvenance, EvidenceRecord};
+use crate::domain::decision::{AiProvenance, DecisionRecord, EvidenceRecord};
 use crate::ids::{
     ArtifactId, DecisionId, MilestoneId, ProjectId, RoadmapPatchId, RoomId, UserId, WorkItemId,
 };
@@ -25,6 +25,9 @@ pub struct ProjectSnapshot {
     pub milestones: Vec<Milestone>,
     pub work_items: Vec<WorkItem>,
     pub patches: Vec<RoadmapPatch>,
+    /// Aggregated project-level decision ledger across linked task rooms.
+    #[serde(default)]
+    pub decisions: Vec<DecisionRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -116,5 +119,7 @@ pub struct RoadmapPatch {
     pub source_decision_id: DecisionId,
     pub operations: Vec<RoadmapPatchOp>,
     pub ai_provenance: Option<AiProvenance>,
+    #[serde(default)]
+    pub rolled_back_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }

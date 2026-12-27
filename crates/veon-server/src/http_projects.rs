@@ -53,6 +53,7 @@ pub(crate) async fn create_project(
         milestones: Vec::new(),
         work_items: Vec::new(),
         patches: Vec::new(),
+        decisions: Vec::new(),
     };
     state
         .rooms
@@ -191,6 +192,7 @@ pub(crate) async fn apply_roadmap_patch(
         source_decision_id: req.source_decision_id,
         operations: req.operations,
         ai_provenance: req.ai_provenance,
+        rolled_back_at: None,
         created_at: Utc::now(),
     };
     snapshot.patches.push(patch);

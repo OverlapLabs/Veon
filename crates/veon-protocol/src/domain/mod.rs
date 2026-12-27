@@ -1,4 +1,5 @@
 mod decision;
+mod governance;
 mod project;
 mod room;
 
@@ -7,6 +8,7 @@ pub use crate::attachments::{
     MessageAttachment, validate_message_attachments,
 };
 pub use decision::*;
+pub use governance::*;
 pub use project::*;
 pub use room::*;
 

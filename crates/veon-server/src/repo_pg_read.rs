@@ -48,6 +48,8 @@ pub(crate) async fn list_rooms_for_user(
                 state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
                 default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
                 created_by: UserId::from_uuid(row.try_get("created_by")?),
+                dri_user_id: None,
+                governance_policy: veon_protocol::RoomGovernancePolicy::default(),
                 project_id: row
                     .try_get::<Option<Uuid>, _>("project_id")?
                     .map(ProjectId::from_uuid),
@@ -247,7 +249,9 @@ pub(crate) async fn load_checkpoints(
                 title: row.try_get("title")?,
                 summary: row.try_get("summary")?,
                 source_message_ids: source_ids.into_iter().map(MessageId::from_uuid).collect(),
+                boundary_seq: 0,
                 resets_context: row.try_get("resets_context")?,
+                ai_provenance: None,
                 resolved_at: row.try_get("resolved_at")?,
                 created_at: row.try_get("created_at")?,
             })
@@ -308,7 +312,9 @@ pub(crate) async fn load_decisions(
                 id: DecisionId::from_uuid(id),
                 room_id: RoomId::from_uuid(row.try_get("room_id")?),
                 author_user_id: UserId::from_uuid(row.try_get("author_user_id")?),
+                title: String::new(),
                 content: row.try_get("content")?,
+                decision_kind: veon_protocol::DecisionKind::default(),
                 source_message_ids: source_message_ids
                     .into_iter()
                     .map(MessageId::from_uuid)
@@ -333,12 +339,19 @@ pub(crate) async fn load_decisions(
                     .into_iter()
                     .map(veon_protocol::EvidenceId::from_uuid)
                     .collect(),
+                evidences: Vec::new(),
                 ai_provenance: row
                     .try_get::<Option<Json<veon_protocol::AiProvenance>>, _>("ai_provenance")?
                     .map(|value| value.0),
                 supersedes_decision_id: row
                     .try_get::<Option<Uuid>, _>("supersedes_decision_id")?
                     .map(DecisionId::from_uuid),
+                required_approver_user_ids: Vec::new(),
+                approved_by_user_ids: Vec::new(),
+                confirmed_by_user_id: None,
+                confirmed_at: None,
+                emergency_override: false,
+                emergency_reason: None,
                 verification_status: parse_verification_status(
                     row.try_get::<String, _>("verification_status")?.as_str(),
                 )?,

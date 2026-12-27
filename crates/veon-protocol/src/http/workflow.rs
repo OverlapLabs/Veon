@@ -1,0 +1,115 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::domain::{
+    AgentActionItem, AiProvenance, CheckpointKind, DecisionAckStatus, DecisionKind,
+    HandoffStrategy, RejectedOption, RoomGovernancePolicy, VerificationStatus,
+};
+use crate::ids::{DecisionId, MessageId, ParticipantId, UserId};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateCheckpointRequest {
+    pub kind: CheckpointKind,
+    pub title: String,
+    pub summary: String,
+    #[serde(default)]
+    pub source_message_ids: Vec<MessageId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub ai_provenance: Option<AiProvenance>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpsertDecisionDraftRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub decision_id: Option<DecisionId>,
+    #[serde(default)]
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub decision_kind: Option<DecisionKind>,
+    #[serde(default)]
+    pub source_message_ids: Vec<MessageId>,
+    /// When provided, overrides auto-collected referenced files so humans can exclude unrelated ones.
+    #[serde(default)]
+    #[ts(optional)]
+    pub referenced_files: Option<Vec<String>>,
+    #[serde(default)]
+    pub rejected_options: Vec<RejectedOption>,
+    #[serde(default)]
+    pub agent_actions: Vec<AgentActionItem>,
+    #[serde(default)]
+    pub required_approver_user_ids: Vec<UserId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub ai_provenance: Option<AiProvenance>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub supersedes_decision_id: Option<DecisionId>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConfirmDecisionRequest {
+    #[serde(default)]
+    pub emergency_override: bool,
+    #[serde(default)]
+    #[ts(optional)]
+    pub emergency_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AmendDecisionRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AddEvidenceRequest {
+    pub kind: String,
+    pub reference: String,
+    pub summary: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub verification_status: Option<VerificationStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VerifyDecisionRequest {
+    pub evidences: Vec<AddEvidenceRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReportHandoffAckRequest {
+    pub participant_id: ParticipantId,
+    pub status: DecisionAckStatus,
+    #[serde(default)]
+    #[ts(optional)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub handoff_strategy: Option<HandoffStrategy>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateRoomGovernanceRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub dri_user_id: Option<UserId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub governance_policy: Option<RoomGovernancePolicy>,
+}

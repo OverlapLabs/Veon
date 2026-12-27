@@ -1,12 +1,18 @@
+mod workflow;
+
+pub use workflow::*;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::{
     AdapterCapabilityMode, AdapterKind, DEFAULT_TURN_LIMIT, ParticipantStatus, Project,
-    ProjectSnapshot, RoomMode, RoomSummary, SessionAttachMode,
+    ProjectSnapshot, RoomMode, RoomSummary, SessionAttachMode, UncertaintyLevel, WorkItemStatus,
 };
-use crate::ids::{DecisionId, DeviceId, MilestoneId, ParticipantId, RoomId, UserId, WorkItemId};
+use crate::ids::{
+    DecisionId, DeviceId, MilestoneId, ParticipantId, ProjectId, RoomId, UserId, WorkItemId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -24,10 +30,16 @@ pub struct CreateRoomRequest {
     pub mode: RoomMode,
     #[serde(default = "default_turn_limit")]
     pub default_turn_limit: u8,
+    #[serde(default)]
+    #[ts(optional)]
+    pub project_id: Option<ProjectId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub work_item_id: Option<WorkItemId>,
 }
 
 const fn default_room_mode() -> RoomMode {
-    RoomMode::Ephemeral
+    RoomMode::Standalone
 }
 
 const fn default_turn_limit() -> u8 {
@@ -186,7 +198,7 @@ pub struct CreateWorkItemRequest {
     #[ts(optional)]
     pub owner_user_id: Option<UserId>,
     #[serde(default)]
-    pub uncertainty: Option<crate::domain::UncertaintyLevel>,
+    pub uncertainty: Option<UncertaintyLevel>,
     #[serde(default)]
     #[ts(optional)]
     pub effort_estimate: Option<String>,
@@ -205,13 +217,31 @@ pub struct UpdateWorkItemRequest {
     pub target_outcome: Option<String>,
     #[serde(default)]
     #[ts(optional)]
+    pub acceptance_criteria: Option<Vec<String>>,
+    #[serde(default)]
+    #[ts(optional)]
     pub milestone_id: Option<MilestoneId>,
     #[serde(default)]
     #[ts(optional)]
     pub clear_milestone: Option<bool>,
     #[serde(default)]
     #[ts(optional)]
-    pub status: Option<crate::domain::WorkItemStatus>,
+    pub owner_user_id: Option<UserId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub clear_owner: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub depends_on_work_item_ids: Option<Vec<WorkItemId>>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub effort_estimate: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub uncertainty: Option<UncertaintyLevel>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub status: Option<WorkItemStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -35,6 +35,8 @@ impl RoomActor {
                 queued_turns: Vec::new(),
                 decisions: Vec::new(),
                 checkpoints: Vec::new(),
+                inherited_decisions: Vec::new(),
+                upstream_evidences: Vec::new(),
             },
             repo,
             turn_lease,
@@ -65,6 +67,8 @@ impl RoomActor {
             queued_turns: self.queued_turn_snapshots(),
             decisions: self.decisions.clone(),
             checkpoints: self.checkpoints.clone(),
+            inherited_decisions: Vec::new(),
+            upstream_evidences: Vec::new(),
         }
     }
 

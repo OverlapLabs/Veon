@@ -27,7 +27,7 @@ export function CreateJoinRoomModal({
 }: CreateJoinRoomModalProps) {
   const [tab, setTab] = useState<'create' | 'join'>(initialTab);
   const [title, setTitle] = useState('');
-  const [mode, setMode] = useState<RoomMode>('persistent');
+  const [mode, setMode] = useState<RoomMode>('standalone');
   const [turnLimitInput, setTurnLimitInput] = useState(String(DEFAULT_TURN_LIMIT));
   const [inviteToken, setInviteToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -162,11 +162,11 @@ export function CreateJoinRoomModal({
                     value={mode}
                     onChange={(e) => setMode(e.target.value as RoomMode)}
                   >
-                    <option value="persistent">持久群聊</option>
-                    <option value="ephemeral">临时群聊</option>
+                    <option value="standalone">快速任务群</option>
+                    <option value="work_item">工单任务群</option>
                   </select>
                   <span className="field-hint">
-                    持久群聊长期保留记录；临时群聊适合一次性排查后归档
+                    默认创建独立快速任务群，聊出决策后可随时关联到项目与工单
                   </span>
                 </div>
                 <div className="field">

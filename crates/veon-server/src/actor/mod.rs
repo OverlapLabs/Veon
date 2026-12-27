@@ -140,7 +140,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "API Pagination".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -252,7 +252,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Mentioned Agent Only".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -318,7 +318,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Decision Sync".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -373,7 +373,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Decision Context".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 owner,
             )
@@ -453,7 +453,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Non-Preemptive & Draft Test".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -560,7 +560,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Runtime Settings Test".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -596,7 +596,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Attachment Flow".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -701,7 +701,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Queued Trigger Seq Broadcast".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -778,7 +778,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Alignment Trigger Anchor".to_owned(),
-                RoomMode::Ephemeral,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )
@@ -845,7 +845,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Unarchive Roundtrip".to_owned(),
-                RoomMode::Persistent,
+                RoomMode::WorkItem,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )

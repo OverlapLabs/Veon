@@ -175,7 +175,9 @@ impl RoomEngine {
     ) {
         let mut offline_ids = Vec::new();
         for participant in &mut self.participants {
-            if participant.device_id == Some(device_id) {
+            if participant.device_id == Some(device_id)
+                && participant.status == ParticipantStatus::Live
+            {
                 participant.status = ParticipantStatus::Offline;
                 offline_ids.push(participant.id);
             }

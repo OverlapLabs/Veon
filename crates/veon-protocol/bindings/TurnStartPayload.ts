@@ -2,6 +2,7 @@
 import type { Checkpoint } from "./Checkpoint";
 import type { ContextPacket } from "./ContextPacket";
 import type { DecisionRecord } from "./DecisionRecord";
+import type { EvidenceRecord } from "./EvidenceRecord";
 import type { ParticipantId } from "./ParticipantId";
 import type { RoomId } from "./RoomId";
 import type { RoomMessage } from "./RoomMessage";
@@ -36,4 +37,4 @@ read_only: boolean,
 /**
  * Four-segment context assembly for the turn.
  */
-baseline_decisions: Array<DecisionRecord>, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, context_cursor: RoundContextCursor | null, };
+baseline_decisions: Array<DecisionRecord>, upstream_evidences: Array<EvidenceRecord>, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, context_cursor: RoundContextCursor | null, };

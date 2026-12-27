@@ -103,6 +103,8 @@ impl RoomRepository for InMemoryRoomRepository {
                 queued_turns: Vec::new(),
                 decisions: Vec::new(),
                 checkpoints: Vec::new(),
+                inherited_decisions: Vec::new(),
+                upstream_evidences: Vec::new(),
             });
         Ok(())
     }
@@ -284,10 +286,12 @@ mod tests {
         let room = RoomSummary {
             id: RoomId::new(),
             title: "Repo Test".to_owned(),
-            mode: RoomMode::Ephemeral,
+            mode: RoomMode::Standalone,
             state: RoomState::Idle,
             default_turn_limit: DEFAULT_TURN_LIMIT,
             created_by: UserId::new(),
+            dri_user_id: None,
+            governance_policy: veon_protocol::RoomGovernancePolicy::default(),
             project_id: None,
             work_item_id: None,
             created_at: now,

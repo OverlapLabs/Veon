@@ -5,4 +5,4 @@ import type { ProjectId } from "./ProjectId";
 import type { RoadmapPatchId } from "./RoadmapPatchId";
 import type { RoadmapPatchOp } from "./RoadmapPatchOp";
 
-export type RoadmapPatch = { id: RoadmapPatchId, project_id: ProjectId, source_decision_id: DecisionId, operations: Array<RoadmapPatchOp>, ai_provenance: AiProvenance | null, created_at: string, };
+export type RoadmapPatch = { id: RoadmapPatchId, project_id: ProjectId, source_decision_id: DecisionId, operations: Array<RoadmapPatchOp>, ai_provenance: AiProvenance | null, rolled_back_at: string | null, created_at: string, };

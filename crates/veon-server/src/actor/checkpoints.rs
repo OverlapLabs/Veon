@@ -28,7 +28,9 @@ impl RoomActor {
             title,
             summary,
             source_message_ids,
+            boundary_seq: self.messages.last().map_or(0, |m| m.seq),
             resets_context: kind.resets_context(),
+            ai_provenance: None,
             resolved_at: None,
             created_at: Utc::now(),
         };

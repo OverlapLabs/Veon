@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::attachments::MessageAttachment;
+use crate::domain::decision::AiProvenance;
+use crate::domain::governance::RoomGovernancePolicy;
 use crate::ids::{
     CheckpointId, ContextPacketId, DeviceId, MessageId, ParticipantId, ProjectId, RoomId,
     TurnRunId, UserId, WorkItemId,
@@ -16,12 +18,32 @@ pub enum ClientCapability {
     Bridge,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum RoomMode {
-    Ephemeral,
-    Persistent,
+    /// Standalone quick task room not bound to a specific work item.
+    #[default]
+    Standalone,
+    /// Deliverable-bound task room associated with a roadmap work item.
+    WorkItem,
+}
+
+impl<'de> Deserialize<'de> for RoomMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        match raw.as_str() {
+            "standalone" | "ephemeral" => Ok(Self::Standalone),
+            "work_item" | "persistent" => Ok(Self::WorkItem),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["standalone", "work_item"],
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -81,6 +103,8 @@ pub enum SessionAttachMode {
 pub enum ParticipantStatus {
     Live,
     Offline,
+    /// Handed off / paused after a sealing checkpoint to avoid polluting subsequent rounds.
+    Dormant,
     Detached,
 }
 
@@ -93,12 +117,23 @@ pub struct RoomSummary {
     pub state: RoomState,
     pub default_turn_limit: u8,
     pub created_by: UserId,
+    /// Directly Responsible Individual authorized to confirm decisions (defaults to `created_by`).
+    #[serde(default)]
+    pub dri_user_id: Option<UserId>,
+    #[serde(default)]
+    pub governance_policy: RoomGovernancePolicy,
     #[serde(default)]
     pub project_id: Option<ProjectId>,
     #[serde(default)]
     pub work_item_id: Option<WorkItemId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl RoomSummary {
+    pub fn effective_dri(&self) -> UserId {
+        self.dri_user_id.unwrap_or(self.created_by)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -195,7 +230,13 @@ pub struct Checkpoint {
     pub summary: String,
     #[serde(default)]
     pub source_message_ids: Vec<MessageId>,
+    /// Authoritative room message sequence boundary anchored when this checkpoint was created.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub boundary_seq: i64,
     pub resets_context: bool,
+    #[serde(default)]
+    pub ai_provenance: Option<AiProvenance>,
     #[serde(default)]
     pub resolved_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
