@@ -9,6 +9,27 @@ export function latestBoundary(checkpoints: Checkpoint[]) {
   }, null);
 }
 
+/** A paused room is not a request for this particular person. */
+export function unreadMentionsMe(snapshot: RoomSnapshotPayload | undefined, unread: number, userId: string) {
+  if (!snapshot || !userId || unread <= 0 || snapshot.room.state === 'archived') return false;
+  const me = snapshot.participants.find((p) => p.kind === 'human' && p.owner_user_id === userId &&
+    p.room_id === snapshot.room.id && p.status !== 'detached');
+  if (!me) return false;
+  const boundary = latestBoundary(snapshot.checkpoints)?.boundary_seq ?? 0;
+  return snapshot.messages.slice(-unread).some((m) => m.seq > boundary && m.kind === 'chat' &&
+    !m.is_interrupted && m.sender_participant_id !== me.id && m.mentions.includes(me.id));
+}
+
+/** Resume a real queue or an Agent exchange. Ordinary human chat can start a fresh alignment. */
+export function canResumeDiscussion(snapshot: RoomSnapshotPayload) {
+  if (snapshot.room.state !== 'awaiting_human') return false;
+  const boundary = latestBoundary(snapshot.checkpoints)?.boundary_seq ?? 0;
+  if (snapshot.queued_turns.some((t) => t.state === 'deferred' && (t.trigger_seq ?? Infinity) > boundary)) {
+    return true;
+  }
+  return snapshot.messages.some((m) => m.seq > boundary && m.kind === 'chat' && m.turn_run_id);
+}
+
 /** A previous round is available only via an explicitly selected message. */
 export function discussionForDraft(
   snapshot: Pick<RoomSnapshotPayload, 'checkpoints' | 'messages'>,

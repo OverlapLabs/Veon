@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { RoundTools } from './RoundTools';
 import { editMentionDraft, selectedMentionIds } from '../utils/draftMentions';
+import { canResumeDiscussion } from '../utils/round';
 import type { RoomDraft } from '../store/useVeonStore';
 import type {
   DiscoveredSession,
@@ -741,8 +742,8 @@ export function Composer({
 
   const trimmedText = text.trim();
   const canSubmit = attachments.length > 0 || (trimmedText.length > 0 && trimmedText !== '@');
-  const continuing = room.state === 'awaiting_human';
-  const alignLabel = aligning ? '启动中…' : continuing ? `继续 ${room.default_turn_limit} 轮` : '对齐';
+  const continuing = canResumeDiscussion(snapshot);
+  const alignLabel = aligning ? '启动中…' : continuing ? '继续讨论' : '发起讨论';
   const align = async () => {
     if (aligning) return;
     setAligning(true);

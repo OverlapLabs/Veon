@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
+import { unreadMentionsMe } from '../utils/round';
 
 interface RoomListPaneProps {
   rooms: RoomSummary[];
@@ -29,8 +30,6 @@ function stateBadge(state: RoomState): { label: string; cls: string } | null {
   switch (state) {
     case 'agent_speaking':
       return { label: '讨论中', cls: 'speaking' };
-    case 'awaiting_human':
-      return { label: '待回应', cls: 'awaiting' };
     case 'archived':
       return { label: '归档', cls: 'archived' };
     default:
@@ -78,7 +77,7 @@ export function RoomListPane({
     };
   }, [menuOpen]);
 
-    const filtered = useMemo(() => {
+  const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rooms.filter((room) => {
       if (!q) return true;
@@ -200,6 +199,7 @@ export function RoomListPane({
   const renderRoom = (room: RoomSummary) => {
     const snap = snapshots[room.id];
     const unread = unreadByRoom[room.id] ?? 0;
+    const unreadLabel = unread > 99 ? '99+' : String(unread);
     const badge = stateBadge(room.state);
     const linkedProjectName = room.project_id ? projectNameById[room.project_id] ?? null : null;
     const isArchived = room.state === 'archived';
@@ -246,7 +246,9 @@ export function RoomListPane({
             <span className="room-item-sub">
               <span className="room-item-meta">{memberSummary}</span>
               {unread > 0 ? (
-                <span className="unread-pill">{unread}</span>
+                <span className="unread-pill" title={`${unread} 条未读`}>
+                  {unreadMentionsMe(snap, unread, currentUserId) ? `@你 · ${unreadLabel}` : unreadLabel}
+                </span>
               ) : (
                 badge && <span className={`state-tag ${badge.cls}`}>{badge.label}</span>
               )}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { discussionForDraft, draftHistory, roomHistory } from '../src/utils/round.ts';
+import { canResumeDiscussion, discussionForDraft, draftHistory, roomHistory, unreadMentionsMe } from '../src/utils/round.ts';
 
 const old = { id: 'old', kind: 'chat', content: 'text', seq: 1 };
 const last = { id: 'last', boundary_seq: 1, round_id: 2, resets_context: true };
@@ -9,6 +9,30 @@ const checkpoints = [
   { ...last, id: 'earlier', round_id: 1 },
   { ...last, id: 'pin', boundary_seq: 3, resets_context: false },
 ];
+
+const paused = {
+  room: { id: 'r', state: 'awaiting_human' }, checkpoints: [], queued_turns: [],
+  participants: [{ id: 'me', kind: 'human', owner_user_id: 'u', room_id: 'r', status: 'live' }],
+  messages: [{ ...old, sender_participant_id: 'agent', mentions: ['me'], turn_run_id: 'turn' }],
+};
+
+test('only unread, unsealed mentions of the current person deserve an @ badge', () => {
+  assert.equal(unreadMentionsMe(paused, 1, 'u'), true);
+  assert.equal(unreadMentionsMe(paused, 0, 'u'), false);
+  assert.equal(unreadMentionsMe(paused, 1, 'other'), false);
+  assert.equal(unreadMentionsMe({ ...paused, checkpoints }, 1, 'u'), false);
+  assert.equal(unreadMentionsMe({ ...paused, messages: [...paused.messages, { ...old, seq: 2, mentions: [] }] }, 1, 'u'), false);
+  for (const patch of [{ is_interrupted: true }, { sender_participant_id: 'me' }, { kind: 'decision' }]) {
+    assert.equal(unreadMentionsMe({ ...paused, messages: [{ ...paused.messages[0], ...patch }] }, 1, 'u'), false);
+  }
+});
+
+test('a paused human chat or closed round starts fresh and a deferred queue can resume', () => {
+  assert.equal(canResumeDiscussion(paused), true);
+  assert.equal(canResumeDiscussion({ ...paused, messages: [old] }), false);
+  assert.equal(canResumeDiscussion({ ...paused, checkpoints }), false);
+  assert.equal(canResumeDiscussion({ ...paused, messages: [], queued_turns: [{ state: 'deferred', trigger_seq: 1 }] }), true);
+});
 
 test('an empty round never falls back to sealed history or decision messages', () => {
   const messages = [old, { kind: 'decision', seq: 2 }];
