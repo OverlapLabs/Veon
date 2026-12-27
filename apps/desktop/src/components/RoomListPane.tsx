@@ -251,10 +251,10 @@ export function RoomListPane({
           />
           <span className="room-item-body">
             <span className="room-item-head">
-              <span className="room-item-title">{room.title}</span>
+              <span className="room-item-title" title={room.title}>{room.title}</span>
               <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
             </span>
-            {linkedProjectName && (
+            {isArchived && linkedProjectName && (
               <span className="room-item-project-row">
                 <span className="room-project-tag" title={`已关联项目：${linkedProjectName}`}>
                   <FolderKanban size={10} />

@@ -2948,31 +2948,9 @@ code {
 }
 
 /* Live Streaming Card & Progressive Thinking Trace */
-.streaming-card {
-  max-width: 100%;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--accent-primary) 34%, var(--border-subtle));
-  background: var(--accent-primary-soft);
-  padding: 14px 16px;
-}
-
 .working-turn-card {
-  margin-top: 6px;
-  border-color: color-mix(in srgb, var(--accent-primary) 32%, var(--border-subtle));
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--accent-primary-soft) 52%, var(--bg-elevated)),
-    var(--bg-elevated)
-  );
-  box-shadow: var(--shadow-sm);
-}
-
-[data-theme='dark'] .working-turn-card {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--accent-primary-soft) 48%, var(--bg-elevated)),
-    var(--bg-elevated)
-  );
+  min-width: 0;
+  margin-top: 4px;
 }
 
 .working-turn-card .streaming-status:last-child {
@@ -3066,46 +3044,23 @@ code {
   white-space: nowrap;
 }
 
-/* Queued Turn Pre-occupied Slot Card */
-.queued-turn-card {
-  max-width: 100%;
-  margin-top: 6px;
-  border-radius: var(--radius-md);
-  border: 1px dashed var(--border-strong);
-  background: color-mix(in srgb, var(--bg-sidebar) 76%, var(--bg-elevated));
-  padding: 12px 16px;
-  transition:
-    border-color var(--dur-fast) var(--ease-semi),
-    background-color var(--dur-fast) var(--ease-semi);
-}
-
-.queued-turn-card:hover {
-  border-color: color-mix(in srgb, var(--accent-primary) 34%, var(--border-strong));
-}
-
-.queued-turn-head {
-  display: flex;
+.msg-row.queued-turn-card {
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  padding-block: 4px;
   font-size: 13px;
   color: var(--text-secondary);
 }
 
-.queued-turn-note {
-  display: block;
-  min-width: 0;
-  flex: 1;
-  color: var(--text-secondary);
-  line-height: 1.5;
+.queued-turn-card strong,
+.queued-turn-card .owner-badge {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.queued-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--status-amber);
-  animation: veon-pulse 1.8s ease-in-out infinite;
+.queued-turn-card .icon-btn {
+  margin-left: auto;
 }
 
 .streaming-status {
@@ -3120,12 +3075,14 @@ code {
 }
 
 .streaming-status-text {
+  overflow-wrap: anywhere;
   min-width: 0;
   flex: 1;
   line-height: 1.45;
 }
 
 .streaming-status-right {
+  max-width: 60%;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -3323,8 +3280,7 @@ code {
 
 @media (prefers-reduced-motion: reduce) {
   .turn-activity .spin,
-  .pulse-dot,
-  .queued-dot {
+  .pulse-dot {
     animation: none;
   }
 }
@@ -4065,13 +4021,13 @@ code {
 
 .drawer-tab {
   height: 34px;
-  padding: 0 12px;
+  padding: 0 6px;
   border-radius: var(--radius-sm);
   font-size: 12.5px;
   font-weight: 550;
   color: var(--text-secondary);
   white-space: nowrap;
-  flex: none;
+  flex: 1 1 auto;
   transition:
     background-color var(--dur-fast) var(--ease-semi),
     color var(--dur-fast) var(--ease-semi);
@@ -6215,7 +6171,7 @@ code {
   }
 
   .drawer-tab {
-    padding: 0 9px;
+    padding: 0 4px;
     font-size: 12px;
   }
 
@@ -6238,6 +6194,13 @@ code {
 }
 
 @container chat (max-width: 480px) {
+  .msg-row { padding-inline: 4px; gap: 9px; }
+  .msg-row.anchored-reply-row { padding-left: 12px; }
+  .msg-row.anchored-reply-row::before { left: 1px; }
+  .msg-byline { gap: 4px; }
+  .streaming-status-right .file-pill { display: none; }
+  .streaming-status-text { font-size: 12px; }
+  .feishu-decision-card { padding: 10px; }
   .room-header > .group-avatar-single,
   .room-header > .group-avatar-grid,
   .round-tools small,

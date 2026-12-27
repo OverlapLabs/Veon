@@ -421,8 +421,10 @@ export function MessageFeed({
     () =>
       selectedAgent
         ? allQueuedTurns.filter((q) => q.participant_id === selectedAgent.id)
-        : allQueuedTurns,
-    [allQueuedTurns, selectedAgent],
+        // Keep placeholders beside their trigger. The pill owns the unanchored queue.
+        : allQueuedTurns.filter((q) => q.trigger_seq != null &&
+            visibleMessages.some((m) => m.seq === q.trigger_seq)),
+    [allQueuedTurns, selectedAgent, visibleMessages],
   );
 
   const visiblePreservedTurns = useMemo(() => {

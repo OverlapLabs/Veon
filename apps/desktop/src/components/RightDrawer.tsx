@@ -175,24 +175,30 @@ export function RightDrawer({
         <button
           type="button"
           className={`drawer-tab${tab === 'members' ? ' active' : ''}`}
+          aria-pressed={tab === 'members'}
+          title="成员与会话"
           onClick={() => onSelectTab('members')}
         >
-          成员与会话
+          成员
         </button>
         <button
           type="button"
           className={`drawer-tab${tab === 'context' ? ' active' : ''}`}
+          aria-pressed={tab === 'context'}
+          title="上下文与检查点"
           onClick={() => onSelectTab('context')}
         >
-          上下文与检查点 ({contexts.length + checkpoints.length})
+          上下文 ({contexts.length + checkpoints.length})
           {staleCount > 0 && <span className="tab-stale-dot" title="检测到 L0 代码状态变更" />}
         </button>
         <button
           type="button"
           className={`drawer-tab${tab === 'decisions' ? ' active' : ''}`}
+          aria-pressed={tab === 'decisions'}
+          title="决策与证据"
           onClick={() => onSelectTab('decisions')}
         >
-          决策与证据 ({decisions.length})
+          决策 ({decisions.length})
         </button>
       </div>
 
