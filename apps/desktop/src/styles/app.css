@@ -793,6 +793,14 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.room-list-section-label svg { flex: none; }
+.room-list-section-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .room-list-section-label svg:first-child {
@@ -2192,6 +2200,7 @@ button.room-project-trigger.linked:hover {
   background: var(--bg-selected-flat-hover);
 }
 
+.room-project-trigger svg { flex: none; }
 .room-project-trigger span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2380,7 +2389,8 @@ button.room-project-trigger.linked:hover {
 
 .room-welcome-card {
   margin: auto;
-  max-width: 460px;
+  max-width: min(460px, 100%);
+  overflow-wrap: anywhere;
   text-align: center;
   padding: 36px 32px;
   border-radius: var(--radius-lg);

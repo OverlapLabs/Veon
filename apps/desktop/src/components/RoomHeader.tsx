@@ -22,6 +22,7 @@ import { Avatar, GroupAvatar } from './Avatar';
 
 interface RoomHeaderProps {
   snapshot: RoomSnapshotPayload;
+  displayTitle: string;
   openState: RoomOpenState;
   onRetry: () => void;
   projects: Project[];
@@ -98,6 +99,7 @@ export function RoomHeader(props: RoomHeaderProps) {
 
 function RoomHeaderContent({
   snapshot,
+  displayTitle,
   openState,
   onRetry,
   projects,
@@ -155,7 +157,7 @@ function RoomHeaderContent({
   return (
     <header className="room-header" data-tauri-drag-region>
       <GroupAvatar
-        title={room.title}
+        title={displayTitle}
         participants={participants}
         size={34}
         archived={isArchived}
@@ -163,7 +165,7 @@ function RoomHeaderContent({
 
       <div className="room-header-identity" data-tauri-drag-region>
         <div className="room-header-title" data-tauri-drag-region>
-          <h2 data-tauri-drag-region title={room.title}>{room.title}</h2>
+          <h2 data-tauri-drag-region title={room.title}>{displayTitle}</h2>
           {room.project_id && !linkedProject && (
             <span className="room-project-trigger linked" role="note" aria-label="已关联项目，正式决策会共享"
               title="已关联项目。项目成员可查看正式决策，聊天内容仍限群内。">

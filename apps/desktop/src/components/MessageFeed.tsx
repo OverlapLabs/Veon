@@ -62,6 +62,7 @@ export interface StopTurnTarget {
 
 interface MessageFeedProps {
   snapshot: RoomSnapshotPayload;
+  displayTitle: string;
   streamingTurns: StreamingTurnState[];
   preservedTurns: PreservedTurn[];
   currentUserId: string;
@@ -222,6 +223,7 @@ function preservedReasonLabel(reason: TurnAbortReason): string {
 
 export function MessageFeed({
   snapshot,
+  displayTitle,
   streamingTurns,
   preservedTurns,
   currentUserId,
@@ -1489,7 +1491,7 @@ export function MessageFeed({
             </div>
           ) : (
             <div className="room-welcome-card">
-              <h3>{room.title}</h3>
+              <h3 title={room.title}>{displayTitle}</h3>
               {upstreamSummary && (
                 <button type="button" className="btn btn-ghost btn-sm upstream-shortcut" onClick={onInspectContext}>
                   {upstreamSummary}<ChevronRight size={13} />

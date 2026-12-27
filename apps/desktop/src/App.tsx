@@ -1,5 +1,6 @@
 import { decisionAgentFor } from './utils/decisionAgent';
 import { projectAccess } from './utils/projectAccess';
+import { groupedRoomTitle } from './utils/roomList';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, CircleCheck, Info, MessageSquarePlus } from 'lucide-react';
 import { isTauriRuntime, veonClient } from './api/veonClient';
@@ -123,6 +124,8 @@ export function App() {
 
   const currentUser = store.currentUser;
   const activeSnapshot = store.activeSnapshot;
+  const displayTitle = activeSnapshot
+    ? groupedRoomTitle(activeSnapshot.room, projectNameById[activeSnapshot.room.project_id ?? '']) : '';
   const decisionAgent = activeSnapshot && decisionAgentFor(
     activeSnapshot, currentUser.user_id, isTauriRuntime() ? store.connection.device_id : null,
   );
@@ -279,6 +282,7 @@ export function App() {
               <>
                 <RoomHeader
                   snapshot={activeSnapshot}
+                  displayTitle={displayTitle}
                   openState={store.roomOpenState}
                   onRetry={() => void store.openRoom(activeSnapshot.room.id)}
                   projects={store.projects}
@@ -319,6 +323,7 @@ export function App() {
 
                 <MessageFeed
                   snapshot={activeSnapshot}
+                  displayTitle={displayTitle}
                   streamingTurns={store.activeStreamingTurns}
                   preservedTurns={store.activePreservedTurns}
                   currentUserId={currentUser.user_id}

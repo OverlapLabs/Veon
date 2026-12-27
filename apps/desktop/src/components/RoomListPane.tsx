@@ -12,6 +12,7 @@ import {
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
 import { unreadMentionsMe } from '../utils/round';
+import { groupedRoomTitle } from '../utils/roomList';
 
 interface RoomListPaneProps {
   rooms: RoomSummary[];
@@ -202,6 +203,7 @@ export function RoomListPane({
     const unreadLabel = unread > 99 ? '99+' : String(unread);
     const badge = stateBadge(room.state);
     const linkedProjectName = room.project_id ? projectNameById[room.project_id] ?? null : null;
+    const title = groupedRoomTitle(room, linkedProjectName);
     const isArchived = room.state === 'archived';
     const canRestore = isArchived && room.created_by === currentUserId;
     const isHighlighted = highlightedRoom?.id === room.id;
@@ -225,14 +227,14 @@ export function RoomListPane({
           onClick={() => onSelectRoom(room.id)}
         >
           <GroupAvatar
-            title={room.title}
+            title={title}
             participants={snap?.participants}
             size={38}
             archived={isArchived}
           />
           <span className="room-item-body">
             <span className="room-item-head">
-              <span className="room-item-title" title={room.title}>{room.title}</span>
+              <span className="room-item-title" title={room.title}>{title}</span>
               <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
             </span>
             {isArchived && linkedProjectName && (
@@ -365,7 +367,7 @@ export function RoomListPane({
                 <span className="room-list-section-label">
                   <ChevronDown size={14} className={isOpen ? '' : 'collapsed'} />
                   <FolderKanban size={13} />
-                  {group.name}
+                  <span title={group.name}>{group.name}</span>
                 </span>
                 <span className="room-list-section-count">{group.rooms.length}</span>
               </button>
