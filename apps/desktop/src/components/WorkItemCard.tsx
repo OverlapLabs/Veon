@@ -2,6 +2,8 @@ import { WorkItemSummary } from './WorkItemSummary';
 import { EvidenceList } from './EvidenceList';
 import type { QueueEntry } from '../utils/projectQueue';
 import { useWorkItemEdit } from './WorkItemEdits';
+import { WorkItemChanges } from './WorkItemChanges';
+import { changedWorkFields, workItemReview } from '../utils/workItemReview';
 import { WorkItemEditor, type WorkItemEditorProps } from './WorkItemEditor';
 import { statusLabel, WORK_ITEM_STATUSES, WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
 import { useState } from 'react';
@@ -19,6 +21,7 @@ import {
 import type {
   AddWorkItemEvidenceRequest,
   DecisionRecord,
+  WorkItemReview,
   WorkItemStatus,
 } from '../types/protocol';
 import { isVerifiedEvidence } from '../utils/workItemProgress';
@@ -38,7 +41,11 @@ export function WorkItemCard(props: WorkItemCardProps) {
   } = props;
   const [edit] = useWorkItemEdit(item);
   const { waiting } = entry;
-  const [blockOpen, setBlockOpen] = useState(false);
+  const [blockBase, setBlockBase] = useState<WorkItemReview>();
+  const blockOpen = !!blockBase && access.edit;
+  const latest = workItemReview(item);
+  const blockChanges = blockBase ? changedWorkFields(blockBase, latest) : [];
+  const cancelledWhileBlocking = item.status === 'cancelled' && blockBase?.status !== 'cancelled';
   const [reason, setReason] = useState(item.blocked_reason ?? '');
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [addingEvidence, setAddingEvidence] = useState(false);
@@ -68,20 +75,25 @@ export function WorkItemCard(props: WorkItemCardProps) {
     : null;
 
   const handleQuickStatusChange = async (nextStatus: WorkItemStatus) => {
-    if (nextStatus === item.status || statusSaving || !allowStatus(nextStatus)) return;
+    if (statusSaving || saving || !allowStatus(nextStatus) || (nextStatus === item.status && !blockOpen)) return;
     if (nextStatus === 'blocked' && !blockOpen) {
       setReason('');
-      setBlockOpen(true);
+      setBlockBase(latest);
       setEvidenceOpen(false);
       return;
     }
-    if (nextStatus === 'blocked' && !reason.trim()) return;
+    if (nextStatus === 'blocked' && (!reason.trim() || blockChanges.length)) return;
     setStatusSaving(true);
     try {
-      await onUpdate(item.id, nextStatus === 'verified' ? {
-        status: nextStatus, target_outcome: item.target_outcome, acceptance_criteria: item.acceptance_criteria,
-      } : { status: nextStatus, blocked_reason: nextStatus === 'blocked' ? reason.trim() : undefined });
-      setBlockOpen(false);
+      await onUpdate(item.id, {
+        expected_work_item: nextStatus === 'blocked' && blockBase ? blockBase : latest,
+        status: nextStatus,
+        ...(nextStatus === 'verified' && {
+          target_outcome: item.target_outcome, acceptance_criteria: item.acceptance_criteria,
+        }),
+        ...(nextStatus === 'blocked' && { blocked_reason: reason.trim() }),
+      });
+      setBlockBase(undefined);
     } catch {
       // ProjectsView reports the error and keeps the saved status.
     } finally {
@@ -197,16 +209,25 @@ export function WorkItemCard(props: WorkItemCardProps) {
         </div>
       </div>
 
-      {blockOpen && access.edit && (
+      {blockOpen && (
         <form className="work-block-form" onSubmit={(e) => {
           e.preventDefault();
           void handleQuickStatusChange('blocked');
         }}>
+          {cancelledWhileBlocking ? (
+            <span className="waiting-note" role="status">工单已取消，请先恢复工单。</span>
+          ) : !!blockChanges.length && !statusSaving && (
+            <WorkItemChanges {...props} key={JSON.stringify(latest)} changes={blockChanges}
+              action="已核对，继续填写" onContinue={() => setBlockBase(latest)} />
+          )}
           <input autoFocus className="input" required aria-label="阻塞原因"
+            readOnly={statusSaving || !!blockChanges.length}
             value={reason} placeholder="说明卡在哪里，需要谁协助" onChange={(e) => setReason(e.target.value)} />
           <button type="button" className="btn btn-secondary btn-sm" disabled={statusSaving}
-            onClick={() => setBlockOpen(false)}>取消</button>
-          <button className="btn btn-primary btn-sm" disabled={!reason.trim() || statusSaving}>确认阻塞</button>
+            onClick={() => setBlockBase(undefined)}>取消</button>
+          <button className="btn btn-primary btn-sm" disabled={!reason.trim() || statusSaving || !!blockChanges.length}>
+            {item.status === 'blocked' ? '更新阻塞原因' : '确认阻塞'}
+          </button>
         </form>
       )}
       {evidenceOpen && (

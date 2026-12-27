@@ -402,6 +402,12 @@ export function ProjectsView({
       }
     } catch (err) {
       const latest = request.expected_work_item && visit.active && await refreshSnapshot();
+      const saved = latest && latest.work_items.find((item) => item.id === workItemId);
+      if (saved && request.status && !request.title && !request.manual_signoff && saved.status === request.status &&
+        (request.status !== 'blocked' || saved.blocked_reason === request.blocked_reason)) {
+        onToast('info', `已核对，工单当前为「${WORK_ITEM_STATUS_LABEL[saved.status]}」`);
+        return;
+      }
       if (latest && String(err).includes('工单已更新')) {
         onToast('info', '工单已更新，请核对改动。');
       } else if (visit.active) {
