@@ -7,14 +7,24 @@ This file adds UI and interaction rules for `apps/desktop`. The product-level so
 ## Current information architecture
 
 ```text
-群聊
-├── 进行中
+项目
+├── 项目列表
+└── 当前项目
+    ├── 概览
+    ├── 路线图
+    ├── 工单
+    ├── 决策
+    ├── 群聊
+    └── 项目设置（仅项目负责人）
+
+群聊（默认工作面）
+├── 按项目分组 / 独立快速群
 ├── 已归档
 └── 当前房间
-    ├── 消息流
-    ├── 成员与会话
-    ├── 共享上下文
-    └── 决策
+    ├── 标题栏与消息流
+    ├── 成员（含决策 Agent 与治理）
+    ├── 上下文（L0 与检查点）
+    └── 决策（含交接回执）
 
 设置
 ├── 连接与账号
@@ -32,7 +42,7 @@ This file adds UI and interaction rules for `apps/desktop`. The product-level so
 - Use progressive disclosure for long forms, L0 details, files, and advanced controls.
 - Use section headers and disclosure controls for growing lists.
 - Keep Agent, project, and session selection in the `Agent → Project → Session` tree.
-- Make the mention menu support both human members and mounted Agents.
+- Make the mention menu support human members, mounted Agents, and quick-invite local sessions.
 - When an Agent mentions a human, pause automatic handoff and surface a clear "提到你" state.
 - Render human, Agent, and streaming messages with the same safe Markdown renderer.
 - Keep code blocks scrollable and preserve mention highlighting inside Markdown text.
