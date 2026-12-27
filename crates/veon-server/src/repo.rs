@@ -24,6 +24,47 @@ pub struct DeviceRecord {
 
 pub type RoadmapPatchBackup = (Vec<Milestone>, Vec<WorkItem>);
 
+/// The room, its creator and both directions of the work item link are one write.
+#[derive(Clone, Copy)]
+pub struct TaskRoomCreation<'a> {
+    pub room: &'a RoomSummary,
+    pub creator: &'a ParticipantSummary,
+    pub project_updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl TaskRoomCreation<'_> {
+    pub(crate) fn binding(self) -> Result<(ProjectId, veon_protocol::WorkItemId), ServerError> {
+        let room = self.room;
+        if let (Some(project), Some(item)) = (room.project_id, room.work_item_id)
+            && room.mode == veon_protocol::RoomMode::WorkItem
+            && self.creator.kind == veon_protocol::ParticipantKind::Human
+            && self.creator.room_id == room.id
+            && self.creator.owner_user_id == room.created_by
+        {
+            return Ok((project, item));
+        }
+        Err(ServerError::InvalidPayload("invalid task room".into()))
+    }
+
+    pub(crate) fn updated_at(self) -> chrono::DateTime<chrono::Utc> {
+        self.room
+            .created_at
+            .max(self.project_updated_at + chrono::Duration::microseconds(1))
+    }
+
+    // Early clients could leave a room pointing at an item with no reverse link.
+    pub(crate) fn recover(rooms: &[(RoomId, bool)]) -> Result<Option<RoomId>, ServerError> {
+        match rooms {
+            [] => Ok(None),
+            [(id, true)] => Ok(Some(*id)),
+            [(_, false)] => Err(ServerError::Forbidden("请先加入已关联的任务群。".into())),
+            _ => Err(ServerError::Conflict(
+                "有多个历史任务群，请在工单中明确选择关联群聊。".into(),
+            )),
+        }
+    }
+}
+
 /// The checkpoint, published terms (including invitations) and timeline entry
 /// become visible together. The previous ID is carried by the new decision.
 #[derive(Clone, Copy)]
@@ -94,6 +135,7 @@ pub trait RoomRepository: Send + Sync {
     ) -> Result<(), ServerError>;
     async fn upsert_device(&self, device: &DeviceRecord) -> Result<(), ServerError>;
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError>;
+    async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError>;
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError>;
     async fn list_rooms_for_user(&self, user_id: UserId) -> Result<Vec<RoomSummary>, ServerError>;
     /// Concurrent copy requests must return the same still-active invite and expiry.

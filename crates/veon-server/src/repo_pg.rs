@@ -18,6 +18,7 @@ use crate::config::AuthMode;
 use crate::error::ServerError;
 use crate::repo::{
     Assessment, DecisionConfirmation, DeviceRecord, RoadmapPatchBackup, RoomRepository,
+    TaskRoomCreation,
 };
 use crate::repo_pg_codec::{auth_mode_str, capability_str, parse_room_mode, parse_room_state};
 use crate::repo_pg_read::{
@@ -89,6 +90,10 @@ impl RoomRepository for PgRoomRepository {
 
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
         rooms::save_room(&self.pool, room).await
+    }
+
+    async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError> {
+        rooms::create_task_room(&self.pool, change).await
     }
 
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {

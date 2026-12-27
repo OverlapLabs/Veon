@@ -201,39 +201,34 @@ async fn create_room(
         ));
     }
 
-    if let Some(project_id) = req.project_id {
-        let project =
-            crate::http_projects::load_owned_project(&state, project_id, user.user_id).await?;
-        if let Some(item_id) = req.work_item_id
-            && !project.work_items.iter().any(|item| item.id == item_id)
-        {
-            return Err(ServerError::InvalidPayload(
-                "work item does not belong to this project".to_owned(),
-            ));
-        }
-    } else if req.work_item_id.is_some() {
-        return Err(ServerError::InvalidPayload(
-            "work item requires a project".to_owned(),
-        ));
+    if let Some(item_id) = req.work_item_id {
+        let project_id = req.project_id.ok_or_else(|| {
+            ServerError::InvalidPayload("work item requires a project".to_owned())
+        })?;
+        return crate::http_project_rooms::open_task_room(
+            &state,
+            user,
+            project_id,
+            item_id,
+            Some(req.title.trim().to_owned()),
+            req.default_turn_limit,
+        )
+        .await;
     }
-    let mode = if req.work_item_id.is_some() {
-        veon_protocol::RoomMode::WorkItem
-    } else {
-        req.mode
-    };
+    if let Some(project_id) = req.project_id {
+        crate::http_projects::load_owned_project(&state, project_id, user.user_id).await?;
+    }
     let handle = state
         .rooms
         .create_room(
             req.title.trim().to_owned(),
-            mode,
+            req.mode,
             req.default_turn_limit,
             user.user_id,
         )
         .await?;
-    if req.project_id.is_some() || req.work_item_id.is_some() {
-        handle
-            .link_project(req.project_id, req.work_item_id)
-            .await?;
+    if req.project_id.is_some() {
+        handle.link_project(req.project_id, None).await?;
     }
 
     handle

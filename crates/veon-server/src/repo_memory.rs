@@ -18,6 +18,7 @@ use crate::config::AuthMode;
 use crate::error::ServerError;
 use crate::repo::{
     Assessment, DecisionConfirmation, DeviceRecord, RoadmapPatchBackup, RoomRepository,
+    TaskRoomCreation,
 };
 
 #[derive(Clone, Default)]
@@ -58,6 +59,12 @@ impl RoomRepository for InMemoryRoomRepository {
             .and_modify(|snap| snap.room = room.clone())
             .or_insert_with(|| room_writes::new_snapshot(room));
         Ok(())
+    }
+
+    async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError> {
+        let mut rooms = self.rooms.write().await;
+        let mut projects = self.projects.write().await;
+        room_writes::task_room(&mut rooms, &mut projects, change)
     }
 
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {

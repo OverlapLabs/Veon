@@ -633,3 +633,6 @@ mod upstream_reviews;
 
 #[path = "pg_persistence/invites.rs"]
 mod invites;
+
+#[path = "pg_persistence/task_rooms.rs"]
+mod task_rooms;

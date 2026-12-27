@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use crate::error::ServerError;
-use crate::repo::DecisionConfirmation;
+use crate::repo::{DecisionConfirmation, TaskRoomCreation};
 use veon_protocol::{
-    Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, ParticipantSummary,
-    RoomInvite, RoomMessage, RoomSnapshotPayload, RoomSummary,
+    Checkpoint, DecisionAck, DecisionId, DecisionRecord, DecisionStatus, ParticipantKind,
+    ParticipantStatus, ParticipantSummary, ProjectId, ProjectSnapshot, RoomId, RoomInvite,
+    RoomMessage, RoomSnapshotPayload, RoomSummary,
 };
 
 pub(super) fn issue_invite(
@@ -38,6 +39,45 @@ pub(super) fn new_snapshot(room: &RoomSummary) -> RoomSnapshotPayload {
         inherited_decisions: Vec::new(),
         upstream_evidences: Vec::new(),
     }
+}
+
+pub(super) fn task_room(
+    rooms: &mut HashMap<RoomId, RoomSnapshotPayload>,
+    projects: &mut HashMap<ProjectId, ProjectSnapshot>,
+    change: TaskRoomCreation<'_>,
+) -> Result<RoomId, ServerError> {
+    let (project_id, item_id) = change.binding()?;
+    let project = projects
+        .get_mut(&project_id)
+        .filter(|p| p.project.updated_at == change.project_updated_at)
+        .ok_or_else(ServerError::stale_project)?;
+    let item = project
+        .work_items
+        .iter_mut()
+        .find(|w| w.id == item_id && w.task_room_id.is_none())
+        .ok_or_else(ServerError::stale_project)?;
+    let candidates: Vec<_> = rooms
+        .values()
+        .filter(|s| s.room.project_id == Some(project_id) && s.room.work_item_id == Some(item_id))
+        .take(2)
+        .map(|s| {
+            let member = s.participants.iter().any(|p| {
+                p.kind == ParticipantKind::Human
+                    && p.owner_user_id == change.room.created_by
+                    && p.status != ParticipantStatus::Detached
+            });
+            (s.room.id, member)
+        })
+        .collect();
+    let room_id = TaskRoomCreation::recover(&candidates)?.unwrap_or_else(|| {
+        let mut snapshot = new_snapshot(change.room);
+        participant(&mut snapshot, change.creator);
+        rooms.insert(change.room.id, snapshot);
+        change.room.id
+    });
+    item.task_room_id = Some(room_id);
+    project.project.updated_at = change.updated_at();
+    Ok(room_id)
 }
 
 pub(super) fn participant(snap: &mut RoomSnapshotPayload, participant: &ParticipantSummary) {

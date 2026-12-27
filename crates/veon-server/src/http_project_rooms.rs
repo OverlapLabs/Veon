@@ -8,10 +8,13 @@ use veon_protocol::{
     ProjectResponse, RoomId, RoomMode, RoomSnapshotPayload, UserId, WorkItemId,
 };
 
+use crate::actor::RoomRegistry;
+use crate::auth::AuthenticatedUser;
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers, room_creator};
 use crate::http_projects::{invalid_patch, load_owned_project, save_updated_snapshot};
 use crate::http_rooms::{require_human_member, require_room};
+use crate::repo::TaskRoomCreation;
 
 pub(crate) async fn create_work_item_room(
     State(state): State<Arc<AppState>>,
@@ -19,49 +22,66 @@ pub(crate) async fn create_work_item_room(
     Path((project_id, work_item_id)): Path<(ProjectId, WorkItemId)>,
 ) -> Result<Json<RoomSnapshotPayload>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
-    let mut project = load_owned_project(&state, project_id, user.user_id).await?;
+    open_task_room(
+        &state,
+        user,
+        project_id,
+        work_item_id,
+        None,
+        DEFAULT_TURN_LIMIT,
+    )
+    .await
+}
+
+pub(crate) async fn open_task_room(
+    state: &AppState,
+    user: AuthenticatedUser,
+    project_id: ProjectId,
+    work_item_id: WorkItemId,
+    title: Option<String>,
+    turn_limit: u8,
+) -> Result<Json<RoomSnapshotPayload>, ServerError> {
+    let user_id = user.user_id;
+    let project = load_owned_project(state, project_id, user_id).await?;
     let item = project
         .work_items
         .iter()
         .find(|item| item.id == work_item_id)
-        .cloned()
-        .ok_or_else(|| invalid_patch(format!("work item {work_item_id} not found")))?;
-
-    if let Some(room_id) = item.task_room_id {
-        let handle = require_room(&state, room_id).await?;
-        let snap = handle.snapshot(None).await?;
-        require_human_member(&snap.participants, user.user_id)?;
-        if snap.room.project_id != Some(project_id) || snap.room.work_item_id != Some(work_item_id)
-        {
-            handle
-                .link_project(Some(project_id), Some(work_item_id))
-                .await?;
-        } else {
-            handle.refresh_upstream().await?;
+        .ok_or_else(|| invalid_patch("work item does not belong to this project"))?;
+    let room_id = if let Some(id) = item.task_room_id {
+        id
+    } else {
+        let title = title.unwrap_or_else(|| format!("{} · {}", project.project.name, item.title));
+        let mut room = RoomRegistry::new_summary(title, RoomMode::WorkItem, turn_limit, user_id);
+        room.project_id = Some(project_id);
+        room.work_item_id = Some(work_item_id);
+        let change = TaskRoomCreation {
+            room: &room,
+            creator: &room_creator(room.id, user),
+            project_updated_at: project.project.updated_at,
+        };
+        match state.rooms.repository().create_task_room(change).await {
+            Ok(id) => id,
+            // A second client may have opened this item while we were creating the room.
+            Err(err @ ServerError::Conflict(_)) => load_owned_project(state, project_id, user_id)
+                .await?
+                .work_items
+                .iter()
+                .find(|w| w.id == work_item_id)
+                .and_then(|w| w.task_room_id)
+                .ok_or(err)?,
+            Err(err) => return Err(err),
         }
-        return Ok(Json(handle.snapshot(None).await?));
+    };
+    let handle = require_room(state, room_id).await?;
+    let snap = handle.snapshot(None).await?;
+    require_human_member(&snap.participants, user_id)?;
+    if snap.room.project_id != Some(project_id) || snap.room.work_item_id != Some(work_item_id) {
+        return Err(ServerError::Conflict(
+            "任务群关联已变化，请刷新工单后重新关联。".into(),
+        ));
     }
-
-    let title = format!("{} · {}", project.project.name, item.title);
-    let handle = state
-        .rooms
-        .create_room(title, RoomMode::WorkItem, DEFAULT_TURN_LIMIT, user.user_id)
-        .await?;
-    handle
-        .upsert_participant(room_creator(handle.room_id(), user))
-        .await?;
-    let item_mut = project
-        .work_items
-        .iter_mut()
-        .find(|item| item.id == work_item_id)
-        .ok_or_else(|| invalid_patch(format!("work item {work_item_id} not found")))?;
-    item_mut.task_room_id = Some(handle.room_id());
-    save_updated_snapshot(&state, &mut project).await?;
-    handle
-        .link_project(Some(project_id), Some(work_item_id))
-        .await?;
-
-    // Counts are live room state, not an artifact to pin and repeat in Agent prompts.
+    handle.refresh_upstream().await?;
     Ok(Json(handle.snapshot(None).await?))
 }
 
