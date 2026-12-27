@@ -26,6 +26,19 @@ pub(crate) async fn work_item(state: &AppState, project: &ProjectSnapshot, id: W
     refresh(state, recipients).await;
 }
 
+pub(crate) async fn after_edit(
+    state: &AppState,
+    project: &ProjectSnapshot,
+    id: WorkItemId,
+    cascade: bool,
+) {
+    if cascade {
+        graph(state, project).await;
+    } else {
+        work_item(state, project, id).await;
+    }
+}
+
 pub(crate) async fn graph(state: &AppState, project: &ProjectSnapshot) {
     refresh(
         state,

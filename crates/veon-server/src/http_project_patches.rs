@@ -19,6 +19,7 @@ use crate::http::{AppState, authenticate_headers};
 use crate::http_projects::{
     find_work_item, invalid_patch, load_owned_project, save_updated_snapshot,
 };
+use crate::work_item_prerequisites::{Prerequisites, set_dependencies};
 use crate::work_item_verification::{require_review, update_scope, validate_status};
 
 pub(crate) async fn add_work_item_evidence(
@@ -53,14 +54,19 @@ pub(crate) async fn add_work_item_evidence(
             .unwrap_or(VerificationStatus::Verified),
         created_at: Utc::now(),
     };
+    let prerequisites = Prerequisites::new(&snapshot.work_items);
     let item = find_work_item(&mut snapshot, work_item_id)?;
+    if evidence.verification_status == VerificationStatus::Verified {
+        prerequisites.require(item)?;
+    }
     state.rooms.repository().save_evidence(&evidence).await?;
     if evidence.verification_status == VerificationStatus::Failed {
         require_review(item);
     }
     item.verification_evidences.push(evidence);
+    let cascade = Prerequisites::new(&snapshot.work_items).invalidate(&mut snapshot.work_items);
     save_updated_snapshot(&state, &mut snapshot).await?;
-    crate::project_refresh::work_item(&state, &snapshot, work_item_id).await;
+    crate::project_refresh::after_edit(&state, &snapshot, work_item_id, cascade).await;
     Ok(Json(snapshot.into()))
 }
 
@@ -85,9 +91,7 @@ pub(crate) async fn apply_roadmap_patch(
     }
     let backup = (snapshot.milestones.clone(), snapshot.work_items.clone());
     let mut staged = snapshot;
-    for operation in &req.operations {
-        apply_operation(&mut staged, req.source_decision_id, operation)?;
-    }
+    apply_operations(&mut staged, req.source_decision_id, &req.operations)?;
 
     let patch = RoadmapPatch {
         id: RoadmapPatchId::new(),
@@ -148,6 +152,7 @@ pub(crate) async fn rollback_roadmap_patch(
         item.task_room_id = links.remove(&item.id);
     }
     snapshot.milestones = prev_milestones;
+    Prerequisites::new(&prev_work_items).invalidate(&mut prev_work_items);
     snapshot.work_items = prev_work_items;
     if let Some(target_patch) = snapshot.patches.iter_mut().find(|p| p.id == patch_id) {
         target_patch.rolled_back_at = Some(Utc::now());
@@ -163,6 +168,35 @@ pub(crate) async fn rollback_roadmap_patch(
     }
     crate::project_refresh::graph(&state, &snapshot).await;
     Ok(Json(snapshot.into()))
+}
+
+fn apply_operations(
+    snapshot: &mut ProjectSnapshot,
+    source: DecisionId,
+    operations: &[RoadmapPatchOp],
+) -> Result<(), ServerError> {
+    for operation in operations {
+        apply_operation(snapshot, source, operation)?;
+    }
+
+    // Assess the actual submitted subset as a whole, so operation order cannot
+    // hide the later cancellation or invalidation of a prerequisite.
+    let prerequisites = Prerequisites::new(&snapshot.work_items);
+    for operation in operations {
+        let id = match operation {
+            RoadmapPatchOp::CreateWorkItem(item) => item.id,
+            RoadmapPatchOp::UpdateDependencies { work_item_id, .. }
+            | RoadmapPatchOp::CloseOrCancelWorkItem {
+                work_item_id,
+                cancelled: false,
+                ..
+            } => *work_item_id,
+            _ => continue,
+        };
+        prerequisites.check_progress(find_work_item(snapshot, id)?)?;
+    }
+    prerequisites.invalidate(&mut snapshot.work_items);
+    Ok(())
 }
 
 fn apply_operation(
@@ -230,9 +264,10 @@ fn apply_operation(
             depends_on_work_item_ids,
         } => {
             validate_dependencies(snapshot, Some(*work_item_id), depends_on_work_item_ids)?;
-            find_work_item(snapshot, *work_item_id)?
-                .depends_on_work_item_ids
-                .clone_from(depends_on_work_item_ids);
+            set_dependencies(
+                find_work_item(snapshot, *work_item_id)?,
+                depends_on_work_item_ids.clone(),
+            );
         }
         RoadmapPatchOp::ReassignOwner {
             work_item_id,
@@ -277,6 +312,9 @@ pub(crate) fn validate_dependencies(
     current: Option<WorkItemId>,
     ids: &[WorkItemId],
 ) -> Result<(), ServerError> {
+    if ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+        return Err(invalid_patch("duplicate work item dependency"));
+    }
     for id in ids {
         if current == Some(*id) || !snapshot.work_items.iter().any(|item| item.id == *id) {
             return Err(invalid_patch(format!("invalid work item dependency {id}")));

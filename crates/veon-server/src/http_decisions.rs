@@ -135,7 +135,15 @@ pub(crate) async fn verify_decision(
         if !item.linked_decision_ids.contains(&verified.id) {
             item.linked_decision_ids.push(verified.id);
         }
+        // Room assessments stand on their own. Keep a receipt pending on the
+        // project if its prerequisites did not permit accepting it yet.
+        let cascade = crate::work_item_prerequisites::Prerequisites::new(&project.work_items)
+            .invalidate(&mut project.work_items);
         save_updated_snapshot(&state, &mut project).await?;
+        if cascade {
+            crate::project_refresh::graph(&state, &project).await;
+            return Ok(Json(verified));
+        }
     }
     if let Some(id) = snapshot.room.project_id {
         crate::project_refresh::decision(&state, id, &verified).await;

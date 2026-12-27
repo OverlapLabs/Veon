@@ -2,7 +2,7 @@
 //! current roadmap still matches the post-image of this exact patch.
 use veon_protocol::{Milestone, ProjectSnapshot, RoadmapPatch, WorkItem};
 
-use super::apply_operation;
+use super::apply_operations;
 use crate::error::ServerError;
 
 pub(super) fn check_rollback(
@@ -29,9 +29,8 @@ pub(super) fn check_rollback(
         patches: Vec::new(),
         decisions: current.decisions.clone(),
     };
-    for op in &patch.operations {
-        apply_operation(&mut expected, patch.source_decision_id, op).map_err(|_| conflict())?;
-    }
+    apply_operations(&mut expected, patch.source_decision_id, &patch.operations)
+        .map_err(|_| conflict())?;
     if !matching_milestones(expected.milestones, current.milestones.clone())
         || comparable_items(expected.work_items) != comparable_items(current.work_items.clone())
     {

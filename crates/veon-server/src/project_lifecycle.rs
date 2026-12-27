@@ -13,7 +13,7 @@ use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
 use crate::http_projects::{invalid_patch, save_updated_snapshot, trim};
 use crate::project_access::{Access, load_project};
-use crate::work_item_verification::validate_status;
+use crate::work_item_prerequisites::Prerequisites;
 
 pub(crate) fn date(value: Option<&str>) -> Result<Option<NaiveDate>, ServerError> {
     let Some(raw) = value.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -34,17 +34,13 @@ pub(crate) fn validate_project(snapshot: &ProjectSnapshot) -> Result<(), ServerE
         return Err(invalid_patch("project due date cannot precede start date"));
     }
     if project.status == ProjectStatus::Completed {
+        let prerequisites = Prerequisites::new(&snapshot.work_items);
         let mut active = snapshot
             .work_items
             .iter()
             .filter(|item| item.status != WorkItemStatus::Cancelled)
             .peekable();
-        if active.peek().is_none()
-            || active.any(|item| {
-                item.status != WorkItemStatus::Verified
-                    || validate_status(item, item.status).is_err()
-            })
-        {
+        if active.peek().is_none() || active.any(|item| !prerequisites.accepted(item.id)) {
             return Err(invalid_patch(
                 "completion requires at least one non-cancelled work item and verification of every such item",
             ));

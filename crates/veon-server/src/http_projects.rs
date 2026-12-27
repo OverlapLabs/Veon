@@ -16,6 +16,7 @@ use crate::http::{AppState, authenticate_headers};
 use crate::http_project_patches::validate_dependencies;
 use crate::project_access::{Access, authorize_update, load_project};
 use crate::project_lifecycle::{date, set_blocked_reason, validate_project};
+use crate::work_item_prerequisites::{Prerequisites, set_dependencies};
 use crate::work_item_verification::{manual_signoff, update_scope, validate_status};
 
 pub(crate) async fn list_projects(
@@ -170,11 +171,17 @@ pub(crate) async fn update_work_item(
         validate_dependencies(&snapshot, Some(work_item_id), deps)?;
     }
     let item = find_work_item(&mut snapshot, work_item_id)?;
-    if let Some(evidence) = apply_work_item_updates(item, req, &user)? {
+    let (signoff, check_progress) = apply_work_item_updates(item, req, &user)?;
+    let prerequisites = Prerequisites::new(&snapshot.work_items);
+    if check_progress {
+        prerequisites.check_progress(find_work_item(&mut snapshot, work_item_id)?)?;
+    }
+    let cascade = prerequisites.invalidate(&mut snapshot.work_items);
+    if let Some(evidence) = signoff {
         state.rooms.repository().save_evidence(&evidence).await?;
     }
     save_updated_snapshot(&state, &mut snapshot).await?;
-    crate::project_refresh::work_item(&state, &snapshot, work_item_id).await;
+    crate::project_refresh::after_edit(&state, &snapshot, work_item_id, cascade).await;
     Ok(Json(snapshot.into()))
 }
 
@@ -182,7 +189,10 @@ fn apply_work_item_updates(
     item: &mut WorkItem,
     req: UpdateWorkItemRequest,
     user: &AuthenticatedUser,
-) -> Result<Option<EvidenceRecord>, ServerError> {
+) -> Result<(Option<EvidenceRecord>, bool), ServerError> {
+    let advancing = req
+        .status
+        .is_some_and(|s| s != item.status || s == WorkItemStatus::Verified);
     if let Some(title) = req.title {
         let trimmed = title.trim().to_owned();
         if trimmed.is_empty() {
@@ -205,9 +215,9 @@ fn apply_work_item_updates(
     } else if let Some(owner) = req.owner_user_id {
         item.owner_user_id = Some(owner);
     }
-    if let Some(deps) = req.depends_on_work_item_ids {
-        item.depends_on_work_item_ids = deps;
-    }
+    let dependencies_changed = req
+        .depends_on_work_item_ids
+        .is_some_and(|deps| set_dependencies(item, deps));
     if let Some(effort) = req.effort_estimate {
         item.effort_estimate = trim(Some(effort));
     }
@@ -217,7 +227,14 @@ fn apply_work_item_updates(
     let signoff = req
         .manual_signoff
         .as_deref()
-        .map(|note| manual_signoff(user, note, req.status, scope_changed))
+        .map(|note| {
+            manual_signoff(
+                user,
+                note,
+                req.status,
+                scope_changed || dependencies_changed,
+            )
+        })
         .transpose()?;
     if let Some(evidence) = &signoff {
         item.verification_evidences.push(evidence.clone());
@@ -226,7 +243,7 @@ fn apply_work_item_updates(
         validate_status(item, status)?;
         item.status = status;
     }
-    Ok(signoff)
+    Ok((signoff, advancing || dependencies_changed))
 }
 
 pub(crate) async fn load_owned_project(
