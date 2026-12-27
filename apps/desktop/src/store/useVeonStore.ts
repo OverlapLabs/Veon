@@ -24,10 +24,12 @@ import type {
   ParticipantSummary,
   PreservedTurn,
   Project,
+  RoomLinkReview,
   RoomMessage,
   RoomSnapshotPayload,
   RoomState,
   RoomSummary,
+  RoomUnlinkReview,
   SessionAttachMode,
   StreamingTurnState,
   ThemeMode,
@@ -544,22 +546,36 @@ export function useVeonStore() {
     [storeRoomSnapshot],
   );
 
-  const linkRoomToProject = useCallback(
-    async (projectId: string, roomId: string) => {
-      const snap = await veonClient.linkProjectRoom(projectId, { room_id: roomId });
-      applyRoomSnapshot(snap);
-      return snap;
+  const changeRoomProject = useCallback(
+    async (roomId: string, destination: string | null, change: Promise<RoomSnapshotPayload>) => {
+      try {
+        const saved = await change;
+        applyRoomSnapshot(saved);
+        return saved;
+      } catch (error) {
+        const latest = await veonClient.getRoomSnapshot(roomId).catch(() => null);
+        if (latest) {
+          applyRoomSnapshot(latest);
+          if (latest.room.project_id === destination && !latest.room.work_item_id) return latest;
+        }
+        throw error;
+      }
     },
     [applyRoomSnapshot],
   );
 
+  const linkRoomToProject = useCallback(
+    (projectId: string, roomId: string, expected: RoomLinkReview) =>
+      changeRoomProject(roomId, projectId, veonClient.linkProjectRoom(projectId, {
+        room_id: roomId, expected_link: expected,
+      })),
+    [changeRoomProject],
+  );
+
   const unlinkRoomFromProject = useCallback(
-    async (projectId: string, roomId: string) => {
-      const snap = await veonClient.unlinkProjectRoom(projectId, roomId);
-      applyRoomSnapshot(snap);
-      return snap;
-    },
-    [applyRoomSnapshot],
+    (projectId: string, roomId: string, review: RoomUnlinkReview) =>
+      changeRoomProject(roomId, null, veonClient.unlinkProjectRoom(projectId, roomId, review)),
+    [changeRoomProject],
   );
 
   const refreshRoomStaleness = useCallback(async (roomId: string, contexts?: ContextPacket[]) => {

@@ -27,14 +27,18 @@ import type {
   DecisionRecord,
   Project,
   ProjectSnapshot,
+  RoomLinkReview,
   RoomSnapshotPayload,
   RoomSummary,
+  RoomUnlinkReview,
   UpdateWorkItemRequest,
 } from '../types/protocol';
 import { progressPercent, workItemProgress, type ProgressCounts } from '../utils/workItemProgress';
 import { RoadmapPatchModal } from './RoadmapPatchModal';
 import { WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
 import { WorkItemCard } from './WorkItemCard';
+import { useRoomLinkReview } from './RoomLinkDialog';
+import { roomUnlinkReview } from '../utils/roomLinkReview';
 import {
   hasNewWorkEvidence, type WorkEvidenceDraft, type WorkEvidenceRequest, type WorkEvidenceResult,
 } from '../utils/workItemVerification';
@@ -54,8 +58,8 @@ interface ProjectsViewProps {
   onProjectCreated: (project: Project) => void;
   onRoomSnapshot: (snapshot: RoomSnapshotPayload) => void;
   onRefreshRooms: () => Promise<RoomSummary[]>;
-  onLinkProjectRoom: (projectId: string, roomId: string) => Promise<RoomSnapshotPayload>;
-  onUnlinkProjectRoom: (projectId: string, roomId: string) => Promise<RoomSnapshotPayload>;
+  onLinkProjectRoom: (projectId: string, roomId: string, expected: RoomLinkReview) => Promise<RoomSnapshotPayload>;
+  onUnlinkProjectRoom: (projectId: string, roomId: string, expected: RoomUnlinkReview) => Promise<RoomSnapshotPayload>;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
   onOpenRoom: (roomId: string) => void;
 }
@@ -257,6 +261,12 @@ export function ProjectsView({
     if (!projectId) return;
     return loadSnapshot(projectId);
   };
+
+  function refreshLinks() {
+    void refreshSnapshot();
+    void onRefreshRooms().catch(() => onToast('error', '群聊列表刷新失败，请重试。'));
+  }
+  const link = useRoomLinkReview(selectedProjectId, refreshLinks);
 
   const workItemById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -527,30 +537,45 @@ export function ProjectsView({
 
   const handleLinkExistingRoomToProject = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedProjectId || !selectedRoomToLink || linkingRoom) return;
+    const source = linkableRooms.find((r) => r.id === selectedRoomToLink);
+    if (!selectedProjectId || !snapshot || !source || linkingRoom) return;
+    const expected = await link.review({
+      room: source, fromProject: source.project_id ? projectNameById[source.project_id] : undefined,
+      toProject: snapshot.project,
+    });
+    if (!expected || !visit.active) return;
     setLinkingRoom(true);
     try {
-      const room = await onLinkProjectRoom(selectedProjectId, selectedRoomToLink);
+      const room = await onLinkProjectRoom(selectedProjectId, selectedRoomToLink, expected);
       if (!visit.active) return;
       setSelectedRoomToLink('');
       await refreshSnapshot(selectedProjectId);
       onToast('success', `已将已有群聊「${room.room.title}」关联到当前项目`);
     } catch (err) {
-      onToast('error', `关联群聊失败：${String(err)}`);
+      if (!visit.active) return;
+      refreshLinks();
+      onToast('error', `关联群聊失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setLinkingRoom(false);
     }
   };
 
-  const handleUnlinkRoomFromProject = async (roomId: string) => {
-    if (!selectedProjectId || linkingRoom) return;
+  const handleUnlinkRoomFromProject = async (room: RoomSummary) => {
+    if (!selectedProjectId || !snapshot || linkingRoom) return;
+    const confirmed = await link.review({
+      room, fromProject: snapshot.project.name, fromTask: room.work_item_id ? workItemById[room.work_item_id] : undefined,
+    });
+    if (!confirmed || !visit.active) return;
     setLinkingRoom(true);
     try {
-      await onUnlinkProjectRoom(selectedProjectId, roomId);
+      await onUnlinkProjectRoom(selectedProjectId, room.id, roomUnlinkReview(room));
+      if (!visit.active) return;
       await refreshSnapshot(selectedProjectId);
       onToast('info', '已取消群聊与当前项目的关联');
     } catch (err) {
-      onToast('error', `取消关联失败：${String(err)}`);
+      if (!visit.active) return;
+      refreshLinks();
+      onToast('error', `取消关联失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setLinkingRoom(false);
     }
@@ -1046,7 +1071,7 @@ export function ProjectsView({
                                 type="button"
                                 className="btn btn-ghost btn-sm"
                                 disabled={linkingRoom}
-                                onClick={() => void handleUnlinkRoomFromProject(room.id)}
+                                onClick={() => void handleUnlinkRoomFromProject(room)}
                                 title="取消此群聊与当前项目的关联"
                               >
                                 <Unlink size={13} />
@@ -1095,7 +1120,7 @@ export function ProjectsView({
                     <button
                       className="btn btn-secondary btn-sm"
                       type="submit"
-                      disabled={!selectedRoomToLink || linkingRoom}
+                      disabled={!linkableRooms.some((r) => r.id === selectedRoomToLink) || linkingRoom}
                     >
                       <Link2 size={14} /> 关联已有群聊
                     </button>
@@ -1261,6 +1286,7 @@ export function ProjectsView({
         )}
       </main>
 
+      {link.dialog}
       {access.manage && patchReview && snapshot && snapshot.project.id === selectedProjectId && (
         <RoadmapPatchModal
           decision={patchReview.decision}

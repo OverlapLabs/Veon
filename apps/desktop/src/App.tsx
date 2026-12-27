@@ -290,21 +290,21 @@ export function App() {
                     setDrawerTab('members');
                     setDrawerOpen(true);
                   }}
-                  onLinkProject={async (projectId) => {
+                  onLinkProject={async (projectId, expected) => {
                     try {
-                      await store.linkRoomToProject(projectId, activeSnapshot.room.id);
+                      await store.linkRoomToProject(projectId, activeSnapshot.room.id, expected);
                       const name = projectNameById[projectId] ?? '项目';
-                      store.showToast('success', `已将当前群聊关联到「${name}」`);
+                      store.showToast('success', `「${activeSnapshot.room.title}」已关联到「${name}」`);
                     } catch (err) {
-                      store.showToast('error', `关联项目失败：${String(err)}`);
+                      store.showToast('error', `关联项目失败：${err instanceof Error ? err.message : String(err)}`);
                     }
                   }}
-                  onUnlinkProject={async (projectId) => {
+                  onUnlinkProject={async (projectId, expected) => {
                     try {
-                      await store.unlinkRoomFromProject(projectId, activeSnapshot.room.id);
-                      store.showToast('info', '已取消当前群聊的项目关联');
+                      await store.unlinkRoomFromProject(projectId, activeSnapshot.room.id, expected);
+                      store.showToast('info', `已取消「${activeSnapshot.room.title}」的项目关联`);
                     } catch (err) {
-                      store.showToast('error', `取消项目关联失败：${String(err)}`);
+                      store.showToast('error', `取消项目关联失败：${err instanceof Error ? err.message : String(err)}`);
                     }
                   }}
                   onOpenProject={(projectId) => {

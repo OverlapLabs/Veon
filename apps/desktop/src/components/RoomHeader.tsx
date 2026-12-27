@@ -14,7 +14,9 @@ import {
   Unlink,
   UserPlus,
 } from 'lucide-react';
-import type { Project, RoomSnapshotPayload, StreamingTurnState } from '../types/protocol';
+import type { Project, RoomLinkReview, RoomSnapshotPayload, RoomUnlinkReview, StreamingTurnState } from '../types/protocol';
+import { roomUnlinkReview } from '../utils/roomLinkReview';
+import { useRoomLinkReview } from './RoomLinkDialog';
 import { useDisclosure } from '../utils/useDisclosure';
 import { Avatar, GroupAvatar } from './Avatar';
 
@@ -28,8 +30,8 @@ interface RoomHeaderProps {
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onOpenMembersDrawer: () => void;
-  onLinkProject: (projectId: string) => Promise<void>;
-  onUnlinkProject: (projectId: string) => Promise<void>;
+  onLinkProject: (projectId: string, expected: RoomLinkReview) => Promise<void>;
+  onUnlinkProject: (projectId: string, expected: RoomUnlinkReview) => Promise<void>;
   onOpenProject: (projectId: string | null) => void;
   onInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
@@ -120,6 +122,7 @@ function RoomHeaderContent({
   const isCreator = room.created_by === currentUserId;
 
   const projectMenu = useHeaderMenu();
+  const link = useRoomLinkReview(room.id, onRetry);
   const actions = useHeaderMenu();
   const [linkingProject, setLinkingProject] = useState(false);
 
@@ -134,10 +137,14 @@ function RoomHeaderContent({
     if (linkingProject) return;
     projectMenu.close();
     if (room.project_id === projectId) return;
+    const toProject = choices.find((project) => project.id === projectId);
+    if (projectId && !toProject) return;
+    const expected = await link.review({ room, fromProject: linkedProject?.name, toProject });
+    if (!expected) return;
     setLinkingProject(true);
     try {
-      if (projectId) await onLinkProject(projectId);
-      else if (room.project_id) await onUnlinkProject(room.project_id);
+      if (projectId) await onLinkProject(projectId, expected);
+      else if (room.project_id) await onUnlinkProject(room.project_id, roomUnlinkReview(room));
     } finally {
       setLinkingProject(false);
     }
@@ -157,6 +164,12 @@ function RoomHeaderContent({
       <div className="room-header-identity" data-tauri-drag-region>
         <div className="room-header-title" data-tauri-drag-region>
           <h2 data-tauri-drag-region title={room.title}>{room.title}</h2>
+          {room.project_id && !linkedProject && (
+            <span className="room-project-trigger linked" role="note" aria-label="已关联项目，正式决策会共享"
+              title="已关联项目。项目成员可查看正式决策，聊天内容仍限群内。">
+              <FolderKanban size={12} /><span>已关联项目</span>
+            </span>
+          )}
           {(linkedProject || canRelink) && <div className="room-project-picker" {...projectMenu.root}>
             <button
               type="button"
@@ -332,6 +345,7 @@ function RoomHeaderContent({
           </div>
         )}
       </div>
+      {link.dialog}
     </header>
   );
 }
