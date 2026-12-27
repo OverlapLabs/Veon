@@ -294,6 +294,8 @@ export function App() {
               <>
                 <RoomHeader
                   snapshot={activeSnapshot}
+                  openState={store.roomOpenState}
+                  onRetry={() => void store.openRoom(activeSnapshot.room.id)}
                   projects={store.projects}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
@@ -418,6 +420,18 @@ export function App() {
                   }}
                 />
               </>
+            ) : store.activeRoomId ? (
+              <div className="empty-state">
+                {store.roomOpenState === 'unavailable' ? (
+                  <>
+                    <h3 role="alert">暂时无法打开群聊</h3>
+                    <button type="button" className="btn btn-secondary"
+                      onClick={() => void store.openRoom(store.activeRoomId!)}>
+                      重新加载
+                    </button>
+                  </>
+                ) : <span role="status">正在打开群聊…</span>}
+              </div>
             ) : (
               <div className="empty-state">
                 <div className="empty-icon-circle">
@@ -538,11 +552,13 @@ export function App() {
           projects={managedProjects}
           onCreate={async (request) => {
             await store.createRoom(request);
+            setDrawerOpen(false);
             setSelectedAgentId(null);
             setSection('chats');
           }}
           onJoin={async (token) => {
             await store.joinRoomByInvite(token);
+            setDrawerOpen(false);
             setSelectedAgentId(null);
             setSection('chats');
           }}

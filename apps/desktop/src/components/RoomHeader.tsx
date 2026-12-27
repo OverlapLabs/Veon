@@ -1,4 +1,5 @@
 import { projectAccess } from '../utils/projectAccess';
+import type { RoomOpenState } from '../utils/roomEntry';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Archive,
@@ -19,6 +20,8 @@ import { Avatar, GroupAvatar } from './Avatar';
 
 interface RoomHeaderProps {
   snapshot: RoomSnapshotPayload;
+  openState: RoomOpenState;
+  onRetry: () => void;
   projects: Project[];
   streaming: StreamingTurnState | null;
   currentUserId: string;
@@ -93,6 +96,8 @@ export function RoomHeader(props: RoomHeaderProps) {
 
 function RoomHeaderContent({
   snapshot,
+  openState,
+  onRetry,
   projects,
   streaming,
   currentUserId,
@@ -233,7 +238,11 @@ function RoomHeaderContent({
         </div>
         <div className="room-header-sub" data-tauri-drag-region>
           <i className={`status-dot${!isArchived && (streaming || liveAgents.length) ? '' : ' offline'}`} />
-          {!isArchived && streaming ? (
+          {openState === 'unavailable' || openState === 'subscription_failed' ? (
+            <button className="room-sync-retry" type="button" onClick={onRetry}>
+              {openState === 'unavailable' ? '刷新失败' : '实时同步中断'} · 重试
+            </button>
+          ) : !isArchived && streaming ? (
             <span className="room-turn-status" data-tauri-drag-region>
               发言中 {streaming.round_index}/{streaming.round_limit} · 只读
             </span>

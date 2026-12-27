@@ -2212,6 +2212,14 @@ code {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.room-sync-retry {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--status-amber-text);
+  font-size: inherit;
+}
+.room-sync-retry:hover { text-decoration: underline; }
 
 .header-roster {
   display: flex;

@@ -1,3 +1,5 @@
+export type RoomOpenState = 'loading' | 'unavailable' | 'subscription_failed' | 'ready';
+
 export function roomEntryError(tab: 'create' | 'join', err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   if (tab === 'join') {

@@ -1,4 +1,5 @@
 import type { MentionDraft } from '../utils/draftMentions';
+import type { RoomOpenState } from '../utils/roomEntry';
 import { mergeRoomDecisions } from '../utils/draftReview';
 import { mergeCheckpoints } from '../utils/round';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -117,6 +118,8 @@ export function useVeonStore() {
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [snapshots, setSnapshots] = useState<Record<string, RoomSnapshotPayload>>({});
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [roomOpenState, setRoomOpenState] = useState<RoomOpenState>('ready');
+  const openRequest = useRef(0);
   const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
   const [draftsByRoom, setDraftsByRoom] = useState<Record<string, RoomDraft>>({});
   const [streamingByRoom, setStreamingByRoom] = useState<Record<string, RoomStreamingMap>>({});
@@ -602,19 +605,30 @@ export function useVeonStore() {
   );
 
   const openRoom = useCallback(
-    async (roomId: string) => {
+    async (roomId: string, initial?: RoomSnapshotPayload) => {
+      const request = ++openRequest.current;
       setActiveRoomId(roomId);
-      setUnreadByRoom((prev) => ({ ...prev, [roomId]: 0 }));
+      setRoomOpenState('loading');
+      let snapshot = initial;
       try {
-        const snapshot = await veonClient.getRoomSnapshot(roomId);
-        storeRoomSnapshot(snapshot);
-        void refreshRoomStaleness(roomId, snapshot.contexts);
+        snapshot ??= await veonClient.getRoomSnapshot(roomId);
+      } catch {
+        if (request === openRequest.current) setRoomOpenState('unavailable');
+        return;
+      }
+      if (request !== openRequest.current) return;
+      applyRoomSnapshot(snapshot);
+      setUnreadByRoom((prev) => ({ ...prev, [roomId]: 0 }));
+      void refreshRoomStaleness(roomId, snapshot.contexts);
+      // Creation and membership have already been committed. Retrying must only reopen the room.
+      try {
         await veonClient.subscribeRoom(roomId, null);
-      } catch (err) {
-        showToast('error', `加载群聊失败：${String(err)}`);
+        if (request === openRequest.current) setRoomOpenState('ready');
+      } catch {
+        if (request === openRequest.current) setRoomOpenState('subscription_failed');
       }
     },
-    [refreshRoomStaleness, showToast, storeRoomSnapshot],
+    [applyRoomSnapshot, refreshRoomStaleness],
   );
 
   const handleWsEnvelope = useCallback(
@@ -1099,6 +1113,8 @@ export function useVeonStore() {
     setProjectsLoading(false);
     setProjectsLoaded(false);
     setSnapshots({});
+    openRequest.current += 1;
+    setRoomOpenState('ready');
     setActiveRoomId(null);
     setUnreadByRoom({});
     setDraftsByRoom({});
@@ -1110,14 +1126,11 @@ export function useVeonStore() {
   const createRoom = useCallback(
     async (request: CreateRoomRequest) => {
       const snap = await veonClient.createRoom(request);
-      setRooms((prev) => [snap.room, ...prev.filter((r) => r.id !== snap.room.id)]);
-      storeRoomSnapshot(snap);
-      setActiveRoomId(snap.room.id);
-      await veonClient.subscribeRoom(snap.room.id, null);
+      void openRoom(snap.room.id, snap);
       showToast('success', `已创建群聊「${snap.room.title}」`);
       return snap;
     },
-    [showToast, storeRoomSnapshot],
+    [openRoom, showToast],
   );
 
   const joinRoomByInvite = useCallback(
@@ -1126,14 +1139,11 @@ export function useVeonStore() {
         invite_token: inviteToken.trim(),
         display_name: displayName?.trim() || undefined,
       });
-      setRooms((prev) => [snap.room, ...prev.filter((r) => r.id !== snap.room.id)]);
-      storeRoomSnapshot(snap);
-      setActiveRoomId(snap.room.id);
-      await veonClient.subscribeRoom(snap.room.id, null);
+      void openRoom(snap.room.id, snap);
       showToast('success', `已加入群聊「${snap.room.title}」`);
       return snap;
     },
-    [showToast, storeRoomSnapshot],
+    [openRoom, showToast],
   );
 
   const archiveRoom = useCallback(
@@ -1283,6 +1293,7 @@ export function useVeonStore() {
     projectsLoaded,
     snapshots,
     activeRoomId,
+    roomOpenState,
     activeSnapshot,
     activeDraft,
     activeStreaming,
