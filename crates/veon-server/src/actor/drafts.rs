@@ -213,6 +213,7 @@ impl RoomActor {
         let mut record = self
             .reviewed_draft(decision_id, request.expected_revision)?
             .clone();
+        super::governance::check_reviewers(&self.summary, &record)?;
         self.check_discussion_review(
             request
                 .discussion_review

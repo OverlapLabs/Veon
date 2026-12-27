@@ -22,6 +22,26 @@ pub(super) fn same_review_terms(before: &DecisionRecord, after: &DecisionRecord)
         && before.supersedes_decision_id == after.supersedes_decision_id
 }
 
+/// Policies may change after a draft was saved. Newly required reviewers change
+/// its terms, so let the author save a new revision before collecting signatures.
+pub(super) fn check_reviewers(
+    room: &RoomSummary,
+    draft: &DecisionRecord,
+) -> Result<(), ServerError> {
+    let required = room
+        .governance_policy
+        .matched_required_reviewers(draft.decision_kind, &draft.referenced_files);
+    if required
+        .iter()
+        .any(|id| !draft.required_approver_user_ids.contains(id))
+    {
+        return Err(ServerError::Conflict(
+            "群会签规则已变化，请刷新并保存草案后重新会签。".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn check_confirm_authorization(
     room: &RoomSummary,
     participants: &[ParticipantSummary],
@@ -67,6 +87,7 @@ pub(super) fn check_confirm_authorization(
         ));
     }
 
+    check_reviewers(room, decision)?;
     let missing_approvers: Vec<_> = decision
         .required_approver_user_ids
         .iter()

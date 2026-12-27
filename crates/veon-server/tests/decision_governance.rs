@@ -594,3 +594,68 @@ async fn late_objections_require_review_without_revoking_unchanged_signatures() 
     assert_eq!(room.snapshot(None).await?.checkpoints.len(), 2);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_new_mandatory_reviewer_requires_resaving_before_cosigning_or_confirming() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let (joined, reviewer, _) = setup_governed_room_with_agent(&client, &base).await?;
+    let id = joined.room.id;
+    let url = format!("{base}/api/v1/rooms/{id}");
+    let author = "dev:lin:Lin";
+    let mut body = json!({"content":"Use cursors", "decision_kind":"api_contract",
+        "referenced_files":["./apps/desktop/src/feed.ts"]});
+    let save = |data: &serde_json::Value| {
+        client
+            .post(format!("{url}/decisions/draft"))
+            .bearer_auth(author)
+            .json(data)
+            .send()
+    };
+    let initial: DecisionRecord = save(&body).await?.error_for_status()?.json().await?;
+    assert_eq!(initial.required_approver_user_ids.len(), 0);
+    client.patch(format!("{url}/governance")).bearer_auth(author)
+        .json(&json!({"governance_policy":{
+            "decision_type_rules":[{"decision_kind":"api_contract","required_approver_user_ids":[reviewer]}],
+            "codeowner_rules":[{"path_prefix":"./desktop/src/","required_reviewer_user_ids":[reviewer]}]
+        }}))
+        .send().await?.error_for_status()?;
+    let action = |name, user| {
+        client
+            .post(format!("{url}/decisions/{}/{name}", initial.id))
+            .bearer_auth(user)
+            .send()
+    };
+    assert_eq!(
+        action("approve", "dev:zhou:Zhou").await?.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        action("confirm", author).await?.status(),
+        StatusCode::CONFLICT
+    );
+    let room = state.rooms.get_room(id).await?.context("missing room")?;
+    let untouched = room.snapshot(None).await?;
+    assert_eq!(untouched.checkpoints.len(), 0);
+    assert_eq!(untouched.decisions, std::slice::from_ref(&initial));
+    body["decision_id"] = json!(initial.id);
+    body["expected_revision"] = json!(initial.draft_revision);
+    let revised: DecisionRecord = save(&body).await?.error_for_status()?.json().await?;
+    assert_eq!(revised.draft_revision, initial.draft_revision + 1);
+    assert_eq!(revised.required_approver_user_ids, [reviewer]);
+    assert_eq!(revised.approved_by_user_ids.len(), 0);
+    assert_eq!(
+        action("confirm", author).await?.status(),
+        StatusCode::FORBIDDEN
+    );
+    action("approve", "dev:zhou:Zhou")
+        .await?
+        .error_for_status()?;
+    let confirmed: DecisionRecord = action("confirm", author)
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(confirmed.status, DecisionStatus::Confirmed);
+    Ok(())
+}
