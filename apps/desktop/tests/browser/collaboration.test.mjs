@@ -316,6 +316,15 @@ test('adopt and deliver keeps a single original-session receipt after reopening'
   const view = button(p.locator('.feishu-decision-card'), '详情');
   await view.click();
   const work = p.getByRole('region', {name:'我的分工'});
+  const checkActionRow = async () => {
+    const row = work.locator('.handoff-actions').first();
+    await row.waitFor();
+    const tops = await row.locator('button').evaluateAll((buttons) =>
+      buttons.map((button) => Math.round(button.getBoundingClientRect().top + button.offsetHeight / 2)));
+    assert.equal(tops.length, 3);
+    assert.equal(new Set(tops).size, 1, 'the compact drawer must keep the icon and both actions on one line');
+  };
+  await checkActionRow();
   await button(work, '采纳并带回').click();
   await work.getByText('原会话已接收', {exact:true}).waitFor();
   const ack = (await snapshot()).decisions[0].acks[0];
@@ -324,6 +333,7 @@ test('adopt and deliver keeps a single original-session receipt after reopening'
   await button(p, '收起群信息').click();
   await view.click();
   await work.getByText('原会话已接收', {exact:true}).waitFor();
+  await checkActionRow();
   assert.equal(await button(work, '采纳并带回').count(), 0);
   assert.equal(await p.evaluate(() => window.traceCalls.filter((c) => c === 'send_local_handoff').length), 1);
 });

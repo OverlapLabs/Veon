@@ -7026,6 +7026,7 @@ ul.evidence-list {
 .decision-more { display: grid; gap: 3px; margin-top: 6px; }
 .decision-more .btn { justify-content: flex-start; }
 .my-handoff {
+  container: handoff / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 7px;
@@ -7050,6 +7051,10 @@ ul.evidence-list {
 .handoff-task b { color: var(--text-primary); }
 .handoff-task + .handoff-task { border-top: 1px solid var(--border-subtle); padding-top: 5px; }
 .handoff-actions .icon-btn { margin-left: auto; width: 26px; height: 26px; }
+@container handoff (max-width: 236px) {
+  .handoff-actions:has(.icon-btn) .btn { padding-inline: 8px; }
+  .handoff-actions:has(.icon-btn) .btn > svg { display: none; }
+}
 .handoff-history-item { padding-block: 5px; }
 .handoff-history-item > div { padding: 3px 4px 0; }
 .handoff-history-item + .handoff-history-item { border-top: 1px solid var(--border-subtle); }
