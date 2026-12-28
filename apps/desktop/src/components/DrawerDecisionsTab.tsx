@@ -144,7 +144,7 @@ export function DrawerDecisionsTab({
       {!isArchived && (!reviewId || reviewId !== expandedId) && (
         <div className="decision-tools">
           <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpenDraftModal()}>
-            <Plus size={13} /> 起草决策
+            <Plus size={13} /> 起草结论
           </button>
           {desktop && (
             <button type="button" className="btn btn-ghost btn-sm" aria-expanded={settingsOpen}
@@ -178,7 +178,7 @@ export function DrawerDecisionsTab({
 
       {decisions.length === 0 ? (
         <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-          <p style={{ margin: 0 }}>暂无决策</p>
+          <p style={{ margin: 0 }}>暂无结论</p>
         </div>
       ) : (
         [...decisions].reverse().map((d) => {
@@ -405,7 +405,7 @@ export function DrawerDecisionsTab({
                 </div>}
 
                 {isEffective && !isArchived && !verifying && moreId === d.id && (
-                  <div className="decision-more" role="group" aria-label="更多决策操作">
+                  <div className="decision-more" role="group" aria-label="更多结论操作">
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
@@ -415,7 +415,8 @@ export function DrawerDecisionsTab({
                       <GitBranchPlus size={12} />
                       <span>{amendment ? '继续修订' : '修订'}</span>
                     </button>
-                    {!waiting && !hasForm && <button
+                    {!waiting && !hasForm && (d.agent_actions.length > 0 || d.evidences.length > 0
+                      || d.verification_status !== 'unknown' || !!room.project_id) && <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={Boolean(busyKey)}

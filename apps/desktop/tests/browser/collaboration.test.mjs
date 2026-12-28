@@ -3,7 +3,7 @@ import test from 'node:test';
 import { button, workspace } from './workspace.mjs';
 
 async function startDraft(page) {
-  await page.getByTitle('整理小结、提炼决策与查看草案').click();
+  await page.getByTitle('整理小结、提炼结论与查看草案').click();
   await button(page, '手动起草').click();
   const draft = page.getByRole('dialog');
   await draft.getByLabel('标题', { exact: true }).fill('分页约定');
@@ -17,7 +17,7 @@ test('a discussion can end privately without a decision, checkpoint or project',
   await page.getByLabel('群聊消息', { exact: true }).fill('先讨论可行性。');
   await button(page, '发送消息').click();
   await page.getByRole('log').getByText('先讨论可行性。').waitFor();
-  await page.getByTitle('整理小结、提炼决策与查看草案').click();
+  await page.getByTitle('整理小结、提炼结论与查看草案').click();
   await button(page, '整理小结').click();
   const summary = page.getByRole('dialog', { name: '讨论小结' });
   await button(summary, '编辑').click();
@@ -38,6 +38,27 @@ test('a discussion can end privately without a decision, checkpoint or project',
   assert.equal(state.decisions.length, 0);
   assert.equal(state.checkpoints.length, 0);
   assert.doesNotMatch(JSON.stringify(state.messages), /未定案的个人想法|仅在这里分析/);
+});
+
+test('a room conclusion is directly available to both people without creating work', async (t) => {
+  const { login, snapshot } = await workspace(t);
+  const [lin, zhou] = await Promise.all([login('lin'), login('zhou')]);
+  const draft = await startDraft(lin);
+  assert.equal(await button(draft, '添加分工').count(), 0);
+  assert.doesNotMatch(await draft.innerText(), /工单|会签|验收|项目|分工/);
+  await button(draft,'确认结论').click();
+  for (const page of [lin, zhou]) {
+    const card = page.locator('.feishu-decision-card');
+    await card.getByText('分页约定', {exact:true}).waitFor();
+    await button(card, '带回我的 Agent').click();
+    const take = page.getByRole('dialog', { name: '带回我的 Agent' });
+    await button(take, '取消').click();
+    assert.equal(await page.locator('.turn-activity-pill').count(), 0);
+  }
+  const state = await snapshot();
+  assert.deepEqual(state.decisions[0].agent_actions, []);
+  assert.deepEqual(state.decisions[0].acks, []);
+  assert.notEqual(state.room.state, 'archived');
 });
 
 test('a delayed draft save cannot publish after reconnect or escape to another login', { timeout: 30000 }, async (t) => {
@@ -96,6 +117,7 @@ test('a lost publication response, personal adoption and verification never dupl
   }
   const [author, peer] = await Promise.all([login('lin'), login('zhou')]);
   const draft = await startDraft(author);
+  await draft.locator('.draft-extra > summary').click();
   for (const [index, agent] of agents.entries()) {
     await button(draft, '添加分工').click();
     await draft.getByLabel('分工 ' + (index + 1) + ' 负责人').selectOption(agent.id);
@@ -168,11 +190,12 @@ test('a reviewer can recover a lost signature without saving over the author', a
   const [author, peer] = await Promise.all([login('lin'), login('zhou')]);
   for (const page of [author, peer]) {
     await button(page, '查看群信息').click();
-    await page.getByTitle('决策与证据').click();
+    await page.getByTitle('结论与草案').click();
   }
-  await button(author, '起草决策').click();
+  await button(author, '起草结论').click();
   const editing = author.getByRole('dialog');
   await editing.getByLabel('结论', { exact: true }).fill('确认游标类型');
+  await editing.locator('.draft-extra > summary').click();
   await editing.locator('summary').filter({ hasText: '会签设置' }).click();
   await button(editing, '周明').click();
   await button(editing, '保存草案').click();
@@ -212,6 +235,7 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
   const { login, snapshot } = await workspace(t);
   const [a, p] = await Promise.all([login('lin'), login('zhou')]);
   const d = await startDraft(a);
+  await d.locator('.draft-extra > summary').click();
   for (const [i, title] of ['后端分页', '前端验证'].entries()) {
     await button(d, '添加分工').click();
     await d.getByLabel('分工 ' + (i + 1) + ' 负责人').selectOption({ label: '周明' });
@@ -291,6 +315,7 @@ test('adopt and deliver keeps a single original-session receipt after reopening'
   await p.locator('.room-header').getByText(/1 个 Agent/).waitFor();
   const a = await login('lin');
   const d = await startDraft(a);
+  await d.locator('.draft-extra > summary').click();
   await button(d, '添加分工').click();
   await d.getByLabel('分工 1 负责人').selectOption(ag.id);
   await d.getByLabel('分工 1 任务').fill('确认末页返回值');
@@ -342,16 +367,17 @@ test('personal work can stay in the room without a roadmap item or an agent invi
   const { login, snapshot } = await workspace(t);
   const page = await login('lin');
   const d = await startDraft(page);
+  await d.locator('.draft-extra > summary').click();
   await button(d, '添加分工').click();
   await d.getByLabel('分工 1 负责人').selectOption({label:'我本人 · 林夕'});
   await d.getByLabel('分工 1 任务').fill('手动核对');
   const terms = d.locator('.assignment-terms summary');
   await terms.click();
   await d.getByLabel('分工 1 改动边界').fill('仅核对第一页');
-  await d.getByRole('checkbox', { name: /生成路线图/ }).uncheck();
+  assert.equal(await d.getByRole('checkbox', { name: /生成路线图/ }).count(), 0);
   await terms.click();
   await terms.getByText(/仅核对第一页/).waitFor();
-  assert.match(await terms.innerText(), /不建工单/);
+  assert.doesNotMatch(await terms.innerText(), /工单/);
   await button(d, '确认结论').click();
   await d.waitFor({state:'hidden'});
   await page.getByTitle('展开我的待办').filter({hasText:'我的分工'}).waitFor();

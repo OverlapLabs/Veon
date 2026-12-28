@@ -34,19 +34,20 @@ export function RoundTools({
         className={`tool-btn${open ? ' active-blue' : ''}`}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        title="整理小结、提炼决策与查看草案"
+        title="整理小结、提炼结论与查看草案"
+        aria-label="整理讨论"
         onClick={() => {
           if (!open) onOpen();
           toggle();
         }}
       >
         <ListChecks size={16} />
-        <span>决策</span>
+        <span>整理讨论</span>
         {longRound && <small>本轮 {messages.length} 条</small>}
         <ChevronUp size={12} />
       </button>
       {open && (
-        <div id={panelId} className="feishu-dropdown" role="group" aria-label="决策与检查点">
+        <div id={panelId} className="feishu-dropdown" role="group" aria-label="整理讨论">
           <div className="dropdown-section-label" title={messages.length ? `提炼方式 · ${decisionTarget}` : undefined}>
             {messages.length ? `本轮 ${messages.length} 条讨论 · ${decisionTarget}` : '本轮暂无讨论'}
           </div>
@@ -56,7 +57,7 @@ export function RoundTools({
           </button>
           <button type="button" className="feishu-dropdown-item" disabled={!messages.length}
             onClick={() => { close(); onDraft(true); }}>
-            <Sparkles size={15} />提炼本轮决策
+            <Sparkles size={15} />提炼本轮结论
           </button>
           <button type="button" className="feishu-dropdown-item"
             onClick={() => { close(); onDraft(false, text.trim()); }}>
@@ -65,7 +66,7 @@ export function RoundTools({
           <div className="dropdown-divider" />
           <button type="button" className="feishu-dropdown-item"
             onClick={() => { close(); onDecisions(); }}>
-            <ListChecks size={15} />查看决策{count > 0 && ` · ${count} 份草案`}
+            <ListChecks size={15} />查看结论{count > 0 && ` · ${count} 份草案`}
           </button>
           <button type="button" className="feishu-dropdown-item"
             onClick={() => { close(); onCheckpoints(); }}>

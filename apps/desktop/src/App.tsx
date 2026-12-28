@@ -515,6 +515,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     store.retryBackgroundL0Summary(activeSnapshot.room.id, agent)
                   }
                   onInspectDecisions={openDecisions}
+                  onTakeDecision={handleTakeDecision}
                   onOpenInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={handleReplyToMessage}

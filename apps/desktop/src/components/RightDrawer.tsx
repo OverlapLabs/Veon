@@ -233,10 +233,10 @@ export function RightDrawer({
           type="button"
           className={`drawer-tab${tab === 'decisions' ? ' active' : ''}`}
           aria-pressed={tab === 'decisions'}
-          title="决策与证据"
+          title="结论与草案"
           onClick={() => onSelectTab('decisions')}
         >
-          决策 ({decisions.length})
+          结论 ({decisions.length})
         </button>
       </div>
 

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowDownToLine,
+  ArrowUpRight,
   ArrowLeft,
   AtSign,
   BookmarkCheck,
@@ -30,6 +31,7 @@ import type {
   Checkpoint,
   ContextPacket,
   ContextStalenessReport,
+  DecisionRecord,
   MessageAttachment,
   ParticipantSummary,
   PreservedTurn,
@@ -89,6 +91,7 @@ interface MessageFeedProps {
   onInspectContext: () => void;
   onRetryL0Summary?: (agent: ParticipantSummary) => void;
   onInspectDecisions: (id?: string, review?: boolean, participantId?: string) => void;
+  onTakeDecision: (decision: DecisionRecord) => void;
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary, message?: RoomMessage) => void;
@@ -220,6 +223,7 @@ export function MessageFeed({
   onInspectContext,
   onRetryL0Summary,
   onInspectDecisions,
+  onTakeDecision,
   onOpenInviteTeammate,
   onOpenInviteAgent,
   onReplyToAgent,
@@ -1341,7 +1345,7 @@ export function MessageFeed({
                 {linkedDecision ? (
                   <DecisionProgress decision={linkedDecision} signoffs={handoffSignoffs(linkedDecision, participants, isArchived)} />
                 ) : (
-                  <span className="decision-badge"><CheckCircle2 size={14} />群决策</span>
+                  <span className="decision-badge"><CheckCircle2 size={14} />群结论</span>
                 )}
                 {successor && (
                   <button type="button" className="btn btn-ghost btn-sm"
@@ -1352,7 +1356,7 @@ export function MessageFeed({
                 <button type="button" className="btn btn-ghost btn-sm"
                   disabled={!linkedDecision && Boolean(msg.decision_id)}
                   onClick={() => onInspectDecisions(linkedDecision?.id)}>
-                  {linkedDecision ? '详情' : msg.decision_id ? '同步中' : '决策列表'}
+                  {linkedDecision ? '详情' : msg.decision_id ? '同步中' : '结论列表'}
                 </button>
               </div>
               {linkedDecision?.status === 'superseded' ? (
@@ -1361,9 +1365,17 @@ export function MessageFeed({
                   <div className="msg-text"><MarkdownMessage text={msg.content} participantNames={participantNames} /></div>
                 </details>
               ) : (
-                <div className="msg-text" style={{ fontWeight: 500 }}>
+                <div className="msg-text">
+                  {linkedDecision?.title && !msg.content.startsWith(linkedDecision.title)
+                    && <strong className="conclusion-title">{linkedDecision.title}</strong>}
                   <MarkdownMessage text={msg.content} participantNames={participantNames} />
                 </div>
+              )}
+              {linkedDecision?.status === 'confirmed' && !successor && !selectedIds && (
+                <button type="button" className="btn btn-ghost btn-sm take-conclusion"
+                  onClick={() => onTakeDecision(linkedDecision)} title="核对结论和私人补充，选择自己的会话">
+                  <ArrowUpRight size={14} />带回我的 Agent
+                </button>
               )}
               {linkedDecision?.status === 'confirmed' && !successor && !isArchived && (
                 <AssignmentSummary snapshot={snapshot} decision={linkedDecision} currentUserId={currentUserId}
@@ -1380,17 +1392,10 @@ export function MessageFeed({
                 onToggleExpand={() => toggleCard(msg.id)}
               />
               {!isArchived && !selectedIds && hasDecisionProposalHint(msg.content) && (
-                <div className="agent-propose-decision-cta">
-                  <Sparkles size={13} />
-                  <span>Agent 建议收敛定案</span>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => onSelectDecisionSource([msg])}
-                  >
-                    进入结构化草案审阅
-                  </button>
-                </div>
+                <button type="button" className="btn btn-ghost btn-sm take-conclusion"
+                  onClick={() => onSelectDecisionSource([msg])}>
+                  <Sparkles size={13} />提炼为结论
+                </button>
               )}
               {hasAttachments && renderAttachments(msg, attachments)}
             </>

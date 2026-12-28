@@ -133,6 +133,7 @@ export function DecisionDraftModal({
     seed.existingDecision?.agent_actions ?? [],
   );
   const [invitations, setInvitations] = useState<string[]>([]);
+  const [suggestedActions, setSuggestedActions] = useState<AgentActionItem[]>([]);
   const [inviteReset, setInviteReset] = useState(false);
   const [chosenReviewers, setChosenReviewers] = useState(seed.existingDecision?.required_approver_user_ids ?? []);
   const { required: requiredApprovers, reasons } = decisionReviewers(
@@ -273,8 +274,12 @@ export function DecisionDraftModal({
       setAllFiles(Array.from(new Set([...allFiles, ...synth.referenced_files])));
       setSelectedFiles(synth.referenced_files);
       setRejectedOptions(synth.rejected_options);
-      changeAssignments(synth.agent_actions);
-      setOriginal((previous) => ({ ...previous, editKey: draftEditKey(synth) }));
+      // Standalone conclusions never turn AI suggestions into people's tasks by default.
+      const optional = !room.project_id && !decisionId && !baseId;
+      const actions = optional ? [] : synth.agent_actions;
+      setSuggestedActions(optional ? synth.agent_actions.map((a) => ({ ...a, track_in_roadmap: false })) : []);
+      changeAssignments(actions);
+      setOriginal((previous) => ({ ...previous, editKey: draftEditKey({ ...synth, agent_actions: actions }) }));
       setAiProvenance(synth.ai_provenance);
       setFallbackNote(synth.ai_provenance.synthesizer === 'local_runner'
         ? reason || `${target} 未返回可用草案` : '');
@@ -325,7 +330,7 @@ export function DecisionDraftModal({
   }
 
   const saveDraft = async (forConfirmation: boolean) => {
-    if (!content.trim()) throw new Error('决策核心结论不能为空');
+    if (!content.trim()) throw new Error('请填写结论');
     const draft = await recovery.submit({
       kind: 'save', request, forConfirmation, known: new Set(snapshot.decisions.map((d) => d.id)),
     }, () => veonClient.upsertDecisionDraft(room.id, request));
@@ -340,7 +345,7 @@ export function DecisionDraftModal({
     try {
       const draft = await saveDraft(false);
       if (!draft) return;
-      onToast('success', '已保存结构化决策草案');
+      onToast('success', '已保存结论草案');
       onClose(draft.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -439,9 +444,9 @@ export function DecisionDraftModal({
     >
       <div className="modal-card modal-card-wide">
         <div className="modal-head" inert={close.confirming}>
-          <h3 id="draft-title">{baseId ? '修订决策' : decisionId ? '审阅决策' : '起草决策'}</h3>
+          <h3 id="draft-title">{baseId ? '修订结论' : decisionId ? '审阅结论' : '起草结论'}</h3>
           <div className="draft-tools">
-            <button
+            {canSynthesize && <button
               type="button"
               className="btn btn-secondary btn-sm"
               title={reason ? `${reason}，使用本地规则` : `使用 ${target} 只读提炼，可在群信息的成员页更换`}
@@ -457,7 +462,7 @@ export function DecisionDraftModal({
               <Sparkles size={13} />
               {canSynthesize && !synthesizing && <span className="draft-target">{target}</span>}
               <span>{synthesizing ? '提炼中…' : seed.anchors ? '提炼所选消息' : '提炼本轮'}</span>
-            </button>
+            </button>}
             <button
               type="button"
               className="icon-btn"
@@ -525,9 +530,6 @@ export function DecisionDraftModal({
               </ul>
             </details>
           )}
-          {!canSynthesize && !decisionId && !baseId && (
-            <p className="draft-empty">本轮暂无讨论，可直接填写决策。</p>
-          )}
           {!synthesizing && aiProvenance && (
             <details className="draft-source">
               <summary>
@@ -559,11 +561,24 @@ export function DecisionDraftModal({
               rows={4}
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="明确最终采用的方案、API / 数据模型契约和核心约束…"
+              placeholder="写下大家同意的做法、原因和仍需确认的事"
             />
           </div>
 
-          <DecisionAssignments currentUserId={currentUserId} actions={agentActions} participants={participants}
+          <details className="draft-section draft-extra" open={Boolean(issue || unavailable >= 0 || agentActions.length || requiredApprovers.length)}>
+            <summary>
+              更多选项
+              {agentActions.length > 0 && ` · ${agentActions.length} 项分工`}
+              {requiredApprovers.length > 0 && ` · ${requiredApprovers.length} 人会签`}
+              {rejectedOptions.length > 0 && ` · ${rejectedOptions.length} 项未采纳`}
+              {selectedFiles.length > 0 && ` · ${selectedFiles.length} 个文件`}
+              {suggestedActions.length > 0 && ' · 有建议分工'}
+            </summary>
+          {suggestedActions.length > 0 && <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+            changeAssignments([...agentActions, ...suggestedActions]);
+            setSuggestedActions([]);
+          }}>填入 {suggestedActions.length} 项建议分工供核对</button>}
+          <DecisionAssignments projectLinked={!!room.project_id} currentUserId={currentUserId} actions={agentActions} participants={participants}
             inferred={inferredSet.has('agent_actions')}
             targets={canConfirm || (canEmergencyOverride && emergencyOpen) ? targets : []}
             invited={invited} reset={inviteReset} onChange={changeAssignments}
@@ -753,6 +768,7 @@ export function DecisionDraftModal({
               </div>
             )}
           </details>
+          </details>
           {!isSingleHuman && !isDriOrDelegate && <p>由 {nameForUser(driUserId)} 或代理人确认</p>}
         </fieldset>
 
@@ -775,7 +791,8 @@ export function DecisionDraftModal({
               {notice && !stale && !error && <div role="status">{notice}</div>}
               {canConfirm && !stale && !issue && unavailable < 0 && !answering && !updates.pending && (
                 <div>
-                  确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
+                  确认后发到群里，结束本轮讨论。
+                  {request.agent_actions.length > 0 && '负责人会收到分工提醒。'}
                   {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
                 </div>
               )}

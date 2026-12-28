@@ -6542,22 +6542,10 @@ button.room-project-trigger.linked:hover {
   white-space: pre-wrap;
 }
 
-.agent-propose-decision-cta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  padding: 7px 10px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-subtle));
-  border: 1px solid color-mix(in srgb, var(--accent-primary) 24%, var(--border-subtle));
-  font-size: 12px;
-  color: var(--accent-primary);
-}
-
-.agent-propose-decision-cta .btn {
-  margin-left: auto;
-}
+.btn.take-conclusion { margin: 8px 0 0 -7px; color: var(--accent-primary); }
+.conclusion-title { display: block; margin-bottom: 5px; font-weight: 600; }
+.draft-extra > summary { color: var(--text-secondary); font-size: 13px; }
+.draft-extra[open] > summary { font-weight: 600; }
 
 .patch-dialog .modal-head h3 {
   display: flex;
