@@ -377,6 +377,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onLoadOlderMessages={() => store.loadOlderMessages(activeSnapshot.room.id)}
                   streamingTurns={store.activeStreamingTurns}
                   preservedTurns={store.activePreservedTurns}
+                  stalenessByParticipant={store.activeStaleness}
                   l0SummariesByParticipant={store.activeL0Summaries}
                   currentUserId={currentUser.user_id}
                   selectedAgentId={selectedAgentId}
@@ -662,14 +663,17 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           />
         )}
 
-        {editingAgent && activeSnapshot && (
+        {editingAgent && activeSnapshot?.room.id === editingAgent.participant.room_id && (
           <EditContextModal
             roomId={activeSnapshot.room.id}
             agent={editingAgent.participant}
             existingContext={editingAgent.context}
+            suspended={suspended}
+            latestContext={activeSnapshot.contexts.find(c => c.participant_id === editingAgent.participant.id)}
             onSave={async (payload) => {
               await veonClient.publishContext(activeSnapshot.room.id, {
                 participant_id: editingAgent.participant.id,
+                expected_version: payload.expected_version,
                 summary: payload.summary,
                 goal: payload.goal,
                 findings: payload.findings,
@@ -682,6 +686,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 repo_identifier: payload.repo_identifier ?? undefined,
                 head_commit: payload.head_commit ?? undefined,
                 dirty_files: payload.dirty_files,
+                local_session_ref: payload.local_session_ref ?? undefined,
                 source_session_updated_at: payload.source_session_updated_at ?? undefined,
                 test_status: payload.test_status ?? undefined,
                 build_status: payload.build_status ?? undefined,

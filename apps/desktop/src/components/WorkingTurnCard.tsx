@@ -9,6 +9,9 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ContextPacket,
+  ContextStalenessReport,
+  DecisionRecord,
   ParticipantSummary,
   QueuedAgentTurn,
   StreamingTurnState,
@@ -21,6 +24,7 @@ import {
   stableOwnerTone,
 } from './Avatar';
 import { MarkdownMessage } from './MarkdownMessage';
+import { TurnContextBadge } from './TurnContextBadge';
 
 export interface WorkingTurnCardProps {
   turn: StreamingTurnState;
@@ -28,6 +32,10 @@ export interface WorkingTurnCardProps {
   participants: ParticipantSummary[];
   currentUserId: string;
   participantNames: string[];
+  contexts?: ContextPacket[];
+  decisions?: DecisionRecord[];
+  stalenessByParticipant?: Record<string, ContextStalenessReport>;
+  onInspectContext?: () => void;
   stopping: boolean;
   onStop: () => void;
 }
@@ -58,6 +66,10 @@ export function WorkingTurnCard({
   participants,
   currentUserId,
   participantNames,
+  contexts = [],
+  decisions = [],
+  stalenessByParticipant,
+  onInspectContext,
   stopping,
   onStop,
 }: WorkingTurnCardProps) {
@@ -121,6 +133,16 @@ export function WorkingTurnCard({
               </button>
             </div>
           </div>
+
+          {turn.turn_context && (
+            <TurnContextBadge
+              summary={turn.turn_context}
+              currentContexts={contexts}
+              currentDecisions={decisions}
+              stalenessByParticipant={stalenessByParticipant}
+              onInspectContext={onInspectContext}
+            />
+          )}
 
           {steps.length > 1 && (
             <div className={`thinking-trace${traceExpanded ? ' expanded' : ''}`}>

@@ -53,6 +53,10 @@ pub struct MountSessionArgs {
     #[serde(default)]
     pub dirty_files: Vec<String>,
     #[serde(default)]
+    pub excluded_files: Vec<String>,
+    #[serde(default)]
+    pub dirty_files_reviewed: bool,
+    #[serde(default)]
     pub source_session_updated_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub test_status: Option<String>,
@@ -307,6 +311,28 @@ pub async fn mount_local_session(
     })
 }
 
+fn normalize_excluded_path(path: &str) -> String {
+    path.trim()
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .to_owned()
+}
+
+fn filter_excluded_paths(paths: Vec<String>, excluded: &[String]) -> Vec<String> {
+    if excluded.is_empty() {
+        return paths;
+    }
+    let blocked: std::collections::HashSet<String> = excluded
+        .iter()
+        .map(|item| normalize_excluded_path(item))
+        .filter(|item| !item.is_empty())
+        .collect();
+    paths
+        .into_iter()
+        .filter(|item| !blocked.contains(&normalize_excluded_path(item)))
+        .collect()
+}
+
 fn build_mount_context(
     participant_id: ParticipantId,
     workspace_path: &std::path::Path,
@@ -317,12 +343,17 @@ fn build_mount_context(
     } else {
         None
     };
-    let dirty_files = if args.dirty_files.is_empty() {
+    let raw_dirty_files = if args.dirty_files.is_empty()
+        && !args.dirty_files_reviewed
+        && args.excluded_files.is_empty()
+    {
         git.as_ref()
             .map_or_else(Vec::new, |g| g.dirty_files.clone())
     } else {
         args.dirty_files
     };
+    let files = filter_excluded_paths(args.files, &args.excluded_files);
+    let dirty_files = filter_excluded_paths(raw_dirty_files, &args.excluded_files);
     PublishContextRequest {
         participant_id,
         expected_version: None,
@@ -333,7 +364,7 @@ fn build_mount_context(
         rejected_options: args.rejected_options,
         open_questions: args.open_questions,
         assumptions: args.assumptions,
-        files: args.files,
+        files,
         tool_name: None,
         branch_name: args
             .branch_name
@@ -369,4 +400,47 @@ pub async fn unmount_local_session(
         client.unregister_binding(room_id, participant_id).await;
     }
     Ok(detached)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_mount_context_strips_excluded_files_from_both_files_and_dirty_files() {
+        let dir = std::env::temp_dir();
+        let req = build_mount_context(
+            ParticipantId::new(),
+            &dir,
+            MountSessionArgs {
+                room_id: RoomId::new(),
+                display_name: "Codex".to_owned(),
+                adapter_kind: AdapterKind::Codex,
+                capability_mode: None,
+                attach_mode: None,
+                local_session_ref: Some("sess-1".to_owned()),
+                workspace_root: dir.display().to_string(),
+                role_tag: None,
+                summary: "Summary".to_owned(),
+                goal: "Goal".to_owned(),
+                findings: vec![],
+                contracts: vec![],
+                rejected_options: vec![],
+                open_questions: vec![],
+                assumptions: vec![],
+                files: vec!["src/public.rs".to_owned(), "src/private.rs".to_owned()],
+                branch_name: Some("main".to_owned()),
+                repo_identifier: Some("veon".to_owned()),
+                head_commit: Some("abc1234".to_owned()),
+                dirty_files: vec!["./src/private.rs".to_owned(), "src/public.rs".to_owned()],
+                excluded_files: vec!["src/private.rs".to_owned()],
+                dirty_files_reviewed: true,
+                source_session_updated_at: None,
+                test_status: None,
+                build_status: None,
+            },
+        );
+        assert_eq!(req.files, vec!["src/public.rs"]);
+        assert_eq!(req.dirty_files, vec!["src/public.rs"]);
+    }
 }

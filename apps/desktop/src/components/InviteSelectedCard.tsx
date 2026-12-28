@@ -17,6 +17,13 @@ import type {
   SessionAttachMode,
 } from '../types/protocol';
 import { l0SummarySourceBadge } from '../utils/l0Draft';
+import {
+  filterExcludedPaths,
+  normalizeContextPath,
+  toggleExcludedFile,
+  uniqueNormalizedPaths,
+  type L0EditableField,
+} from '../utils/l0Auth';
 import { extractProjectName, safeSessionGoalFallback } from '../utils/sessionTree';
 import { Avatar, adapterLabel } from './Avatar';
 
@@ -38,9 +45,13 @@ export interface SelectedInviteItem {
   repoIdentifier: string | null;
   headCommit: string | null;
   dirtyFiles: string[];
+  allDirtyFiles: string[];
   sourceSessionUpdatedAt: string | null;
   allFiles: string[];
   selectedFiles: string[];
+  excludedFiles: string[];
+  editedFields: L0EditableField[];
+  autoAddFiles: boolean;
   redactions: ContextPacketDraft['redactions'];
   summarySource: L0SummarySource;
   requestedMode: L0ExtractionMode;
@@ -74,6 +85,34 @@ export function InviteSelectedCard({
   const badge = l0SummarySourceBadge(item.summarySource);
   const willSummarizeInBackground =
     extractMode === 'agent_summary' && item.summarySource === 'rule_based';
+  const markEdited = (field: L0EditableField): L0EditableField[] =>
+    item.editedFields.includes(field) ? item.editedFields : [...item.editedFields, field];
+  const candidateFiles = uniqueNormalizedPaths([...item.allFiles, ...item.allDirtyFiles]);
+  const dirtyNormSet = new Set(item.allDirtyFiles.map(normalizeContextPath));
+  const selectedNormSet = new Set([
+    ...item.selectedFiles.map(normalizeContextPath),
+    ...item.dirtyFiles.map(normalizeContextPath),
+  ]);
+  const handleToggleFile = (file: string) => {
+    const norm = normalizeContextPath(file);
+    const currentlyIncluded = selectedNormSet.has(norm);
+    const nextExcluded = toggleExcludedFile(item.excludedFiles, file, !currentlyIncluded);
+    const nextSelected = currentlyIncluded
+      ? item.selectedFiles.filter((f) => normalizeContextPath(f) !== norm)
+      : uniqueNormalizedPaths([...item.selectedFiles, file]);
+    const nextDirty = currentlyIncluded
+      ? item.dirtyFiles.filter((f) => normalizeContextPath(f) !== norm)
+      : dirtyNormSet.has(norm)
+        ? uniqueNormalizedPaths([...item.dirtyFiles, file])
+        : item.dirtyFiles;
+    onUpdate(item.key, {
+      selectedFiles: filterExcludedPaths(nextSelected, nextExcluded),
+      dirtyFiles: filterExcludedPaths(nextDirty, nextExcluded),
+      excludedFiles: nextExcluded,
+      editedFields: markEdited('files'),
+      autoAddFiles: currentlyIncluded ? false : item.autoAddFiles,
+    });
+  };
 
   return (
     <div className="selected-card">
@@ -243,7 +282,9 @@ export function InviteSelectedCard({
                 <input
                   className="input"
                   value={item.goal}
-                  onChange={(e) => onUpdate(item.key, { goal: e.target.value })}
+                  onChange={(e) =>
+                    onUpdate(item.key, { goal: e.target.value, editedFields: markEdited('goal') })
+                  }
                   placeholder="当前正在解决的核心问题"
                 />
               </label>
@@ -253,7 +294,12 @@ export function InviteSelectedCard({
                 <textarea
                   className="textarea"
                   value={item.summary}
-                  onChange={(e) => onUpdate(item.key, { summary: e.target.value })}
+                  onChange={(e) =>
+                    onUpdate(item.key, {
+                      summary: e.target.value,
+                      editedFields: markEdited('summary'),
+                    })
+                  }
                   placeholder="2-3 句当前进展与职责边界"
                 />
               </label>
@@ -263,7 +309,12 @@ export function InviteSelectedCard({
                 <textarea
                   className="textarea l0-mini-textarea"
                   value={item.findingsText}
-                  onChange={(e) => onUpdate(item.key, { findingsText: e.target.value })}
+                  onChange={(e) =>
+                    onUpdate(item.key, {
+                      findingsText: e.target.value,
+                      editedFields: markEdited('findings'),
+                    })
+                  }
                   placeholder="已验证的事实或根因"
                 />
               </label>
@@ -273,7 +324,12 @@ export function InviteSelectedCard({
                 <textarea
                   className="textarea l0-mini-textarea"
                   value={item.contractsText}
-                  onChange={(e) => onUpdate(item.key, { contractsText: e.target.value })}
+                  onChange={(e) =>
+                    onUpdate(item.key, {
+                      contractsText: e.target.value,
+                      editedFields: markEdited('contracts'),
+                    })
+                  }
                   placeholder="已确定的字段、协议或限制"
                 />
               </label>
@@ -283,7 +339,12 @@ export function InviteSelectedCard({
                 <textarea
                   className="textarea l0-mini-textarea"
                   value={item.rejectedOptionsText}
-                  onChange={(e) => onUpdate(item.key, { rejectedOptionsText: e.target.value })}
+                  onChange={(e) =>
+                    onUpdate(item.key, {
+                      rejectedOptionsText: e.target.value,
+                      editedFields: markEdited('rejected_options'),
+                    })
+                  }
                   placeholder="如：Offset 分页 — 新增记录会导致重复"
                 />
               </label>
@@ -293,7 +354,12 @@ export function InviteSelectedCard({
                 <textarea
                   className="textarea l0-mini-textarea"
                   value={item.openQuestionsText}
-                  onChange={(e) => onUpdate(item.key, { openQuestionsText: e.target.value })}
+                  onChange={(e) =>
+                    onUpdate(item.key, {
+                      openQuestionsText: e.target.value,
+                      editedFields: markEdited('open_questions'),
+                    })
+                  }
                   placeholder="希望其他 Agent 一起确认的问题"
                 />
               </label>
@@ -303,34 +369,57 @@ export function InviteSelectedCard({
                 <textarea
                   className="textarea l0-mini-textarea"
                   value={item.assumptionsText}
-                  onChange={(e) => onUpdate(item.key, { assumptionsText: e.target.value })}
+                  onChange={(e) =>
+                    onUpdate(item.key, {
+                      assumptionsText: e.target.value,
+                      editedFields: markEdited('assumptions'),
+                    })
+                  }
                   placeholder="尚未验证的前提"
                 />
               </label>
 
-              {item.allFiles.length > 0 && (
-                <div className="file-toggle-grid">
-                  {item.allFiles.map((file) => {
-                    const on = item.selectedFiles.includes(file);
-                    return (
-                      <button
-                        key={file}
-                        type="button"
-                        className={`file-toggle${on ? ' selected' : ''}`}
-                        onClick={() =>
-                          onUpdate(item.key, {
-                            selectedFiles: on
-                              ? item.selectedFiles.filter((f) => f !== file)
-                              : [...item.selectedFiles, file],
-                          })
-                        }
-                      >
-                        <FileCode2 size={10} />
-                        <span>{file}</span>
-                      </button>
-                    );
-                  })}
+              {candidateFiles.length > 0 && (
+                <div className="l0-mini-field">
+                  <span>
+                    共享文件路径（取消勾选将同时从引用文件与 Git 未提交清单排除）
+                  </span>
+                  <div className="file-toggle-grid">
+                    {candidateFiles.map((file) => {
+                      const norm = normalizeContextPath(file);
+                      const on = selectedNormSet.has(norm);
+                      const isDirty = dirtyNormSet.has(norm);
+                      return (
+                        <button
+                          key={norm}
+                          type="button"
+                          className={`file-toggle${on ? ' selected' : ''}`}
+                          onClick={() => handleToggleFile(file)}
+                          title={isDirty ? `${file}（Git 未提交变更）` : file}
+                        >
+                          <FileCode2 size={10} />
+                          <span>
+                            {file}
+                            {isDirty ? ' · Git' : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
+              )}
+
+              {willSummarizeInBackground && (
+                <label className="l0-auth-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={item.autoAddFiles}
+                    onChange={(e) => onUpdate(item.key, { autoAddFiles: e.target.checked })}
+                  />
+                  <span>
+                    允许后台总结添加新文件路径
+                  </span>
+                </label>
               )}
             </div>
           )}

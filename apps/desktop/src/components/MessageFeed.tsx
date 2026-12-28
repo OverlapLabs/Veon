@@ -28,6 +28,7 @@ import type {
   BackgroundL0SummaryState,
   Checkpoint,
   ContextPacket,
+  ContextStalenessReport,
   MessageAttachment,
   ParticipantSummary,
   PreservedTurn,
@@ -76,6 +77,7 @@ interface MessageFeedProps {
   onLoadOlderMessages?: () => Promise<void> | void;
   streamingTurns: StreamingTurnState[];
   preservedTurns: PreservedTurn[];
+  stalenessByParticipant?: Record<string, ContextStalenessReport>;
   l0SummariesByParticipant?: Record<string, BackgroundL0SummaryState>;
   currentUserId: string;
   selectedAgentId: string | null;
@@ -85,7 +87,7 @@ interface MessageFeedProps {
   onInspectDecisions: (id?: string) => void;
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
-  onReplyToAgent: (agent: ParticipantSummary) => void;
+  onReplyToAgent: (agent: ParticipantSummary, message?: RoomMessage) => void;
   onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
   onTake: (messages: RoomMessage[], onDone?: () => void) => void;
   onSelectDecisionSource: (messages: RoomMessage[]) => void;
@@ -204,6 +206,7 @@ export function MessageFeed({
   onLoadOlderMessages,
   streamingTurns,
   preservedTurns,
+  stalenessByParticipant,
   l0SummariesByParticipant,
   currentUserId,
   selectedAgentId,
@@ -1150,12 +1153,9 @@ export function MessageFeed({
       const bgSummary = msg.sender_participant_id
         ? l0SummariesByParticipant?.[msg.sender_participant_id]
         : undefined;
-      const liveSummary = linkedContext?.summary?.trim() || msg.content;
+      const liveSummary = linkedContext?.summary?.trim() ?? (sender?.status === 'detached' ? '此会话已移出群聊' : msg.content);
       const liveGoal = linkedContext?.goal?.trim();
-      const liveFiles =
-        linkedContext && linkedContext.files.length > 0
-          ? linkedContext.files
-          : msg.referenced_files;
+      const liveFiles = linkedContext?.files ?? (sender?.status === 'detached' ? [] : msg.referenced_files);
       return (
         <article
           key={timelineKey}
@@ -1372,6 +1372,10 @@ export function MessageFeed({
               <AgentReplyCard
                 message={msg}
                 participantNames={participantNames}
+                contexts={contexts}
+                decisions={decisions}
+                stalenessByParticipant={stalenessByParticipant}
+                onInspectContext={onInspectContext}
                 expanded={Boolean(expandedCards[msg.id])}
                 forceExpanded={Boolean(selectedAgent)}
                 onToggleExpand={() => toggleCard(msg.id)}
@@ -1432,7 +1436,7 @@ export function MessageFeed({
           )}
           {selectable && !selectedIds && (
             <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
-              onReply={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
+              onReply={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender, msg) : undefined}
               onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
           )}
         </div>
@@ -1688,6 +1692,10 @@ export function MessageFeed({
                     participants={participants}
                     currentUserId={currentUserId}
                     participantNames={participantNames}
+                    contexts={contexts}
+                    decisions={decisions}
+                    stalenessByParticipant={stalenessByParticipant}
+                    onInspectContext={onInspectContext}
                     stopping={Boolean(stoppingKeys[turnKey(item.turn)])}
                     onStop={() => stopTurn(item.turn)}
                   />
