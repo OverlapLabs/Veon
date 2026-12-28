@@ -75,17 +75,25 @@ export function DrawerDecisionsTab({
 
   const [expandedId, setExpandedId] = useState<string | null>(() =>
     focus?.id ?? [...decisions].reverse().find((d) => d.status !== 'superseded')?.id ?? null);
+  // Keep unfinished reviews mounted when a personal request opens the same card.
+  const [verifyingIds, setVerifyingIds] = useState<string[]>([]);
+  const [moreId, setMoreId] = useState<string | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  function startReview(id: string) {
+    setMoreId(null);
+    setVerifyingIds((ids) => ids.includes(id) ? ids : [...ids, id]);
+    setReviewId(id);
+  }
   useEffect(() => {
     if (!focus) return;
     setExpandedId(focus.id);
-    if (focus.review) setVerifyingIds((ids) => ids.includes(focus.id) ? ids : [...ids, focus.id]);
+    if (focus.review) startReview(focus.id);
+    else setReviewId(null);
   }, [focus]);
 
-  const [moreId, setMoreId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [autoWriteback, setAutoWriteback] = useState<boolean | null>(null);
   const [settingsError, setSettingsError] = useState(false);
-  const [verifyingIds, setVerifyingIds] = useState<string[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -133,7 +141,7 @@ export function DrawerDecisionsTab({
 
   return (
     <>
-      {!isArchived && (
+      {!isArchived && (!reviewId || reviewId !== expandedId) && (
         <div className="decision-tools">
           <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpenDraftModal()}>
             <Plus size={13} /> 起草决策
@@ -186,8 +194,15 @@ export function DrawerDecisionsTab({
           const revisionDiff =
             expanded && previousVersion ? computeDecisionRevisionDiff(previousVersion, d) : null;
           const reviewer = canReview(room, d, currentUserId);
-          const waiting = reviewer && d.agent_actions.some((a) => assignmentState(d, a).pending);
-          const verifying = verifyingIds.includes(d.id);
+          const waiting = reviewer && d.agent_actions.some((a) => {
+            const state = assignmentState(d, a, snapshot.checkpoints);
+            return state.pending && !state.blocker;
+          });
+          const hasForm = verifyingIds.includes(d.id);
+          const verifying = reviewId === d.id;
+          const personal = verifying ? [] : mine;
+          const allInSummary = personal.length === 1 && personal[0].actions.length === d.agent_actions.length
+            && !projectWorkItems?.length && !d.evidences.some((e) => e.assignment_id);
           const signatures = draftSignatures(snapshot, d, currentUserId);
           const { assigned } = signoffs;
           const assigneeName = (pid: string | null, owner: string | null) => {
@@ -222,7 +237,7 @@ export function DrawerDecisionsTab({
                     查看最新版 v{successor.version}
                   </button>
                 )}
-                {verifying && !expanded && <span className="workflow-pill neutral">{isEffective ? '验收表单' : '验收表单 · 只读'}</span>}
+                {hasForm && !expanded && <span className="workflow-pill neutral">{isEffective ? '验收表单' : '验收表单 · 只读'}</span>}
                 {d.emergency_override && (
                   <span className="workflow-pill red" title={d.emergency_reason ?? ''}>
                     紧急覆盖
@@ -283,7 +298,21 @@ export function DrawerDecisionsTab({
                   </details>
                 )}
 
-                <HandoffReceipts focus={focus?.id === d.id ? focus : null} deviceId={deviceId} decision={d} mine={mine} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
+                {hasForm && (
+                  <div hidden={!verifying}>
+                    <DecisionVerification snapshot={snapshot} decision={d} currentUserId={currentUserId}
+                      busyKey={busyKey} setBusyKey={setBusyKey}
+                      onClose={() => {
+                        setVerifyingIds((ids) => ids.filter((id) => id !== d.id));
+                        setReviewId((active) => active === d.id ? null : active);
+                        if (focus?.id === d.id && focus.review) onFocusDecision(d.id);
+                      }}
+                      onRefresh={onRefresh} onDecisionSaved={onDecisionSaved} onToast={onToast} />
+                  </div>
+                )}
+
+                <HandoffReceipts focus={focus?.id === d.id ? focus : null} deviceId={deviceId} decision={d}
+                  mine={personal} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
                   busyKey={busyKey} setBusyKey={setBusyKey} onTakeDecision={onTakeDecision}
                   onOpenFeedback={onOpenFeedback}
                   onDecisionSaved={onDecisionSaved} onRefresh={onRefresh} onToast={onToast} />
@@ -301,7 +330,7 @@ export function DrawerDecisionsTab({
                   </details>
                 )}
 
-                {d.agent_actions.length > 0 && !(mine.length === 1 && mine[0].actions.length === d.agent_actions.length && !projectWorkItems?.length && !d.evidences.some((e) => e.assignment_id)) && (
+                {d.agent_actions.length > 0 && !allInSummary && (
                   <details className="decision-subblock">
                     <summary>全部分工 ({d.agent_actions.length})</summary>
                     <ul>
@@ -346,7 +375,7 @@ export function DrawerDecisionsTab({
                   </details>
                 )}
 
-                <div className="decision-action-row">
+                {!verifying && <div className="decision-action-row">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => onTakeDecision(d)}>
                     <ArrowUpRight size={13} />{d.status === 'superseded' ? '带回旧版参考'
                       : mine.length ? '只带回结论' : '带回我的 Agent'}
@@ -361,21 +390,21 @@ export function DrawerDecisionsTab({
                       <span>审阅草案</span>
                     </button>
                   )}
-                  {waiting && isEffective && !isArchived && !verifying && (
-                    <button type="button" className="btn btn-primary btn-sm" disabled={!!busyKey}
-                      onClick={() => setVerifyingIds((ids) => [...ids, d.id])}>
-                      <ShieldCheck size={12} />验收分工
+                  {(hasForm || (waiting && isEffective && !isArchived)) && (
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={!!busyKey}
+                      onClick={() => startReview(d.id)}>
+                      <ShieldCheck size={12} />{hasForm ? '继续验收' : '验收分工'}
                     </button>
                   )}
-                  {isEffective && !isArchived && !verifying && (
+                  {isEffective && !isArchived && (
                     <button type="button" className="drawer-inline-toggle" aria-expanded={moreId === d.id}
                       onClick={() => setMoreId(moreId === d.id ? null : d.id)}>
                       更多 {moreId === d.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                     </button>
                   )}
-                </div>
+                </div>}
 
-                {isEffective && !isArchived && moreId === d.id && (
+                {isEffective && !isArchived && !verifying && moreId === d.id && (
                   <div className="decision-more" role="group" aria-label="更多决策操作">
                     <button
                       type="button"
@@ -386,14 +415,11 @@ export function DrawerDecisionsTab({
                       <GitBranchPlus size={12} />
                       <span>{amendment ? '继续修订' : '修订'}</span>
                     </button>
-                    {!waiting && <button
+                    {!waiting && !hasForm && <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={Boolean(busyKey)}
-                      onClick={() => {
-                        setMoreId(null);
-                        setVerifyingIds((ids) => [...ids, d.id]);
-                      }}
+                      onClick={() => startReview(d.id)}
                     >
                       <ShieldCheck size={12} />
                       <span>{!reviewer ? '报告问题' : d.verification_status === 'verified' ? '复验' : '验收'}</span>
@@ -409,13 +435,6 @@ export function DrawerDecisionsTab({
                       </button>
                     )}
                   </div>
-                )}
-
-                {verifying && (
-                  <DecisionVerification snapshot={snapshot} decision={d} currentUserId={currentUserId}
-                    busyKey={busyKey} setBusyKey={setBusyKey}
-                    onClose={() => setVerifyingIds((ids) => ids.filter((id) => id !== d.id))}
-                    onRefresh={onRefresh} onDecisionSaved={onDecisionSaved} onToast={onToast} />
                 )}
               </div>
             </div>

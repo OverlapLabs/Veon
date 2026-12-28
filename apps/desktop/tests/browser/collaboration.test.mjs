@@ -258,6 +258,7 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
   await a.locator('.activity-inbox-main').filter({ hasText: '待验收' }).click();
   const scope = a.getByLabel('验收分工范围');
   assert.equal(await scope.inputValue(), api.id);
+  await a.getByText('验收 · 周明', { exact: true }).waitFor();
   await scope.selectOption(web.id);
   await a.getByLabel('验收说明').fill('还有阻塞');
   assert.ok(await button(a, '记录验收结果').isDisabled());
@@ -356,4 +357,23 @@ test('personal work can stay in the room without a roadmap item or an agent invi
   await page.getByText(/已核对第一页/).first().waitFor();
   const { messages } = await snapshot();
   assert.equal(messages.at(-1).reply_to_seq, messages.find((m) => m.kind === 'decision').seq);
+
+  const summary = page.locator('.assignment-summary');
+  await button(summary, '更新分工').click();
+  await button(page, '提交结果').click();
+  await page.getByLabel('提交结果说明').fill('完成核对');
+  await page.getByLabel('验证引用').fill('检查记录');
+  await button(page, '提交并请验收').click();
+  await button(summary, '验收分工').click();
+  const review = page.getByRole('region', { name: '决策验收' });
+  await review.getByText('边界 · 仅核对第一页', { exact: true }).waitFor();
+  assert.equal(await review.getByLabel('验收分工范围').count(), 0);
+  assert.equal(await page.getByRole('region', { name: '我的分工' }).count(), 0);
+  await review.getByLabel('验收说明').fill('已核对');
+  await button(page.locator('.feishu-decision-card'), '详情').click();
+  await button(page, '继续验收').click();
+  assert.equal(await review.getByLabel('验收说明').inputValue(), '已核对');
+  await button(review, '记录验收结果').click();
+  await review.waitFor({ state: 'hidden' });
+  assert.equal((await snapshot()).decisions[0].verification_status, 'verified');
 });

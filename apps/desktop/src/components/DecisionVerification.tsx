@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type { DecisionRecord, RoomSnapshotPayload } from '../types/protocol';
+import { decisionAgentName } from '../utils/decisionAgent';
 import { decisionVerification } from '../utils/decisionVerification';
 import { canReview, reviewChoices } from '../utils/assignmentState';
 import { EvidenceList } from './EvidenceList';
@@ -28,6 +29,12 @@ export function DecisionVerification({
   const [assignmentId, setAssignmentId] = useState(choices[0]?.task.id ?? '');
   const selection = choices.find((choice) => choice.task.id === assignmentId);
   const blocked = passed && reviewer && selection?.blocker;
+  function assignee({ task }: typeof choices[number]) {
+    const agent = task.participant_id && participants.find((p) => p.id === task.participant_id);
+    if (agent) return decisionAgentName(agent, participants, true);
+    const owner = participants.find((p) => p.kind === 'human' && p.owner_user_id === task.owner_user_id);
+    return owner?.display_name ?? (task.owner_user_id ? '原成员' : '待分配');
+  }
   const [reference, setReference] = useState('');
   const [summary, setSummary] = useState('');
   const [reviewedCount, setReviewedCount] = useState(decision.evidences.length);
@@ -75,14 +82,23 @@ export function DecisionVerification({
 
   return (
     <section className="inline-verify-box" aria-label="决策验收">
-      {choices.length > 0 && (
+      <strong>{reviewer ? '验收' : '报告问题'}{selection ? ' · ' + assignee(selection) : ' · 决策'}</strong>
+      {choices.length > 1 && (
         <select className="select" aria-label="验收分工范围" value={assignmentId} disabled={locked}
+          title={selection?.task.title || selection?.task.expected_output}
           onChange={(e) => { setAssignmentId(e.target.value); setSummary(''); setReference(''); }}>
-          {choices.map(({ task, label }) => (
-            <option key={task.id} value={task.id}>{task.title || task.expected_output} · {label}</option>
+          {choices.map((item) => (
+            <option key={item.task.id} value={item.task.id}>
+              {item.label} · {item.task.title || item.task.expected_output}
+              {choices.some((other) => other !== item && (other.task.title || other.task.expected_output) ===
+                (item.task.title || item.task.expected_output)) && ' · ' + assignee(item)}
+            </option>
           ))}
         </select>
       )}
+      {choices.length === 1 && selection && <span>{selection.task.title || selection.task.expected_output}</span>}
+      {selection?.task.title && selection.task.expected_output && <span>交付 · {selection.task.expected_output}</span>}
+      {selection?.task.boundary && <span>边界 · {selection.task.boundary}</span>}
       {selection?.evidence && <EvidenceList records={[selection.evidence]} people={participants} />}
       {blocked && <span role="alert">请先解除阻塞 · {blocked.title}</span>}
       <div className="verify-controls">
@@ -105,7 +121,7 @@ export function DecisionVerification({
           placeholder="链接、命令或提交号" aria-label="证据引用" />
       )}
       <textarea className="textarea" rows={2} readOnly={locked} value={summary} onChange={(e) => setSummary(e.target.value)}
-        aria-label="验收说明" placeholder={passed ? '说明通过了哪些验收标准' : '记录未通过的原因'} />
+        aria-label="验收说明" placeholder={passed && reviewer ? '说明通过了哪些验收标准' : '记录未通过的原因'} />
       {readOnly ? <span role="status">{readOnly}</span> : error || incomplete ? (
         <div role="alert">
           {error || '验收记录不完整，请刷新核对。'}
@@ -117,7 +133,7 @@ export function DecisionVerification({
         <details className="draft-updates" key={updates.length}>
           <summary><span aria-live="polite">新增 {updates.length} 条验收记录 · 请核对</span></summary>
           <div className="draft-update-list" tabIndex={0} role="region" aria-label="新增验收记录">
-            <EvidenceList records={updates} people={participants} />
+            <EvidenceList records={updates} people={participants} assignments={decision.agent_actions} />
           </div>
           <button type="button" className="btn btn-secondary btn-sm" disabled={locked}
             onClick={() => setReviewedCount(decision.evidences.length)}>
