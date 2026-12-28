@@ -36,6 +36,23 @@ pub(super) fn sql_limit(limit: usize) -> i64 {
     i64::try_from(limit).unwrap_or(i64::MAX)
 }
 
+/// One malformed metadata value should not discard the other sessions in the same index.
+/// Database and statement failures still propagate to the registry.
+fn metadata_row<T>(row: rusqlite::Result<T>) -> Result<Option<T>, BridgeError> {
+    match row {
+        Ok(value) => Ok(Some(value)),
+        Err(
+            rusqlite::Error::InvalidColumnType(..)
+            | rusqlite::Error::FromSqlConversionFailure(..)
+            | rusqlite::Error::IntegralValueOutOfRange(..),
+        ) => {
+            warn!("skipping unreadable local session metadata");
+            Ok(None)
+        }
+        Err(err) => Err(BridgeError::Internal(format!("read session index: {err}"))),
+    }
+}
+
 /// Discovers local sessions across Antigravity (GUI + CLI), Codex (GUI + CLI), and Claude Code.
 ///
 /// Missing tools or unreadable individual databases are logged and skipped rather than failing

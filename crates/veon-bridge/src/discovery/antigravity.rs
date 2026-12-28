@@ -73,11 +73,12 @@ fn read_summaries_db(
 
     let mut stmt = conn
         .prepare(
-            "SELECT conversation_id, title, preview, workspace_uris, \
-                    CAST(last_modified_time AS TEXT), app_data_dir, not_fully_idle \
+            "SELECT conversation_id, COALESCE(title, ''), COALESCE(preview, ''), \
+                    COALESCE(workspace_uris, ''), CAST(last_modified_time AS TEXT), \
+                    COALESCE(app_data_dir, ''), COALESCE(not_fully_idle, 1) \
              FROM conversation_summaries \
-             WHERE killed = 0 \
-             ORDER BY last_modified_time DESC \
+             WHERE killed = 0 AND trim(conversation_id) <> '' \
+             ORDER BY last_modified_time DESC, conversation_id DESC \
              LIMIT ?1",
         )
         .map_err(|err| BridgeError::Internal(format!("prepare antigravity query failed: {err}")))?;
@@ -105,8 +106,11 @@ fn read_summaries_db(
 
     let mut out = Vec::new();
     for item in rows {
-        let (id, title, preview, workspace_uris, modified_raw, app_data_dir, not_fully_idle) =
-            item.map_err(|err| BridgeError::Internal(format!("decode antigravity row: {err}")))?;
+        let Some((id, title, preview, workspace_uris, modified_raw, app_data_dir, not_fully_idle)) =
+            super::metadata_row(item)?
+        else {
+            continue;
+        };
 
         let surface = if app_data_dir.contains("cli") {
             SessionSurface::Cli

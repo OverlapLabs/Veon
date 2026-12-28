@@ -90,3 +90,64 @@ async fn all_adapters_return_older_sessions_before_the_requested_global_limit() 
     assert_eq!(discover_all_sessions(&config).await?.len(), 15);
     Ok(())
 }
+
+#[tokio::test]
+async fn older_indexes_without_preview_or_millisecond_fields_keep_their_named_threads() -> TestResult
+{
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join(".codex");
+    fs::create_dir(&root)?;
+    let db = Connection::open(root.join("state_5.sqlite"))?;
+    db.execute_batch(
+        "CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, title TEXT, source TEXT,
+            updated_at INTEGER, archived INTEGER);
+         INSERT INTO threads VALUES ('first', '', 'First design', 'cli', 1700000000, 0),
+            ('second', '', 'Second design', 'cli', 1700000001, 0),
+            ('old', '', 'Archived', 'cli', 1700000002, 1);",
+    )?;
+    fs::write(
+        root.join("session_index.jsonl"),
+        r#"{"id":"first","thread_name":"早期草案"}"#,
+    )?;
+    let registry = AdapterRegistry::with_default_adapters(dir.path().to_owned());
+    let sessions = registry.discover_all(usize::MAX).await;
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].session_id, "second");
+    assert_eq!(sessions[1].name.as_deref(), Some("早期草案"));
+    assert_eq!(sessions[1].updated_at.timestamp(), 1_700_000_000);
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_or_unreadable_older_metadata_does_not_hide_valid_siblings() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    populate(dir.path())?;
+    let codex = Connection::open(dir.path().join(".codex/state_5.sqlite"))?;
+    codex.execute_batch(
+        "UPDATE threads SET preview = NULL WHERE id = 'codex-0';
+         UPDATE threads SET title = x'80' WHERE id = 'codex-1';",
+    )?;
+    let agy = Connection::open(
+        dir.path()
+            .join(".gemini/antigravity/conversation_summaries.db"),
+    )?;
+    agy.execute_batch(
+        "UPDATE conversation_summaries SET preview = NULL, workspace_uris = NULL
+             WHERE conversation_id = 'agy-0';
+         UPDATE conversation_summaries SET title = x'80' WHERE conversation_id = 'agy-1';",
+    )?;
+    let registry = AdapterRegistry::with_default_adapters(dir.path().to_owned());
+    let sessions = registry.discover_all(usize::MAX).await;
+    assert_eq!(sessions.len(), 94);
+    for (kind, id) in [
+        (AdapterKind::Codex, "codex-0"),
+        (AdapterKind::Antigravity, "agy-0"),
+    ] {
+        assert_eq!(
+            sessions.iter().filter(|s| s.adapter_kind == kind).count(),
+            31
+        );
+        assert_eq!(registry.extract_l0(kind, id).await?.goal, "Design 0");
+    }
+    Ok(())
+}

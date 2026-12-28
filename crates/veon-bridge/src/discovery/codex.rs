@@ -32,23 +32,7 @@ pub fn discover_codex_sessions(
     )
     .map_err(|err| BridgeError::Internal(format!("open codex state db failed: {err}")))?;
 
-    // Older Codex builds only recorded sidebar names in session_index.jsonl.
-    let name_column = if conn.prepare("SELECT name FROM threads LIMIT 0").is_ok() {
-        "name"
-    } else {
-        "NULL"
-    };
-    let mut stmt = conn
-        .prepare(&format!(
-            "SELECT id, cwd, title, preview, source, git_branch, model, {name_column}, \
-                    COALESCE(updated_at_ms, updated_at * 1000) AS sort_ts \
-             FROM threads \
-             WHERE archived = 0 \
-             ORDER BY sort_ts DESC \
-             LIMIT ?1"
-        ))
-        .map_err(|err| BridgeError::Internal(format!("prepare codex query failed: {err}")))?;
-
+    let mut stmt = thread_query(&conn)?;
     let rows = stmt
         .query_map([super::sql_limit(limit)], |row| {
             let id: String = row.get(0)?;
@@ -68,8 +52,11 @@ pub fn discover_codex_sessions(
 
     let mut out = Vec::new();
     for item in rows {
-        let (id, cwd, title, preview, source, git_branch, model, name, sort_ts) =
-            item.map_err(|err| BridgeError::Internal(format!("decode codex row: {err}")))?;
+        let Some((id, cwd, title, preview, source, git_branch, model, name, sort_ts)) =
+            super::metadata_row(item)?
+        else {
+            continue;
+        };
 
         let surface = classify_codex_surface(&source);
         let refresh_mechanisms = match surface {
@@ -122,6 +109,32 @@ pub fn discover_codex_sessions(
     }
     fill_index_names(&home_dir.join(".codex/session_index.jsonl"), &mut out);
     Ok(out)
+}
+
+fn thread_query(conn: &Connection) -> Result<rusqlite::Statement<'_>, BridgeError> {
+    let schema = conn
+        .prepare("SELECT * FROM threads LIMIT 0")
+        .map_err(|err| BridgeError::Internal(format!("read codex schema failed: {err}")))?;
+    // Only these fixed optional column names vary. Keep the identity and archive checks mandatory.
+    let optional = |column: &'static str| {
+        if schema.column_index(column).is_ok() {
+            column
+        } else {
+            "NULL"
+        }
+    };
+    conn.prepare(&format!(
+        "SELECT id, COALESCE(cwd, ''), COALESCE(title, ''), COALESCE({preview}, ''), \
+                source, {branch}, {model}, {name}, COALESCE({ms}, updated_at * 1000) AS sort_ts \
+         FROM threads WHERE archived = 0 AND trim(id) <> '' \
+         ORDER BY sort_ts DESC, id DESC LIMIT ?1",
+        preview = optional("preview"),
+        branch = optional("git_branch"),
+        model = optional("model"),
+        name = optional("name"),
+        ms = optional("updated_at_ms"),
+    ))
+    .map_err(|err| BridgeError::Internal(format!("prepare codex query failed: {err}")))
 }
 
 fn fill_index_names(path: &Path, sessions: &mut [DiscoveredSession]) {
