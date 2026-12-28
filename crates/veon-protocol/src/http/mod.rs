@@ -144,6 +144,10 @@ pub struct PublishContextRequest {
     #[serde(default)]
     pub contracts: Vec<String>,
     #[serde(default)]
+    pub rejected_options: Vec<String>,
+    #[serde(default)]
+    pub open_questions: Vec<String>,
+    #[serde(default)]
     pub assumptions: Vec<String>,
     #[serde(default)]
     pub files: Vec<String>,
@@ -164,6 +168,9 @@ pub struct PublishContextRequest {
     #[serde(default)]
     #[ts(optional)]
     pub local_session_ref: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub source_session_updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
     #[ts(optional)]
     pub last_handoff_at: Option<DateTime<Utc>>,

@@ -18,9 +18,11 @@ use crate::discovery::{
 };
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
+use crate::l0_summary::L0ExtractionMode;
 use crate::runners::codex_app_server::run_codex_app_server_turn_with_images;
 use crate::runners::codex_followup::{CodexFollowupOutcome, run_codex_decision_followup};
 pub use crate::runners::codex_rpc::parse_codex_json_line;
+use crate::runners::l0_runners::summarize_codex_l0;
 use crate::runners::process::resolve_binary_with_home;
 use crate::runners::prompt::prepare_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
@@ -120,6 +122,31 @@ impl AgentAdapter for CodexAdapter {
                 BridgeError::SessionNotFound(format!("codex session '{session_id}' not found"))
             })?;
         Ok(draft_from_discovered_session(&found))
+    }
+
+    async fn extract_l0_with_mode(
+        &self,
+        session_id: &str,
+        mode: L0ExtractionMode,
+    ) -> Result<ContextPacketDraft, BridgeError> {
+        let sessions = self.discover_sessions().await?;
+        let found = sessions
+            .into_iter()
+            .find(|s| s.session_id == session_id)
+            .ok_or_else(|| {
+                BridgeError::SessionNotFound(format!("codex session '{session_id}' not found"))
+            })?;
+        let base = draft_from_discovered_session(&found);
+        if mode == L0ExtractionMode::Quick {
+            return Ok(base);
+        }
+        let binary =
+            self.resolve_codex_binary()
+                .ok_or_else(|| BridgeError::AdapterUnavailable {
+                    adapter: "codex".to_owned(),
+                    detail: "could not locate 'codex' binary for L0 self-summary".to_owned(),
+                })?;
+        summarize_codex_l0(&binary, &found, &base).await
     }
 
     async fn run_read_only_turn(

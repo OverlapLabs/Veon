@@ -2,14 +2,18 @@ pub mod adapter;
 pub mod discovery;
 pub mod error;
 pub mod extractor;
+mod extractor_antigravity;
 mod extractor_parse;
 pub mod git_state;
+pub mod l0_scrub;
+pub mod l0_summary;
 pub mod registry;
 pub mod runners;
 pub mod sandbox;
 pub mod scrubber;
 pub mod session;
 pub mod state;
+mod state_l0_cache;
 mod state_prefs;
 pub mod synthesizer;
 pub mod transport;
@@ -23,9 +27,14 @@ pub use adapter::{
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;
 pub use extractor::{
-    ContextPacketDraft, ContextStalenessReport, GitCodeState, capture_workspace_git_state,
-    draft_from_discovered_session, extract_antigravity_l0, inspect_context_staleness,
+    ContextPacketDraft, ContextStalenessReason, ContextStalenessReport, GitCodeState,
+    capture_workspace_git_state, draft_from_discovered_session, extract_antigravity_l0,
+    inspect_context_staleness, inspect_context_staleness_with_session,
 };
+pub use l0_scrub::{
+    filter_safe_outbound_paths, scrub_context_packet_draft, scrub_publish_context_request,
+};
+pub use l0_summary::{L0ExtractionMode, L0SummarySource};
 pub use registry::AdapterRegistry;
 pub use runners::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,

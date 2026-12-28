@@ -76,6 +76,7 @@ export type { SetProjectMemberRequest } from '../../../../crates/veon-protocol/b
 export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';
 export type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
 export type { TurnActivityEntry } from '../../../../crates/veon-protocol/bindings/TurnActivityEntry';
+export type { TurnParticipantLabel } from '../../../../crates/veon-protocol/bindings/TurnParticipantLabel';
 export type { TurnRun } from '../../../../crates/veon-protocol/bindings/TurnRun';
 export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/TurnRunStatus';
 export type { TurnStopPayload } from '../../../../crates/veon-protocol/bindings/TurnStopPayload';
@@ -152,8 +153,15 @@ export interface GitCodeState {
   dirty_files: string[];
 }
 
+export type ContextStalenessReason =
+  | 'fresh'
+  | 'code_changed'
+  | 'session_progressed'
+  | 'code_and_session_changed';
+
 export interface ContextStalenessReport {
   is_stale: boolean;
+  reason?: ContextStalenessReason;
   head_changed: boolean;
   dirty_files_changed: boolean;
   captured_head_commit: string | null;
@@ -161,7 +169,13 @@ export interface ContextStalenessReport {
   current_branch: string | null;
   current_repo_identifier: string | null;
   current_dirty_files: string[];
+  captured_session_updated_at?: string | null;
+  current_session_updated_at?: string | null;
 }
+
+export type L0ExtractionMode = 'quick' | 'agent_summary';
+
+export type L0SummarySource = 'rule_based' | 'agent_self_summary' | 'cached_agent_summary';
 
 export interface ContextPacketDraft {
   session_id: string;
@@ -169,6 +183,8 @@ export interface ContextPacketDraft {
   goal: string;
   findings: string[];
   contracts: string[];
+  rejected_options?: string[];
+  open_questions?: string[];
   assumptions: string[];
   files: string[];
   tool_name: string;
@@ -176,6 +192,8 @@ export interface ContextPacketDraft {
   repo_identifier?: string | null;
   head_commit?: string | null;
   dirty_files?: string[];
+  source_session_updated_at?: string | null;
+  summary_source?: L0SummarySource;
   captured_at?: string;
   redactions: SecretFinding[];
 }
@@ -206,12 +224,15 @@ export interface MountSessionArgs {
   goal: string;
   findings: string[];
   contracts: string[];
+  rejected_options?: string[];
+  open_questions?: string[];
   assumptions: string[];
   files: string[];
   branch_name?: string | null;
   repo_identifier?: string | null;
   head_commit?: string | null;
   dirty_files?: string[];
+  source_session_updated_at?: string | null;
   test_status?: string | null;
   build_status?: string | null;
 }
@@ -219,6 +240,22 @@ export interface MountSessionArgs {
 export interface MountSessionResult {
   participant: ParticipantSummary;
   context: ContextPacket;
+}
+
+export interface MountBatchOptions {
+  backgroundSmartSummary?: boolean;
+  alreadySummarizedIndices?: ReadonlySet<number>;
+}
+
+export interface BackgroundL0SummaryState {
+  room_id: string;
+  participant_id: string;
+  display_name: string;
+  adapter_kind: AdapterKind;
+  session_id: string;
+  base_version: number;
+  status: 'running' | 'failed';
+  error?: string;
 }
 
 export interface LocalWritebackArgs {

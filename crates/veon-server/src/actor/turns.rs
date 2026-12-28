@@ -4,8 +4,8 @@ use tracing::warn;
 use veon_protocol::{
     DeviceId, EngineInput, MessageKind, OrchestratorError, ParticipantId, RoomMessage,
     SessionAttachMode, TurnAbortPayload, TurnAbortReason, TurnActivityEntry, TurnDeltaPayload,
-    TurnDonePayload, TurnFailedPayload, TurnRun, TurnRunId, TurnRunStatus, TurnStartPayload,
-    TurnStatusPayload, WsEvent,
+    TurnDonePayload, TurnFailedPayload, TurnParticipantLabel, TurnRun, TurnRunId, TurnRunStatus,
+    TurnStartPayload, TurnStatusPayload, WsEvent,
 };
 
 use crate::actor::command::{AppendMessageInput, push_turn_activity};
@@ -275,6 +275,16 @@ impl RoomActor {
         let participant = self.participants.iter().find(|p| p.id == participant_id);
         let mut code_contexts: Vec<_> = self.contexts.values().cloned().collect();
         code_contexts.sort_by_key(|c| c.approved_at);
+        let participant_names: Vec<_> = self
+            .participants
+            .iter()
+            .map(|p| TurnParticipantLabel {
+                participant_id: p.id,
+                display_name: p.display_name.clone(),
+                kind: p.kind,
+                role_tag: p.role_tag.clone(),
+            })
+            .collect();
 
         self.emit(WsEvent::TurnStart(TurnStartPayload {
             turn_run_id,
@@ -297,6 +307,7 @@ impl RoomActor {
             pinned_checkpoints: self.active_pinned_checkpoints(cursor.round_id),
             code_contexts,
             discussion_messages,
+            participant_names,
             context_cursor: Some(cursor),
         }));
     }

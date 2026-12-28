@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use veon_protocol::ContextPacket;
 
@@ -14,10 +15,23 @@ pub struct GitCodeState {
     pub dirty_files: Vec<String>,
 }
 
-/// Detailed staleness comparison between an approved L0 packet and current local Git state.
+/// Classifies why an approved L0 context packet drifted from local code or session state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextStalenessReason {
+    #[default]
+    Fresh,
+    CodeChanged,
+    SessionProgressed,
+    CodeAndSessionChanged,
+}
+
+/// Detailed staleness comparison between an approved L0 packet, local Git state,
+/// and the source session's latest local modification time (zero tokens).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextStalenessReport {
     pub is_stale: bool,
+    pub reason: ContextStalenessReason,
     pub head_changed: bool,
     pub dirty_files_changed: bool,
     pub captured_head_commit: Option<String>,
@@ -25,6 +39,8 @@ pub struct ContextStalenessReport {
     pub current_branch: Option<String>,
     pub current_repo_identifier: Option<String>,
     pub current_dirty_files: Vec<String>,
+    pub captured_session_updated_at: Option<DateTime<Utc>>,
+    pub current_session_updated_at: Option<DateTime<Utc>>,
 }
 
 /// Captures sanitized repository identifier, branch, short HEAD SHA, and filtered dirty files
@@ -63,6 +79,16 @@ pub fn inspect_context_staleness(
     packet: &ContextPacket,
     workspace: &Path,
 ) -> ContextStalenessReport {
+    inspect_context_staleness_with_session(packet, workspace, None)
+}
+
+/// Inspects both code-state drift (HEAD / dirty files) and zero-token session cognitive drift
+/// (`current_session_updated_at > packet.source_session_updated_at`).
+pub fn inspect_context_staleness_with_session(
+    packet: &ContextPacket,
+    workspace: &Path,
+    current_session_updated_at: Option<DateTime<Utc>>,
+) -> ContextStalenessReport {
     let current = capture_workspace_git_state(workspace);
     let head_changed = match (
         packet.head_commit.as_deref(),
@@ -76,9 +102,23 @@ pub fn inspect_context_staleness(
     let mut current_dirty = current.dirty_files.clone();
     current_dirty.sort_unstable();
     let dirty_files_changed = packet.head_commit.is_some() && captured_dirty != current_dirty;
+    let code_stale = head_changed || dirty_files_changed;
+
+    let session_stale = match (packet.source_session_updated_at, current_session_updated_at) {
+        (Some(captured), Some(now)) => now > captured + Duration::seconds(1),
+        _ => false,
+    };
+
+    let reason = match (code_stale, session_stale) {
+        (true, true) => ContextStalenessReason::CodeAndSessionChanged,
+        (true, false) => ContextStalenessReason::CodeChanged,
+        (false, true) => ContextStalenessReason::SessionProgressed,
+        (false, false) => ContextStalenessReason::Fresh,
+    };
 
     ContextStalenessReport {
-        is_stale: head_changed || dirty_files_changed,
+        is_stale: reason != ContextStalenessReason::Fresh,
+        reason,
         head_changed,
         dirty_files_changed,
         captured_head_commit: packet.head_commit.clone(),
@@ -86,6 +126,8 @@ pub fn inspect_context_staleness(
         current_branch: current.branch_name,
         current_repo_identifier: current.repo_identifier,
         current_dirty_files: current.dirty_files,
+        captured_session_updated_at: packet.source_session_updated_at,
+        current_session_updated_at,
     }
 }
 
@@ -211,7 +253,44 @@ mod tests {
         };
         let report = inspect_context_staleness(&packet, &ws);
         assert!(report.is_stale);
+        assert_eq!(report.reason, ContextStalenessReason::CodeChanged);
         assert!(report.head_changed);
+        Ok(())
+    }
+
+    #[test]
+    fn distinguishes_cognitive_session_staleness_from_code_staleness()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let ws = dir.path().join("demo");
+        fs::create_dir_all(ws.join(".git"))?;
+        fs::write(ws.join(".git").join("HEAD"), "abcdef1234567890abcdef\n")?;
+
+        let captured_ts = Utc::now() - Duration::minutes(15);
+        let packet = ContextPacket {
+            id: ContextPacketId::new(),
+            room_id: RoomId::new(),
+            participant_id: ParticipantId::new(),
+            version: 1,
+            summary: "s".to_owned(),
+            goal: "g".to_owned(),
+            head_commit: Some("abcdef123456".to_owned()),
+            source_session_updated_at: Some(captured_ts),
+            approved_at: Utc::now(),
+            ..Default::default()
+        };
+
+        let fresh = inspect_context_staleness_with_session(&packet, &ws, Some(captured_ts));
+        assert!(!fresh.is_stale);
+        assert_eq!(fresh.reason, ContextStalenessReason::Fresh);
+
+        let progressed = inspect_context_staleness_with_session(
+            &packet,
+            &ws,
+            Some(captured_ts + Duration::minutes(5)),
+        );
+        assert!(progressed.is_stale);
+        assert_eq!(progressed.reason, ContextStalenessReason::SessionProgressed);
         Ok(())
     }
 }

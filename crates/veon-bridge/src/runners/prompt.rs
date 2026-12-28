@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use veon_protocol::TurnStartPayload;
+use veon_protocol::{ContextPacket, ParticipantId, TurnParticipantLabel, TurnStartPayload};
 
 use crate::error::BridgeError;
 use crate::extractor::context_packet_is_stale;
@@ -30,10 +31,11 @@ pub fn prepare_turn_prompt(
     let stale_context = req
         .code_contexts
         .iter()
+        .filter(|context| context.participant_id == req.participant_id)
         .any(|context| context_packet_is_stale(context, workspace_root));
     if stale_context {
         prompt.push_str(
-            "\n\n## Staleness Guard\nAt least one approved L0 code packet no longer matches the current HEAD or dirty-file set. Refresh L0 before relying on it.\n",
+            "\n\n## Staleness Guard\nYour approved L0 code packet no longer matches the current HEAD or dirty-file set in this workspace. Refresh L0 before relying on it.\n",
         );
     }
     Ok(PreparedTurnPrompt {
@@ -136,57 +138,121 @@ fn render_code_state(out: &mut String, req: &TurnStartPayload) {
     if req.code_contexts.is_empty() {
         return;
     }
+    let labels = participant_label_map(req);
+    let (self_contexts, peer_contexts): (Vec<&ContextPacket>, Vec<&ContextPacket>) = req
+        .code_contexts
+        .iter()
+        .partition(|ctx| ctx.participant_id == req.participant_id);
+
     out.push_str("## Code State (L0)\n");
-    for ctx in &req.code_contexts {
-        let dirty = if ctx.dirty_files.is_empty() {
-            "clean"
-        } else {
-            "changed"
-        };
-        let _ = writeln!(
-            out,
-            "- [{}] {} (repo: {}; branch: {}; HEAD: {}; dirty: {}; test: {}; build: {})",
-            ctx.tool_name,
-            ctx.summary.trim(),
-            ctx.repo_identifier.as_deref().unwrap_or("unknown"),
-            ctx.branch_name.as_deref().unwrap_or("unknown"),
-            ctx.head_commit.as_deref().unwrap_or("unknown"),
-            dirty,
-            ctx.test_status.as_deref().unwrap_or("unknown"),
-            ctx.build_status.as_deref().unwrap_or("unknown")
-        );
-        if !ctx.files.is_empty() {
-            let _ = writeln!(out, "  Files: {}", ctx.files.join(", "));
+    if !self_contexts.is_empty() {
+        out.push_str("### Your Approved Context\n");
+        for ctx in self_contexts {
+            render_context_entry(out, ctx, labels.get(&ctx.participant_id).copied());
         }
-        if !ctx.assumptions.is_empty() {
-            let _ = writeln!(out, "  Assumptions: {}", ctx.assumptions.join("; "));
+    }
+    if !peer_contexts.is_empty() {
+        out.push_str("### Peer Agent Contexts\n");
+        for ctx in peer_contexts {
+            render_context_entry(out, ctx, labels.get(&ctx.participant_id).copied());
         }
     }
     out.push('\n');
+}
+
+fn render_context_entry(
+    out: &mut String,
+    ctx: &ContextPacket,
+    label: Option<&TurnParticipantLabel>,
+) {
+    let dirty = if ctx.dirty_files.is_empty() {
+        "clean"
+    } else {
+        "changed"
+    };
+    let identity = match label {
+        Some(info) => match info.role_tag.as_deref().filter(|r| !r.trim().is_empty()) {
+            Some(role) => format!("@{} ({role}, {})", info.display_name, ctx.tool_name),
+            None => format!("@{} ({})", info.display_name, ctx.tool_name),
+        },
+        None => ctx.tool_name.clone(),
+    };
+    let _ = writeln!(
+        out,
+        "- [{identity}] {} (repo: {}; branch: {}; HEAD: {}; dirty: {}; test: {}; build: {})",
+        ctx.summary.trim(),
+        ctx.repo_identifier.as_deref().unwrap_or("unknown"),
+        ctx.branch_name.as_deref().unwrap_or("unknown"),
+        ctx.head_commit.as_deref().unwrap_or("unknown"),
+        dirty,
+        ctx.test_status.as_deref().unwrap_or("unknown"),
+        ctx.build_status.as_deref().unwrap_or("unknown")
+    );
+    let goal = ctx.goal.trim();
+    if !goal.is_empty() && goal != ctx.summary.trim() {
+        let _ = writeln!(out, "  Goal: {goal}");
+    }
+    if !ctx.findings.is_empty() {
+        let _ = writeln!(out, "  Findings: {}", ctx.findings.join("; "));
+    }
+    if !ctx.contracts.is_empty() {
+        let _ = writeln!(out, "  Contracts: {}", ctx.contracts.join("; "));
+    }
+    if !ctx.rejected_options.is_empty() {
+        let _ = writeln!(
+            out,
+            "  Rejected (do NOT revisit): {}",
+            ctx.rejected_options.join("; ")
+        );
+    }
+    if !ctx.open_questions.is_empty() {
+        let _ = writeln!(out, "  Open Questions: {}", ctx.open_questions.join("; "));
+    }
+    if !ctx.assumptions.is_empty() {
+        let _ = writeln!(out, "  Assumptions: {}", ctx.assumptions.join("; "));
+    }
+    if !ctx.files.is_empty() {
+        let _ = writeln!(out, "  Files: {}", ctx.files.join(", "));
+    }
 }
 
 fn render_discussion_delta(out: &mut String, req: &TurnStartPayload, image_paths: &[PathBuf]) {
     if req.discussion_messages.is_empty() {
         return;
     }
+    let labels = participant_label_map(req);
     out.push_str("## Recent Room Messages (L1 Delta)\n");
     let mut image_index = 0;
     for msg in &req.discussion_messages {
         let text = msg.content.trim();
         let summary = format_attachment_summary(&msg.attachments, image_paths, &mut image_index);
+        let prefix = match msg
+            .sender_participant_id
+            .and_then(|id| labels.get(&id).copied())
+        {
+            Some(label) => format!("[#{} @{}]", msg.seq, label.display_name),
+            None => format!("[#{}]", msg.seq),
+        };
         match (text.is_empty(), summary) {
             (false, Some(summary)) => {
-                let _ = writeln!(out, "- [#{}] {text} {summary}", msg.seq);
+                let _ = writeln!(out, "- {prefix} {text} {summary}");
             }
             (true, Some(summary)) => {
-                let _ = writeln!(out, "- [#{}] {summary}", msg.seq);
+                let _ = writeln!(out, "- {prefix} {summary}");
             }
             (_, None) => {
-                let _ = writeln!(out, "- [#{}] {text}", msg.seq);
+                let _ = writeln!(out, "- {prefix} {text}");
             }
         }
     }
     out.push('\n');
+}
+
+fn participant_label_map(req: &TurnStartPayload) -> HashMap<ParticipantId, &TurnParticipantLabel> {
+    req.participant_names
+        .iter()
+        .map(|label| (label.participant_id, label))
+        .collect()
 }
 
 trait PromptLabel {
@@ -284,6 +350,8 @@ mod tests {
                 goal: "Stop reconnect thundering herd".to_owned(),
                 findings: vec![],
                 contracts: vec![],
+                rejected_options: vec![],
+                open_questions: vec![],
                 assumptions: vec!["Client backs off after 429".to_owned()],
                 files: vec!["api/auth-rate-limit.ts".to_owned()],
                 tool_name: "antigravity".to_owned(),
@@ -292,6 +360,7 @@ mod tests {
                 head_commit: None,
                 dirty_files: Vec::new(),
                 local_session_ref: None,
+                source_session_updated_at: None,
                 last_handoff_at: None,
                 test_status: None,
                 build_status: None,
@@ -480,5 +549,150 @@ mod tests {
         let prompt = build_turn_prompt(&req);
         assert!(prompt.contains("screenshot.png (image/png, 1280x720)"));
         assert!(!prompt.contains("U0VDUkVUX0JBU0U2NF9QQVlMT0FE"));
+    }
+
+    #[test]
+    fn prompt_renders_full_l0_fields_and_separates_self_vs_peer_identities() {
+        let room_id = RoomId::new();
+        let backend_id = ParticipantId::new();
+        let frontend_id = ParticipantId::new();
+        let req = TurnStartPayload {
+            turn_run_id: TurnRunId::new(),
+            room_id,
+            participant_id: backend_id,
+            local_session_ref: Some("sess-backend".to_owned()),
+            attach_mode: SessionAttachMode::ForkNewSession,
+            round_index: 1,
+            round_limit: 3,
+            read_only: true,
+            participant_names: vec![
+                TurnParticipantLabel {
+                    participant_id: backend_id,
+                    display_name: "BackendCodex".to_owned(),
+                    kind: veon_protocol::ParticipantKind::Agent,
+                    role_tag: Some("api".to_owned()),
+                },
+                TurnParticipantLabel {
+                    participant_id: frontend_id,
+                    display_name: "FrontendCodex".to_owned(),
+                    kind: veon_protocol::ParticipantKind::Agent,
+                    role_tag: Some("web".to_owned()),
+                },
+            ],
+            code_contexts: vec![
+                ContextPacket {
+                    id: ContextPacketId::new(),
+                    room_id,
+                    participant_id: backend_id,
+                    version: 1,
+                    summary: "Cursor pagination API ready".to_owned(),
+                    goal: "Stabilize cursor pagination contract".to_owned(),
+                    findings: vec!["Indexed (created_at, id) composite key".to_owned()],
+                    contracts: vec!["GET /feed returns cursor + next_cursor".to_owned()],
+                    rejected_options: vec!["Offset pagination — duplicates on insert".to_owned()],
+                    open_questions: vec!["Should last page return null next_cursor?".to_owned()],
+                    assumptions: vec!["Max page size is 100".to_owned()],
+                    files: vec!["src/feed.rs".to_owned()],
+                    tool_name: "codex".to_owned(),
+                    approved_at: Utc::now(),
+                    ..Default::default()
+                },
+                ContextPacket {
+                    id: ContextPacketId::new(),
+                    room_id,
+                    participant_id: frontend_id,
+                    version: 1,
+                    summary: "Infinite list consumes next_cursor".to_owned(),
+                    goal: "Avoid duplicate feed rows".to_owned(),
+                    findings: vec!["List stops fetching when next_cursor is null".to_owned()],
+                    tool_name: "codex".to_owned(),
+                    approved_at: Utc::now(),
+                    ..Default::default()
+                },
+            ],
+            discussion_messages: vec![RoomMessage {
+                id: MessageId::new(),
+                room_id,
+                seq: 4,
+                sender_participant_id: Some(frontend_id),
+                kind: MessageKind::Chat,
+                content: "Returning null on the last page works cleanly.".to_owned(),
+                attachments: vec![],
+                referenced_files: vec![],
+                mentions: vec![backend_id],
+                turn_run_id: None,
+                reply_to_seq: None,
+                turn_input_seq: None,
+                decision_id: None,
+                is_interrupted: false,
+                abort_reason: None,
+                created_at: Utc::now(),
+            }],
+            ..Default::default()
+        };
+
+        let prompt = build_turn_prompt(&req);
+        assert!(prompt.contains("### Your Approved Context"));
+        assert!(prompt.contains("### Peer Agent Contexts"));
+        assert!(prompt.contains("[@BackendCodex (api, codex)]"));
+        assert!(prompt.contains("[@FrontendCodex (web, codex)]"));
+        assert!(prompt.contains("Goal: Stabilize cursor pagination contract"));
+        assert!(prompt.contains("Findings: Indexed (created_at, id) composite key"));
+        assert!(prompt.contains("Contracts: GET /feed returns cursor + next_cursor"));
+        assert!(prompt.contains("Rejected (do NOT revisit): Offset pagination"));
+        assert!(prompt.contains("Open Questions: Should last page return null next_cursor?"));
+        assert!(prompt.contains("- [#4 @FrontendCodex] Returning null on the last page"));
+    }
+
+    #[test]
+    fn staleness_guard_ignores_peer_contexts_from_other_workspaces()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        fs::create_dir_all(dir.path().join(".git"))?;
+        fs::write(dir.path().join(".git").join("HEAD"), "aaaa1111bbbb2222\n")?;
+
+        let room_id = RoomId::new();
+        let self_id = ParticipantId::new();
+        let peer_id = ParticipantId::new();
+        let req = TurnStartPayload {
+            turn_run_id: TurnRunId::new(),
+            room_id,
+            participant_id: self_id,
+            attach_mode: SessionAttachMode::ForkNewSession,
+            round_index: 1,
+            round_limit: 2,
+            read_only: true,
+            code_contexts: vec![
+                ContextPacket {
+                    id: ContextPacketId::new(),
+                    room_id,
+                    participant_id: self_id,
+                    version: 1,
+                    summary: "Self up to date".to_owned(),
+                    goal: "Self".to_owned(),
+                    head_commit: Some("aaaa1111bbbb".to_owned()),
+                    tool_name: "codex".to_owned(),
+                    approved_at: Utc::now(),
+                    ..Default::default()
+                },
+                ContextPacket {
+                    id: ContextPacketId::new(),
+                    room_id,
+                    participant_id: peer_id,
+                    version: 1,
+                    summary: "Peer in another repo".to_owned(),
+                    goal: "Peer".to_owned(),
+                    head_commit: Some("999988887777".to_owned()),
+                    tool_name: "claude_code".to_owned(),
+                    approved_at: Utc::now(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let prepared = prepare_turn_prompt(&req, dir.path())?;
+        assert!(!prepared.prompt.contains("## Staleness Guard"));
+        Ok(())
     }
 }

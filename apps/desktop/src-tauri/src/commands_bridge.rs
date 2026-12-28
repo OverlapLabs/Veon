@@ -7,7 +7,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use veon_bridge::{
     AdapterCliStatus, BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus,
-    ContextPacketDraft, DiscoveredSession, LocalParticipantBinding, capture_workspace_git_state,
+    ContextPacketDraft, DiscoveredSession, L0ExtractionMode, LocalParticipantBinding,
+    capture_workspace_git_state, scrub_publish_context_request,
 };
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, ClientCapability, ContextPacket, ParticipantId,
@@ -37,6 +38,10 @@ pub struct MountSessionArgs {
     #[serde(default)]
     pub contracts: Vec<String>,
     #[serde(default)]
+    pub rejected_options: Vec<String>,
+    #[serde(default)]
+    pub open_questions: Vec<String>,
+    #[serde(default)]
     pub assumptions: Vec<String>,
     #[serde(default)]
     pub files: Vec<String>,
@@ -47,6 +52,8 @@ pub struct MountSessionArgs {
     pub head_commit: Option<String>,
     #[serde(default)]
     pub dirty_files: Vec<String>,
+    #[serde(default)]
+    pub source_session_updated_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub test_status: Option<String>,
     #[serde(default)]
@@ -203,10 +210,18 @@ pub async fn extract_l0_draft(
     state: State<'_, DesktopState>,
     adapter_kind: AdapterKind,
     session_id: String,
+    mode: Option<L0ExtractionMode>,
+    force_refresh: Option<bool>,
 ) -> Result<ContextPacketDraft, String> {
     state
         .registry
-        .extract_l0(adapter_kind, &session_id)
+        .extract_l0_with_mode(
+            adapter_kind,
+            &session_id,
+            mode.unwrap_or(L0ExtractionMode::Quick),
+            Some(&state.local_state),
+            force_refresh.unwrap_or(false),
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -268,7 +283,8 @@ pub async fn mount_local_session(
     )
     .await?;
 
-    let ctx_req = build_mount_context(participant.id, &workspace_path, args);
+    let mut ctx_req = build_mount_context(participant.id, &workspace_path, args);
+    let _ = scrub_publish_context_request(&mut ctx_req, Some(&workspace_path));
     let context: ContextPacket = post_json(
         &state,
         &format!("/api/v1/rooms/{}/context", participant.room_id),
@@ -313,6 +329,8 @@ fn build_mount_context(
         goal: args.goal,
         findings: args.findings,
         contracts: args.contracts,
+        rejected_options: args.rejected_options,
+        open_questions: args.open_questions,
         assumptions: args.assumptions,
         files: args.files,
         tool_name: None,
@@ -327,6 +345,7 @@ fn build_mount_context(
             .or_else(|| git.as_ref().and_then(|g| g.head_commit.clone())),
         dirty_files,
         local_session_ref: args.local_session_ref,
+        source_session_updated_at: args.source_session_updated_at,
         last_handoff_at: None,
         test_status: args.test_status,
         build_status: args.build_status,

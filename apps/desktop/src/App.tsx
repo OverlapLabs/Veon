@@ -329,11 +329,16 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onRetry={() => void store.openRoom(activeSnapshot.room.id)}
                   projects={store.projects}
                   streaming={store.activeStreaming}
+                  l0SummariesByParticipant={store.activeL0Summaries}
                   currentUserId={currentUser.user_id}
                   drawerOpen={drawerOpen}
                   onToggleDrawer={() => setDrawerOpen((v) => !v)}
                   onOpenMembersDrawer={() => {
                     setDrawerTab('members');
+                    setDrawerOpen(true);
+                  }}
+                  onOpenContextDrawer={() => {
+                    setDrawerTab('context');
                     setDrawerOpen(true);
                   }}
                   onLinkProject={async (projectId, expected) => {
@@ -372,6 +377,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onLoadOlderMessages={() => store.loadOlderMessages(activeSnapshot.room.id)}
                   streamingTurns={store.activeStreamingTurns}
                   preservedTurns={store.activePreservedTurns}
+                  l0SummariesByParticipant={store.activeL0Summaries}
                   currentUserId={currentUser.user_id}
                   selectedAgentId={selectedAgentId}
                   onSelectAgent={setSelectedAgentId}
@@ -379,6 +385,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     setDrawerTab('context');
                     setDrawerOpen(true);
                   }}
+                  onRetryL0Summary={(agent) =>
+                    store.retryBackgroundL0Summary(activeSnapshot.room.id, agent)
+                  }
                   onInspectDecisions={openDecisions}
                   onOpenInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
@@ -511,12 +520,19 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 onFocusDecision={(id) => setDecisionFocus({ id })}
                 selectedAgentId={selectedAgentId}
                 stalenessByParticipant={store.activeStaleness}
+                l0SummariesByParticipant={store.activeL0Summaries}
                 onSelectTab={setDrawerTab}
                 onSelectAgent={setSelectedAgentId}
                 onInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
                 onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                 onMentionAgent={(agent) => triggerMentionInsert([agent])}
                 onUpdateAgentContext={openUpdateContext}
+                onRetryL0Summary={(agent) =>
+                  store.retryBackgroundL0Summary(activeSnapshot.room.id, agent)
+                }
+                onCancelL0Summary={(participantId) =>
+                  store.cancelBackgroundL0Summary(activeSnapshot.room.id, participantId)
+                }
                 onUpdateAgentSettings={updateAgentSettings}
                 onToggleAgentDormant={toggleAgentDormant}
                 onResetAgentSession={resetAgentSession}
@@ -657,15 +673,19 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 goal: payload.goal,
                 findings: payload.findings,
                 contracts: payload.contracts,
+                rejected_options: payload.rejected_options,
+                open_questions: payload.open_questions,
                 assumptions: payload.assumptions,
                 files: payload.files,
                 branch_name: payload.branch_name ?? undefined,
                 repo_identifier: payload.repo_identifier ?? undefined,
                 head_commit: payload.head_commit ?? undefined,
                 dirty_files: payload.dirty_files,
+                source_session_updated_at: payload.source_session_updated_at ?? undefined,
                 test_status: payload.test_status ?? undefined,
                 build_status: payload.build_status ?? undefined,
               });
+              store.cancelBackgroundL0Summary(activeSnapshot.room.id, editingAgent.participant.id);
               void store.refreshRoomStaleness(activeSnapshot.room.id);
               store.showToast('success', '已发布新版本 L0 上下文摘要');
             }}

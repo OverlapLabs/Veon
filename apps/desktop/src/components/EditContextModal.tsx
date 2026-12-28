@@ -1,19 +1,31 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { FileCode2, GitCommitHorizontal, RefreshCw, X } from 'lucide-react';
-import { veonClient } from '../api/veonClient';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  FileCode2,
+  GitCommitHorizontal,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { ContextPacket, ParticipantSummary } from '../types/protocol';
+import { computeContextDiff } from '../utils/contextDiff';
+import { splitNonEmptyLines } from '../utils/l0Draft';
 
 export interface EditContextPayload {
   summary: string;
   goal: string;
   findings: string[];
   contracts: string[];
+  rejected_options: string[];
+  open_questions: string[];
   assumptions: string[];
   files: string[];
   branch_name: string | null;
   repo_identifier: string | null;
   head_commit: string | null;
   dirty_files: string[];
+  source_session_updated_at: string | null;
   test_status: string | null;
   build_status: string | null;
 }
@@ -37,8 +49,17 @@ export function EditContextModal({
   const [summary, setSummary] = useState(existingContext?.summary ?? '');
   const [findingsText, setFindingsText] = useState(existingContext?.findings.join('\n') ?? '');
   const [contractsText, setContractsText] = useState(existingContext?.contracts.join('\n') ?? '');
+  const [rejectedOptionsText, setRejectedOptionsText] = useState(
+    (existingContext?.rejected_options ?? []).join('\n'),
+  );
+  const [openQuestionsText, setOpenQuestionsText] = useState(
+    (existingContext?.open_questions ?? []).join('\n'),
+  );
   const [assumptionsText, setAssumptionsText] = useState(
     existingContext?.assumptions.join('\n') ?? '',
+  );
+  const [sourceSessionUpdatedAt, setSourceSessionUpdatedAt] = useState<string | null>(
+    existingContext?.source_session_updated_at ?? null,
   );
   const [branchName, setBranchName] = useState(existingContext?.branch_name ?? '');
   const [repoIdentifier, setRepoIdentifier] = useState(existingContext?.repo_identifier ?? '');
@@ -50,8 +71,46 @@ export function EditContextModal({
   const [selectedFiles, setSelectedFiles] = useState<string[]>(existingContext?.files ?? []);
   const [customFile, setCustomFile] = useState('');
   const [capturingGit, setCapturingGit] = useState(false);
+  const [summarizing, setSummarizing] = useState(false);
+  const [redactionCount, setRedactionCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const sessionRef = existingContext?.local_session_ref || agent.local_session_ref || null;
+  const canResummarize = Boolean(isTauriRuntime() && agent.adapter_kind && sessionRef);
+
+  const contextDiff = useMemo(
+    () =>
+      computeContextDiff(existingContext, {
+        goal,
+        summary,
+        findings: splitNonEmptyLines(findingsText),
+        contracts: splitNonEmptyLines(contractsText),
+        rejected_options: splitNonEmptyLines(rejectedOptionsText),
+        open_questions: splitNonEmptyLines(openQuestionsText),
+        assumptions: splitNonEmptyLines(assumptionsText),
+        files: selectedFiles,
+        branch_name: branchName.trim() || null,
+        head_commit: headCommit.trim() || null,
+        test_status: testStatus.trim() || null,
+        build_status: buildStatus.trim() || null,
+      }),
+    [
+      assumptionsText,
+      branchName,
+      buildStatus,
+      contractsText,
+      existingContext,
+      findingsText,
+      goal,
+      headCommit,
+      openQuestionsText,
+      rejectedOptionsText,
+      selectedFiles,
+      summary,
+      testStatus,
+    ],
+  );
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -83,6 +142,40 @@ export function EditContextModal({
     }
   };
 
+  const handleResummarize = async () => {
+    if (!agent.adapter_kind || !sessionRef) return;
+    setSummarizing(true);
+    setError(null);
+    try {
+      const draft = await veonClient.extractL0Draft(agent.adapter_kind, sessionRef, {
+        mode: 'agent_summary',
+        forceRefresh: true,
+      });
+      if (draft.goal.trim()) setGoal(draft.goal);
+      if (draft.summary.trim()) setSummary(draft.summary);
+      setFindingsText((draft.findings ?? []).join('\n'));
+      setContractsText((draft.contracts ?? []).join('\n'));
+      setRejectedOptionsText((draft.rejected_options ?? []).join('\n'));
+      setOpenQuestionsText((draft.open_questions ?? []).join('\n'));
+      setAssumptionsText((draft.assumptions ?? []).join('\n'));
+      if (draft.branch_name) setBranchName(draft.branch_name);
+      if (draft.repo_identifier) setRepoIdentifier(draft.repo_identifier);
+      if (draft.head_commit) setHeadCommit(draft.head_commit);
+      if (draft.dirty_files) setDirtyFiles(draft.dirty_files);
+      if (draft.source_session_updated_at) {
+        setSourceSessionUpdatedAt(draft.source_session_updated_at);
+      }
+      const mergedFiles = Array.from(new Set([...allFiles, ...(draft.files ?? [])]));
+      setAllFiles(mergedFiles);
+      setSelectedFiles(draft.files ?? []);
+      setRedactionCount(draft.redactions?.length ?? 0);
+    } catch (err) {
+      setError(`重新总结原会话失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSummarizing(false);
+    }
+  };
+
   const addFile = () => {
     const trimmed = customFile.trim();
     if (!trimmed) return;
@@ -90,12 +183,6 @@ export function EditContextModal({
     if (!selectedFiles.includes(trimmed)) setSelectedFiles((prev) => [...prev, trimmed]);
     setCustomFile('');
   };
-
-  const splitLines = (raw: string) =>
-    raw
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -109,14 +196,17 @@ export function EditContextModal({
       await onSave({
         goal: goal.trim(),
         summary: summary.trim(),
-        findings: splitLines(findingsText),
-        contracts: splitLines(contractsText),
-        assumptions: splitLines(assumptionsText),
+        findings: splitNonEmptyLines(findingsText),
+        contracts: splitNonEmptyLines(contractsText),
+        rejected_options: splitNonEmptyLines(rejectedOptionsText),
+        open_questions: splitNonEmptyLines(openQuestionsText),
+        assumptions: splitNonEmptyLines(assumptionsText),
         files: selectedFiles,
         branch_name: branchName.trim() || null,
         repo_identifier: repoIdentifier.trim() || null,
         head_commit: headCommit.trim() || null,
         dirty_files: dirtyFiles,
+        source_session_updated_at: sourceSessionUpdatedAt,
         test_status: testStatus.trim() || null,
         build_status: buildStatus.trim() || null,
       });
@@ -141,10 +231,22 @@ export function EditContextModal({
         <div className="modal-head">
           <h3>更新 {agent.display_name} 的共享摘要（L0）</h3>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {canResummarize && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={summarizing || capturingGit}
+                onClick={() => void handleResummarize()}
+                title="通过原会话临时只读分叉重新生成最新 L0 摘要，审核变更后再发布"
+              >
+                <Sparkles size={12} />
+                <span>{summarizing ? '正在总结原会话…' : '重新总结原会话'}</span>
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={capturingGit}
+              disabled={capturingGit || summarizing}
               onClick={() => void handleCaptureGit()}
               title="从本地 Git 仓库零 Token 捕获最新分支、HEAD 与脏文件"
             >
@@ -204,6 +306,31 @@ export function EditContextModal({
                 style={{ minHeight: 64 }}
                 value={contractsText}
                 onChange={(e) => setContractsText(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="editRejected">已排除方案及原因（每行一条）</label>
+              <textarea
+                id="editRejected"
+                className="textarea"
+                style={{ minHeight: 54 }}
+                value={rejectedOptionsText}
+                onChange={(e) => setRejectedOptionsText(e.target.value)}
+                placeholder="如：Offset 分页 — 新增记录时会出现重复行"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="editOpenQuestions">待群内讨论 / 阻塞问题（每行一条）</label>
+              <textarea
+                id="editOpenQuestions"
+                className="textarea"
+                style={{ minHeight: 54 }}
+                value={openQuestionsText}
+                onChange={(e) => setOpenQuestionsText(e.target.value)}
+                placeholder="如：末页 next_cursor 返回 null 还是空字符串？"
               />
             </div>
           </div>
@@ -317,6 +444,46 @@ export function EditContextModal({
               </div>
             )}
           </div>
+
+          {redactionCount > 0 && (
+            <div className="l0-mini-alert" style={{ marginBottom: 10 }}>
+              <ShieldAlert size={12} />
+              <span>重新总结时已自动脱敏 {redactionCount} 处敏感信息，请审核变更后发布</span>
+            </div>
+          )}
+
+          {existingContext && contextDiff.hasChanges && (
+            <div className="l0-diff-box">
+              <div className="l0-diff-title">
+                变更对比预览（v{existingContext.version} → v{existingContext.version + 1}）
+              </div>
+              {contextDiff.scalarChanges.map((change) => (
+                <div key={change.field} className="l0-diff-row">
+                  <strong>{change.label}：</strong>
+                  {change.before && <span className="l0-diff-del">{change.before}</span>}
+                  {change.before && <span className="l0-diff-arrow">→</span>}
+                  <span className="l0-diff-add">{change.after || '（清空）'}</span>
+                </div>
+              ))}
+              {contextDiff.listChanges.map((change) => (
+                <div key={change.field} className="l0-diff-row">
+                  <strong>{change.label}：</strong>
+                  <div className="l0-diff-pills">
+                    {change.added.map((item) => (
+                      <span key={`+${item}`} className="l0-diff-add">
+                        + {item}
+                      </span>
+                    ))}
+                    {change.removed.map((item) => (
+                      <span key={`-${item}`} className="l0-diff-del">
+                        - {item}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {error && <div className="connect-error">{error}</div>}
         </div>

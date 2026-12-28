@@ -23,11 +23,12 @@ import {
   type CachedRoomEntry,
 } from '../utils/workspaceCache';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { veonClient } from '../api/veonClient';
+import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   ActiveTurnSnapshot,
   AdapterCliStatus,
   AdapterKind,
+  BackgroundL0SummaryState,
   Checkpoint,
   ContextPacket,
   ContextStalenessReport,
@@ -35,6 +36,7 @@ import type {
   DecisionRecord,
   DiscoveredSession,
   MessageAttachment,
+  MountBatchOptions,
   MountSessionArgs,
   ParticipantSummary,
   PreservedTurn,
@@ -172,6 +174,11 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
   const [stalenessByRoom, setStalenessByRoom] = useState<
     Record<string, Record<string, ContextStalenessReport>>
   >({});
+  const [l0SummariesByRoom, setL0SummariesByRoom] = useState<
+    Record<string, Record<string, BackgroundL0SummaryState>>
+  >({});
+  const l0SummaryGenRef = useRef<Map<string, number>>(new Map());
+  const l0SummaryNextGenRef = useRef(1);
   const [localSessions, setLocalSessions] = useState<DiscoveredSession[]>([]);
   const sessionScan = useRef(0);
   const [cliStatuses, setCliStatuses] = useState<AdapterCliStatus[]>([]);
@@ -1010,6 +1017,18 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
               },
             };
           });
+          setL0SummariesByRoom((prev) => {
+            const roomTasks = prev[packet.room_id];
+            const task = roomTasks?.[packet.participant_id];
+            if (!task || packet.version <= task.base_version) return prev;
+            l0SummaryGenRef.current.set(
+              `${packet.room_id}:${packet.participant_id}`,
+              l0SummaryNextGenRef.current++,
+            );
+            const nextRoom = { ...roomTasks };
+            delete nextRoom[packet.participant_id];
+            return { ...prev, [packet.room_id]: nextRoom };
+          });
           break;
         }
         case 'room_governance_updated': {
@@ -1512,10 +1531,167 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     [refreshRooms, setRooms, showToast, storeRoomSnapshot, updateSnapshots],
   );
 
+  const clearBackgroundL0Summary = useCallback((roomId: string, participantId: string) => {
+    const taskKey = `${roomId}:${participantId}`;
+    l0SummaryGenRef.current.set(taskKey, l0SummaryNextGenRef.current++);
+    setL0SummariesByRoom((prev) => {
+      const roomTasks = prev[roomId];
+      if (!roomTasks || !(participantId in roomTasks)) return prev;
+      const nextRoom = { ...roomTasks };
+      delete nextRoom[participantId];
+      return { ...prev, [roomId]: nextRoom };
+    });
+  }, []);
+
+  const startBackgroundL0Summary = useCallback(
+    (
+      roomId: string,
+      participant: ParticipantSummary,
+      baseContext: ContextPacket,
+      forceRefresh = false,
+    ) => {
+      if (!isTauriRuntime()) return;
+      const adapterKind = participant.adapter_kind;
+      const sessionId =
+        (baseContext.local_session_ref || participant.local_session_ref || '').trim();
+      if (!adapterKind || !sessionId) return;
+
+      const taskKey = `${roomId}:${participant.id}`;
+      const gen = l0SummaryNextGenRef.current++;
+      l0SummaryGenRef.current.set(taskKey, gen);
+
+      const entry: BackgroundL0SummaryState = {
+        room_id: roomId,
+        participant_id: participant.id,
+        display_name: participant.display_name,
+        adapter_kind: adapterKind,
+        session_id: sessionId,
+        base_version: baseContext.version,
+        status: 'running',
+      };
+      setL0SummariesByRoom((prev) => ({
+        ...prev,
+        [roomId]: { ...(prev[roomId] ?? {}), [participant.id]: entry },
+      }));
+
+      void (async () => {
+        try {
+          const draft = await veonClient.extractL0Draft(adapterKind, sessionId, {
+            mode: 'agent_summary',
+            forceRefresh,
+          });
+          if (l0SummaryGenRef.current.get(taskKey) !== gen) return;
+
+          const currentSnap = snapshotsRef.current[roomId];
+          const currentParticipant = currentSnap?.participants.find(
+            (p) => p.id === participant.id,
+          );
+          if (currentSnap && (!currentParticipant || currentParticipant.status === 'detached')) {
+            clearBackgroundL0Summary(roomId, participant.id);
+            return;
+          }
+          const latestContext = currentSnap?.contexts.find(
+            (c) => c.participant_id === participant.id,
+          );
+          if (latestContext && latestContext.version > baseContext.version) {
+            clearBackgroundL0Summary(roomId, participant.id);
+            showToast('info', `「${participant.display_name}」的 L0 已被手动更新，保留你的版本`);
+            return;
+          }
+
+          const mergedFiles = Array.from(
+            new Set([...(draft.files ?? []), ...(baseContext.files ?? [])]),
+          );
+          const resolvedGoal = draft.goal.trim() || baseContext.goal;
+          const resolvedSummary = draft.summary.trim() || baseContext.summary;
+          const saved = await veonClient.publishContext(roomId, {
+            participant_id: participant.id,
+            summary: resolvedSummary,
+            goal: resolvedGoal,
+            findings: draft.findings ?? [],
+            contracts: draft.contracts ?? [],
+            rejected_options: draft.rejected_options ?? [],
+            open_questions: draft.open_questions ?? [],
+            assumptions: draft.assumptions ?? [],
+            files: mergedFiles,
+            tool_name: baseContext.tool_name,
+            branch_name: draft.branch_name ?? baseContext.branch_name ?? undefined,
+            repo_identifier: draft.repo_identifier ?? baseContext.repo_identifier ?? undefined,
+            head_commit: draft.head_commit ?? baseContext.head_commit ?? undefined,
+            dirty_files: draft.dirty_files ?? baseContext.dirty_files ?? [],
+            local_session_ref: sessionId,
+            source_session_updated_at:
+              draft.source_session_updated_at ?? baseContext.source_session_updated_at ?? undefined,
+            test_status: baseContext.test_status ?? undefined,
+            build_status: baseContext.build_status ?? undefined,
+          });
+          if (l0SummaryGenRef.current.get(taskKey) !== gen) return;
+
+          updateSnapshots((prev) => {
+            const cur = prev[roomId];
+            if (!cur) return prev;
+            return {
+              ...prev,
+              [roomId]: {
+                ...cur,
+                contexts: upsertContext(cur.contexts, saved),
+              },
+            };
+          });
+          clearBackgroundL0Summary(roomId, participant.id);
+          void refreshRoomStaleness(roomId);
+          const redactionNote =
+            (draft.redactions?.length ?? 0) > 0
+              ? `（已自动脱敏 ${draft.redactions.length} 处）`
+              : '';
+          showToast(
+            'success',
+            `「${participant.display_name}」后台 L0 总结已更新至 v${saved.version}${redactionNote}`,
+          );
+        } catch (err) {
+          if (l0SummaryGenRef.current.get(taskKey) !== gen) return;
+          const message = err instanceof Error ? err.message : String(err);
+          setL0SummariesByRoom((prev) => ({
+            ...prev,
+            [roomId]: {
+              ...(prev[roomId] ?? {}),
+              [participant.id]: {
+                ...entry,
+                status: 'failed',
+                error: message || '智能总结失败',
+              },
+            },
+          }));
+          showToast(
+            'error',
+            `「${participant.display_name}」后台 L0 总结失败，可在右侧上下文栏重试`,
+          );
+        }
+      })();
+    },
+    [clearBackgroundL0Summary, refreshRoomStaleness, showToast, updateSnapshots],
+  );
+
+  const retryBackgroundL0Summary = useCallback(
+    (roomId: string, participant: ParticipantSummary) => {
+      const snap = snapshotsRef.current[roomId];
+      const existing = snap?.contexts.find((c) => c.participant_id === participant.id);
+      if (!existing) return;
+      startBackgroundL0Summary(roomId, participant, existing, true);
+    },
+    [startBackgroundL0Summary],
+  );
+
   const mountSessionsBatch = useCallback(
-    async (items: MountSessionArgs[]) => {
+    async (items: MountSessionArgs[], options?: MountBatchOptions) => {
       const mounted: ParticipantSummary[] = [];
-      for (const args of items) {
+      const pendingSummaries: Array<{
+        roomId: string;
+        participant: ParticipantSummary;
+        context: ContextPacket;
+      }> = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const args = items[i];
         const result = await veonClient.mountLocalSession(args);
         mounted.push(result.participant);
         updateSnapshots((prev) => {
@@ -1530,19 +1706,45 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
             },
           };
         });
+        if (
+          options?.backgroundSmartSummary &&
+          !options.alreadySummarizedIndices?.has(i) &&
+          isTauriRuntime() &&
+          args.local_session_ref
+        ) {
+          pendingSummaries.push({
+            roomId: args.room_id,
+            participant: result.participant,
+            context: result.context,
+          });
+        }
+      }
+      for (const task of pendingSummaries) {
+        startBackgroundL0Summary(task.roomId, task.participant, task.context);
       }
       if (mounted.length === 1) {
-        showToast('success', `已邀请 ${mounted[0].display_name} 加入群聊`);
+        showToast(
+          'success',
+          pendingSummaries.length > 0
+            ? `已邀请 ${mounted[0].display_name} 加入群聊，正在后台总结原会话 L0…`
+            : `已邀请 ${mounted[0].display_name} 加入群聊`,
+        );
       } else if (mounted.length > 1) {
-        showToast('success', `已接入 ${mounted.length} 个 Agent 会话加入群聊`);
+        showToast(
+          'success',
+          pendingSummaries.length > 0
+            ? `已接入 ${mounted.length} 个 Agent 加入群聊，正在后台总结 L0…`
+            : `已接入 ${mounted.length} 个 Agent 会话加入群聊`,
+        );
       }
       return mounted;
     },
-    [showToast, updateSnapshots],
+    [showToast, startBackgroundL0Summary, updateSnapshots],
   );
 
   const unmountSession = useCallback(
     async (roomId: string, participantId: string) => {
+      clearBackgroundL0Summary(roomId, participantId);
       const detached = await veonClient.unmountLocalSession(roomId, participantId);
       updateSnapshots((prev) => {
         const cur = prev[roomId];
@@ -1557,7 +1759,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
       });
       showToast('info', `已将 ${detached.display_name} 移出当前群聊`);
     },
-    [showToast, updateSnapshots],
+    [clearBackgroundL0Summary, showToast, updateSnapshots],
   );
 
   const currentUser =
@@ -1586,6 +1788,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     ? (draftsByRoom[activeRoomId] ?? EMPTY_ROOM_DRAFT)
     : EMPTY_ROOM_DRAFT;
   const activeStaleness = activeRoomId ? (stalenessByRoom[activeRoomId] ?? {}) : {};
+  const activeL0Summaries = activeRoomId ? (l0SummariesByRoom[activeRoomId] ?? {}) : {};
 
   return {
     connection,
@@ -1607,12 +1810,14 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     activeStreamingTurns,
     activePreservedTurns,
     activeStaleness,
+    activeL0Summaries,
     unreadByRoom,
     markRead,
     draftsByRoom,
     streamingByRoom,
     preservedTurnsByRoom,
     stalenessByRoom,
+    l0SummariesByRoom,
     localSessions,
     cliStatuses,
     discovering,
@@ -1649,5 +1854,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     unarchiveRoom,
     mountSessionsBatch,
     unmountSession,
+    retryBackgroundL0Summary,
+    cancelBackgroundL0Summary: clearBackgroundL0Summary,
   };
 }

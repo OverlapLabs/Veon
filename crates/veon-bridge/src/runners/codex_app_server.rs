@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use veon_protocol::{SessionAttachMode, TurnStartPayload};
 
-use crate::adapter::LocalTurnEvent;
+use crate::adapter::{LocalTurnEvent, OutboundReviewPolicy};
 use crate::error::BridgeError;
 use crate::runners::codex::CodexAdapter;
 use crate::runners::codex_rpc::{read_app_server_response, send_app_server_message};
@@ -122,6 +122,7 @@ async fn execute_attached_turn(
     request: &TurnStartPayload,
     input: CodexTurnInput<'_>,
     strategy: ThreadAttachStrategy,
+    review_policy: OutboundReviewPolicy,
     events_tx: &mpsc::Sender<LocalTurnEvent>,
     cancel: &CancellationToken,
 ) -> Result<(), BridgeError> {
@@ -176,12 +177,7 @@ async fn execute_attached_turn(
         return Err(err);
     }
 
-    finish_stream_state(
-        state,
-        events_tx,
-        crate::adapter::OutboundReviewPolicy::AutoBlock,
-    )
-    .await
+    finish_stream_state(state, events_tx, review_policy).await
 }
 
 pub(super) async fn run_codex_app_server_once(
@@ -189,6 +185,52 @@ pub(super) async fn run_codex_app_server_once(
     request: &TurnStartPayload,
     input: CodexTurnInput<'_>,
     strategy: ThreadAttachStrategy,
+    events_tx: &mpsc::Sender<LocalTurnEvent>,
+    cancel: &CancellationToken,
+) -> Result<(), BridgeError> {
+    run_codex_app_server_with_policy(
+        binary,
+        request,
+        input,
+        strategy,
+        OutboundReviewPolicy::AutoBlock,
+        events_tx,
+        cancel,
+    )
+    .await
+}
+
+pub(crate) async fn run_codex_ephemeral_summary_turn(
+    binary: &Path,
+    request: &TurnStartPayload,
+    workspace_root: &Path,
+    prompt: &str,
+    events_tx: &mpsc::Sender<LocalTurnEvent>,
+    cancel: &CancellationToken,
+) -> Result<(), BridgeError> {
+    let input = CodexTurnInput {
+        workspace_root,
+        prompt,
+        image_paths: &[],
+    };
+    run_codex_app_server_with_policy(
+        binary,
+        request,
+        input,
+        ThreadAttachStrategy::EphemeralReadOnlyFork,
+        OutboundReviewPolicy::RequestHumanApproval,
+        events_tx,
+        cancel,
+    )
+    .await
+}
+
+async fn run_codex_app_server_with_policy(
+    binary: &Path,
+    request: &TurnStartPayload,
+    input: CodexTurnInput<'_>,
+    strategy: ThreadAttachStrategy,
+    review_policy: OutboundReviewPolicy,
     events_tx: &mpsc::Sender<LocalTurnEvent>,
     cancel: &CancellationToken,
 ) -> Result<(), BridgeError> {
@@ -219,8 +261,16 @@ pub(super) async fn run_codex_app_server_once(
         stdin,
         lines: BufReader::new(stdout).lines(),
     };
-    let protocol_result =
-        execute_attached_turn(&mut io, request, input, strategy, events_tx, cancel).await;
+    let protocol_result = execute_attached_turn(
+        &mut io,
+        request,
+        input,
+        strategy,
+        review_policy,
+        events_tx,
+        cancel,
+    )
+    .await;
 
     let _ = child.start_kill();
     let _ = child.wait().await;

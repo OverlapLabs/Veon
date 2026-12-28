@@ -75,6 +75,8 @@ mod tests {
             goal: summary.to_owned(),
             findings: vec!["verified locally".to_owned()],
             contracts: vec!["GET /feed -> { total, next_cursor }".to_owned()],
+            rejected_options: Vec::new(),
+            open_questions: Vec::new(),
             assumptions: vec!["client sends cursor".to_owned()],
             files: vec!["api/feed.ts".to_owned()],
             tool_name: "codex".to_owned(),
@@ -83,6 +85,7 @@ mod tests {
             head_commit: None,
             dirty_files: Vec::new(),
             local_session_ref: None,
+            source_session_updated_at: None,
             last_handoff_at: None,
             test_status: None,
             build_status: None,
@@ -1164,6 +1167,43 @@ mod tests {
             }
         }
         assert_eq!(granted_agent, Some(agent.id));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn republishing_l0_in_same_round_updates_context_without_duplicate_context_card()
+    -> Result<(), ServerError> {
+        let registry = RoomRegistry::new();
+        let owner = UserId::new();
+        let handle = registry
+            .create_room("In-place L0".to_owned(), RoomMode::Standalone, 4, owner)
+            .await?;
+        let room_id = handle.room_id();
+        let agent = make_agent(room_id, owner, DeviceId::new(), "Codex", AdapterKind::Codex);
+        handle.upsert_participant(agent.clone()).await?;
+
+        let v1 = handle
+            .publish_context(make_context(room_id, agent.id, "Quick v1"))
+            .await?;
+        assert_eq!(v1.version, 1);
+
+        let v2 = handle
+            .publish_context(make_context(room_id, agent.id, "Smart v2"))
+            .await?;
+        assert_eq!(v2.version, 2);
+
+        let snap = handle.snapshot(None).await?;
+        let cards: Vec<_> = snap
+            .messages
+            .iter()
+            .filter(|m| {
+                m.kind == MessageKind::ContextCard && m.sender_participant_id == Some(agent.id)
+            })
+            .collect();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(snap.contexts.len(), 1);
+        assert_eq!(snap.contexts[0].version, 2);
+        assert_eq!(snap.contexts[0].summary, "Smart v2");
         Ok(())
     }
 }

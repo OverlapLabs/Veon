@@ -1,4 +1,5 @@
 use tauri::State;
+use veon_bridge::scrub_publish_context_request;
 use veon_protocol::{
     AlignContinuePayload, AlignStartPayload, ContextPacket, CreateInviteRequest, CreateRoomRequest,
     DecisionCreatePayload, HealthResponse, JoinRoomRequest, MessageAttachment, MessageSendPayload,
@@ -166,8 +167,15 @@ pub async fn detach_participant(
 pub async fn publish_context(
     state: State<'_, DesktopState>,
     room_id: RoomId,
-    request: PublishContextRequest,
+    mut request: PublishContextRequest,
 ) -> Result<ContextPacket, String> {
+    let workspace_root = match state.active_client().await {
+        Ok(client) => client
+            .workspace_root_for(room_id, request.participant_id)
+            .await,
+        Err(_) => None,
+    };
+    let _ = scrub_publish_context_request(&mut request, workspace_root.as_deref());
     post_json(
         &state,
         &format!("/api/v1/rooms/{room_id}/context"),

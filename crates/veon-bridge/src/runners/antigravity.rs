@@ -14,7 +14,9 @@ use crate::adapter::{
 };
 use crate::discovery::{DiscoveryConfig, antigravity::discover_antigravity_sessions};
 use crate::error::BridgeError;
+use crate::l0_summary::L0ExtractionMode;
 pub use crate::runners::antigravity_stream::parse_agy_stream_line;
+use crate::runners::l0_runners::summarize_antigravity_l0;
 use crate::runners::process::{resolve_binary_with_home, run_streaming_cli_with_policy};
 use crate::runners::prompt::prepare_turn_prompt;
 use crate::sandbox::ReadOnlySandboxPolicy;
@@ -223,6 +225,43 @@ impl AgentAdapter for AntigravityAdapter {
         tokio::task::spawn_blocking(move || crate::extractor::extract_antigravity_l0(&home, &id))
             .await
             .map_err(|err| BridgeError::Internal(format!("antigravity L0 join: {err}")))?
+    }
+
+    async fn extract_l0_with_mode(
+        &self,
+        session_id: &str,
+        mode: L0ExtractionMode,
+    ) -> Result<crate::extractor::ContextPacketDraft, BridgeError> {
+        if mode == L0ExtractionMode::Quick {
+            return self.extract_l0(session_id).await;
+        }
+        let home = self.home_dir.clone();
+        let id = session_id.to_owned();
+        let (base, workspace_root, excerpts, excerpt_redactions) =
+            tokio::task::spawn_blocking(move || {
+                crate::extractor::extract_antigravity_draft_and_excerpts(&home, &id)
+            })
+            .await
+            .map_err(|err| BridgeError::Internal(format!("antigravity L0 join: {err}")))??;
+
+        let Some(binary) = self.resolve_agy_binary() else {
+            return Err(BridgeError::AdapterUnavailable {
+                adapter: "antigravity".to_owned(),
+                detail: "could not locate 'agy' CLI binary for L0 self-summary".to_owned(),
+            });
+        };
+        if excerpts.trim().is_empty() {
+            return Ok(base);
+        }
+        summarize_antigravity_l0(
+            &binary,
+            &base.goal,
+            &excerpts,
+            workspace_root.as_deref(),
+            &base,
+            excerpt_redactions,
+        )
+        .await
     }
 
     async fn run_read_only_turn(
