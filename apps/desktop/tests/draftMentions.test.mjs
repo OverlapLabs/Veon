@@ -21,6 +21,16 @@ test('two identical labels retain different IDs through insertion and deletion',
   assert.deepEqual(ids(editMentionDraft(both, '', 0)), []);
 });
 
+test('quoting an explicitly selected label retires only its own routing', () => {
+  const draft = select(first);
+  const edited = editMentionDraft(draft, '> 👋 ' + draft.text, 5);
+  assert.equal(edited.explicitMentions.length, 1);
+  assert.deepEqual(selectedMentionIds(edited,[first,second],'r'), []);
+  const text = edited.text + '\r\n@分页 ';
+  const next = editMentionDraft(edited, text, text.length, { start: edited.text.length + 2, people: [second] });
+  assert.deepEqual(selectedMentionIds(next,[first,second],'r'), ['b']);
+});
+
 test('only complete selected names count, including numbered and nested names', () => {
   const group = [first, numbered];
   const remaining = editMentionDraft(select(first, numbered), '@分页#2 ', 0);

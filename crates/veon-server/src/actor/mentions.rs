@@ -38,7 +38,7 @@ pub(crate) fn merge_mentions(
 
     let mut resolved = Vec::new();
     let mut matched_until = 0;
-    for (idx, _) in content.match_indices('@') {
+    for idx in unquoted_mentions(content) {
         // A native conversation name may itself contain an @mention.
         if idx < matched_until || !is_valid_mention_prefix(content[..idx].chars().next_back()) {
             continue;
@@ -67,6 +67,20 @@ pub(crate) fn merge_mentions(
         }
     }
     resolved
+}
+
+/// Preserve byte positions in the original message. A Markdown quote is evidence,
+/// not a new request to notify a member or start another agent turn.
+fn unquoted_mentions(content: &str) -> impl Iterator<Item = usize> + '_ {
+    let mut offset = 0;
+    content.split_inclusive(['\r', '\n']).flat_map(move |line| {
+        let start = offset;
+        offset += line.len();
+        let quoted = line.trim_start().starts_with('>');
+        line.match_indices('@')
+            .filter(move |_| !quoted)
+            .map(move |(idx, _)| start + idx)
+    })
 }
 
 fn is_valid_mention_prefix(prev: Option<char>) -> bool {
@@ -155,6 +169,24 @@ mod tests {
             &participants,
         );
         assert_eq!(mentions, vec![live_codex.id, agy.id]);
+    }
+
+    #[test]
+    fn quoted_names_do_not_request_a_turn_or_an_answer() {
+        let lin = human("Lin", ParticipantStatus::Live);
+        let agent = agent("Codex", ParticipantStatus::Live);
+        let participants = [lin.clone(), agent.clone()];
+        let quote = "> @Lin 确定吗？\r\n  >> @Codex 旧会话里的问题";
+        assert_eq!(merge_mentions(quote, vec![], &participants), vec![]);
+        let new_question = format!("{quote}\n@Codex 这次还有问题吗？");
+        assert_eq!(
+            merge_mentions(&new_question, vec![], &participants),
+            vec![agent.id]
+        );
+        assert_eq!(
+            merge_mentions(quote, vec![lin.id], &participants),
+            vec![lin.id]
+        );
     }
 
     #[test]
