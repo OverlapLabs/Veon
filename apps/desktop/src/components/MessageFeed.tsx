@@ -63,6 +63,7 @@ import {
   stableOwnerTone,
 } from './Avatar';
 import { MarkdownMessage } from './MarkdownMessage';
+import { OpeningCardMessage } from './OpeningCardMessage';
 import { TurnContextBadge } from './TurnContextBadge';
 import { TurnActivity, turnKey } from './TurnActivity';
 import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
@@ -1323,7 +1324,7 @@ export function MessageFeed({
     const attachments = msg.attachments ?? [];
     const hasAttachments = attachments.length > 0;
     const pendingReply = mentionsCurrentUser && pendingReplies.has(msg.id);
-    const selectable = msg.kind === 'chat' && hasText && !msg.is_interrupted;
+    const selectable = (msg.kind === 'chat' || msg.kind === 'opening_card') && hasText && !msg.is_interrupted;
     const choosing = selectable && selectedIds !== null;
     const reply = selectable && !choosing && !isArchived && mentionsCurrentUser && sender
       ? () => onReplyToAgent(sender, msg) : undefined;
@@ -1366,7 +1367,9 @@ export function MessageFeed({
             </div>
           )}
 
-          {msg.kind === 'decision' ? (
+          {msg.kind === 'opening_card' ? (
+            <OpeningCardMessage content={msg.content} participantNames={participantNames} />
+          ) : msg.kind === 'decision' ? (
             <div className={`feishu-decision-card ${linkedDecision?.status ?? ''}`}>
               <div className="feishu-decision-head">
                 {linkedDecision ? (

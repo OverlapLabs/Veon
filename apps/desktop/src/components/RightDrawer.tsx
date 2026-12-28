@@ -526,14 +526,16 @@ export function RightDrawer({
                 },
               )}
             </div>
-            <DrawerGovernancePanel key={room.id}
-              room={room}
-              humans={humans}
-              currentUserId={currentUserId}
-              isArchived={isArchived}
-              onRoomUpdated={onRoomGovernanceUpdated}
-              onToast={onToast}
-            />
+            {room.project_id && (
+              <DrawerGovernancePanel key={room.id}
+                room={room}
+                humans={humans}
+                currentUserId={currentUserId}
+                isArchived={isArchived}
+                onRoomUpdated={onRoomGovernanceUpdated}
+                onToast={onToast}
+              />
+            )}
           </>
         )}
 

@@ -14,8 +14,9 @@ import {
   type ExecutionFeedbackSeed,
 } from './components/ExecutionFeedbackDialog';
 import { RoomAccount } from './components/RoomAccount';
-import { IncomingInvitations } from './components/IncomingInvitations';
+import { IncomingCallDock } from './components/IncomingCallDock';
 import { recentTeammates } from './utils/teammates';
+import { hasModKey, isEditableElement } from './utils/shortcuts';
 import { MessageFeed } from './components/MessageFeed';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
@@ -35,6 +36,9 @@ import { localSessionBindings, sessionKey } from './utils/sessionTree';
 import { useVeonStore } from './store/useVeonStore';
 import { useWorkspaceConnection, type WorkspaceConnection } from './store/useWorkspaceConnection';
 
+const CallDispatchCard = lazy(() =>
+  import('./components/CallDispatchCard').then((m) => ({ default: m.CallDispatchCard })),
+);
 const CreateJoinRoomModal = lazy(() =>
   import('./components/CreateJoinRoomModal').then((m) => ({ default: m.CreateJoinRoomModal })),
 );
@@ -77,6 +81,7 @@ import type {
   ParticipantSummary,
   ProjectSnapshot,
   RoomMessage,
+  StagedCallEventPayload,
 } from './types/protocol';
 
 export function App() {
@@ -97,6 +102,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{ roomId: string; messageId: string } | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | 'new-topic' | null>(null);
+  const [callModal, setCallModal] = useState<{ staged: StagedCallEventPayload | null } | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [inviteModal, setInviteModal] = useState<{
     roomId: string;
@@ -174,10 +180,65 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setPendingMention(null);
   }, []);
 
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void veonClient
+      .listenStagedCall((payload) => {
+        setSection('chats');
+        setCallModal({ staged: payload });
+        void store.refreshLocalSessions();
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      unlisten?.();
+    };
+  }, [store.refreshLocalSessions]);
+
   const currentUser = store.currentUser;
   const suspended = !store.connection?.connected || !currentUser;
   const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
   const activeSnapshot = store.activeSnapshot;
+
+  useEffect(() => {
+    if (suspended || section !== 'chats' || !activeSnapshot || callModal || roomModal || draftModalSeed || takeaway) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || !hasModKey(e) || isEditableElement(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'd' && activeSnapshot.room.state !== 'archived') {
+        e.preventDefault();
+        setDraftModalSeed({ roomId: activeSnapshot.room.id, autoSynthesize: true });
+      } else if (key === 'b') {
+        e.preventDefault();
+        const confirmed = [...activeSnapshot.decisions].reverse().find((d) => d.status === 'confirmed');
+        if (confirmed) {
+          setTakeaway({
+            roomId: activeSnapshot.room.id,
+            decision: confirmed,
+            sources: [decisionSourceText(confirmed)],
+          });
+        } else {
+          const recent = activeSnapshot.messages
+            .filter((m) => (m.kind === 'chat' || m.kind === 'opening_card') && !m.is_interrupted && m.content.trim())
+            .slice(-4);
+          if (recent.length) {
+            setTakeaway({
+              roomId: activeSnapshot.room.id,
+              sources: messageSources(recent, activeSnapshot.participants, activeSnapshot.room.id),
+            });
+          }
+        }
+      } else if (key === '.' && store.activeStreaming) {
+        e.preventDefault();
+        void veonClient.stopTurn(activeSnapshot.room.id, { turnRunId: store.activeStreaming.turn_run_id });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeSnapshot, callModal, draftModalSeed, roomModal, section, store.activeStreaming, suspended, takeaway]);
   const displayTitle = activeSnapshot
     ? groupedRoomTitle(activeSnapshot.room, projectNameById[activeSnapshot.room.project_id ?? '']) : '';
   const decisionAgent = activeSnapshot && decisionAgentFor(
@@ -411,13 +472,19 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       {section === 'chats' && (
         <>
           <RoomListPane
-            invitations={<IncomingInvitations
+            invitations={<IncomingCallDock
               invitations={store.invitations}
+              defaultAttachMode={store.defaultAttachMode}
               onJoined={(snap) => {
                 setDrawerOpen(false);
                 setSelectedAgentId(null);
                 void store.openRoom(snap.room.id, snap);
-                store.showToast('success', '已加入群聊「' + snap.room.title + '」');
+                store.showToast('success', '已加入「' + snap.room.title + '」');
+              }}
+              onOpenRoom={(roomId) => {
+                setPendingMention(null);
+                setSelectedAgentId(null);
+                void store.openRoom(roomId);
               }}
               onError={(message) => { store.showToast('error', message); reloadRooms(); }}
             />}
@@ -454,6 +521,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               void store.openRoom(snapshot.room.id, snapshot);
             }}
             onUnarchiveRoom={(id) => void store.unarchiveRoom(id)}
+            onOpenCallModal={() => {
+              setCallModal({ staged: null });
+              void store.refreshLocalSessions();
+            }}
             onOpenCreateModal={() => setRoomModal('create')}
             onOpenJoinModal={() => setRoomModal('join')}
           />
@@ -502,6 +573,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     setSection('projects');
                   }}
                   onInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
+                  onOpenCallModal={() => {
+                    setCallModal({ staged: null });
+                    void store.refreshLocalSessions();
+                  }}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onNewTopic={() => setRoomModal('new-topic')}
                   onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
@@ -893,6 +968,26 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     <>
       {screen}
       <Suspense fallback={null}>
+        {callModal && (
+          <CallDispatchCard
+            suspended={suspended}
+            staged={callModal.staged}
+            localSessions={store.localSessions}
+            defaultAttachMode={store.defaultAttachMode}
+            onSent={(created) => {
+              setCallModal(null);
+              setDrawerOpen(false);
+              setSelectedAgentId(null);
+              setSection('chats');
+              void store.refreshRooms().catch(() => {});
+              void store.invitations.refresh();
+              void store.openRoom(created.room.room.id, created.room);
+              store.showToast('success', `已呼叫 · ${created.room.room.title}`);
+            }}
+            onClose={() => setCallModal(null)}
+          />
+        )}
+
         {roomModal && (
           <CreateJoinRoomModal
             initialTab={roomModal === 'join' ? 'join' : 'create'} suspended={suspended}
