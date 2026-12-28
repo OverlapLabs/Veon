@@ -49,9 +49,8 @@ pub fn discover_codex_sessions(
         ))
         .map_err(|err| BridgeError::Internal(format!("prepare codex query failed: {err}")))?;
 
-    let limit_i64 = i64::try_from(limit).unwrap_or(20);
     let rows = stmt
-        .query_map([limit_i64], |row| {
+        .query_map([super::sql_limit(limit)], |row| {
             let id: String = row.get(0)?;
             let cwd: String = row.get(1)?;
             let title: String = row.get(2)?;

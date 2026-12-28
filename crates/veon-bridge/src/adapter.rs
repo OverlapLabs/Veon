@@ -171,7 +171,8 @@ pub trait AgentAdapter: Send + Sync {
     /// Applies or clears a user-configured CLI executable path override at runtime.
     fn set_binary_override(&self, _path: Option<PathBuf>) {}
 
-    /// Discovers existing local sessions (both GUI and CLI when supported) without reading secrets.
+    /// Discover the complete local catalog. The registry applies a caller's limit after merging
+    /// GUI and CLI sessions across tools. Older sessions must remain usable for context extraction.
     async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError>;
 
     /// Extracts a scrubbed L0 context draft from a local session for 3-second human review.

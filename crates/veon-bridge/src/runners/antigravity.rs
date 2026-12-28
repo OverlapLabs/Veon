@@ -209,7 +209,7 @@ impl AgentAdapter for AntigravityAdapter {
 
     async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError> {
         let home = self.home_dir.clone();
-        tokio::task::spawn_blocking(move || discover_antigravity_sessions(&home, 20))
+        tokio::task::spawn_blocking(move || discover_antigravity_sessions(&home, usize::MAX))
             .await
             .map_err(|err| BridgeError::Internal(format!("antigravity discovery join: {err}")))?
     }

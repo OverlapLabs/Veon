@@ -82,9 +82,8 @@ fn read_summaries_db(
         )
         .map_err(|err| BridgeError::Internal(format!("prepare antigravity query failed: {err}")))?;
 
-    let limit_i64 = i64::try_from(limit).unwrap_or(20);
     let rows = stmt
-        .query_map([limit_i64], |row| {
+        .query_map([super::sql_limit(limit)], |row| {
             let conversation_id: String = row.get(0)?;
             let title: String = row.get(1)?;
             let preview: String = row.get(2)?;
