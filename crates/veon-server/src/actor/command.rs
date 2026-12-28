@@ -62,6 +62,11 @@ pub enum RoomCommand {
         query: SnapshotQuery,
         reply: Reply<RoomSnapshotPayload>,
     },
+    MessageAttachment {
+        message_id: MessageId,
+        index: usize,
+        reply: Reply<Option<MessageAttachment>>,
+    },
     UpsertParticipant {
         participant: ParticipantSummary,
         reply: Reply<ParticipantSummary>,

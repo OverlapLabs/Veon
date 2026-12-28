@@ -46,6 +46,7 @@ pub fn run() {
             commands_rooms::create_room,
             commands_rooms::get_created_room,
             commands_rooms::get_room_snapshot,
+            commands_rooms::get_message_attachment,
             commands_rooms::archive_room,
             commands_rooms::unarchive_room,
             commands_rooms::create_invite,

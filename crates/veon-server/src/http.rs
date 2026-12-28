@@ -35,8 +35,8 @@ use crate::http_projects::{
     update_work_item,
 };
 use crate::http_rooms::{
-    archive_room, create_invite, join_room, list_rooms, publish_context, require_human_member,
-    require_room, unarchive_room,
+    archive_room, create_invite, get_message_attachment, join_room, list_rooms, publish_context,
+    require_human_member, require_room, unarchive_room,
 };
 use crate::ws::handle_socket;
 
@@ -57,6 +57,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/rooms/join", post(join_room))
         .route("/api/v1/rooms/{room_id}", get(get_room_snapshot))
+        .route(
+            "/api/v1/rooms/{room_id}/messages/{message_id}/attachments/{index}",
+            get(get_message_attachment),
+        )
         .route("/api/v1/rooms/{room_id}/archive", post(archive_room))
         .route("/api/v1/rooms/{room_id}/unarchive", post(unarchive_room))
         .route("/api/v1/rooms/{room_id}/invites", post(create_invite))

@@ -7,7 +7,9 @@ use veon_protocol::{
     WsEvent,
 };
 
-use crate::http_proxy::{check_server_health, delete_json, get_json, post_empty, post_json};
+use crate::http_proxy::{
+    check_server_health, delete_json, get_bytes, get_json, post_empty, post_json,
+};
 use crate::state::DesktopState;
 
 #[tauri::command]
@@ -74,6 +76,21 @@ pub async fn get_room_snapshot(
         format!("/api/v1/rooms/{room_id}?{}", params.join("&"))
     };
     get_json(&state, &path).await
+}
+
+#[tauri::command]
+pub async fn get_message_attachment(
+    state: State<'_, DesktopState>,
+    room_id: RoomId,
+    message_id: veon_protocol::MessageId,
+    index: usize,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = get_bytes(
+        &state,
+        &format!("/api/v1/rooms/{room_id}/messages/{message_id}/attachments/{index}"),
+    )
+    .await?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]

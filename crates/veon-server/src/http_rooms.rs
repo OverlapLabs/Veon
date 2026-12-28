@@ -3,13 +3,15 @@ use std::sync::Arc;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use base64::Engine;
 use chrono::Utc;
 use serde::Deserialize;
 use veon_protocol::{
-    AdapterKind, ContextPacket, ContextPacketId, OrchestratorError, ParticipantId, ParticipantKind,
-    ParticipantStatus, ParticipantSummary, RoomId, RoomInvite, RoomSnapshotPayload, RoomState,
-    RoomSummary, UserId,
+    AdapterKind, ContextPacket, ContextPacketId, MessageId, OrchestratorError, ParticipantId,
+    ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomInvite,
+    RoomSnapshotPayload, RoomState, RoomSummary, UserId,
 };
 pub use veon_protocol::{
     CreateInviteRequest, JoinRoomRequest, PublishContextRequest, RoomListResponse,
@@ -227,6 +229,68 @@ pub(crate) async fn publish_context(
 
     let saved = handle.publish_context(packet).await?;
     Ok(Json(saved))
+}
+
+pub(crate) async fn get_message_attachment(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((room_id, message_id, index)): Path<(RoomId, MessageId, usize)>,
+) -> Result<Response, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
+
+    let attachment = handle
+        .message_attachment(message_id, index)
+        .await?
+        .ok_or_else(|| {
+            ServerError::NotFound(format!(
+                "attachment {index} on message {message_id} not found"
+            ))
+        })?;
+
+    let etag = format!("\"{message_id}-{index}\"");
+    let cache_control = HeaderValue::from_static("private, max-age=31536000, immutable");
+    let nosniff = HeaderValue::from_static("nosniff");
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|raw| {
+            raw.split(',')
+                .any(|tag| tag.trim() == etag || tag.trim() == "*")
+        })
+    {
+        let mut resp = StatusCode::NOT_MODIFIED.into_response();
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, cache_control);
+        if let Ok(val) = HeaderValue::from_str(&etag) {
+            resp.headers_mut().insert(header::ETAG, val);
+        }
+        return Ok(resp);
+    }
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&attachment.data_base64)
+        .map_err(|_| {
+            ServerError::Internal("stored attachment data is invalid base64".to_owned())
+        })?;
+    let content_type = match attachment.mime_type.as_str() {
+        "image/png" => HeaderValue::from_static("image/png"),
+        "image/jpeg" => HeaderValue::from_static("image/jpeg"),
+        "image/webp" => HeaderValue::from_static("image/webp"),
+        "image/gif" => HeaderValue::from_static("image/gif"),
+        _ => HeaderValue::from_static("application/octet-stream"),
+    };
+    let mut resp = (StatusCode::OK, bytes).into_response();
+    let resp_headers = resp.headers_mut();
+    resp_headers.insert(header::CONTENT_TYPE, content_type);
+    resp_headers.insert(header::CACHE_CONTROL, cache_control);
+    resp_headers.insert(header::X_CONTENT_TYPE_OPTIONS, nosniff);
+    if let Ok(val) = HeaderValue::from_str(&etag) {
+        resp_headers.insert(header::ETAG, val);
+    }
+    Ok(resp)
 }
 
 pub(crate) async fn require_room(

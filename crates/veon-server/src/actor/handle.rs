@@ -2,10 +2,10 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
     AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
     CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
-    MessageAttachment, ParticipantId, ParticipantSummary, ProjectId, RoomId, RoomMessage,
-    RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
-    TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId,
-    VerifyDecisionRequest, WorkItemId, WsEnvelope,
+    MessageAttachment, MessageId, ParticipantId, ParticipantSummary, ProjectId, RoomId,
+    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload,
+    TurnFailedPayload, TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest,
+    UpsertDecisionDraftRequest, UserId, VerifyDecisionRequest, WorkItemId, WsEnvelope,
 };
 
 use crate::actor::command::{Reply, RoomAccessMeta, RoomCommand, SnapshotQuery};
@@ -71,6 +71,19 @@ impl RoomActorHandle {
     ) -> Result<RoomSnapshotPayload, ServerError> {
         self.call(|reply| RoomCommand::Snapshot { query, reply })
             .await
+    }
+
+    pub async fn message_attachment(
+        &self,
+        message_id: MessageId,
+        index: usize,
+    ) -> Result<Option<MessageAttachment>, ServerError> {
+        self.call(|reply| RoomCommand::MessageAttachment {
+            message_id,
+            index,
+            reply,
+        })
+        .await
     }
 
     pub async fn upsert_participant(

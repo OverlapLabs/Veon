@@ -56,6 +56,19 @@ impl RoomActor {
             RoomCommand::Snapshot { query, reply } => {
                 let _ = reply.send(Ok(self.build_snapshot(query)));
             }
+            RoomCommand::MessageAttachment {
+                message_id,
+                index,
+                reply,
+            } => {
+                let att = self
+                    .messages
+                    .iter()
+                    .find(|m| m.id == message_id)
+                    .and_then(|m| m.attachments.get(index))
+                    .cloned();
+                let _ = reply.send(Ok(att));
+            }
             RoomCommand::UpsertParticipant { participant, reply } => {
                 let _ = reply.send(self.on_upsert_participant(participant).await);
             }

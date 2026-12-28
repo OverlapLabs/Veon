@@ -934,3 +934,72 @@ async fn room_snapshot_supports_pagination_incremental_sync_and_metadata_subscri
     assert_eq!(meta_snap.latest_seq, Some(5));
     Ok(())
 }
+
+#[tokio::test]
+async fn message_attachment_endpoint_serves_cacheable_binary_and_enforces_access() -> Result<()> {
+    let server = TestServer::start().await?;
+    let (room_id, _ws, _att) = seed_paginated_room(&server).await?;
+    let tail = get_snapshot_query(&server, room_id, "dev:lin:Lin", "limit=1").await?;
+    let msg_id = tail.messages[0].id;
+    let url = server.http_url(&format!(
+        "/api/v1/rooms/{room_id}/messages/{msg_id}/attachments/0"
+    ));
+
+    // Member receives decoded binary image with immutable cache headers and ETag.
+    let resp = server
+        .client
+        .get(&url)
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/png")
+    );
+    assert_eq!(
+        resp.headers()
+            .get(reqwest::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, max-age=31536000, immutable")
+    );
+    let etag = resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(ToOwned::to_owned)
+        .context("missing ETag header")?;
+    assert_eq!(resp.bytes().await?.as_ref(), &[1u8, 2, 3, 4]);
+
+    // Conditional request with matching ETag returns 304 Not Modified.
+    let cached = server
+        .client
+        .get(&url)
+        .bearer_auth("dev:lin:Lin")
+        .header(reqwest::header::IF_NONE_MATCH, &etag)
+        .send()
+        .await?;
+    assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+
+    // Non-member receives 403 Forbidden; out-of-range attachment index returns 404.
+    let forbidden = server
+        .client
+        .get(&url)
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+
+    let missing = server
+        .client
+        .get(server.http_url(&format!(
+            "/api/v1/rooms/{room_id}/messages/{msg_id}/attachments/9"
+        )))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
