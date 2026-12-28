@@ -110,9 +110,9 @@ pub(crate) async fn open_task_room(
         }
     };
     let handle = require_room(state, room_id).await?;
-    let snap = handle.snapshot(None).await?;
-    require_human_member(&snap.participants, user_id)?;
-    if snap.room.project_id != Some(project_id) || snap.room.work_item_id != Some(work_item_id) {
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user_id)?;
+    if meta.room.project_id != Some(project_id) || meta.room.work_item_id != Some(work_item_id) {
         return Err(ServerError::Conflict(
             "任务群关联已变化，请刷新工单后重新关联。".into(),
         ));
@@ -161,18 +161,18 @@ pub(crate) async fn unlink_project_room(
     let user = authenticate_headers(&state, &headers).await?;
     let guard = state.rooms.link_changes.lock().await;
     let handle = require_room(&state, room_id).await?;
-    let snap = handle.snapshot(None).await?;
-    require_human_member(&snap.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
     if let Some(expected) = review.expected_room_id
         && (expected != room_id
-            || snap.room.project_id != Some(project_id)
-            || snap.room.work_item_id != review.expected_work_item_id)
+            || meta.room.project_id != Some(project_id)
+            || meta.room.work_item_id != review.expected_work_item_id)
     {
         return Err(changed_link());
     }
 
     detach_room_from_project(&state, project_id, room_id, user.user_id).await?;
-    if snap.room.project_id == Some(project_id) {
+    if meta.room.project_id == Some(project_id) {
         handle.link_project(None, None).await?;
         drop(guard);
         crate::project_refresh::membership(&state, Some(project_id), None).await;
@@ -223,11 +223,9 @@ pub(crate) async fn link_work_item_room(
     if let Some(old_room_id) = replaced_room_id
         && let Some(old_handle) = state.rooms.get_room(old_room_id).await?
     {
-        let old_snap = old_handle.snapshot(None).await?;
-        if old_snap.room.work_item_id == Some(work_item_id) {
-            old_handle
-                .link_project(old_snap.room.project_id, None)
-                .await?;
+        let old_room = old_handle.access_meta().await?.room;
+        if old_room.work_item_id == Some(work_item_id) {
+            old_handle.link_project(old_room.project_id, None).await?;
         }
     }
 
@@ -265,9 +263,9 @@ pub(crate) async fn unlink_work_item_room(
     if let Some(room_id) = prev_room_id
         && let Some(handle) = state.rooms.get_room(room_id).await?
     {
-        let snap = handle.snapshot(None).await?;
-        if snap.room.work_item_id == Some(work_item_id) {
-            handle.link_project(snap.room.project_id, None).await?;
+        let room = handle.access_meta().await?.room;
+        if room.work_item_id == Some(work_item_id) {
+            handle.link_project(room.project_id, None).await?;
         }
     }
     drop(guard);

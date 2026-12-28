@@ -23,8 +23,8 @@ pub(crate) async fn upsert_decision_draft(
 ) -> Result<Json<DecisionRecord>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
     let draft = handle.upsert_decision_draft(user.user_id, req).await?;
     Ok(Json(draft))
@@ -38,8 +38,8 @@ pub(crate) async fn approve_decision_draft(
 ) -> Result<Json<DecisionRecord>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
     let request = if body.is_empty() {
         veon_protocol::ApproveDecisionDraftRequest::default()
@@ -68,13 +68,13 @@ pub(crate) async fn confirm_decision(
             .map_err(|err| ServerError::InvalidPayload(format!("invalid confirm request: {err}")))?
     };
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
     let confirmed = handle
         .confirm_decision(user.user_id, decision_id, req)
         .await?;
-    if let Some(id) = snapshot.room.project_id {
+    if let Some(id) = meta.room.project_id {
         crate::project_refresh::decision(&state, id, &confirmed).await;
     }
     Ok(Json(confirmed))
@@ -94,8 +94,8 @@ pub(crate) async fn amend_decision(
             .map_err(|err| ServerError::InvalidPayload(format!("invalid amend request: {err}")))?
     };
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
     let draft = handle
         .amend_decision(user.user_id, decision_id, req)
@@ -111,8 +111,8 @@ pub(crate) async fn verify_decision(
 ) -> Result<Json<DecisionRecord>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
     // Older clients send a user reference. Only the authenticated reviewer can sign.
     for ev in &mut req.evidences {
@@ -126,8 +126,7 @@ pub(crate) async fn verify_decision(
 
     // A room may assess new terms before its project owner adopts them. Do not
     // change the work item's contract or evidence until the patch is reviewed.
-    if let (Some(project_id), Some(work_item_id)) =
-        (snapshot.room.project_id, snapshot.room.work_item_id)
+    if let (Some(project_id), Some(work_item_id)) = (meta.room.project_id, meta.room.work_item_id)
         && let Some(mut project) = state
             .rooms
             .repository()
@@ -165,7 +164,7 @@ pub(crate) async fn verify_decision(
             return Ok(Json(verified));
         }
     }
-    if let Some(id) = snapshot.room.project_id {
+    if let Some(id) = meta.room.project_id {
         crate::project_refresh::decision(&state, id, &verified).await;
     }
 
@@ -180,10 +179,10 @@ pub(crate) async fn report_handoff_ack(
 ) -> Result<Json<DecisionRecord>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
-    let target = snapshot
+    let target = meta
         .participants
         .iter()
         .find(|p| p.id == req.participant_id)
@@ -224,8 +223,8 @@ pub(crate) async fn update_room_governance(
 ) -> Result<Json<RoomSummary>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
     let updated = handle.update_governance(user.user_id, req).await?;
     Ok(Json(updated))

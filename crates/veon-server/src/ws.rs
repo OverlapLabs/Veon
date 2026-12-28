@@ -178,7 +178,7 @@ async fn dispatch_event(
                     payload.source_message_ids,
                 )
                 .await?;
-            if let Some(id) = room.snapshot(None).await?.room.project_id {
+            if let Some(id) = room.access_meta().await?.room.project_id {
                 crate::project_refresh::decision(state, id, &decision).await;
             }
         }
@@ -250,7 +250,7 @@ async fn subscribe_room(
     last_seq: Option<i64>,
 ) -> Result<(), ServerError> {
     let room = require_room(state, room_id).await?;
-    resolve_human_participant(&room.snapshot(None).await?.participants, ctx.user.user_id)?;
+    resolve_human_participant(&room.access_meta().await?.participants, ctx.user.user_id)?;
     if ctx.capabilities.contains(&ClientCapability::Bridge) {
         room.device_connected(ctx.user.user_id, ctx.device_id).await;
     }
@@ -300,7 +300,7 @@ async fn require_human_in_room(
 ) -> Result<(RoomActorHandle, ParticipantId), ServerError> {
     let room = require_room(state, room_id).await?;
     let participant_id =
-        resolve_human_participant(&room.snapshot(None).await?.participants, user_id)?;
+        resolve_human_participant(&room.access_meta().await?.participants, user_id)?;
     Ok((room, participant_id))
 }
 
@@ -317,7 +317,7 @@ async fn require_owned_bridge_agent(
     }
     let room = require_room(state, room_id).await?;
     let participant = room
-        .snapshot(None)
+        .access_meta()
         .await?
         .participants
         .into_iter()

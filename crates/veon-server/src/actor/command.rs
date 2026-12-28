@@ -13,7 +13,15 @@ use crate::error::ServerError;
 
 pub type Reply<T> = oneshot::Sender<Result<T, ServerError>>;
 
+pub struct RoomAccessMeta {
+    pub room: RoomSummary,
+    pub participants: Vec<ParticipantSummary>,
+}
+
 pub enum RoomCommand {
+    AccessMeta {
+        reply: Reply<RoomAccessMeta>,
+    },
     Snapshot {
         last_seq: Option<i64>,
         reply: Reply<RoomSnapshotPayload>,

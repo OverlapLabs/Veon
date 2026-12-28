@@ -49,9 +49,9 @@ pub(crate) async fn archive_room(
 ) -> Result<Json<RoomSummary>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
-    if snapshot.room.created_by != user.user_id {
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
+    if meta.room.created_by != user.user_id {
         return Err(ServerError::Forbidden(
             "only the room creator can archive this room".to_owned(),
         ));
@@ -68,9 +68,9 @@ pub(crate) async fn unarchive_room(
 ) -> Result<Json<RoomSummary>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
-    if snapshot.room.created_by != user.user_id {
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
+    if meta.room.created_by != user.user_id {
         return Err(ServerError::Forbidden(
             "only the room creator can unarchive this room".to_owned(),
         ));
@@ -95,9 +95,9 @@ pub(crate) async fn create_invite(
     };
 
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
-    if snapshot.room.state == RoomState::Archived {
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
+    if meta.room.state == RoomState::Archived {
         return Err(ServerError::Orchestrator(
             veon_protocol::OrchestratorError::RoomArchived,
         ));
@@ -118,13 +118,13 @@ pub(crate) async fn join_room(
     let user = authenticate_headers(&state, &headers).await?;
     let invite = state.rooms.resolve_invite(&req.invite_token).await?;
     let handle = require_room(&state, invite.room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    if snapshot.room.state == RoomState::Archived {
+    let meta = handle.access_meta().await?;
+    if meta.room.state == RoomState::Archived {
         return Err(OrchestratorError::RoomArchived.into());
     }
 
     let requested_name = trim_non_empty(req.display_name);
-    let existing_human = snapshot
+    let existing_human = meta
         .participants
         .iter()
         .find(|p| p.kind == ParticipantKind::Human && p.owner_user_id == user.user_id)
@@ -175,10 +175,10 @@ pub(crate) async fn publish_context(
 ) -> Result<Json<ContextPacket>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
-    let target = snapshot
+    let target = meta
         .participants
         .iter()
         .find(|p| p.id == req.participant_id)

@@ -8,7 +8,7 @@ use veon_protocol::{
     VerifyDecisionRequest, WorkItemId, WsEnvelope,
 };
 
-use crate::actor::command::{Reply, RoomCommand};
+use crate::actor::command::{Reply, RoomAccessMeta, RoomCommand};
 use crate::error::ServerError;
 
 #[derive(Clone)]
@@ -48,6 +48,10 @@ impl RoomActorHandle {
         reply_rx
             .await
             .map_err(|_| ServerError::Internal("room actor dropped reply".to_owned()))?
+    }
+
+    pub(crate) async fn access_meta(&self) -> Result<RoomAccessMeta, ServerError> {
+        self.call(|reply| RoomCommand::AccessMeta { reply }).await
     }
 
     pub async fn snapshot(

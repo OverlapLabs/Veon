@@ -10,7 +10,7 @@ use veon_protocol::{
     validate_message_attachments,
 };
 
-use crate::actor::command::{AppendMessageInput, RoomCommand};
+use crate::actor::command::{AppendMessageInput, RoomAccessMeta, RoomCommand};
 use crate::actor::mentions::merge_mentions;
 use crate::actor::turns::ActiveTurnRuntime;
 use crate::error::ServerError;
@@ -47,6 +47,12 @@ impl RoomActor {
 
     pub(super) async fn handle_command(&mut self, cmd: RoomCommand) {
         match cmd {
+            RoomCommand::AccessMeta { reply } => {
+                let _ = reply.send(Ok(RoomAccessMeta {
+                    room: self.summary.clone(),
+                    participants: self.participants.clone(),
+                }));
+            }
             RoomCommand::Snapshot { last_seq, reply } => {
                 let _ = reply.send(Ok(self.build_snapshot(last_seq)));
             }
