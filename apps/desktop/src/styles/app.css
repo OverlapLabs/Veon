@@ -7155,10 +7155,22 @@ ul.evidence-list {
 .discussion-preview-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .discussion-private { margin: 14px 0 0; color: var(--text-muted); font-size: 12px; }
 .takeaway-dialog .discussion-private { margin: 0 0 12px; }
+.takeaway-sources {
+  max-height: min(22vh, 175px);
+  overflow-y: auto;
+  margin-bottom: 16px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border-strong);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.takeaway-source + .takeaway-source { margin-top: 10px; }
+.takeaway-source > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.takeaway-source strong { font-size: 12px; color: var(--text-secondary); font-weight: 550; }
+.takeaway-source p { margin: 3px 0 0; white-space: pre-wrap; }
+.takeaway-dialog #take-note { min-height: 62px; }
 .takeaway-dialog .discussion-preview .textarea { min-height: 70px; height: clamp(80px, 100vh - 620px, 155px); }
 .discussion-preview { margin-top: 10px; }
-.discussion-chips { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 10px; }
-.discussion-chips .btn { max-width: 100%; overflow: hidden; }
 .discussion-preview .textarea { font-size: 12.5px; color: var(--text-secondary); }
 .summary-dialog { width: min(550px, calc(100vw - 32px)); }
 .summary-dialog .modal-body { padding-top: 12px; }

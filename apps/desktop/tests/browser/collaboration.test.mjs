@@ -24,9 +24,9 @@ test('a discussion can end privately without a decision, checkpoint or project',
   await summary.getByLabel('编辑小结').fill('未定案的个人想法');
   await button(summary, '仅带回自己').click();
   const take = page.getByRole('dialog', { name: '带回我的 Agent' });
-  await take.getByLabel('补充说明').fill('仅在这里分析');
+  await take.getByLabel('我的下一步').fill('仅在这里分析');
   await reconnect(page, 'zhou');
-  assert.equal(await take.getByLabel('补充说明').inputValue(), '仅在这里分析');
+  assert.equal(await take.getByLabel('我的下一步').inputValue(), '仅在这里分析');
   await button(take, '取消').click();
   assert.equal(await summary.getByLabel('编辑小结').inputValue(), '未定案的个人想法');
   await button(summary, '取消').click();
