@@ -17,5 +17,8 @@ tracing-subscriber.workspace = true
 veon-bridge.workspace = true
 veon-protocol.workspace = true
 
+[dev-dependencies]
+async-trait.workspace = true
+
 [lints]
 workspace = true
