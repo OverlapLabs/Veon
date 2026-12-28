@@ -231,6 +231,11 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
   await button(dialog, '报告阻塞').click();
   await dialog.getByLabel('阻塞标题').fill('等待环境 DEMO_PASSWORD="examplevalue"');
   await dialog.getByLabel('报告阻塞说明').fill('暂时无法联调');
+  const loseResponse = (url) => p.route(url, async (route) => {
+    assert.ok((await route.fetch()).ok());
+    await route.abort('failed');
+  }, { times: 1 });
+  await loseResponse('**/checkpoints');
   await button(dialog, '置顶阻塞').click();
   await dialog.waitFor({ state: 'hidden' });
   const pin = (await snapshot()).checkpoints.find((cp) => cp.kind === 'blocked');
@@ -240,9 +245,13 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
   await button(dialog, '提交结果').click();
   await dialog.getByLabel('提交结果说明').fill('接口通过回归测试');
   await dialog.getByLabel('验证引用').fill('cargo test');
+  await loseResponse('**/verify');
+  await p.route(/\/api\/v1\/rooms\/[^/]+\?limit=0$/, (route) => route.abort('failed'), { times: 1 });
   await button(dialog, '提交并请验收').click();
+  await button(dialog, '核对提交结果').click();
   await dialog.waitFor({ state: 'hidden' });
   const decision = async () => (await snapshot()).decisions[0];
+  assert.equal((await decision()).evidences.length, 1);
   assert.equal((await decision()).evidences[0].assignment_id, api.id);
   assert.equal((await decision()).verification_status, 'pending');
   await a.getByTitle('展开我的待办').click();

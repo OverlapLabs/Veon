@@ -21,6 +21,15 @@ export interface ExecutionFeedbackSeed {
   assignmentId?: string;
 }
 
+interface UnconfirmedUpdate {
+  mode: 'blocker' | 'result';
+  assignmentId: string;
+  kind: string;
+  header: string;
+  summary: string;
+  previousIds: Set<string>;
+}
+
 interface Props {
   suspended: boolean;
   snapshot: RoomSnapshotPayload;
@@ -57,7 +66,9 @@ export function ExecutionFeedbackDialog({
   const [drafts, setDrafts] = useState<Record<string, typeof empty>>({});
   const slot = JSON.stringify([id, mode]);
   const draft = drafts[slot] ?? empty;
-  const [busy, setBusy] = useState<'submit' | 'git'>();
+  const [busy, setBusy] = useState<'submit' | 'git' | 'check'>();
+  const [pending, setPending] = useState<UnconfirmedUpdate>();
+  const locked = !!busy || !!pending;
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<{ key: string; parts: ScrubPreviewResult[] }>();
   const update = (patch: Partial<typeof empty>) => {
@@ -102,9 +113,41 @@ export function ExecutionFeedbackDialog({
     finally { setBusy(undefined); }
   }
 
+  // A live update may arrive before the HTTP response is lost. Match against
+  // the IDs at submit time so an older, identical result cannot count as new.
+  async function check(attempt: UnconfirmedUpdate) {
+    setBusy('check');
+    const latest = await veonClient.getRoomSnapshot(room.id, { limit: 0 }).catch(() => null);
+    setBusy(undefined);
+    if (!latest) {
+      setPending(attempt);
+      setError('尚未确认是否提交成功，请恢复连接后核对。');
+      return;
+    }
+    setPending(undefined);
+    const { mode, assignmentId, previousIds, header, summary, kind } = attempt;
+    const updated = latest.decisions.find((d) => d.id === seed.decision.id);
+    if (updated) onDecisionSaved(updated);
+    const pin = latest.checkpoints.find((c) => c.assignment?.decision_id === seed.decision.id
+      && c.assignment.assignment_id === assignmentId && !previousIds.has(c.id)
+      && c.kind === 'blocked' && c.title === header && c.summary === summary);
+    const result = updated?.evidences.some((e) => e.assignment_id === assignmentId
+      && !previousIds.has(e.id) && e.verification_status === 'pending'
+      && e.kind === kind && e.reference === header && e.summary === summary);
+    if (mode === 'blocker' && pin) onCheckpointSaved(pin);
+    if (mode === 'blocker' ? pin : result) {
+      onToast('success', mode === 'blocker' ? '已核对，阻塞已记录' : '已核对，结果已提交');
+      onClose();
+    } else {
+      setError('未查到本次更新，已保留填写内容。请核对后重试。');
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || !ready || !parts || !decision || !task) return;
+    if (busy) return;
+    if (pending) return check(pending);
+    if (!ready || !parts || !decision || !task) return;
     setBusy('submit');
     setError('');
     const [header, summary] = parts.map((p) => p.redacted_text);
@@ -129,7 +172,13 @@ export function ExecutionFeedbackDialog({
         onToast('success', '已提交结果，等待验收');
       }
       onClose();
-    } catch (err) { setError(String(err)); }
+    } catch (err) {
+      if (mode === 'progress') setError(String(err));
+      else await check({
+        mode, assignmentId: id, kind: draft.kind, header: header.trim(), summary: summary.trim(),
+        previousIds: new Set((mode === 'blocker' ? snapshot.checkpoints : decision.evidences).map((entry) => entry.id)),
+      });
+    }
     finally { setBusy(undefined); }
   }
 
@@ -147,7 +196,7 @@ export function ExecutionFeedbackDialog({
         </header>
         <div className="modal-body">
           {tasks.length > 1 ? (
-            <select className="select" aria-label="选择要更新的分工" value={id} disabled={!!busy}
+            <select className="select" aria-label="选择要更新的分工" value={id} disabled={locked}
               onChange={(e) => { setId(e.target.value); setError(''); }}>
               {tasks.map((a) => <option key={a.id} value={a.id}>{a.title || a.expected_output}</option>)}
             </select>
@@ -155,19 +204,19 @@ export function ExecutionFeedbackDialog({
           <div className="room-entry-tabs" role="group" aria-label="更新方式">
             {(Object.keys(modes) as Mode[]).map((k) => (
               <button type="button" key={k} className={`btn btn-sm ${mode === k ? 'btn-secondary' : 'btn-ghost'}`}
-                aria-pressed={mode === k} disabled={!!busy} onClick={() => { setMode(k); setError(''); }}>{modes[k].label}</button>
+                aria-pressed={mode === k} disabled={locked} onClick={() => { setMode(k); setError(''); }}>{modes[k].label}</button>
             ))}
           </div>
           {mode === 'blocker' && (
             <input className="input" aria-label="阻塞标题" placeholder={'阻塞标题 · ' + title}
-              value={draft.title} disabled={!!busy} onChange={(e) => update({ title: e.target.value })} />
+              value={draft.title} disabled={locked} onChange={(e) => update({ title: e.target.value })} />
           )}
           <textarea autoFocus className="textarea" aria-label={modes[mode].label + '说明'} rows={4}
-            placeholder={modes[mode].hint} value={draft.summary} disabled={!!busy} required
+            placeholder={modes[mode].hint} value={draft.summary} disabled={locked} required
             onChange={(e) => update({ summary: e.target.value })} />
           {mode === 'result' && (
             <div className="feedback-evidence">
-              <select className="select" aria-label="证据类型" value={draft.kind} disabled={!!busy}
+              <select className="select" aria-label="证据类型" value={draft.kind} disabled={locked}
                 onChange={(e) => update({ kind: e.target.value })}>
                 <option value="test">测试记录</option>
                 <option value="commit">代码提交</option>
@@ -175,18 +224,18 @@ export function ExecutionFeedbackDialog({
                 <option value="artifact">交付物</option>
               </select>
               <input className="input" aria-label="验证引用" placeholder="命令、提交号或链接" required
-                value={draft.reference} disabled={!!busy} onChange={(e) => update({ reference: e.target.value })} />
+                value={draft.reference} disabled={locked} onChange={(e) => update({ reference: e.target.value })} />
             </div>
           )}
           {mode === 'progress' && people.length > 0 && (
-            <select aria-label="通知成员" className="select" value={draft.notify} disabled={!!busy}
+            <select aria-label="通知成员" className="select" value={draft.notify} disabled={locked}
               onChange={(e) => update({ notify: e.target.value })}>
               <option value="">通知成员（可选）</option>
               {people.map((p) => <option key={p.id} value={p.id}>@{p.display_name}</option>)}
             </select>
           )}
           {agent && isTauriRuntime() && (
-            <button className="btn btn-ghost btn-sm" type="button" disabled={!!busy}
+            <button className="btn btn-ghost btn-sm" type="button" disabled={locked}
               onClick={() => draft.git ? update({ git: '' }) : void capture()}>
               <GitCommitHorizontal size={13} />{draft.git ? draft.git + ' · 移除' : busy === 'git' ? '读取中…' : '附加 Git 状态'}
             </button>
@@ -197,12 +246,12 @@ export function ExecutionFeedbackDialog({
               <pre>{parts.map((p) => p.redacted_text).join('\n')}</pre>
             </details>
           )}
-          {(issue || error) && <span role="alert">{issue || error}</span>}
+          {(issue || error) && <span role="alert">{pending ? error : issue || error}</span>}
         </div>
         <footer className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={!!busy}>取消</button>
-          <button type="submit" className="btn btn-primary" disabled={!!busy || !ready || !parts}>
-            {busy === 'submit' ? '提交中…' : modes[mode].submit}
+          <button type="submit" className="btn btn-primary" disabled={!!busy || (!pending && (!ready || !parts))}>
+            {busy === 'check' ? '核对中…' : pending ? '核对提交结果' : busy === 'submit' ? '提交中…' : modes[mode].submit}
           </button>
         </footer>
       </form>
