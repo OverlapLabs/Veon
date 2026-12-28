@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { decisionSource, type DecisionAgent } from '../utils/decisionAgent';
+import { computeDecisionRevisionDiff } from '../utils/decisionDiff';
 import { DecisionAssignments } from './DecisionAssignments';
 import { handoffTargets } from '../utils/handoff';
 import { decisionReviewers } from '../utils/decisionReviewers';
@@ -219,6 +220,18 @@ export function DecisionDraftModal({
     () => new Set(aiProvenance?.inferred_fields ?? []),
     [aiProvenance],
   );
+  const amendmentDiff = useMemo(() => {
+    if (!base || baseChanged) return null;
+    return computeDecisionRevisionDiff(base, {
+      version: base.version + 1,
+      title,
+      content,
+      decision_kind: decisionKind,
+      rejected_options: rejectedOptions,
+      referenced_files: selectedFiles,
+      agent_actions: agentActions,
+    });
+  }, [base, baseChanged, title, content, decisionKind, rejectedOptions, selectedFiles, agentActions]);
 
   const changeAssignments = (items: AgentActionItem[]) => {
     setAgentActions(items);
@@ -484,6 +497,33 @@ export function DecisionDraftModal({
           {synthesizing && <p role="status">{progressText}</p>}
           {base && !baseChanged && (
             <p className="draft-empty">v{base.version} 仍生效，确认后由 v{base.version + 1} 替代。</p>
+          )}
+          {amendmentDiff && amendmentDiff.hasChanges && (
+            <details className="draft-source decision-revision-diff">
+              <summary>
+                与 v{amendmentDiff.previousVersion} 的改动摘要
+                {amendmentDiff.addedActions.length > 0 && ` · +${amendmentDiff.addedActions.length} 分工`}
+                {amendmentDiff.changedActions.length > 0 && ` · ~${amendmentDiff.changedActions.length} 分工`}
+                {amendmentDiff.removedActions.length > 0 && ` · -${amendmentDiff.removedActions.length} 分工`}
+              </summary>
+              <ul>
+                {amendmentDiff.titleChanged && (
+                  <li>标题：{amendmentDiff.titleChanged.from || '（空）'} → {amendmentDiff.titleChanged.to || '（空）'}</li>
+                )}
+                {amendmentDiff.contentChanged && <li>核心结论内容已更新</li>}
+                {amendmentDiff.addedActions.map((act, idx) => (
+                  <li key={`a-${act.id ?? idx}`}>新增分工：{act.title || act.expected_output}</li>
+                ))}
+                {amendmentDiff.changedActions.map((entry, idx) => (
+                  <li key={`c-${entry.current.id ?? idx}`}>
+                    调整分工：{entry.current.title || entry.current.expected_output}（{entry.changedFields.join('、')}）
+                  </li>
+                ))}
+                {amendmentDiff.removedActions.map((act, idx) => (
+                  <li key={`r-${act.id ?? idx}`}>移除分工：{act.title || act.expected_output}</li>
+                ))}
+              </ul>
+            </details>
           )}
           {!canSynthesize && !decisionId && !baseId && (
             <p className="draft-empty">本轮暂无讨论，可直接填写决策。</p>

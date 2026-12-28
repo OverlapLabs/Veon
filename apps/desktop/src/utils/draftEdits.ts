@@ -40,6 +40,7 @@ export function draftEditKey(fields: Fields) {
     fields.rejected_options.filter((o) => o.option.trim() || o.reason.trim()),
     fields.agent_actions.filter(hasAssignmentInput).map((a) => [
       a.participant_id, a.owner_user_id, a.title, a.target_modules.join('，'), a.expected_output, a.boundary ?? '',
+      a.track_in_roadmap !== false,
     ]),
   ]);
 }

@@ -612,6 +612,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             projectsLoaded={store.projectsLoaded}
             projectSnapshots={store.projectSnapshots}
             rooms={store.rooms}
+            roomSnapshots={store.snapshots}
             selectedProjectId={selectedProjectId}
             onSelectProjectId={setSelectedProjectId}
             onRefreshProjects={store.refreshProjects}

@@ -153,6 +153,9 @@ pub struct WorkItem {
     pub blocked_reason: Option<String>,
     pub owner_user_id: Option<UserId>,
     pub linked_decision_ids: Vec<DecisionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_assignment_id: Option<String>,
     pub task_room_id: Option<RoomId>,
     pub depends_on_work_item_ids: Vec<WorkItemId>,
     pub deliverables: Vec<ArtifactId>,

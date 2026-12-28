@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use veon_protocol::{
     AgentActionItem, AiProvenance, DecisionRecord, Milestone, MilestoneId, ProjectId,
@@ -17,23 +19,41 @@ pub(super) fn synthesize_roadmap_patch_deterministic(
     let mut inferred_fields = Vec::new();
 
     append_superseded_updates(input, &mut operations);
-    let linked = input
-        .project_snapshot
-        .work_items
-        .iter()
-        .any(|item| item.linked_decision_ids.contains(&decision.id));
-    let created_count = if linked || !operations.is_empty() {
-        0
+    let created_count = if decision.agent_actions.is_empty() {
+        let linked = input
+            .project_snapshot
+            .work_items
+            .iter()
+            .any(|item| item.linked_decision_ids.contains(&decision.id));
+        if linked || !operations.is_empty() {
+            0
+        } else {
+            let milestone_id =
+                resolve_or_create_milestone(input, &mut operations, &mut inferred_fields);
+            append_generic_work_item(
+                decision,
+                project_id,
+                Some(milestone_id),
+                &mut operations,
+                &mut inferred_fields,
+            )
+        }
     } else {
-        let milestone_id =
-            resolve_or_create_milestone(input, &mut operations, &mut inferred_fields);
-        append_feature_work_items(
-            decision,
-            project_id,
-            Some(milestone_id),
-            &mut operations,
-            &mut inferred_fields,
-        )
+        let pending = unlinked_tracked_actions(input);
+        if pending.is_empty() {
+            0
+        } else {
+            let milestone_id =
+                resolve_or_create_milestone(input, &mut operations, &mut inferred_fields);
+            append_assignment_work_items(
+                input,
+                &pending,
+                project_id,
+                Some(milestone_id),
+                &mut operations,
+                &mut inferred_fields,
+            )
+        }
     };
 
     let label = if decision.title.is_empty() {
@@ -61,6 +81,51 @@ pub(super) fn synthesize_roadmap_patch_deterministic(
             diff_summary,
         },
     }
+}
+
+fn unlinked_tracked_actions(input: &RoadmapSynthesisInput) -> Vec<&AgentActionItem> {
+    let decision = &input.decision;
+    let earlier = input.project_snapshot.predecessors(decision);
+    let active_items: Vec<&WorkItem> = input
+        .project_snapshot
+        .work_items
+        .iter()
+        .filter(|item| item.status != WorkItemStatus::Cancelled)
+        .filter(|item| {
+            item.linked_decision_ids.contains(&decision.id)
+                || item
+                    .linked_decision_ids
+                    .iter()
+                    .any(|id| earlier.contains(id))
+        })
+        .collect();
+
+    let existing_assignment_ids: HashSet<&str> = active_items
+        .iter()
+        .filter_map(|item| item.source_assignment_id.as_deref())
+        .collect();
+    let legacy_titles: HashSet<String> = active_items
+        .iter()
+        .filter(|item| item.source_assignment_id.is_none())
+        .map(|item| item.title.trim().to_ascii_lowercase())
+        .collect();
+
+    decision
+        .agent_actions
+        .iter()
+        .filter(|action| action.is_tracked_in_roadmap())
+        .filter(|action| {
+            if let Some(id) = action.id.as_deref().filter(|id| !id.trim().is_empty())
+                && existing_assignment_ids.contains(id)
+            {
+                return false;
+            }
+            let title_key = scrub(&action.title).trim().to_ascii_lowercase();
+            let has_text = !title_key.is_empty() || !action.expected_output.trim().is_empty();
+            has_text && !legacy_titles.contains(&title_key)
+        })
+        .take(6)
+        .collect()
 }
 
 fn resolve_or_create_milestone(
@@ -114,49 +179,73 @@ fn append_superseded_updates(input: &RoadmapSynthesisInput, operations: &mut Vec
     }
 }
 
-fn append_feature_work_items(
+fn append_generic_work_item(
     decision: &DecisionRecord,
     project_id: ProjectId,
     target_milestone_id: Option<MilestoneId>,
     operations: &mut Vec<RoadmapPatchOp>,
     inferred_fields: &mut Vec<String>,
 ) -> usize {
-    if decision.agent_actions.is_empty() {
-        let title = if decision.title.trim().is_empty() {
-            first_sentence(&decision.content, 64)
-        } else {
-            decision.title.trim().to_owned()
-        };
-        inferred_fields.push("work_items[0].uncertainty".to_owned());
-        operations.push(RoadmapPatchOp::CreateWorkItem(Box::new(WorkItem {
-            id: WorkItemId::new(),
-            project_id,
-            milestone_id: target_milestone_id,
-            title: scrub(&title),
-            target_outcome: scrub(&first_sentence(&decision.content, 180)),
-            acceptance_criteria: derive_acceptance_criteria(decision),
-            status: WorkItemStatus::Ready,
-            due_date: None,
-            blocked_reason: None,
-            owner_user_id: (!decision.author_user_id.as_uuid().is_nil())
-                .then_some(decision.author_user_id),
-            linked_decision_ids: vec![decision.id],
-            task_room_id: None,
-            depends_on_work_item_ids: Vec::new(),
-            deliverables: Vec::new(),
-            verification_evidences: Vec::new(),
-            effort_estimate: None,
-            uncertainty: UncertaintyLevel::Medium,
-        })));
-        return 1;
-    }
+    let title = if decision.title.trim().is_empty() {
+        first_sentence(&decision.content, 64)
+    } else {
+        decision.title.trim().to_owned()
+    };
+    inferred_fields.push("work_items[0].uncertainty".to_owned());
+    operations.push(RoadmapPatchOp::CreateWorkItem(Box::new(WorkItem {
+        id: WorkItemId::new(),
+        project_id,
+        milestone_id: target_milestone_id,
+        title: scrub(&title),
+        target_outcome: scrub(&first_sentence(&decision.content, 180)),
+        acceptance_criteria: derive_acceptance_criteria(decision),
+        status: WorkItemStatus::Ready,
+        due_date: None,
+        blocked_reason: None,
+        owner_user_id: (!decision.author_user_id.as_uuid().is_nil())
+            .then_some(decision.author_user_id),
+        linked_decision_ids: vec![decision.id],
+        source_assignment_id: None,
+        task_room_id: None,
+        depends_on_work_item_ids: Vec::new(),
+        deliverables: Vec::new(),
+        verification_evidences: Vec::new(),
+        effort_estimate: None,
+        uncertainty: UncertaintyLevel::Medium,
+    })));
+    1
+}
+
+fn append_assignment_work_items(
+    input: &RoadmapSynthesisInput,
+    actions: &[&AgentActionItem],
+    project_id: ProjectId,
+    target_milestone_id: Option<MilestoneId>,
+    operations: &mut Vec<RoadmapPatchOp>,
+    inferred_fields: &mut Vec<String>,
+) -> usize {
+    let decision = &input.decision;
+    let existing_upstream_id = input
+        .project_snapshot
+        .work_items
+        .iter()
+        .find(|item| {
+            item.status != WorkItemStatus::Cancelled
+                && item.linked_decision_ids.contains(&decision.id)
+        })
+        .map(|item| item.id);
 
     let mut created_ids = Vec::new();
-    for (idx, action) in decision.agent_actions.iter().take(6).enumerate() {
+    for (idx, action) in actions.iter().enumerate() {
         let item_id = WorkItemId::new();
-        let deps = if idx > 0 && is_downstream_action(action) {
+        let upstream_dep = if is_downstream_action(action) {
+            created_ids.first().copied().or(existing_upstream_id)
+        } else {
+            None
+        };
+        let deps = if let Some(dep_id) = upstream_dep {
             inferred_fields.push(format!("work_items[{idx}].depends_on_work_item_ids"));
-            vec![created_ids[0]]
+            vec![dep_id]
         } else {
             Vec::new()
         };
@@ -167,11 +256,16 @@ fn append_feature_work_items(
         {
             criteria.push(format!("遵守边界：{}", scrub(boundary)));
         }
+        let title = if action.title.trim().is_empty() {
+            first_sentence(&action.expected_output, 64)
+        } else {
+            action.title.trim().to_owned()
+        };
         operations.push(RoadmapPatchOp::CreateWorkItem(Box::new(WorkItem {
             id: item_id,
             project_id,
             milestone_id: target_milestone_id,
-            title: scrub(&action.title),
+            title: scrub(&title),
             target_outcome: scrub(&action.expected_output),
             acceptance_criteria: criteria,
             status: WorkItemStatus::Ready,
@@ -179,6 +273,7 @@ fn append_feature_work_items(
             blocked_reason: None,
             owner_user_id: action.owner_user_id,
             linked_decision_ids: vec![decision.id],
+            source_assignment_id: action.id.clone(),
             task_room_id: None,
             depends_on_work_item_ids: deps,
             deliverables: Vec::new(),

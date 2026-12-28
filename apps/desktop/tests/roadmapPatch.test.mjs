@@ -85,3 +85,59 @@ test('blank titles and outcomes block application only on selected operations', 
   assert.match(check({ CreateMilestone: { title: '' } }), /里程碑标题/);
   assert.equal(selectionIssue(project, []), null);
 });
+
+test('per-assignment roadmap generation allows incremental creation after partial apply and respects track_in_roadmap', () => {
+  const withAssignments = {
+    ...decision,
+    id: 'dec-3-tasks',
+    title: '分页协议',
+    agent_actions: [
+      {
+        id: 'asg-1',
+        participant_id: 'p1',
+        owner_user_id: 'u1',
+        title: '后端接口分页',
+        target_modules: ['api/feed.rs'],
+        expected_output: '支持 next_cursor',
+        boundary: '仅后端',
+        track_in_roadmap: true,
+      },
+      {
+        id: 'asg-2',
+        participant_id: 'p2',
+        owner_user_id: 'u2',
+        title: '前端列表滚动',
+        target_modules: ['src/Feed.tsx'],
+        expected_output: '适配 next_cursor',
+        boundary: null,
+        track_in_roadmap: true,
+      },
+      {
+        id: 'asg-3',
+        participant_id: null,
+        owner_user_id: 'u3',
+        title: '同步更新文档',
+        target_modules: [],
+        expected_output: '更新 README',
+        boundary: null,
+        track_in_roadmap: false,
+      },
+    ],
+  };
+
+  // Initial generation splits into 2 tracked work items (skips track_in_roadmap: false).
+  const initialOps = generate(withAssignments, []);
+  assert.equal(initialOps.length, 2);
+  assert.equal(initialOps[0].CreateWorkItem.source_assignment_id, 'asg-1');
+  assert.equal(initialOps[1].CreateWorkItem.source_assignment_id, 'asg-2');
+  assert.deepEqual(initialOps[1].CreateWorkItem.depends_on_work_item_ids, [initialOps[0].CreateWorkItem.id]);
+
+  // Applying only the first assignment still allows generating the remaining assignment on re-run!
+  const remainingOps = generate(withAssignments, [initialOps[0].CreateWorkItem]);
+  assert.equal(remainingOps.length, 1);
+  assert.equal(remainingOps[0].CreateWorkItem.source_assignment_id, 'asg-2');
+  assert.deepEqual(remainingOps[0].CreateWorkItem.depends_on_work_item_ids, [initialOps[0].CreateWorkItem.id]);
+
+  // After both are applied, re-running yields no duplicates.
+  assert.deepEqual(generate(withAssignments, [initialOps[0].CreateWorkItem, remainingOps[0].CreateWorkItem]), []);
+});

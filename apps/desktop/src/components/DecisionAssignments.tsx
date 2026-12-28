@@ -27,7 +27,14 @@ export function DecisionAssignments({ actions, participants, targets, invited, r
           {inferred && actions.length > 0 && <span className="inferred-dot">请核对</span>}
         </span>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => onChange([...actions, {
-          participant_id: null, owner_user_id: null, title: '', target_modules: [], expected_output: '', boundary: null,
+          id: crypto.randomUUID(),
+          participant_id: null,
+          owner_user_id: null,
+          title: '',
+          target_modules: [],
+          expected_output: '',
+          boundary: null,
+          track_in_roadmap: true,
         }])}>
           <Plus size={13} />添加分工
         </button>
@@ -70,9 +77,20 @@ export function DecisionAssignments({ actions, participants, targets, invited, r
               <input className="input" value={a.expected_output} aria-label={`分工 ${i + 1} 预期产出`}
                 placeholder="预期产出" onChange={(e) => update(i, { expected_output: e.target.value })} />
             </div>
-            <input className="input" value={a.boundary ?? ''} aria-label={`分工 ${i + 1} 改动边界`}
-              placeholder="改动边界，例如仅修改服务端接口"
-              onChange={(e) => update(i, { boundary: e.target.value || null })} />
+            <div className="draft-assignment-footer">
+              <input className="input" value={a.boundary ?? ''} aria-label={`分工 ${i + 1} 改动边界`}
+                placeholder="改动边界，例如仅修改服务端接口"
+                onChange={(e) => update(i, { boundary: e.target.value || null })} />
+              <button
+                type="button"
+                className={`assignment-track-pill${a.track_in_roadmap === false ? ' muted' : ' active'}`}
+                aria-pressed={a.track_in_roadmap !== false}
+                title="决定生成路线图时是否为该项分工独立拆出工单"
+                onClick={() => update(i, { track_in_roadmap: a.track_in_roadmap === false })}
+              >
+                {a.track_in_roadmap === false ? '不建工单' : '纳入路线图'}
+              </button>
+            </div>
           </div>
         );
       })}

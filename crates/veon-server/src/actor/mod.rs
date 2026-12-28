@@ -323,12 +323,14 @@ mod tests {
 
     fn assignment(agent: &ParticipantSummary) -> AgentActionItem {
         AgentActionItem {
+            id: None,
             participant_id: Some(agent.id),
             owner_user_id: Some(agent.owner_user_id),
             title: format!("{} integration", agent.display_name),
             target_modules: vec![format!("{}/feed", agent.display_name)],
             expected_output: "Cursor pagination".into(),
             boundary: None,
+            track_in_roadmap: None,
         }
     }
 
@@ -397,8 +399,10 @@ mod tests {
                 WsEvent::DecisionSync(s) => {
                     synced.push(s.participant_id);
                     assert_eq!(s.agent_actions.len(), 3);
-                    assert_eq!(s.agent_actions[0], assignment(&agent_a));
-                    assert_eq!(s.agent_actions[1], assignment(&agent_a));
+                    assert_eq!(s.agent_actions[0], decision.agent_actions[0]);
+                    assert_eq!(s.agent_actions[1], decision.agent_actions[1]);
+                    assert!(decision.agent_actions[0].id.is_some());
+                    assert_ne!(decision.agent_actions[0].id, decision.agent_actions[1].id);
                     assert_eq!(s.agent_actions[2].participant_id, Some(agent_b.id));
                     assert_eq!(
                         s.agent_actions[2].target_modules,
