@@ -64,10 +64,51 @@ test('history search finds folded older messages, with keyboard navigation, pagi
   await query.fill('分页约定');
   await button(page,'结论').click();
   await hits.filter({hasText:'分页约定'}).click();
-  await page.locator('.feishu-decision-card').getByText('分页约定', {exact:true}).waitFor();
+  const card = page.locator('.feishu-decision-card');
+  await card.getByText('分页约定', {exact:true}).waitFor();
+  await button(card, '详情').click();
+  await button(page, '复制结论').click();
+  const copy = page.getByRole('dialog', {name:'复制结论'});
+  const text = await copy.getByLabel('结论引用原文').inputValue();
+  assert.equal(text, '> 已确认结论「分页约定」 · v1\n> 末页统一返回 null，过渡期客户端兼容空字符串。');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async (value) => { window.quote = value; } },
+  }));
+  await button(copy, '确认复制').click();
+  await copy.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(() => window.quote), text);
+  await button(page, '收起群信息').click();
   await button(page, '清空搜索').click();
   await page.locator('.room-item').filter({hasText:'登录失效'}).click();
   assert.equal(await input.inputValue(), '我的登录问题草稿');
+  assert.deepEqual((await env.api('zhou','/rooms/' + room.id)).messages, []);
+});
+
+test('an outdated conclusion cannot be copied as a current agreement', async (t) => {
+  const {login, path, api, snapshot} = await workspace(t);
+  const draft = await api('lin', path + '/decisions/draft', {
+    title:'已审核', content:'第一行\n@周明 原文', rejected_options:[{option:'私下选项',reason:'内部原因'}],
+  });
+  const decision = await api('lin', path + '/decisions/' + draft.id + '/confirm', {});
+  const page = await login('lin');
+  await button(page.locator('.feishu-decision-card'), '详情').click();
+  await button(page.locator('#decision-' + decision.id), '更多').click();
+  await button(page, '复制结论').click();
+  const copy = page.getByRole('dialog', {name:'复制结论'});
+  const text = await copy.getByLabel('结论引用原文').inputValue();
+  assert.equal(text, '> 已确认结论「已审核」 · v1\n> 第一行\n> @周明 原文');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async (value) => { window.quote = value; } },
+  }));
+  await page.route('**' + path + '?limit=0*', (route) => route.abort(), {times:1});
+  await button(copy, '确认复制').click();
+  await button(copy, '重新核对').waitFor();
+  const latest = await snapshot();
+  latest.decisions[0].status = 'superseded';
+  await page.route('**' + path + '?limit=0*', (route) => route.fulfill({json:latest}), {times:1});
+  await button(copy, '重新核对').click();
+  await copy.getByText(/结论已变化/).waitFor();
+  assert.equal(await page.evaluate(() => window.quote), undefined);
 });
 
 test('history search is optional and stale responses cannot navigate the user', async (t) => {

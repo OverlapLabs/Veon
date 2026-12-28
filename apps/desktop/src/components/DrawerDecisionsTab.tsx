@@ -19,6 +19,7 @@ import { latestRevision } from '../utils/decisionMessage';
 import { draftSignatures } from '../utils/decisionReviewers';
 import { pendingAmendment } from '../utils/draftReview';
 import { DecisionVerification } from './DecisionVerification';
+import { CopyConclusion } from './CopyConclusion';
 import { HandoffReceipts } from './HandoffReceipts';
 import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import { handoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
@@ -183,6 +184,8 @@ export function DrawerDecisionsTab({
       ) : (
         [...decisions].reverse().map((d) => {
           const isEffective = d.status === 'confirmed';
+          const copy = isEffective && <CopyConclusion decision={d}
+            onCopied={() => onToast('success', '已复制结论，未发送到其他群')} />;
           const amendment = isEffective && pendingAmendment(d, decisions);
           const signoffs = handoffSignoffs(d, participants, isArchived);
           const mine = isArchived ? [] : personalHandoffs(d, participants, currentUserId, signoffs);
@@ -402,10 +405,12 @@ export function DrawerDecisionsTab({
                       更多 {moreId === d.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                     </button>
                   )}
+                  {isArchived && copy}
                 </div>}
 
                 {isEffective && !isArchived && !verifying && moreId === d.id && (
                   <div className="decision-more" role="group" aria-label="更多结论操作">
+                    {copy}
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
