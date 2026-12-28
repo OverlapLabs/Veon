@@ -85,7 +85,13 @@ pub(crate) async fn archive_room(
     }
 
     let _membership = state.rooms.membership.lock().await;
+    let affected = state
+        .rooms
+        .repository()
+        .invitation_audience(room_id, None)
+        .await?;
     let archived = handle.archive_room().await?;
+    invitations::notify(&state, affected);
     Ok(Json(archived))
 }
 

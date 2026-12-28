@@ -87,6 +87,11 @@ pub(crate) async fn admit(
             handle.upsert_participant(human).await?;
         }
     } else {
+        let mut affected = state
+            .rooms
+            .repository()
+            .invitation_audience(room_id, Some(user.user_id))
+            .await?;
         let participant = ParticipantSummary {
             id: ParticipantId::new(),
             room_id,
@@ -105,6 +110,9 @@ pub(crate) async fn admit(
             has_approved_context: false,
         };
         handle.upsert_participant(participant).await?;
+        // A code can be redeemed without a prior personal offer. Refresh the user's other devices too.
+        affected.insert(user.user_id);
+        super::invitations::notify(state, affected);
     }
 
     let updated = handle.snapshot(None).await?;

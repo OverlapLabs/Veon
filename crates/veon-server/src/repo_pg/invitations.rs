@@ -54,6 +54,30 @@ impl InvitationRepository for PgRoomRepository {
         rows.iter().map(decode).collect()
     }
 
+    async fn invitation_audience(
+        &self,
+        room: RoomId,
+        recipient: Option<UserId>,
+    ) -> Result<std::collections::HashSet<UserId>, ServerError> {
+        let pairs = sqlx::query_as::<_, (uuid::Uuid, uuid::Uuid)>(
+            "SELECT sender_id, recipient_id FROM room_invitations i
+             WHERE i.room_id=$1 AND i.expires_at > NOW()
+               AND ($2::uuid IS NULL OR i.recipient_id=$2)
+               AND NOT EXISTS (SELECT 1 FROM room_participants p WHERE p.room_id=i.room_id
+                   AND p.kind='human' AND p.owner_user_id=i.recipient_id)",
+        )
+        .bind(room.as_uuid())
+        .bind(recipient.map(UserId::as_uuid))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(pairs
+            .into_iter()
+            .flat_map(|(sender, recipient)| {
+                [UserId::from_uuid(sender), UserId::from_uuid(recipient)]
+            })
+            .collect())
+    }
+
     async fn dismiss_invitation(
         &self,
         id: RoomInvitationId,

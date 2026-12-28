@@ -172,6 +172,12 @@ pub trait InvitationRepository: Send + Sync {
         candidate: RoomInvitation,
     ) -> Result<RoomInvitation, ServerError>;
     async fn invitations(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError>;
+    /// Accounts whose pending invitations disappear on admission or archive.
+    async fn invitation_audience(
+        &self,
+        room: RoomId,
+        recipient: Option<UserId>,
+    ) -> Result<std::collections::HashSet<UserId>, ServerError>;
     async fn dismiss_invitation(
         &self,
         id: RoomInvitationId,
