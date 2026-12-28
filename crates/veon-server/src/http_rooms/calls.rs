@@ -10,13 +10,16 @@ use chrono::{Duration, Utc};
 use serde::Deserialize;
 use veon_protocol::{
     AnswerCallRequest, CallOutcomeResponse, CallState, CallStateChangedPayload, CreateCallRequest,
-    CreateCallResponse, DeclineCallRequest, DirectoryPeopleResponse, ParticipantStatus,
-    ParticipantSummary, RoomInvitation, RoomInvitationId, RoomMode, RoomSnapshotPayload,
+    CreateCallResponse, DeclineCallRequest, DirectoryPeopleResponse, ParticipantId,
+    ParticipantStatus, ParticipantSummary, RoomId, RoomInvitation, RoomInvitationId, RoomMode,
+    RoomSnapshotPayload,
 };
 
 use super::invitations::{find as find_active_invitation, notify, notify_call_state};
 use super::join::admit;
-use super::{build_context_packet, require_room, trim_non_empty};
+use super::{
+    build_context_packet, require_human_member, require_room, trim_non_empty, validate_agent_owner,
+};
 use crate::actor::RoomRegistry;
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
@@ -35,12 +38,21 @@ struct PeopleQuery {
     q: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct TriggerOpeningReplyRequest {
+    participant_id: ParticipantId,
+}
+
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/people", get(list_people))
         .route("/api/v1/calls", post(create_call))
         .route("/api/v1/invitations/{id}/answer", post(answer_call))
         .route("/api/v1/invitations/{id}/decline", post(decline_call))
+        .route(
+            "/api/v1/rooms/{room_id}/opening-reply",
+            post(trigger_opening_reply),
+        )
         .route("/api/v1/calls/latest/outcome", get(latest_call_outcome))
         .route("/api/v1/calls/{id}/outcome", get(call_outcome))
 }
@@ -222,6 +234,28 @@ async fn answer_call(
 
     let snapshot = handle.snapshot(None).await?;
     Ok(Json(snapshot))
+}
+
+async fn trigger_opening_reply(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<RoomId>,
+    Json(req): Json<TriggerOpeningReplyRequest>,
+) -> Result<Json<()>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let handle = require_room(&state, room_id).await?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
+    let target = meta
+        .participants
+        .iter()
+        .find(|p| p.id == req.participant_id)
+        .ok_or_else(|| ServerError::NotFound("participant not found".to_owned()))?;
+    validate_agent_owner(target, user.user_id)?;
+    if target.status == ParticipantStatus::Live {
+        let _ = handle.trigger_opening_reply(target.id).await;
+    }
+    Ok(Json(()))
 }
 
 async fn decline_call(
