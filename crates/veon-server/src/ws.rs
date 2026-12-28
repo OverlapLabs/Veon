@@ -23,6 +23,7 @@ struct SessionContext {
     device_id: DeviceId,
     capabilities: Vec<ClientCapability>,
     subscribed_rooms: HashMap<RoomId, tokio::task::JoinHandle<()>>,
+    invitations: tokio::task::JoinHandle<()>,
 }
 
 pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
@@ -74,6 +75,7 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     }
 
     if let Some(mut ctx) = session {
+        ctx.invitations.abort();
         for (_, forwarder) in ctx.subscribed_rooms.drain() {
             forwarder.abort();
         }

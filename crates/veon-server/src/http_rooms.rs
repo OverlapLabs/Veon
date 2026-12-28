@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use axum::Json;
+pub(crate) mod invitations;
 mod join;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -59,6 +60,7 @@ pub(crate) async fn archive_room(
         ));
     }
 
+    let _membership = state.rooms.membership.lock().await;
     let archived = handle.archive_room().await?;
     Ok(Json(archived))
 }
@@ -78,6 +80,7 @@ pub(crate) async fn unarchive_room(
         ));
     }
 
+    let _membership = state.rooms.membership.lock().await;
     let unarchived = handle.unarchive_room().await?;
     Ok(Json(unarchived))
 }

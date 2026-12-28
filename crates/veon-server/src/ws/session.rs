@@ -25,13 +25,17 @@ pub(super) async fn handle_hello(
     if hello.capabilities.contains(&ClientCapability::Bridge) {
         state.rooms.register_bridge_connection(hello.device_id);
     }
-    if let Some(prev) = session.take()
-        && prev.capabilities.contains(&ClientCapability::Bridge)
-    {
-        state
-            .rooms
-            .unregister_bridge_connection(prev.device_id)
-            .await;
+    if let Some(prev) = session.take() {
+        prev.invitations.abort();
+        for forwarder in prev.subscribed_rooms.values() {
+            forwarder.abort();
+        }
+        if prev.capabilities.contains(&ClientCapability::Bridge) {
+            state
+                .rooms
+                .unregister_bridge_connection(prev.device_id)
+                .await;
+        }
     }
     let ack = HelloAckPayload {
         user_id: user.user_id,
@@ -39,7 +43,27 @@ pub(super) async fn handle_hello(
         device_id: hello.device_id,
         server_time: Utc::now(),
     };
+    let mut changes = state.rooms.invitation_changes.subscribe();
+    let forward = out_tx.clone();
+    let viewer = user.user_id;
+    let invitations = tokio::spawn(async move {
+        loop {
+            match changes.recv().await {
+                Ok(id) if id != viewer => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                _ => {}
+            }
+            if forward
+                .send(WsEnvelope::new(WsEvent::RoomInvitationsChanged {}))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
     *session = Some(SessionContext {
+        invitations,
         user,
         device_id: hello.device_id,
         capabilities: hello.capabilities,

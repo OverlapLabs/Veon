@@ -50,6 +50,7 @@ pub(crate) async fn join_room(
     Json(req): Json<JoinRoomRequest>,
 ) -> Result<Json<RoomSnapshotPayload>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
+    let _membership = state.rooms.membership.lock().await;
     let invite = state.rooms.resolve_invite(&req.invite_token).await?;
     admit(&state, user, invite.room_id, req.display_name).await
 }

@@ -642,3 +642,6 @@ mod task_rooms;
 
 #[path = "pg_persistence/discussions.rs"]
 mod discussions;
+
+#[path = "pg_persistence/teammates.rs"]
+mod teammates;

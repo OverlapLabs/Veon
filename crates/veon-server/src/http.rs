@@ -49,6 +49,7 @@ pub struct AppState {
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
+        .merge(crate::http_rooms::invitations::routes())
         .route("/healthz", get(healthz))
         .route("/api/v1/rooms", get(list_rooms).post(create_room))
         .route(

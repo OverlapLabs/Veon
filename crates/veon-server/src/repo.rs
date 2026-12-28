@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use veon_protocol::{
     Checkpoint, ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
     EvidenceRecord, Milestone, ParticipantSummary, Project, ProjectId, ProjectMemberCandidate,
-    ProjectSnapshot, RoadmapPatchId, RoomCreationId, RoomId, RoomMessage, RoomSnapshotPayload,
-    RoomSummary, TurnRun, UserId, WorkItem,
+    ProjectSnapshot, RoadmapPatchId, RoomCreationId, RoomId, RoomInvitation, RoomInvitationId,
+    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnRun, UserId, WorkItem,
 };
 
 use crate::actor::RoomInvite;
@@ -164,7 +164,21 @@ impl Assessment<'_> {
 
 /// Storage abstraction decoupling `RoomActor` orchestration from database persistence.
 #[async_trait]
-pub trait RoomRepository: Send + Sync {
+pub trait InvitationRepository: Send + Sync {
+    async fn invite_teammate(
+        &self,
+        candidate: RoomInvitation,
+    ) -> Result<RoomInvitation, ServerError>;
+    async fn invitations(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError>;
+    async fn dismiss_invitation(
+        &self,
+        id: RoomInvitationId,
+        user: UserId,
+    ) -> Result<(), ServerError>;
+}
+
+#[async_trait]
+pub trait RoomRepository: InvitationRepository {
     async fn upsert_user(
         &self,
         user: &AuthenticatedUser,

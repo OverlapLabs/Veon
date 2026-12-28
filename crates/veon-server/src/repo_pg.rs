@@ -1,3 +1,4 @@
+mod invitations;
 mod invites;
 mod rooms;
 
@@ -89,6 +90,16 @@ impl RoomRepository for PgRoomRepository {
     }
 
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
+        if room.state == RoomState::Archived {
+            let mut tx = self.pool.begin().await?;
+            rooms::save_room(&mut *tx, room).await?;
+            sqlx::query("DELETE FROM room_invitations WHERE room_id=$1")
+                .bind(room.id.as_uuid())
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(());
+        }
         rooms::save_room(&self.pool, room).await
     }
 
