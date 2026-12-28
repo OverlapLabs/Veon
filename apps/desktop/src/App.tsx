@@ -555,9 +555,11 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 }}
                 onTakeDecision={(decision, assignedId) => setTakeaway({
                   decision, assignedId,
+                  onReceipt: assignedId ? store.upsertDecisionInRoom : undefined,
                   roomId: activeSnapshot.room.id, sources: [decisionSourceText(decision)],
                 })}
                 onOpenFeedback={setExecutionFeedback}
+                deviceId={store.connection?.device_id ?? ''}
                 projectWorkItems={activeProjectWorkItems}
                 onOpenDraftModal={(decision?: DecisionRecord) => {
                   if (decision) {

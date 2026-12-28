@@ -86,6 +86,11 @@ export async function workspace(t) {
     page.on('pageerror', (err) => errors.push(err.message));
     await page.addInitScript(() => {
       window.WebSocket = class extends WebSocket {
+        send(data) {
+          const event = JSON.parse(data);
+          if (event.type === 'hello') window.testDeviceId = event.payload.device_id;
+          super.send(data);
+        }
         constructor(...args) {
           super(...args);
           window.disconnectTestClient = () => this.close();

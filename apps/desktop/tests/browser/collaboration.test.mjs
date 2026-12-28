@@ -269,3 +269,52 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
   await work.waitFor({state:'hidden'});
   assert.equal((await decision()).verification_status, 'verified');
 });
+
+test('adopt and deliver keeps a single original-session receipt after reopening', async (t) => {
+  const { login, snapshot, api, path, reconnect } = await workspace(t);
+  const p = await login('zhou');
+  const ag = await api('zhou', path + '/participants', {
+    display_name: '后端', adapter_kind: 'codex', device_id: await p.evaluate(() => window.testDeviceId),
+    local_session_ref: 'demo-local', attach_mode: 'continue_in_place', capability_mode: 'active', status: 'live',
+  });
+  await api('zhou', path + '/context', { participant_id: ag.id, summary:'使用 cursor', goal:'确认分页协议' });
+  await reconnect(p, 'zhou');
+  if (await p.locator('.room-header').count() === 0) await p.locator('.room-item').first().click();
+  const a = await login('lin');
+  const d = await startDraft(a);
+  await button(d, '添加分工').click();
+  await d.getByLabel('分工 1 负责人').selectOption(ag.id);
+  await d.getByLabel('分工 1 任务').fill('确认末页返回值');
+  await d.locator('.draft-invites input').check();
+  await p.exposeFunction('relayReceipt', ({ decisionId, request }) =>
+    api('zhou', path + '/decisions/' + decisionId + '/handoff-ack', request));
+  await p.evaluate(() => {
+    window.traceCalls = [];
+    window.__TAURI_INTERNALS__ = {
+      async invoke(command, args) {
+        window.traceCalls.push(command);
+        if (command === 'apply_local_decision_writeback') return { resume_instruction: '恢复' };
+        if (command === 'local_handoff_receipt') return null;
+        if (command === 'send_local_handoff') return 'delivered';
+        if (command === 'report_handoff_ack') return window.relayReceipt(args);
+        if (command === 'check_room_context_staleness') return {};
+        if (command === 'discover_local_sessions' || command === 'get_adapter_cli_statuses') return [];
+        throw new Error(command);
+      },
+    };
+  });
+  await button(d, '确认并邀请 1 个会话').click();
+  const view = button(p.locator('.feishu-decision-card'), '详情');
+  await view.click();
+  const work = p.getByRole('region', {name:'我的分工'});
+  await button(work, '采纳并带回').click();
+  await work.getByText('原会话已接收', {exact:true}).waitFor();
+  const ack = (await snapshot()).decisions[0].acks[0];
+  assert.equal(ack.status, 'adopted');
+  assert.equal(ack.delivery.detail, 'veon:original');
+  await button(p, '收起群信息').click();
+  await view.click();
+  await work.getByText('原会话已接收', {exact:true}).waitFor();
+  assert.equal(await button(work, '采纳并带回').count(), 0);
+  assert.equal(await p.evaluate(() => window.traceCalls.filter((c) => c === 'send_local_handoff').length), 1);
+});

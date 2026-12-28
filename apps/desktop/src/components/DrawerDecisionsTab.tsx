@@ -39,6 +39,7 @@ interface DrawerDecisionsTabProps {
   focus: { id: string } | null;
   onFocusDecision: (id: string) => void;
   currentUserId: string;
+  deviceId: string;
   projectWorkItems?: WorkItem[];
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenFeedback?: (seed: ExecutionFeedbackSeed) => void;
@@ -54,6 +55,7 @@ export function DrawerDecisionsTab({
   focus,
   onFocusDecision,
   currentUserId,
+  deviceId,
   projectWorkItems,
   onTakeDecision,
   onOpenFeedback,
@@ -279,7 +281,7 @@ export function DrawerDecisionsTab({
                   </details>
                 )}
 
-                <HandoffReceipts decision={d} mine={mine} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
+                <HandoffReceipts deviceId={deviceId} decision={d} mine={mine} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
                   busyKey={busyKey} setBusyKey={setBusyKey} onTakeDecision={onTakeDecision}
                   onOpenFeedback={onOpenFeedback}
                   onDecisionSaved={onDecisionSaved} onRefresh={onRefresh} onToast={onToast} />

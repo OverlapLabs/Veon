@@ -6,7 +6,7 @@ import type { DecisionAck, DecisionDelivery, DecisionRecord } from '../types/pro
 const consensus = { draft: '草案', confirmed: '已确认', superseded: '已替代' };
 // Delivered means a local file exists. Only an explicit adapter receipt confirms a session update.
 const deliveryReceipts = new Map([
-  ['veon:original', { label: '原会话已接收', detail: '已写入文件并同步到原会话。' }],
+  ['veon:original', { label: '原会话已接收', detail: '原会话已接收本次交接。' }],
   ['veon:runtime', { label: '运行会话已接收', detail: '已写入文件并同步到运行会话，原会话未更新。' }],
   ['veon:new', { label: '已创建新会话', detail: '已写入文件并创建交接会话，原会话未更新。' }],
   ['veon:busy', { label: '会话忙', detail: '文件已写入。可稍后带回，或复制指令。', manual: true }],

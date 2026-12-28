@@ -11,12 +11,34 @@ import type { DecisionAck, DecisionRecord, HandoffStrategy, RoomSnapshotPayload 
 import { decisionAgentName } from '../utils/decisionAgent';
 import { deliveryOf, handoffInstruction } from '../utils/handoff';
 import type { HandoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
+import { deliverHandoff } from '../api/deliverHandoff';
+import { assignmentChoices, decisionSourceText, localTargets, takeawayText, type LocalDelivery } from '../utils/takeaway';
 import { assignmentState } from '../utils/assignmentState';
 import { HandoffChip, handoffReceipt } from './DecisionProgress';
 import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import { useHandoffAnswer } from './useHandoffAnswer';
 
-type Signoff = HandoffStrategy | 'ack_only';
+type Signoff = HandoffStrategy | 'ack_only' | 'send';
+
+async function sendAssignment(props: Props, participantId: string): Promise<LocalDelivery> {
+  const { decision, snapshot, deviceId, currentUserId } = props;
+  const agent = localTargets(snapshot.participants, snapshot.room.id, currentUserId, deviceId)
+    .find((p) => p.id === participantId);
+  const choice = assignmentChoices(decision, snapshot.participants, currentUserId).find((c) => c.targetId === participantId);
+  if (!agent?.local_session_ref || !choice) return 'manual';
+  const preview = {
+    room_id: snapshot.room.id, participant_id: agent.id, expected_session_id: agent.local_session_ref,
+    source_ids: [decision.id, choice.id, [decision.id, decision.version, decision.status, decision.draft_revision].join('/')],
+    text: takeawayText([decisionSourceText(decision), choice], '请复述我的任务和改动边界，指出需要先确认的问题。'),
+  };
+  const key = JSON.stringify([currentUserId, deviceId, preview]);
+  const existing = await veonClient.localHandoffReceipt(preview).catch(() => undefined);
+  if (existing === undefined) return 'unconfirmed';
+  if (existing) return existing.status;
+  const { status } = await deliverHandoff(key, preview, { requestId: crypto.randomUUID() }, decision, true);
+  if (status === 'changed') throw new Error('分工已变更，请核对最新决策');
+  return status === 'unavailable' ? 'unconfirmed' : status;
+}
 
 interface Props {
   snapshot: RoomSnapshotPayload;
@@ -24,6 +46,7 @@ interface Props {
   signoffs: HandoffSignoffs;
   mine: ReturnType<typeof personalHandoffs>;
   currentUserId: string;
+  deviceId: string;
   busyKey: string | null;
   setBusyKey: (key: string | null) => void;
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
@@ -68,7 +91,9 @@ export function HandoffReceipts(props: Props) {
     }
   };
 
-  const strategy: Signoff = advanced ? strategyByKey[key] ?? 'ack_only' : 'ack_only';
+  const canDeliver = desktop && canSign && !selected.delivery
+    && localTargets(participants, room.id, currentUserId, props.deviceId).some((p) => p.id === selected.targetId);
+  const strategy: Signoff = advanced ? strategyByKey[key] ?? 'ack_only' : canDeliver ? 'send' : 'ack_only';
 
   const handleAdoptHandoff = async (decision: DecisionRecord, ack: DecisionAck, copyOnly = false) => {
     const participantId = ack.participant_id;
@@ -80,6 +105,7 @@ export function HandoffReceipts(props: Props) {
     setBusyKey(`adopt:${key}`);
     try {
       let detail: string;
+      let delivery: LocalDelivery | undefined;
       let copied = true;
       if (copyOnly || strategy === 'gui_handoff_only') {
         const text = handoffInstruction(decision, agent);
@@ -99,21 +125,34 @@ export function HandoffReceipts(props: Props) {
           room_id: room.id,
           participant_id: participantId,
           decision,
-          attach_mode: strategy,
+          attach_mode: strategy === 'send' ? 'continue_in_place' : strategy,
           reset_runtime_session: strategy === 'fork_new_session',
         });
-        copied = await copyInstruction(key, res.resume_instruction);
-        detail = copied ? '已写入文件并复制指令，请粘贴到会话继续。' : '已写入文件，请手动复制交接指令。';
+        if (strategy === 'send') {
+          delivery = await sendAssignment(props, participantId);
+          detail = '本人已采纳分工。';
+        } else {
+          copied = await copyInstruction(key, res.resume_instruction);
+          detail = copied ? '已写入文件并复制指令，请粘贴到会话继续。' : '已写入文件，请手动复制交接指令。';
+        }
       }
       const recorded = await answer.report({
         participant_id: participantId,
         status: 'adopted',
-        file_written: strategy === 'continue_in_place' || strategy === 'fork_new_session',
+        session_delivery: delivery,
+        file_written: strategy === 'send' || strategy === 'continue_in_place' || strategy === 'fork_new_session',
         detail,
-        handoff_strategy: strategy === 'ack_only' ? undefined : strategy,
+        handoff_strategy: strategy === 'ack_only' || strategy === 'send' ? undefined : strategy,
       });
       if (!recorded) return;
       setExpandedAck(null);
+      if (delivery) {
+        onToast(delivery === 'delivered' ? 'success' : 'info', {
+          delivered: '已采纳，原会话已接收', busy: '已采纳并写入文件，原会话正忙',
+          manual: '已采纳并写入文件，请手动带回', unconfirmed: '已采纳，送达待核对，请先检查原会话',
+        }[delivery]);
+        return;
+      }
       onToast('success', strategy === 'ack_only' ? '已采纳分工' : copied ? '已采纳并复制交接指令' : '已采纳并写入文件，请手动复制下方指令');
     } catch (err) {
       onToast('error', `本地交接失败：${err instanceof Error ? err.message : String(err)}`);
@@ -246,7 +285,8 @@ export function HandoffReceipts(props: Props) {
           {canSign && (
             <span className="handoff-owner">
               {mine.filter((choice) => choice.canSign).length > 1 ? '任选一个会话签收即可。' : ''}
-              {strategy !== 'ack_only' ? '不会直接向原会话发消息。'
+              {strategy === 'send' ? '写入工作区并送入原会话，只读确认任务与边界。'
+                : strategy !== 'ack_only' ? '不会直接向原会话发消息。'
                 : selected.delivery?.detail === 'veon:original' ? '采纳只记录签收，不会重复发送。'
                 : '采纳后不会自动发送。'}
             </span>
@@ -273,7 +313,7 @@ export function HandoffReceipts(props: Props) {
             {canSign && ack && (
               <button type="button" className="btn btn-primary btn-sm" disabled={busy}
                 onClick={() => void handleAdoptHandoff(d, ack)}>
-                {busyKey === 'adopt:' + key ? '签收中…' : strategy === 'ack_only' ? '采纳'
+                {busyKey === 'adopt:' + key ? '签收中…' : strategy === 'send' ? '采纳并带回' : strategy === 'ack_only' ? '采纳'
                   : strategy === 'gui_handoff_only' ? '采纳并复制' : '采纳并写入'}
               </button>
             )}
@@ -284,9 +324,9 @@ export function HandoffReceipts(props: Props) {
               </button>
             )}
             <button type="button" className="btn btn-secondary btn-sm"
-              title="预览结论、本人分工与其他成员的边界。仅自己可见"
+              title="预览本人分工与边界，选择带回方式"
               disabled={busy} onClick={() => onTakeDecision(d, selected.id)}>
-              <ArrowUpRight size={13} />带回分工
+              <ArrowUpRight size={13} />{selected.needsHelp ? '核对送达' : strategy === 'send' ? '预览分工' : '带回分工'}
             </button>
             {canSign && (
               <button type="button" className="icon-btn" title="更多签收方式" aria-label="更多签收方式"
@@ -305,6 +345,7 @@ export function HandoffReceipts(props: Props) {
             <>
               <select className="select" aria-label="交接方式" value={strategy} disabled={busy}
                 onChange={(e) => setStrategyByKey({ [key]: e.target.value as Signoff })}>
+                {canDeliver && <option value="send">采纳并带回原会话</option>}
                 <option value="ack_only">仅采纳</option>
                 <option value="gui_handoff_only">采纳并复制指令</option>
                 {desktop && <>

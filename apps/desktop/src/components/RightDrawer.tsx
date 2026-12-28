@@ -71,6 +71,7 @@ interface RightDrawerProps {
   onDetachAgent: (agent: ParticipantSummary) => void;
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenFeedback?: (seed: ExecutionFeedbackSeed) => void;
+  deviceId: string;
   projectWorkItems?: WorkItem[];
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
@@ -107,6 +108,7 @@ export function RightDrawer({
   onDetachAgent,
   onTakeDecision,
   onOpenFeedback,
+  deviceId,
   projectWorkItems,
   onOpenDraftModal,
   onDecisionSaved,
@@ -554,6 +556,7 @@ export function RightDrawer({
             onFocusDecision={onFocusDecision}
             snapshot={snapshot}
             currentUserId={currentUserId}
+            deviceId={deviceId}
             projectWorkItems={projectWorkItems}
             onTakeDecision={onTakeDecision}
             onOpenFeedback={onOpenFeedback}
