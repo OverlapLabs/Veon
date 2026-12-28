@@ -13,7 +13,8 @@ export interface RoomAttention {
 }
 
 const action = {
-  awaiting_reply: '回复', awaiting_cosign: '审阅', awaiting_review: '验收', assigned_task: '查看', handoff_issue: '处理',
+  awaiting_reply: '回复', awaiting_cosign: '审阅', awaiting_confirmation: '审阅',
+  awaiting_review: '验收', assigned_task: '查看', handoff_issue: '处理',
 };
 
 export function AttentionList({ attention, close }: { attention: RoomAttention; close: () => void }) {

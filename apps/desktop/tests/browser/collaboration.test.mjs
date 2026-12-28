@@ -202,7 +202,8 @@ test('a reviewer can recover a lost signature without saving over the author', a
   await editing.waitFor({ state: 'hidden' });
 
   const decision = (await snapshot()).decisions[0];
-  const card = (p) => p.locator('#decision-' + decision.id);
+  assert.equal(await author.getByTitle('展开我的待办').count(), 0);
+  await button(author, '收起群信息').click();
   await peer.getByTitle('展开我的待办').click();
   await peer.locator('.activity-inbox-main').filter({ hasText: '等你会签' }).click();
   const review = peer.getByRole('dialog');
@@ -222,9 +223,12 @@ test('a reviewer can recover a lost signature without saving over the author', a
   await review.getByText('已核对，会签已记录。').waitFor();
   assert.equal(await button(review, '保存草案').count(), 0);
   await button(review, '完成').click();
-  await button(card(author), '审阅草案').click();
+  await author.getByTitle('展开我的待办').click();
+  await author.locator('.activity-inbox-main').filter({hasText:'会签已齐'}).click();
+  assert.equal((await snapshot()).decisions[0].status, 'draft');
   await button(editing, '确认结论').click();
   await editing.waitFor({ state: 'hidden' });
+  await author.getByTitle('展开我的待办').waitFor({state:'detached'});
   assert.deepEqual(writes, ['approve', 'confirm']);
   const confirmed = (await snapshot()).decisions[0];
   assert.equal(confirmed.status, 'confirmed');

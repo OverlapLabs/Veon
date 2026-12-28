@@ -13,6 +13,7 @@ export type AttentionKind =
   | 'handoff_issue'
   | 'awaiting_reply'
   | 'awaiting_cosign'
+  | 'awaiting_confirmation'
   | 'awaiting_review'
   | 'assigned_task';
 
@@ -125,15 +126,16 @@ export function computeRoomAttention(
   for (const draft of [...decisions].reverse()) {
     if (draft.room_id !== room.id || draft.status !== 'draft') continue;
     const sig = draftSignatures(snapshot, draft, currentUserId, now);
-    if (!sig || sig.label !== '待我会签') continue;
-    const key = `cosign:${draft.id}:${draft.draft_revision}`;
+    if (!sig || (sig.label !== '待我会签' && sig.label !== '待我确认')) continue;
+    const ready = sig.label === '待我确认';
+    const key = `${ready ? 'confirm' : 'cosign'}:${draft.id}:${draft.draft_revision}`;
     const title = draft.title.trim() || excerptLine(draft.content, 40) || '未命名决策';
     items.push({
       key: scopedKey(key),
-      kind: 'awaiting_cosign',
-      badge: '等你会签',
+      kind: ready ? 'awaiting_confirmation' : 'awaiting_cosign',
+      badge: ready ? '等你确认' : '等你会签',
       title: `${title} v${Math.max(1, draft.version)}`,
-      detail: sig.overdue ? '已超时 · ' + excerptLine(draft.content) : excerptLine(draft.content),
+      detail: (ready ? '会签已齐 · ' : sig.overdue ? '已超时 · ' : '') + excerptLine(draft.content),
       roomId: room.id,
       overdue: sig.overdue,
       decision: draft,
@@ -200,7 +202,7 @@ export function computeRoomAttention(
       });
     }
   }
-  const order: AttentionKind[] = ['handoff_issue', 'awaiting_reply', 'awaiting_cosign', 'awaiting_review', 'assigned_task'];
+  const order: AttentionKind[] = ['handoff_issue', 'awaiting_reply', 'awaiting_cosign', 'awaiting_confirmation', 'awaiting_review', 'assigned_task'];
   return items.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
 }
 

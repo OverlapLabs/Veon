@@ -549,7 +549,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     onTransfer: transferQuestion,
                     onSelect: (item) => {
                       if (item.kind === 'awaiting_reply') handleReplyToMessage(item.sender, item.message);
-                      else if (item.kind === 'awaiting_cosign' && item.decision) {
+                      else if ((item.kind === 'awaiting_cosign' || item.kind === 'awaiting_confirmation') && item.decision) {
                         setDraftModalSeed({ roomId: item.roomId, existingDecision: item.decision });
                       } else openDecisions(item.decision?.id, {
                         review: item.kind === 'awaiting_review',
