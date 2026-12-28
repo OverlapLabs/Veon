@@ -19,6 +19,7 @@ import {
   Layers,
   LoaderCircle,
   PauseCircle,
+  Reply,
   Sparkles,
   X,
   ZoomIn,
@@ -52,12 +53,13 @@ import { MessageActions, SelectionBar } from './MessageActions';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
   Avatar,
-  adapterLabel,
+  AgentAttribution,
   formatShortTime,
   ownerNameForParticipant,
   stableOwnerTone,
 } from './Avatar';
 import { MarkdownMessage } from './MarkdownMessage';
+import { TurnContextBadge } from './TurnContextBadge';
 import { TurnActivity, turnKey } from './TurnActivity';
 import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
 import { AssignmentSummary } from './AssignmentSummary';
@@ -1069,8 +1071,6 @@ export function MessageFeed({
   const renderPreservedTurn = (turn: PreservedTurn, isAnchored: boolean, timelineKey: string) => {
     const agent = participantById.get(turn.participant_id);
     const agentName = agent?.display_name ?? 'Agent';
-    const ownerName = agent ? ownerNameForParticipant(agent, participants) : null;
-    const tone = agent ? stableOwnerTone(agent.owner_user_id, currentUserId) : 'cool';
 
     return (
       <article
@@ -1087,10 +1087,7 @@ export function MessageFeed({
         <div className="msg-body">
           <div className="msg-byline">
             <span className="msg-author">{agentName}</span>
-            {ownerName && <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>}
-            {agent?.adapter_kind && (
-              <span className="role-tag">{adapterLabel(agent.adapter_kind)}</span>
-            )}
+            {agent && <AgentAttribution agent={agent} participants={participants} />}
             <span className="role-tag">
               第 {turn.round_index}/{turn.round_limit} 轮
             </span>
@@ -1144,10 +1141,6 @@ export function MessageFeed({
     const mentionsCurrentUser = currentHumanParticipant
       ? msg.mentions.includes(currentHumanParticipant.id)
       : false;
-    const tone = sender ? stableOwnerTone(sender.owner_user_id, currentUserId) : 'cool';
-    const ownerName =
-      sender && isAgent ? ownerNameForParticipant(sender, participants) : null;
-
     const linkedContext =
       msg.kind === 'context_card' ? findContextForMessage(msg, contexts) : undefined;
     const linkedDecision =
@@ -1156,6 +1149,8 @@ export function MessageFeed({
     const successor = linkedDecision && latestRevision(linkedDecision, decisions);
 
     if (msg.kind === 'context_card') {
+      const tone = sender ? stableOwnerTone(sender.owner_user_id, currentUserId) : 'cool';
+      const ownerName = sender && isAgent ? ownerNameForParticipant(sender, participants) : null;
       const isExpanded = Boolean(expandedCards[msg.id]);
       const bgSummary = msg.sender_participant_id
         ? l0SummariesByParticipant?.[msg.sender_participant_id]
@@ -1299,7 +1294,9 @@ export function MessageFeed({
     const pendingReply = mentionsCurrentUser && pendingReplies.has(msg.id);
     const selectable = msg.kind === 'chat' && hasText && !msg.is_interrupted;
     const choosing = selectable && selectedIds !== null;
-    const useAgentReplyCard = isAgent && msg.kind === 'chat' && !msg.is_interrupted && hasText;
+    const reply = selectable && !choosing && !isArchived && mentionsCurrentUser && sender
+      ? () => onReplyToAgent(sender, msg) : undefined;
+    const useAgentReplyCard = isAgent && selectable;
 
     return (
       <article
@@ -1331,15 +1328,10 @@ export function MessageFeed({
           {!isCompactFollowUp && (
             <div className="msg-byline">
               <span className="msg-author">{senderName}</span>
-              {isAgent && ownerName && (
-                <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>
-              )}
-              {isAgent && sender?.adapter_kind && adapterLabel(sender.adapter_kind) !== senderName && (
-                <span className="role-tag">{adapterLabel(sender.adapter_kind)}</span>
-              )}
+              {isAgent && <AgentAttribution agent={sender} participants={participants} />}
               {sender?.role_tag && <span className="role-tag">{sender.role_tag}</span>}
-              {pendingReply && <span className="mention-you-badge">提到你</span>}
               <time className="msg-time">{formatShortTime(msg.created_at)}</time>
+              {pendingReply && <span className="msg-mention-status">提到你</span>}
             </div>
           )}
 
@@ -1383,10 +1375,6 @@ export function MessageFeed({
               <AgentReplyCard
                 message={msg}
                 participantNames={participantNames}
-                contexts={contexts}
-                decisions={decisions}
-                stalenessByParticipant={stalenessByParticipant}
-                onInspectContext={onInspectContext}
                 expanded={Boolean(expandedCards[msg.id])}
                 forceExpanded={Boolean(selectedAgent)}
                 onToggleExpand={() => toggleCard(msg.id)}
@@ -1445,10 +1433,24 @@ export function MessageFeed({
 
             </>
           )}
-          {selectable && !selectedIds && (
-            <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
-              onReply={!isArchived && mentionsCurrentUser && sender ? () => onReplyToAgent(sender, msg) : undefined}
-              onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
+          {selectable && (
+            <div className="msg-footer">
+              {pendingReply && isCompactFollowUp && <span className="msg-mention-status">提到你</span>}
+              {pendingReply && reply && (
+                <button type="button" className="msg-reply" onClick={reply}>
+                  <Reply size={14} aria-hidden />回复
+                </button>
+              )}
+              {useAgentReplyCard && msg.turn_context && (
+                <TurnContextBadge summary={msg.turn_context} currentContexts={contexts} currentDecisions={decisions}
+                  stalenessByParticipant={stalenessByParticipant} onInspectContext={onInspectContext} />
+              )}
+              {!choosing && (
+                <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
+                  onReply={pendingReply ? undefined : reply}
+                  onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
+              )}
+            </div>
           )}
         </div>
       </article>
@@ -1701,7 +1703,6 @@ export function MessageFeed({
                     turn={item.turn}
                     participant={participantById.get(item.turn.participant_id)}
                     participants={participants}
-                    currentUserId={currentUserId}
                     participantNames={participantNames}
                     contexts={contexts}
                     decisions={decisions}

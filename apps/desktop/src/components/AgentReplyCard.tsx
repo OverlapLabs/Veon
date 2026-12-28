@@ -1,13 +1,7 @@
 import { useMemo } from 'react';
 import { ChevronDown, ChevronRight, FileCode2 } from 'lucide-react';
-import type {
-  ContextPacket,
-  ContextStalenessReport,
-  DecisionRecord,
-  RoomMessage,
-} from '../types/protocol';
+import type { RoomMessage } from '../types/protocol';
 import { MarkdownMessage } from './MarkdownMessage';
-import { TurnContextBadge } from './TurnContextBadge';
 
 export const LONG_REPLY_CHAR_THRESHOLD = 220;
 export const LONG_REPLY_LINE_THRESHOLD = 5;
@@ -25,10 +19,6 @@ export function isLongAgentReply(content: string): boolean {
 export interface AgentReplyCardProps {
   message: RoomMessage;
   participantNames: string[];
-  contexts?: ContextPacket[];
-  decisions?: DecisionRecord[];
-  stalenessByParticipant?: Record<string, ContextStalenessReport>;
-  onInspectContext?: () => void;
   expanded: boolean;
   forceExpanded: boolean;
   onToggleExpand: () => void;
@@ -102,10 +92,6 @@ function replyTitle(content: string): string {
 export function AgentReplyCard({
   message,
   participantNames,
-  contexts = [],
-  decisions = [],
-  stalenessByParticipant,
-  onInspectContext,
   expanded,
   forceExpanded,
   onToggleExpand,
@@ -142,16 +128,6 @@ export function AgentReplyCard({
           {expanded && body}
         </div>
       ) : body}
-
-      {message.turn_context && (
-        <TurnContextBadge
-          summary={message.turn_context}
-          currentContexts={contexts}
-          currentDecisions={decisions}
-          stalenessByParticipant={stalenessByParticipant}
-          onInspectContext={onInspectContext}
-        />
-      )}
 
       {referencedFiles.length > 0 && (
         <details className="agent-reply-files">

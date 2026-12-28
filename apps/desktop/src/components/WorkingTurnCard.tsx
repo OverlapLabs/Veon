@@ -19,7 +19,7 @@ import type {
 } from '../types/protocol';
 import {
   Avatar,
-  adapterLabel,
+  AgentAttribution,
   ownerNameForParticipant,
   stableOwnerTone,
 } from './Avatar';
@@ -30,7 +30,6 @@ export interface WorkingTurnCardProps {
   turn: StreamingTurnState;
   participant?: ParticipantSummary;
   participants: ParticipantSummary[];
-  currentUserId: string;
   participantNames: string[];
   contexts?: ContextPacket[];
   decisions?: DecisionRecord[];
@@ -64,7 +63,6 @@ export function WorkingTurnCard({
   turn,
   participant,
   participants,
-  currentUserId,
   participantNames,
   contexts = [],
   decisions = [],
@@ -87,8 +85,6 @@ export function WorkingTurnCard({
   const traceExpanded = userToggledTrace ?? false;
 
   const agentName = participant?.display_name ?? 'Agent';
-  const ownerName = participant ? ownerNameForParticipant(participant, participants) : null;
-  const tone = participant ? stableOwnerTone(participant.owner_user_id, currentUserId) : 'cool';
 
   return (
     <article className="msg-row anchored-reply-row">
@@ -101,10 +97,7 @@ export function WorkingTurnCard({
       <div className="msg-body">
         <div className="msg-byline">
           <span className="msg-author">{agentName}</span>
-          {ownerName && <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>}
-          {participant?.adapter_kind && adapterLabel(participant.adapter_kind) !== agentName && (
-            <span className="role-tag">{adapterLabel(participant.adapter_kind)}</span>
-          )}
+          {participant && <AgentAttribution agent={participant} participants={participants} />}
           <span className="state-tag speaking">
             第 {turn.round_index}/{turn.round_limit} 轮
           </span>

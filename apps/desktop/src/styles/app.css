@@ -2398,6 +2398,10 @@ button.room-project-trigger.linked:hover {
   padding-bottom: 56px;
 }
 
+.message-feed.has-working-float .turn-context-meta {
+  scroll-margin-bottom: 56px;
+}
+
 .feed-bottom-anchor {
   height: 1px;
   flex: none;
@@ -2442,15 +2446,6 @@ button.room-project-trigger.linked:hover {
   background: color-mix(in srgb, var(--fill-0) 75%, transparent);
 }
 
-.msg-row.mentions-current-user {
-  background: color-mix(in srgb, var(--accent-primary-soft) 55%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent-primary);
-}
-
-.msg-row.mentions-current-user:hover {
-  background: color-mix(in srgb, var(--accent-primary-soft) 78%, transparent);
-}
-
 .msg-row.compact {
   padding-top: 3px;
   padding-bottom: 3px;
@@ -2469,12 +2464,12 @@ button.room-project-trigger.linked:hover {
   bottom: 10px;
   width: 2px;
   border-radius: 99px;
-  background: color-mix(in srgb, var(--accent-primary) 34%, var(--border-subtle));
+  background: var(--border-strong);
   transition: background-color var(--dur-fast) var(--ease-semi);
 }
 
 .msg-row.anchored-reply-row:hover::before {
-  background: color-mix(in srgb, var(--accent-primary) 62%, var(--border-subtle));
+  background: var(--text-disabled);
 }
 
 .msg-avatar-spacer {
@@ -2496,10 +2491,21 @@ button.room-project-trigger.linked:hover {
 }
 
 .msg-author {
+  overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
+}
+
+.msg-attribution {
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .owner-badge {
@@ -2681,7 +2687,13 @@ button.room-project-trigger.linked:hover {
   font-weight: 550;
 }
 
-.mention-you-badge,
+.msg-mention-status {
+  color: var(--mention-text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .mention-person-pill {
   display: inline-flex;
   align-items: center;
@@ -2723,7 +2735,38 @@ button.room-project-trigger.linked:hover {
   margin-top: 2px;
 }
 
-/* Progressive disclosure: float secondary row actions on hover/focus; keep inline for @mentions */
+/* A pending question keeps its reply beside the collapsed sources. */
+.msg-footer {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  column-gap: 14px;
+}
+.msg-footer .turn-context-meta {
+  min-width: 0;
+  margin: 0;
+}
+.msg-footer .turn-context-meta > summary,
+.msg-reply {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  width: fit-content;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+}
+.msg-reply { color: var(--text-secondary); }
+.msg-reply:hover, .msg-reply:focus-visible { color: var(--accent-primary); }
+.msg-reply:focus-visible, .turn-context-meta > summary:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.msg-footer .msg-mention-status { line-height: 26px; }
+.msg-footer .turn-context-meta[open] { flex: 1 1 110px; }
+.msg-footer .turn-context-meta .btn { padding-inline: 0; color: var(--accent-primary); }
+
+/* Secondary message actions appear on hover or keyboard focus. */
 .mention-actions {
   position: absolute;
   top: 8px;
@@ -2767,29 +2810,14 @@ button.room-project-trigger.linked:hover {
   transform: translateY(0);
 }
 
+.msg-row.mentions-current-user .msg-footer { position: relative; }
 .msg-row.mentions-current-user .mention-actions {
   position: static;
-  margin-top: 10px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  opacity: 1;
-  pointer-events: auto;
   transform: none;
-  gap: 8px;
-}
-
-.msg-row.mentions-current-user .mention-actions .btn-sm {
-  height: 28px;
-  padding: 0 11px;
-  font-size: 12px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-}
-
-.msg-row.mentions-current-user .mention-actions .btn-sm:hover:not(:disabled) {
-  background: var(--fill-0);
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
 }
 
 .decision-proposal-preview {
@@ -3048,14 +3076,8 @@ button.room-project-trigger.linked:hover {
   outline-offset: 2px;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .msg-row.mentions-current-user:not(:hover, :focus-within) .agent-proposal {
-    opacity: 0;
-    pointer-events: none;
-  }
-}
-
 @media (hover: none), (pointer: coarse) {
+  .msg-footer { position: relative; }
   .msg-row .mention-actions {
     position: static;
     width: fit-content;
@@ -3066,9 +3088,13 @@ button.room-project-trigger.linked:hover {
     box-shadow: none;
   }
 
-  .msg-row .mention-actions .btn-sm {
+  .msg-row .mention-actions .btn-sm,
+  .msg-row.mentions-current-user .message-more,
+  .msg-footer .turn-context-meta > summary,
+  .msg-reply {
     min-height: 32px;
   }
+  .msg-row.mentions-current-user .mention-actions { margin: 0; }
 }
 
 /* Live Streaming Card & Progressive Thinking Trace */
@@ -6951,7 +6977,7 @@ ul.evidence-list {
   .msg-row { padding-inline: 4px; gap: 9px; }
   .msg-row.anchored-reply-row { padding-left: 12px; }
   .msg-row.anchored-reply-row::before { left: 1px; }
-  .msg-byline { gap: 4px; }
+  .msg-byline { gap: 3px 7px; }
   .streaming-status-right .file-pill { display: none; }
   .streaming-status-text { font-size: 12px; }
   .feishu-decision-card { padding: 10px; }
@@ -7089,11 +7115,9 @@ ul.evidence-list {
 }
 .mention-actions .message-menu { top: calc(100% + 4px); width: 184px; }
 .mention-actions .message-menu.above { top: auto; bottom: calc(100% + 4px); }
-.msg-row.mentions-current-user .mention-actions, .msg-row .mention-actions:has(.message-menu) {
-  width: fit-content;
-}
 .msg-row.mentions-current-user .message-menu { left: 0; right: auto; }
-.msg-row.mentions-current-user .mention-actions { position: relative; inset: auto; }
+.msg-row.mentions-current-user .msg-footer:has(.turn-context-meta[open]) .mention-actions { position: relative; inset: auto; }
+.msg-row.mentions-current-user .msg-footer:has(.turn-context-meta[open]) .message-menu { left: auto; right: 0; }
 .msg-row.choosing { cursor: pointer; }
 .msg-row.chosen { background: var(--accent-primary-soft); }
 .msg-row.chosen:hover { background: var(--accent-primary-soft-hover); }
@@ -7125,7 +7149,6 @@ ul.evidence-list {
 .message-selection .btn .short-label { display: none; }
 .message-feed-shell:has(.message-selection) .feed-floating-controls { bottom: 56px; }
 @media (hover: none), (pointer: coarse) {
-  .msg-row .mention-actions { position: relative; inset: auto; }
   .mention-actions .message-menu { left: 0; right: auto; }
 }
 

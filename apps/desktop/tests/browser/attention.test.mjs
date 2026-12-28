@@ -98,6 +98,38 @@ test('narrow rooms combine progress and questions, a reply resolves just its sou
   assert.equal(messages.at(-1).reply_to_seq, messages.find((m) => m.content.includes('兼容旧版')).seq);
 });
 
+test('a mention keeps the reply and sources together without selecting the message', async (t) => {
+  const { page, ask } = await discussion(t);
+  await page.setViewportSize({ width: 688, height: 520 });
+  const finish = await ask();
+  finish('@周明 末页返回 null 可以吗？');
+  const row = page.getByRole('article').filter({ hasText: '提到你' });
+  await row.getByText('林夕的 Codex', { exact: true }).waitFor();
+  assert.equal(await row.evaluate((node) => getComputedStyle(node).boxShadow), 'none');
+  const reply = button(row, '回复');
+  const summary = row.locator('summary').filter({ hasText: '本轮依据' });
+  const [action, sources] = await Promise.all([reply.boundingBox(), summary.boundingBox()]);
+  assert.ok(Math.abs(action.y - sources.y) < 2);
+  await reply.focus();
+  await page.keyboard.press('Tab');
+  assert.ok(await summary.evaluate((node) => node === document.activeElement));
+  await page.keyboard.press('Enter');
+  const inspect = button(row, '查看当前上下文');
+  await inspect.waitFor();
+  await page.waitForFunction(() => {
+    const details = document.querySelector('.turn-context-meta[open]');
+    const pill = document.querySelector('.turn-activity-pill');
+    return details && pill && details.getBoundingClientRect().bottom <= pill.getBoundingClientRect().top;
+  });
+  await page.keyboard.press('Enter');
+  await inspect.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await button(row, '多选').waitFor();
+  await page.keyboard.press('Escape');
+  await button(row, '多选').waitFor({ state: 'hidden' });
+});
+
 test('a suggested answer only fills a reply and restores the original draft after sending', async (t) => {
   const { page, input, ask, snapshot } = await discussion(t);
   const finish = await ask();
@@ -112,6 +144,7 @@ test('a suggested answer only fills a reply and restores the original draft afte
   await input.press('Control+Enter');
   await page.getByText('可以。', { exact:false }).first().waitFor();
   assert.equal(await input.inputValue(), '准备另开话题');
+  await page.getByText('提到你', { exact: true }).waitFor({ state: 'hidden' });
   const { messages } = await snapshot();
   assert.equal(messages.at(-1).content, '@前端 可以。');
   assert.equal(messages.at(-1).reply_to_seq, messages.at(-2).seq);

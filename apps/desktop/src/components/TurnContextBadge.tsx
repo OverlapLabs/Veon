@@ -23,13 +23,8 @@ export function TurnContextBadge({
   onInspectContext,
 }: TurnContextBadgeProps) {
   if (!summary) return null;
-  if (
-    summary.contexts.length === 0 &&
-    summary.decisions.length === 0 &&
-    summary.checkpoint_round === undefined
-  ) {
-    return null;
-  }
+  const count = summary.contexts.length + summary.decisions.length;
+  if (!count && !summary.checkpoint_round) return null;
 
   const freshness = inspectTurnContextFreshness(
     summary,
@@ -63,11 +58,14 @@ export function TurnContextBadge({
   ].join('；');
 
   return (
-    <details className={`turn-context-meta${freshness.hasStaleInfo ? ' stale' : ''}`}>
+    <details className={`turn-context-meta${freshness.hasStaleInfo ? ' stale' : ''}`}
+      onToggle={({ currentTarget }) => {
+        if (currentTarget.open) currentTarget.scrollIntoView({ block: 'nearest' });
+      }}>
       <summary title={staleDetail || parts.join(' · ')}>
         {freshness.hasStaleInfo ? <AlertTriangle size={12} /> : <Layers size={12} />}
         {freshness.hasStaleInfo ? '依据已变化' : '本轮依据'}
-        <span>{summary.contexts.length + summary.decisions.length || ''}</span>
+        {count > 0 && <span>· {count}</span>}
       </summary>
       <div>{parts.join(' · ')}</div>
       {staleDetail && <div>{staleDetail}</div>}
