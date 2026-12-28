@@ -7427,6 +7427,7 @@ ul.evidence-list {
   padding: 0 8px;
   font-size: 12px;
   gap: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .call-dock {
@@ -7567,6 +7568,14 @@ ul.evidence-list {
 .incoming-call-decline .input {
   height: 26px;
   font-size: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.incoming-call-decline .icon-btn {
+  width: 24px;
+  height: 24px;
+  flex: none;
 }
 
 .outgoing-call-row {
@@ -7690,14 +7699,30 @@ ul.evidence-list {
 }
 
 .call-disclosure kbd,
-.call-dispatch-dialog .modal-foot kbd {
+.call-dispatch-dialog .modal-footer kbd {
   font-family: inherit;
   font-size: 11px;
-  padding: 1px 4px;
+  padding: 1px 5px;
   border-radius: 4px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
   color: var(--text-muted);
+}
+
+.call-dispatch-dialog .modal-footer .btn-primary kbd {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+
+.form-error {
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--status-red-bg);
+  border: 1px solid var(--status-red-border);
+  color: var(--status-red);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
 .call-details-grid {
@@ -7741,12 +7766,16 @@ ul.evidence-list {
 .opening-brief-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-left: 3px solid var(--accent-primary);
+}
+
+.opening-brief-card .msg-text > p:first-child {
+  margin-top: 0;
 }
 
 .opening-brief-head {

@@ -6,7 +6,10 @@ interface Props {
   participantNames: string[];
 }
 
+const LEADING_OPENING_HEADING = /^\*\*开场问题\*\*\s*\n+/;
+
 export function OpeningCardMessage({ content, participantNames }: Props) {
+  const body = content.replace(LEADING_OPENING_HEADING, '');
   return (
     <div className="opening-brief-card">
       <div className="opening-brief-head">
@@ -14,7 +17,7 @@ export function OpeningCardMessage({ content, participantNames }: Props) {
         <span>开场问题</span>
       </div>
       <div className="msg-text">
-        <MarkdownMessage text={content} participantNames={participantNames} />
+        <MarkdownMessage text={body} participantNames={participantNames} />
       </div>
     </div>
   );

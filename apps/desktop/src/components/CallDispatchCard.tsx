@@ -447,7 +447,7 @@ export function CallDispatchCard({
           {error && <div className="form-error">{error}</div>}
         </div>
 
-        <div className="modal-foot">
+        <div className="modal-footer">
           <button
             type="button"
             className="btn btn-ghost btn-sm"

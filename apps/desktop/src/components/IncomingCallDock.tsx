@@ -275,6 +275,16 @@ function IncomingCallCard({
           >
             确定
           </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="取消"
+            title="取消 (Esc)"
+            disabled={busy}
+            onClick={() => setDeclining(false)}
+          >
+            <X size={13} />
+          </button>
         </div>
       ) : (
         <div className="incoming-call-actions">
