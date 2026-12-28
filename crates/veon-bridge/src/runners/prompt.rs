@@ -78,6 +78,19 @@ fn render_turn_prompt(req: &TurnStartPayload, image_paths: &[PathBuf]) -> String
     render_quoted_sources(&mut out, req);
     render_discussion_delta(&mut out, req, image_paths);
 
+    let has_opening_brief = req
+        .discussion_messages
+        .iter()
+        .any(|m| m.kind == veon_protocol::MessageKind::OpeningCard);
+    if has_opening_brief && req.round_index == 1 {
+        out.push_str(
+            "Opening Fact-Check Protocol:\n\
+             - Inspect relevant local files read-only and reply in <= 6 lines.\n\
+             - Structure: 查证结果（标明文件位置） / 与对方差异 / 建议 / 待人拍板。\n\
+             - Label any unverified assumption explicitly as 「推测」.\n\n",
+        );
+    }
+
     out.push_str("Respond concisely for the group room.");
     out
 }

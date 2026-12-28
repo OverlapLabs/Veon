@@ -7,12 +7,16 @@ mod extractor_parse;
 pub mod git_state;
 pub mod l0_scrub;
 pub mod l0_summary;
+pub mod local_ipc;
+pub mod mcp_config;
 pub mod registry;
 pub mod runners;
 pub mod sandbox;
 pub mod scrubber;
 pub mod session;
+pub mod session_matcher;
 pub mod state;
+mod state_calls;
 mod state_l0_cache;
 mod state_prefs;
 pub mod synthesizer;
@@ -35,6 +39,16 @@ pub use l0_scrub::{
     filter_safe_outbound_paths, scrub_context_packet_draft, scrub_publish_context_request,
 };
 pub use l0_summary::{L0ExtractionMode, L0SummarySource};
+pub use local_ipc::{
+    DesktopIpcDescriptor, IpcCallOutcomeRequest, IpcCallStatusResponse, IpcFindPeopleRequest,
+    IpcFindPeopleResponse, IpcPerson, IpcRouter, IpcStageCallRequest, IpcStageCallResponse,
+    LocalIpcClient, LocalIpcGuard, LocalIpcHandler, default_ipc_descriptor_path,
+    start_local_ipc_server,
+};
+pub use mcp_config::{
+    McpClientRegistrationStatus, inspect_mcp_registrations, register_mcp_client,
+    resolve_veon_daemon_command,
+};
 pub use registry::AdapterRegistry;
 pub use runners::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
@@ -43,6 +57,10 @@ pub use runners::{
 pub use sandbox::ReadOnlySandboxPolicy;
 pub use scrubber::{ScrubReport, SecretFinding, scrub_outbound_text};
 pub use session::{DiscoveredSession, RefreshMechanism, SessionSurface};
+pub use session_matcher::{
+    MIN_RECOMMEND_SCORE, ScoredSession, SessionMatchInput, SessionMatchResult,
+    match_sessions_for_call,
+};
 pub use state::{LocalStateStore, PersistedParticipantBinding};
 pub use synthesizer::{
     CheckpointSynthesisInput, DecisionSynthesisInput, DeterministicLocalSynthesizer,
