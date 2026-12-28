@@ -17,6 +17,8 @@ test('the picker, search and editable alias use the complete native name', () =>
   assert.equal(suggestAgentMentionName(named, new Set()), expected);
   assert.equal(groupSessionsByAgentAndProject([named], { query: '界面设计' })[0].totalCount, 1);
   assert.equal(isInternalVeonSession({ ...named, title: '[Veon Group Alignment] Test' }), true);
+  assert.equal(isInternalVeonSession({ ...named, title: '[Veon L0 Summary]' }), true);
+  assert.equal(isInternalVeonSession({ ...named, title: '', preview: '[Veon L0 Summary] prompt' }), true);
   assert.equal(isInternalVeonSession({ ...named, title: '', preview: '' }), false);
 });
 

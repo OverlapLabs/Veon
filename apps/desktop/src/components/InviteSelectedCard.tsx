@@ -51,6 +51,7 @@ export interface SelectedInviteItem {
 
 interface InviteSelectedCardProps {
   item: SelectedInviteItem;
+  extractMode: L0ExtractionMode;
   onUpdate: (key: string, patch: Partial<SelectedInviteItem>) => void;
   onRemove: (key: string) => void;
   onExtract: (
@@ -64,12 +65,15 @@ interface InviteSelectedCardProps {
 
 export function InviteSelectedCard({
   item,
+  extractMode,
   onUpdate,
   onRemove,
   onExtract,
   onCancelSummary,
 }: InviteSelectedCardProps) {
   const badge = l0SummarySourceBadge(item.summarySource);
+  const willSummarizeInBackground =
+    extractMode === 'agent_summary' && item.summarySource === 'rule_based';
 
   return (
     <div className="selected-card">
@@ -332,19 +336,29 @@ export function InviteSelectedCard({
           )}
 
           <div className="selected-card-footer">
-            <span className={`workflow-pill ${badge.tone}`}>{badge.label}</span>
+            <span
+              className={`workflow-pill ${willSummarizeInBackground ? 'blue' : badge.tone}`}
+              title={
+                willSummarizeInBackground
+                  ? '点击邀请后立即以当前基础 L0 入群，并在后台只读总结原会话后自动更新'
+                  : undefined
+              }
+            >
+              {willSummarizeInBackground ? '入群后后台总结' : badge.label}
+            </span>
             <div className="selected-card-footer-actions">
-              {item.summarySource === 'rule_based' ? (
+              {item.expanded && item.summarySource === 'rule_based' && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm selected-l0-toggle"
-                  title="通过原会话临时只读分叉生成完整结构化 L0"
+                  title="立即提前通过原会话只读分叉预览智能总结（可选）"
                   onClick={() => onExtract(item.key, item.session, 'agent_summary')}
                 >
                   <Sparkles size={11} />
-                  <span>智能总结</span>
+                  <span>提前总结</span>
                 </button>
-              ) : (
+              )}
+              {item.expanded && item.summarySource !== 'rule_based' && (
                 <button
                   type="button"
                   className="icon-btn"

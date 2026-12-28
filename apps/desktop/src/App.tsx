@@ -329,11 +329,16 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onRetry={() => void store.openRoom(activeSnapshot.room.id)}
                   projects={store.projects}
                   streaming={store.activeStreaming}
+                  l0SummariesByParticipant={store.activeL0Summaries}
                   currentUserId={currentUser.user_id}
                   drawerOpen={drawerOpen}
                   onToggleDrawer={() => setDrawerOpen((v) => !v)}
                   onOpenMembersDrawer={() => {
                     setDrawerTab('members');
+                    setDrawerOpen(true);
+                  }}
+                  onOpenContextDrawer={() => {
+                    setDrawerTab('context');
                     setDrawerOpen(true);
                   }}
                   onLinkProject={async (projectId, expected) => {
@@ -511,12 +516,19 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 onFocusDecision={(id) => setDecisionFocus({ id })}
                 selectedAgentId={selectedAgentId}
                 stalenessByParticipant={store.activeStaleness}
+                l0SummariesByParticipant={store.activeL0Summaries}
                 onSelectTab={setDrawerTab}
                 onSelectAgent={setSelectedAgentId}
                 onInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
                 onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                 onMentionAgent={(agent) => triggerMentionInsert([agent])}
                 onUpdateAgentContext={openUpdateContext}
+                onRetryL0Summary={(agent) =>
+                  store.retryBackgroundL0Summary(activeSnapshot.room.id, agent)
+                }
+                onCancelL0Summary={(participantId) =>
+                  store.cancelBackgroundL0Summary(activeSnapshot.room.id, participantId)
+                }
                 onUpdateAgentSettings={updateAgentSettings}
                 onToggleAgentDormant={toggleAgentDormant}
                 onResetAgentSession={resetAgentSession}
@@ -669,6 +681,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 test_status: payload.test_status ?? undefined,
                 build_status: payload.build_status ?? undefined,
               });
+              store.cancelBackgroundL0Summary(activeSnapshot.room.id, editingAgent.participant.id);
               void store.refreshRoomStaleness(activeSnapshot.room.id);
               store.showToast('success', '已发布新版本 L0 上下文摘要');
             }}

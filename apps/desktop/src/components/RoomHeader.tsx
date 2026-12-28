@@ -2,19 +2,28 @@ import { projectAccess } from '../utils/projectAccess';
 import type { RoomOpenState } from '../utils/roomEntry';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
+  AlertTriangle,
   Archive,
   ArrowUpRight,
   Bot,
   ChevronDown,
   FolderKanban,
   Link2,
+  LoaderCircle,
   MoreHorizontal,
   PanelRight,
   RotateCcw,
   Unlink,
   UserPlus,
 } from 'lucide-react';
-import type { Project, RoomLinkReview, RoomSnapshotPayload, RoomUnlinkReview, StreamingTurnState } from '../types/protocol';
+import type {
+  BackgroundL0SummaryState,
+  Project,
+  RoomLinkReview,
+  RoomSnapshotPayload,
+  RoomUnlinkReview,
+  StreamingTurnState,
+} from '../types/protocol';
 import { roomUnlinkReview } from '../utils/roomLinkReview';
 import { useRoomLinkReview } from './RoomLinkDialog';
 import { useDisclosure } from '../utils/useDisclosure';
@@ -27,10 +36,12 @@ interface RoomHeaderProps {
   onRetry: () => void;
   projects: Project[];
   streaming: StreamingTurnState | null;
+  l0SummariesByParticipant: Record<string, BackgroundL0SummaryState>;
   currentUserId: string;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onOpenMembersDrawer: () => void;
+  onOpenContextDrawer: () => void;
   onLinkProject: (projectId: string, expected: RoomLinkReview) => Promise<void>;
   onUnlinkProject: (projectId: string, expected: RoomUnlinkReview) => Promise<void>;
   onOpenProject: (projectId: string | null) => void;
@@ -104,10 +115,12 @@ function RoomHeaderContent({
   onRetry,
   projects,
   streaming,
+  l0SummariesByParticipant,
   currentUserId,
   drawerOpen,
   onToggleDrawer,
   onOpenMembersDrawer,
+  onOpenContextDrawer,
   onLinkProject,
   onUnlinkProject,
   onOpenProject,
@@ -120,6 +133,9 @@ function RoomHeaderContent({
   const humans = participants.filter((p) => p.kind === 'human');
   const activeAgents = participants.filter((p) => p.kind === 'agent' && p.status !== 'detached');
   const liveAgents = activeAgents.filter((p) => p.status === 'live');
+  const summaryStates = Object.values(l0SummariesByParticipant);
+  const runningSummaries = summaryStates.filter((s) => s.status === 'running');
+  const failedSummaries = summaryStates.filter((s) => s.status === 'failed');
   const isArchived = room.state === 'archived';
   const isCreator = room.created_by === currentUserId;
 
@@ -291,6 +307,30 @@ function RoomHeaderContent({
       </button>
 
       <div className="header-actions">
+        {runningSummaries.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onOpenContextDrawer}
+            title="点击查看后台 L0 总结进度"
+            style={{ color: 'var(--accent-primary)' }}
+          >
+            <LoaderCircle size={13} className="spin" />
+            <span>后台总结 L0 ({runningSummaries.length})</span>
+          </button>
+        )}
+        {runningSummaries.length === 0 && failedSummaries.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onOpenContextDrawer}
+            title="部分 Agent 后台 L0 总结失败，点击前往上下文栏重试"
+            style={{ color: 'var(--status-amber-text)' }}
+          >
+            <AlertTriangle size={13} />
+            <span>L0 总结失败 ({failedSummaries.length})</span>
+          </button>
+        )}
         {isArchived ? (
           isCreator && (
             <button

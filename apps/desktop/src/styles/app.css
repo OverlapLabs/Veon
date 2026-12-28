@@ -5228,6 +5228,28 @@ button.room-project-trigger.linked:hover {
   color: var(--text-muted);
 }
 
+.bg-l0-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.bg-l0-banner.running {
+  color: var(--accent-primary);
+  background: var(--fill-1);
+}
+
+.bg-l0-banner.failed {
+  color: var(--danger-text, #d93025);
+  background: var(--danger-bg, rgba(217, 48, 37, 0.08));
+}
+
 .l0-mini-alert {
   display: flex;
   align-items: center;

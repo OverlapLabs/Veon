@@ -104,7 +104,7 @@ test('the mention shortcut keeps the search when browsing beyond four suggestion
   assert.equal(await message.inputValue(), '@服务端');
 });
 
-test('smart L0 summary toggles mode, blocks invite on extraction failure without leaking preview, and falls back cleanly', async (t) => {
+test('smart L0 summary stays zero-token on selection, mounts v1 immediately, and upgrades to v2 in background', async (t) => {
   const { login } = await workspace(t);
   const page = await login('lin');
   await page.evaluate(() => {
@@ -123,29 +123,127 @@ test('smart L0 summary toggles mode, blocks invite on extraction failure without
       },
     ];
     window.extractCalls = [];
+    window.publishedContexts = [];
+    let releaseBgSummary;
+    window.finishBackgroundSummary = () => releaseBgSummary?.();
+    const mountedParticipantId = '00000000-0000-4000-8000-000000000099';
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
         if (command === 'discover_local_sessions') return sessions;
         if (command === 'get_adapter_cli_statuses') return [];
+        if (command === 'check_room_context_staleness') return {};
         if (command === 'extract_l0_draft') {
           window.extractCalls.push(args);
           if (args.mode === 'agent_summary') {
-            throw new Error('mock CLI timeout');
+            await new Promise((resolve) => {
+              releaseBgSummary = resolve;
+            });
+            return {
+              session_id: 'smart-1',
+              goal: '稳定游标分页契约',
+              summary: '后台自总结完成：后端游标分页已通过压测，待确认末页 null 约定',
+              findings: ['已建 (created_at, id) 组合索引'],
+              contracts: ['GET /feed -> { next_cursor }'],
+              rejected_options: ['Offset 分页 — 插入重复'],
+              open_questions: ['末页 next_cursor 返回 null 吗？'],
+              assumptions: [],
+              files: ['src/feed.rs'],
+              tool_name: 'codex',
+              branch_name: 'feat/cursor',
+              summary_source: 'agent_self_summary',
+              redactions: [],
+            };
           }
           return {
             session_id: 'smart-1',
-            goal: '对齐游标分页接口',
-            summary: '已完成游标分页后端接口，等待确认末页约定',
-            findings: ['游标索引已就绪'],
-            contracts: ['GET /feed -> { next_cursor }'],
-            rejected_options: ['Offset 分页 — 插入重复'],
-            open_questions: ['末页 next_cursor 返回 null 吗？'],
+            goal: '分页接口对齐',
+            summary: '基础脱敏摘要 v1',
+            findings: [],
+            contracts: [],
+            rejected_options: [],
+            open_questions: [],
             assumptions: [],
             files: ['src/feed.rs'],
             tool_name: 'codex',
             branch_name: 'feat/cursor',
             summary_source: 'rule_based',
             redactions: [],
+          };
+        }
+        if (command === 'mount_local_session') {
+          return {
+            participant: {
+              id: mountedParticipantId,
+              room_id: args.args.room_id,
+              kind: 'agent',
+              display_name: args.args.display_name,
+              owner_user_id: '00000000-0000-4000-8000-000000000001',
+              device_id: '00000000-0000-4000-8000-000000000002',
+              adapter_kind: args.args.adapter_kind,
+              capability_mode: 'active',
+              attach_mode: 'fork_new_session',
+              local_session_ref: args.args.local_session_ref,
+              role_tag: args.args.role_tag,
+              model: null,
+              reasoning_effort: null,
+              status: 'live',
+              has_approved_context: true,
+            },
+            context: {
+              id: '00000000-0000-4000-8000-000000000101',
+              room_id: args.args.room_id,
+              participant_id: mountedParticipantId,
+              version: 1,
+              summary: args.args.summary,
+              goal: args.args.goal,
+              findings: args.args.findings,
+              contracts: args.args.contracts,
+              rejected_options: args.args.rejected_options ?? [],
+              open_questions: args.args.open_questions ?? [],
+              assumptions: args.args.assumptions,
+              files: args.args.files,
+              tool_name: 'codex',
+              branch_name: args.args.branch_name ?? null,
+              repo_identifier: null,
+              head_commit: null,
+              dirty_files: [],
+              local_session_ref: args.args.local_session_ref,
+              source_session_updated_at: null,
+              last_handoff_at: null,
+              test_status: null,
+              build_status: null,
+              captured_at: new Date().toISOString(),
+              approved_at: new Date().toISOString(),
+            },
+          };
+        }
+        if (command === 'publish_context') {
+          window.publishedContexts.push(args.request);
+          return {
+            id: '00000000-0000-4000-8000-000000000102',
+            room_id: args.roomId,
+            participant_id: args.request.participant_id,
+            version: 2,
+            summary: args.request.summary,
+            goal: args.request.goal,
+            findings: args.request.findings,
+            contracts: args.request.contracts,
+            rejected_options: args.request.rejected_options ?? [],
+            open_questions: args.request.open_questions ?? [],
+            assumptions: args.request.assumptions,
+            files: args.request.files,
+            tool_name: 'codex',
+            branch_name: args.request.branch_name ?? null,
+            repo_identifier: null,
+            head_commit: null,
+            dirty_files: [],
+            local_session_ref: args.request.local_session_ref ?? 'smart-1',
+            source_session_updated_at: null,
+            last_handoff_at: null,
+            test_status: null,
+            build_status: null,
+            captured_at: new Date().toISOString(),
+            approved_at: new Date().toISOString(),
           };
         }
         throw new Error('Unexpected local command ' + command);
@@ -155,21 +253,30 @@ test('smart L0 summary toggles mode, blocks invite on extraction failure without
 
   await button(page, '接入 Agent').first().click();
   const picker = page.getByRole('dialog');
-  await picker.getByRole('radio', { name: /智能总结/ }).click();
   await picker.getByText('分页接口对齐', { exact: true }).click();
-  await picker.getByText(/智能总结失败：mock CLI timeout/).waitFor();
+  await picker.getByText('基础脱敏摘要 v1').waitFor();
   assert.equal(await picker.getByText(/SECRET_PREVIEW_NEVER_LEAK/).count(), 0);
-  const submitBtn = picker.locator('button[type="submit"]');
-  assert.equal(await submitBtn.isDisabled(), true);
-
-  await button(picker, '改用快速摘要').click();
-  await picker.getByText('已完成游标分页后端接口，等待确认末页约定').waitFor();
-  assert.equal(await submitBtn.isDisabled(), false);
-
-  await button(picker, '查看详情').click();
-  assert.equal(await picker.getByPlaceholder(/Offset 分页/).inputValue(), 'Offset 分页 — 插入重复');
+  // Selection must NOT invoke agent_summary; only zero-token quick extraction runs.
   assert.deepEqual(await page.evaluate(() => window.extractCalls), [
-    { adapterKind: 'codex', sessionId: 'smart-1', mode: 'agent_summary' },
     { adapterKind: 'codex', sessionId: 'smart-1' },
+  ]);
+
+  // Clicking Invite mounts immediately with v1, closes modal, and starts background summary.
+  await picker.locator('button[type="submit"]').click();
+  await picker.waitFor({ state: 'detached' });
+  const bgButton = page.getByRole('button', { name: /后台总结 L0 \(1\)/ });
+  await bgButton.waitFor();
+  await bgButton.click();
+  await page.getByText('后台总结中…').waitFor();
+
+  // Finish the background summary and verify v2 context is published into the room.
+  await page.evaluate(() => window.finishBackgroundSummary());
+  await page.getByText('v2', { exact: true }).waitFor();
+  await page.locator('.context-detail summary').filter({ hasText: '分页接口对齐' }).click();
+  await page.getByText(/后台自总结完成/).waitFor();
+  await page.getByText(/Offset 分页 — 插入重复/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.extractCalls), [
+    { adapterKind: 'codex', sessionId: 'smart-1' },
+    { adapterKind: 'codex', sessionId: 'smart-1', mode: 'agent_summary' },
   ]);
 });

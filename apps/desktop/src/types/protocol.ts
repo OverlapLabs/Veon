@@ -242,6 +242,22 @@ export interface MountSessionResult {
   context: ContextPacket;
 }
 
+export interface MountBatchOptions {
+  backgroundSmartSummary?: boolean;
+  alreadySummarizedIndices?: ReadonlySet<number>;
+}
+
+export interface BackgroundL0SummaryState {
+  room_id: string;
+  participant_id: string;
+  display_name: string;
+  adapter_kind: AdapterKind;
+  session_id: string;
+  base_version: number;
+  status: 'running' | 'failed';
+  error?: string;
+}
+
 export interface LocalWritebackArgs {
   room_id: string;
   participant_id: string;

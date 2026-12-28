@@ -19,6 +19,7 @@ import type {
   AdapterKind,
   DiscoveredSession,
   L0ExtractionMode,
+  MountBatchOptions,
   MountSessionArgs,
   ParticipantSummary,
   SessionAttachMode,
@@ -59,7 +60,10 @@ interface InviteAgentModalProps {
     adapterKind: AdapterKind,
     binaryPath: string | null,
   ) => Promise<AdapterCliStatus>;
-  onMountBatch: (items: MountSessionArgs[]) => Promise<ParticipantSummary[]>;
+  onMountBatch: (
+    items: MountSessionArgs[],
+    options?: MountBatchOptions,
+  ) => Promise<ParticipantSummary[]>;
   onClose: () => void;
   onMounted?: (mounted: ParticipantSummary[]) => void;
 }
@@ -89,11 +93,8 @@ export function InviteAgentModal({
   const tree = useRef<HTMLDivElement>(null);
   const extractRequestIds = useRef<Map<string, number>>(new Map());
   const nextExtractId = useRef(1);
-  const [savedModePref, setSavedModePref] = useState<L0ExtractionMode | null>(() =>
-    readSavedL0ExtractMode(),
-  );
   const [extractMode, setExtractMode] = useState<L0ExtractionMode>(
-    () => readSavedL0ExtractMode() ?? 'quick',
+    () => readSavedL0ExtractMode() ?? 'agent_summary',
   );
   const [selected, setSelected] = useState<SelectedInviteItem[]>([]);
   const [manualMode, setManualMode] = useState(false);
@@ -261,18 +262,7 @@ export function InviteAgentModal({
 
   const handleSelectExtractMode = (mode: L0ExtractionMode) => {
     setExtractMode(mode);
-    setSavedModePref(mode);
     saveL0ExtractMode(mode);
-    if (mode === 'agent_summary') {
-      for (const item of selected) {
-        if (
-          item.extractStatus !== 'loading' &&
-          item.summarySource === 'rule_based'
-        ) {
-          loadSessionDraft(item.key, item.session, 'agent_summary');
-        }
-      }
-    }
   };
 
   const handleCancelSummary = (key: string, session: DiscoveredSession) => {
@@ -309,14 +299,16 @@ export function InviteAgentModal({
       selectedFiles: [],
       redactions: [],
       summarySource: 'rule_based',
-      requestedMode: extractMode,
+      requestedMode: 'quick',
       extractStatus: 'loading',
       extractError: null,
       expanded: false,
     };
 
     setSelected((prev) => [...prev, initialItem]);
-    loadSessionDraft(key, session, extractMode);
+    // Selecting a session only performs instant zero-token metadata/cache extraction.
+    // Smart Agent self-summarization runs in the background AFTER inviting into the room.
+    loadSessionDraft(key, session, 'quick');
   };
 
   const preselectedKey = useRef<string | null>(null);
@@ -475,7 +467,16 @@ export function InviteAgentModal({
         dirty_files: item.dirtyFiles,
         source_session_updated_at: item.sourceSessionUpdatedAt,
       }));
-      const mounted = await onMountBatch(payload);
+      const alreadySummarizedIndices = new Set<number>();
+      selected.forEach((item, index) => {
+        if (item.summarySource !== 'rule_based') {
+          alreadySummarizedIndices.add(index);
+        }
+      });
+      const mounted = await onMountBatch(payload, {
+        backgroundSmartSummary: extractMode === 'agent_summary',
+        alreadySummarizedIndices,
+      });
       onMounted?.(mounted);
       onClose();
     } catch (err) {
@@ -829,31 +830,31 @@ export function InviteAgentModal({
                 <button
                   type="button"
                   role="radio"
-                  aria-checked={extractMode === 'quick'}
-                  className={`l0-mode-pill${extractMode === 'quick' ? ' active' : ''}`}
-                  onClick={() => handleSelectExtractMode('quick')}
-                  title="零 Token，从本地元数据与 Git 状态快速生成脱敏摘要"
-                >
-                  <Zap size={12} />
-                  <span>快速接入</span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
                   aria-checked={extractMode === 'agent_summary'}
                   className={`l0-mode-pill${extractMode === 'agent_summary' ? ' active' : ''}`}
                   onClick={() => handleSelectExtractMode('agent_summary')}
-                  title="通过原会话临时只读分叉自总结完整进展、契约、已排除方案与待讨论问题"
+                  title="点击邀请后立即以基础 L0 入群，并在后台通过原会话只读分叉补充完整上下文"
                 >
                   <Sparkles size={12} />
                   <span>智能总结（推荐）</span>
                 </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={extractMode === 'quick'}
+                  className={`l0-mode-pill${extractMode === 'quick' ? ' active' : ''}`}
+                  onClick={() => handleSelectExtractMode('quick')}
+                  title="零 Token，仅以本地元数据与 Git 状态接入，不在后台调用模型"
+                >
+                  <Zap size={12} />
+                  <span>快速接入</span>
+                </button>
               </div>
-              {savedModePref === null && (
-                <div className="l0-mode-hint">
-                  首次使用默认零 Token 快速接入；选择后将记住偏好。
-                </div>
-              )}
+              <div className="l0-mode-hint">
+                {extractMode === 'agent_summary'
+                  ? '选中仅快速加载基础信息；邀请后立即入群，并在后台异步总结原会话后自动更新 L0。'
+                  : '选中与邀请均不调用模型，仅共享脱敏后的基础信息与本地 Git 状态。'}
+              </div>
 
               <div className="picker-selected-scroll">
                 {isTauriRuntime() && visibleCliStatuses.length > 0 && (
@@ -878,6 +879,7 @@ export function InviteAgentModal({
                     <InviteSelectedCard
                       key={item.key}
                       item={item}
+                      extractMode={extractMode}
                       onUpdate={updateSelected}
                       onRemove={(key) => {
                         extractRequestIds.current.delete(key);

@@ -6,6 +6,7 @@ import {
   FileCode2,
   GitBranch,
   GitCommitHorizontal,
+  LoaderCircle,
   Pin,
   RefreshCw,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import { decisionSource } from '../utils/decisionAgent';
 import { activePin, latestBoundary } from '../utils/round';
 import { veonClient } from '../api/veonClient';
 import type {
+  BackgroundL0SummaryState,
   Checkpoint,
   CheckpointKind,
   ContextStalenessReport,
@@ -27,7 +29,10 @@ interface DrawerContextTabProps {
   snapshot: RoomSnapshotPayload;
   currentUserId: string;
   stalenessByParticipant: Record<string, ContextStalenessReport>;
+  l0SummariesByParticipant: Record<string, BackgroundL0SummaryState>;
   onUpdateAgentContext: (agent: ParticipantSummary) => void;
+  onRetryL0Summary: (agent: ParticipantSummary) => void;
+  onCancelL0Summary: (participantId: string) => void;
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
   onRefreshStaleness: () => void;
@@ -47,7 +52,10 @@ export function DrawerContextTab({
   snapshot,
   currentUserId,
   stalenessByParticipant,
+  l0SummariesByParticipant,
   onUpdateAgentContext,
+  onRetryL0Summary,
+  onCancelL0Summary,
   onRefresh,
   onCheckpointSaved,
   onRefreshStaleness,
@@ -136,6 +144,7 @@ export function DrawerContextTab({
           contexts.map((ctx) => {
             const agent = participantById.get(ctx.participant_id);
             const contextTitle = agent?.display_name ?? ctx.tool_name;
+            const bgSummary = l0SummariesByParticipant[ctx.participant_id];
             const stale = stalenessByParticipant[ctx.participant_id];
             const codeStale =
               stale?.reason === 'code_changed' ||
@@ -166,6 +175,18 @@ export function DrawerContextTab({
                     {contextTitle}
                   </span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 5, flex: 'none' }}>
+                    {bgSummary?.status === 'running' && (
+                      <span className="workflow-pill blue">
+                        <LoaderCircle size={11} className="spin" />
+                        后台总结中…
+                      </span>
+                    )}
+                    {bgSummary?.status === 'failed' && (
+                      <span className="workflow-pill amber">
+                        <AlertTriangle size={11} />
+                        总结失败
+                      </span>
+                    )}
                     {stale?.is_stale && (
                       <span
                         className="workflow-pill amber"
@@ -182,6 +203,41 @@ export function DrawerContextTab({
                     <span className="role-tag">v{ctx.version}</span>
                   </span>
                 </summary>
+
+                {bgSummary?.status === 'running' && (
+                  <div className="bg-l0-banner running">
+                    <span>正在后台整理原会话完整 L0，完成后将自动发布新版本…</span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onCancelL0Summary(ctx.participant_id)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                )}
+
+                {bgSummary?.status === 'failed' && agent && (
+                  <div className="bg-l0-banner failed">
+                    <span>后台智能总结失败：{bgSummary.error}</span>
+                    <div style={{ display: 'flex', gap: 6, flex: 'none' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => onRetryL0Summary(agent)}
+                      >
+                        重试总结
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onCancelL0Summary(ctx.participant_id)}
+                      >
+                        忽略
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {stale?.is_stale && isMine && agent && !isArchived && (
                   <div className="stale-l0-banner">

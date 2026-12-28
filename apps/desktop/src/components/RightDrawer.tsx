@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   GitFork,
+  LoaderCircle,
   Moon,
   RefreshCw,
   Save,
@@ -15,6 +16,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type {
+  BackgroundL0SummaryState,
   Checkpoint,
   ContextStalenessReport,
   DecisionRecord,
@@ -47,12 +49,15 @@ interface RightDrawerProps {
   onFocusDecision: (id: string) => void;
   selectedAgentId: string | null;
   stalenessByParticipant: Record<string, ContextStalenessReport>;
+  l0SummariesByParticipant: Record<string, BackgroundL0SummaryState>;
   onSelectTab: (tab: DrawerTab) => void;
   onSelectAgent: (agentId: string | null) => void;
   onInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onMentionAgent: (agent: ParticipantSummary) => void;
   onUpdateAgentContext: (agent: ParticipantSummary) => void;
+  onRetryL0Summary: (agent: ParticipantSummary) => void;
+  onCancelL0Summary: (participantId: string) => void;
   onUpdateAgentSettings: (
     agent: ParticipantSummary,
     displayName: string,
@@ -83,12 +88,15 @@ export function RightDrawer({
   onFocusDecision,
   selectedAgentId,
   stalenessByParticipant,
+  l0SummariesByParticipant,
   onSelectTab,
   onSelectAgent,
   onInviteTeammate,
   onOpenInviteAgent,
   onMentionAgent,
   onUpdateAgentContext,
+  onRetryL0Summary,
+  onCancelL0Summary,
   onUpdateAgentSettings,
   onToggleAgentDormant,
   onResetAgentSession,
@@ -309,6 +317,7 @@ export function RightDrawer({
                   )) : null;
                   const displayName = draftName ?? a.display_name;
                   const stale = stalenessByParticipant[a.id]?.is_stale;
+                  const bgSummary = l0SummariesByParticipant[a.id];
                   const memberSubText = [adapterLabel(a.adapter_kind) !== a.display_name && adapterLabel(a.adapter_kind), a.role_tag,
                     a.attach_mode === 'fork_new_session' ? '分叉会话' : '沿用会话'].filter(Boolean).join(' · ');
                   const isDirty =
@@ -332,8 +341,29 @@ export function RightDrawer({
                             {ownerName}
                           </span>
                           {isDormant && <span className="workflow-pill neutral">休眠</span>}
+                          {bgSummary?.status === 'running' && (
+                            <span
+                              className="workflow-pill blue"
+                              title="正在后台整理原会话完整 L0，完成后将自动更新"
+                            >
+                              <LoaderCircle size={10} className="spin" />
+                              总结 L0…
+                            </span>
+                          )}
+                          {bgSummary?.status === 'failed' && (
+                            <button
+                              type="button"
+                              className="workflow-pill amber"
+                              style={{ border: 'none', cursor: 'pointer' }}
+                              title={`后台 L0 总结失败：${bgSummary.error ?? ''}（点击前往上下文栏查看）`}
+                              onClick={() => onSelectTab('context')}
+                            >
+                              <AlertTriangle size={10} />
+                              总结失败
+                            </button>
+                          )}
                           {stale && (
-                            <span className="workflow-pill amber" title="代码已变更，建议刷新 L0">
+                            <span className="workflow-pill amber" title="代码或原会话已变更，建议刷新 L0">
                               <AlertTriangle size={10} />
                             </span>
                           )}
@@ -501,7 +531,10 @@ export function RightDrawer({
             snapshot={snapshot}
             currentUserId={currentUserId}
             stalenessByParticipant={stalenessByParticipant}
+            l0SummariesByParticipant={l0SummariesByParticipant}
             onUpdateAgentContext={onUpdateAgentContext}
+            onRetryL0Summary={onRetryL0Summary}
+            onCancelL0Summary={onCancelL0Summary}
             onRefresh={onRefresh}
             onCheckpointSaved={onCheckpointSaved}
             onRefreshStaleness={onRefreshStaleness}
