@@ -39,6 +39,7 @@ import type {
   MessageAttachment,
   MountSessionArgs,
   MountSessionResult,
+  OpenLocalSessionResult,
   ParticipantSummary,
   ProjectListResponse,
   ProjectResponse,
@@ -53,6 +54,7 @@ import type {
   RoomSnapshotPayload,
   RoomSummary,
   RoomUnlinkReview,
+  ScrubPreviewResult,
   SynthesizedCheckpoint,
   SynthesizedDecisionDraft,
   SynthesizedRoadmapPatch,
@@ -880,18 +882,72 @@ export const veonClient = {
     return invoke('send_local_handoff', { preview, requestId, replaces, decisionGuard });
   },
 
+  async openLocalSession(
+    roomId: string,
+    participantId: string,
+    sessionRef?: string | null,
+  ): Promise<OpenLocalSessionResult> {
+    if (isTauriRuntime()) {
+      return invoke<OpenLocalSessionResult>('open_local_session', {
+        roomId,
+        participantId,
+        sessionRef: sessionRef ?? null,
+      });
+    }
+    throw new Error('打开本地工具会话仅在桌面端可用，可先复制交接指令继续');
+  },
+
+  async scrubOutboundPreview(text: string): Promise<ScrubPreviewResult> {
+    if (isTauriRuntime()) {
+      return invoke<ScrubPreviewResult>('scrub_outbound_preview', { text });
+    }
+    const findings: ScrubPreviewResult['findings'] = [];
+    let redacted = text;
+    const patterns: Array<{ id: string; desc: string; re: RegExp; replacement: string }> = [
+      { id: 'api_key', desc: 'API Key', re: /\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})\b/g, replacement: '[REDACTED_API_KEY]' },
+      { id: 'github_token', desc: 'GitHub Token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, replacement: '[REDACTED_GITHUB_TOKEN]' },
+      { id: 'jwt', desc: 'JWT / Bearer Token', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, replacement: '[REDACTED_JWT]' },
+      { id: 'private_key', desc: 'Private Key Block', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, replacement: '[REDACTED_PRIVATE_KEY]' },
+      { id: 'env_secret', desc: 'Environment Secret', re: /\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY|DATABASE_URL))\s*=\s*(?:"[^"\n]+"|'[^'\n]+'|[^\s'"]+)/gi, replacement: '[REDACTED_ENV_SECRET]' },
+    ];
+    for (const rule of patterns) {
+      redacted = redacted.replace(rule.re, () => {
+        findings.push({
+          rule_id: rule.id,
+          description: rule.desc,
+          sample_preview: '***',
+        });
+        return rule.replacement;
+      });
+    }
+    return { redacted_text: redacted, findings };
+  },
+
   async sendMessage(
     roomId: string,
     content: string,
     mentions: string[] = [],
     attachments: MessageAttachment[] = [],
+    replyToSeq: number | null = null,
   ): Promise<void> {
     if (isTauriRuntime()) {
-      return invoke('send_message', { roomId, content, mentions, attachments });
+      return invoke('send_message', {
+        roomId,
+        content,
+        mentions,
+        attachments,
+        replyToSeq,
+      });
     }
     sendBrowserEvent({
       type: 'message_send',
-      payload: { room_id: roomId, content, mentions, attachments },
+      payload: {
+        room_id: roomId,
+        content,
+        mentions,
+        attachments,
+        ...(replyToSeq !== null ? { reply_to_seq: replyToSeq } : {}),
+      },
     });
   },
 

@@ -1,10 +1,11 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 use veon_bridge::adapter::LocalHandoffStatus;
+use veon_bridge::scrubber::{SecretFinding, scrub_outbound_text};
 use veon_bridge::transport::{HandoffPreview, LocalReceipt};
 use veon_protocol::{
-    DecisionId, DecisionStatus, ParticipantId, ParticipantKind, ParticipantStatus, RoomId,
-    RoomSnapshotPayload,
+    AdapterKind, DecisionId, DecisionStatus, ParticipantId, ParticipantKind, ParticipantStatus,
+    RoomId, RoomSnapshotPayload,
 };
 
 use crate::http_proxy::get_json;
@@ -117,12 +118,138 @@ pub async fn send_local_handoff(
         .await)
 }
 
+#[derive(Debug, Serialize)]
+pub struct ScrubPreviewResult {
+    pub redacted_text: String,
+    pub findings: Vec<SecretFinding>,
+}
+
+#[tauri::command]
+pub fn scrub_outbound_preview(text: &str) -> ScrubPreviewResult {
+    let report = scrub_outbound_text(text);
+    ScrubPreviewResult {
+        redacted_text: report.redacted_text,
+        findings: report.findings,
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct OpenLocalSessionResult {
+    pub opened: bool,
+    pub adapter_kind: AdapterKind,
+    pub workspace_path: String,
+    pub resume_command: Option<String>,
+    pub detail: String,
+}
+
+fn build_resume_command(adapter: AdapterKind, session_ref: Option<&str>) -> Option<String> {
+    let session_id = session_ref.map(str::trim).filter(|s| {
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.len() <= 160
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    })?;
+    match adapter {
+        AdapterKind::Codex => Some(format!("codex resume {session_id}")),
+        AdapterKind::ClaudeCode => Some(format!("claude --resume {session_id}")),
+        AdapterKind::Antigravity => Some(format!("agy --conversation {session_id}")),
+        AdapterKind::Cursor | AdapterKind::OpenCode | AdapterKind::Custom => None,
+    }
+}
+
+fn launch_workspace_app(adapter: AdapterKind, workspace: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let app_name = match adapter {
+            AdapterKind::Antigravity => Some("Antigravity"),
+            AdapterKind::Cursor => Some("Cursor"),
+            AdapterKind::Codex => Some("Codex"),
+            AdapterKind::ClaudeCode | AdapterKind::OpenCode | AdapterKind::Custom => None,
+        };
+        if let Some(app) = app_name
+            && std::process::Command::new("open")
+                .args(["-a", app])
+                .arg(workspace)
+                .status()
+                .is_ok_and(|s| s.success())
+        {
+            return true;
+        }
+        std::process::Command::new("open")
+            .arg(workspace)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = adapter;
+        std::process::Command::new("xdg-open")
+            .arg(workspace)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = adapter;
+        std::process::Command::new("explorer")
+            .arg(workspace)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
+/// Opens the local workspace/app for an owned session and returns its exact resume command.
+#[tauri::command]
+pub async fn open_local_session(
+    state: State<'_, DesktopState>,
+    room_id: RoomId,
+    participant_id: ParticipantId,
+    session_ref: Option<String>,
+) -> Result<OpenLocalSessionResult, String> {
+    let client = state.active_client().await?;
+    let binding = client
+        .binding_for(room_id, participant_id)
+        .await
+        .ok_or_else(|| "当前设备未绑定该 Agent 的本地会话".to_owned())?;
+    let adapter_kind = binding.adapter.kind();
+    let workspace = binding.workspace_root.clone();
+    let resume_command = build_resume_command(adapter_kind, session_ref.as_deref());
+    let opened =
+        tokio::task::spawn_blocking(move || launch_workspace_app(adapter_kind, &workspace))
+            .await
+            .unwrap_or(false);
+    let detail = if opened {
+        "已打开本地工作区".to_owned()
+    } else {
+        "未能自动唤起外部应用，请使用工作区路径或恢复命令继续".to_owned()
+    };
+    Ok(OpenLocalSessionResult {
+        opened,
+        adapter_kind,
+        workspace_path: binding.workspace_root.display().to_string(),
+        resume_command,
+        detail,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
     use veon_protocol::UserId;
 
     use super::*;
+
+    #[test]
+    fn resume_command_uses_only_session_identifiers() {
+        assert_eq!(
+            build_resume_command(AdapterKind::Codex, Some("abc-123")).as_deref(),
+            Some("codex resume abc-123")
+        );
+        for value in ["", "--latest", "a b", "a\nb", "project/path"] {
+            assert!(build_resume_command(AdapterKind::Codex, Some(value)).is_none());
+        }
+    }
 
     fn preview() -> serde_json::Result<(DecisionGuard, RoomSnapshotPayload, ParticipantId)> {
         let (room, owner, agent, decision) = (

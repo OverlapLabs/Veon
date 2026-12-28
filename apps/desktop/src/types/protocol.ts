@@ -247,6 +247,19 @@ export interface MountSessionArgs {
   build_status?: string | null;
 }
 
+export interface OpenLocalSessionResult {
+  opened: boolean;
+  adapter_kind: AdapterKind;
+  workspace_path: string;
+  resume_command: string | null;
+  detail: string;
+}
+
+export interface ScrubPreviewResult {
+  redacted_text: string;
+  findings: SecretFinding[];
+}
+
 export interface MountSessionResult {
   participant: ParticipantSummary;
   context: ContextPacket;
