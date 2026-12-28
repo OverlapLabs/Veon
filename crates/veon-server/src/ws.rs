@@ -2,20 +2,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket};
-use chrono::Utc;
+mod session;
 use futures_util::{SinkExt, StreamExt};
+use session::handle_hello;
 use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, warn};
 use veon_protocol::{
-    ClientCapability, DeviceId, HelloAckPayload, PROTOCOL_VERSION, ParticipantId, RoomId,
-    WsEnvelope, WsEvent,
+    ClientCapability, DeviceId, PROTOCOL_VERSION, ParticipantId, RoomId, WsEnvelope, WsEvent,
 };
 
 use crate::actor::{RoomActorHandle, SnapshotQuery};
 use crate::auth::AuthenticatedUser;
 use crate::error::ServerError;
 use crate::http::AppState;
-use crate::repo::DeviceRecord;
 
 const OUTBOUND_QUEUE_CAPACITY: usize = 256;
 
@@ -210,50 +209,6 @@ async fn dispatch_bridge_or_decision_event(
             ));
         }
     }
-    Ok(())
-}
-
-async fn handle_hello(
-    state: &Arc<AppState>,
-    session: &mut Option<SessionContext>,
-    out_tx: &mpsc::Sender<WsEnvelope>,
-    hello: veon_protocol::HelloPayload,
-) -> Result<(), ServerError> {
-    let user = state.auth.authenticate_token(&hello.token).await?;
-    let repo = state.rooms.repository();
-    repo.upsert_user(&user, state.auth.mode()).await?;
-    repo.upsert_device(&DeviceRecord {
-        id: hello.device_id,
-        user_id: user.user_id,
-        hostname: hello.hostname,
-        os: hello.os,
-        capabilities: hello.capabilities.clone(),
-    })
-    .await?;
-    if hello.capabilities.contains(&ClientCapability::Bridge) {
-        state.rooms.register_bridge_connection(hello.device_id);
-    }
-    if let Some(prev) = session.take()
-        && prev.capabilities.contains(&ClientCapability::Bridge)
-    {
-        state
-            .rooms
-            .unregister_bridge_connection(prev.device_id)
-            .await;
-    }
-    let ack = HelloAckPayload {
-        user_id: user.user_id,
-        display_name: user.display_name.clone(),
-        device_id: hello.device_id,
-        server_time: Utc::now(),
-    };
-    *session = Some(SessionContext {
-        user,
-        device_id: hello.device_id,
-        capabilities: hello.capabilities,
-        subscribed_rooms: HashMap::new(),
-    });
-    let _ = out_tx.send(WsEnvelope::new(WsEvent::HelloAck(ack))).await;
     Ok(())
 }
 
