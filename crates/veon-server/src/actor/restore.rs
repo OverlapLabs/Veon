@@ -12,7 +12,7 @@ use veon_protocol::{
     TurnRunId, WorkItemId, WsEvent,
 };
 
-use crate::actor::command::AppendMessageInput;
+use crate::actor::command::{AppendMessageInput, SnapshotQuery};
 use crate::actor::handle::RoomActorHandle;
 use crate::actor::runtime::{ACTOR_MAILBOX_CAPACITY, ROOM_BROADCAST_CAPACITY, RoomActor};
 use crate::error::ServerError;
@@ -30,6 +30,9 @@ impl RoomActor {
                 participants: Vec::new(),
                 contexts: Vec::new(),
                 messages: Vec::new(),
+                has_more_messages: false,
+                earliest_seq: None,
+                latest_seq: None,
                 active_turn: None,
                 active_turns: Vec::new(),
                 queued_turns: Vec::new(),
@@ -43,16 +46,21 @@ impl RoomActor {
         )
     }
 
-    pub(super) fn build_snapshot(&self, last_seq: Option<i64>) -> RoomSnapshotPayload {
-        let messages = match last_seq {
-            Some(cursor) => self
-                .messages
-                .iter()
-                .filter(|m| m.seq > cursor)
-                .cloned()
-                .collect(),
-            None => self.messages.clone(),
+    pub(super) fn build_snapshot(&self, query: SnapshotQuery) -> RoomSnapshotPayload {
+        let earliest_seq = self.messages.first().map(|m| m.seq);
+        let latest_seq = self.messages.last().map(|m| m.seq);
+        let mut messages = query.select_messages(&self.messages);
+        let has_more_messages = match messages.first() {
+            Some(first) => earliest_seq.is_some_and(|earliest| first.seq > earliest),
+            None => query.limit == Some(0) && earliest_seq.is_some(),
         };
+        if query.omit_attachment_data {
+            for msg in &mut messages {
+                for att in &mut msg.attachments {
+                    att.data_base64.clear();
+                }
+            }
+        }
         let mut contexts: Vec<_> = self.contexts.values().cloned().collect();
         contexts.sort_by_key(|c| c.approved_at);
         let active_turns = self.active_turn_snapshots();
@@ -62,6 +70,9 @@ impl RoomActor {
             participants: self.participants.clone(),
             contexts,
             messages,
+            has_more_messages,
+            earliest_seq,
+            latest_seq,
             active_turn,
             active_turns,
             queued_turns: self.queued_turn_snapshots(),

@@ -9,7 +9,7 @@ use veon_protocol::{
     UserId, WorkItemId,
 };
 
-use crate::actor::RoomRegistry;
+use crate::actor::{RoomRegistry, SnapshotQuery};
 use crate::auth::AuthenticatedUser;
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers, room_creator};
@@ -131,7 +131,12 @@ pub(crate) async fn link_project_room(
     let guard = state.rooms.link_changes.lock().await;
     let _ = load_owned_project(&state, project_id, user.user_id).await?;
     let handle = require_room(&state, req.room_id).await?;
-    let snap = handle.snapshot(None).await?;
+    let snap = handle
+        .snapshot_query(SnapshotQuery {
+            limit: Some(0),
+            ..Default::default()
+        })
+        .await?;
     require_human_member(&snap.participants, user.user_id)?;
     check_link(&snap, None, req.expected_link.as_ref())?;
 
@@ -197,7 +202,12 @@ pub(crate) async fn link_work_item_room(
     crate::work_item_verification::require_open(target)?;
 
     let handle = require_room(&state, req.room_id).await?;
-    let snap = handle.snapshot(None).await?;
+    let snap = handle
+        .snapshot_query(SnapshotQuery {
+            limit: Some(0),
+            ..Default::default()
+        })
+        .await?;
     require_human_member(&snap.participants, user.user_id)?;
     check_link(&snap, target.task_room_id, req.expected_link.as_ref())?;
 

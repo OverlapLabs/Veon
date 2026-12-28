@@ -10,7 +10,7 @@ import type { RoomMessage } from "./RoomMessage";
 import type { RoomSummary } from "./RoomSummary";
 import type { TurnRun } from "./TurnRun";
 
-export type RoomSnapshotPayload = { room: RoomSummary, participants: Array<ParticipantSummary>, contexts: Array<ContextPacket>, messages: Array<RoomMessage>, active_turn: TurnRun | null, active_turns: Array<ActiveTurnSnapshot>, queued_turns: Array<QueuedAgentTurn>, decisions: Array<DecisionRecord>, checkpoints: Array<Checkpoint>, 
+export type RoomSnapshotPayload = { room: RoomSummary, participants: Array<ParticipantSummary>, contexts: Array<ContextPacket>, messages: Array<RoomMessage>, has_more_messages: boolean, earliest_seq?: number | null, latest_seq?: number | null, active_turn: TurnRun | null, active_turns: Array<ActiveTurnSnapshot>, queued_turns: Array<QueuedAgentTurn>, decisions: Array<DecisionRecord>, checkpoints: Array<Checkpoint>, 
 /**
  * Effective decisions inherited from upstream work items / linked decisions.
  */

@@ -8,7 +8,7 @@ use veon_protocol::{
     VerifyDecisionRequest, WorkItemId, WsEnvelope,
 };
 
-use crate::actor::command::{Reply, RoomAccessMeta, RoomCommand};
+use crate::actor::command::{Reply, RoomAccessMeta, RoomCommand, SnapshotQuery};
 use crate::error::ServerError;
 
 #[derive(Clone)]
@@ -58,7 +58,18 @@ impl RoomActorHandle {
         &self,
         last_seq: Option<i64>,
     ) -> Result<RoomSnapshotPayload, ServerError> {
-        self.call(|reply| RoomCommand::Snapshot { last_seq, reply })
+        self.snapshot_query(SnapshotQuery {
+            after_seq: last_seq,
+            ..Default::default()
+        })
+        .await
+    }
+
+    pub async fn snapshot_query(
+        &self,
+        query: SnapshotQuery,
+    ) -> Result<RoomSnapshotPayload, ServerError> {
+        self.call(|reply| RoomCommand::Snapshot { query, reply })
             .await
     }
 

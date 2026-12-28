@@ -50,8 +50,30 @@ pub async fn get_created_room(
 pub async fn get_room_snapshot(
     state: State<'_, DesktopState>,
     room_id: RoomId,
+    after_seq: Option<i64>,
+    before_seq: Option<i64>,
+    limit: Option<usize>,
+    omit_attachment_data: Option<bool>,
 ) -> Result<RoomSnapshotPayload, String> {
-    get_json(&state, &format!("/api/v1/rooms/{room_id}")).await
+    let mut params = Vec::new();
+    if let Some(seq) = after_seq {
+        params.push(format!("after_seq={seq}"));
+    }
+    if let Some(seq) = before_seq {
+        params.push(format!("before_seq={seq}"));
+    }
+    if let Some(n) = limit {
+        params.push(format!("limit={n}"));
+    }
+    if omit_attachment_data == Some(true) {
+        params.push("omit_attachment_data=true".to_owned());
+    }
+    let path = if params.is_empty() {
+        format!("/api/v1/rooms/{room_id}")
+    } else {
+        format!("/api/v1/rooms/{room_id}?{}", params.join("&"))
+    };
+    get_json(&state, &path).await
 }
 
 #[tauri::command]
@@ -142,10 +164,11 @@ pub async fn subscribe_room(
     state: State<'_, DesktopState>,
     room_id: RoomId,
     last_seq: Option<i64>,
+    message_limit: Option<u32>,
 ) -> Result<(), String> {
     let client = state.active_client().await?;
     client
-        .subscribe_room(room_id, last_seq)
+        .subscribe_room_with_limit(room_id, last_seq, message_limit)
         .await
         .map_err(|e| e.to_string())
 }

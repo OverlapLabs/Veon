@@ -1,6 +1,7 @@
 use chrono::Utc;
 use veon_protocol::{CheckpointKind, DecisionRecord, RoomState, WsEvent};
 
+use crate::actor::SnapshotQuery;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 use crate::project_contracts::{UpstreamContext, publish_ledger, upstream_context};
@@ -27,7 +28,9 @@ impl RoomActor {
         self.inherited_decisions.clear();
         self.upstream_evidences.clear();
         let context = context.inspect_err(|_| {
-            self.emit(WsEvent::RoomSnapshot(self.build_snapshot(None)));
+            self.emit(WsEvent::RoomSnapshot(
+                self.build_snapshot(SnapshotQuery::metadata_only()),
+            ));
         })?;
         self.inherited_decisions = context.decisions;
         self.upstream_evidences = context.receipts;
@@ -36,7 +39,9 @@ impl RoomActor {
         } else {
             self.reconcile_upstream_reviews(&context.withdrawn).await
         };
-        self.emit(WsEvent::RoomSnapshot(self.build_snapshot(None)));
+        self.emit(WsEvent::RoomSnapshot(
+            self.build_snapshot(SnapshotQuery::metadata_only()),
+        ));
         result
     }
 

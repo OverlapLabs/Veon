@@ -104,6 +104,17 @@ impl BridgeClient {
         room_id: RoomId,
         last_seq: Option<i64>,
     ) -> Result<(), BridgeError> {
+        self.subscribe_room_with_limit(room_id, last_seq, None)
+            .await
+    }
+
+    /// Subscribes to a room with an optional cap on messages returned in the initial snapshot.
+    pub async fn subscribe_room_with_limit(
+        &self,
+        room_id: RoomId,
+        last_seq: Option<i64>,
+        message_limit: Option<u32>,
+    ) -> Result<(), BridgeError> {
         let maybe_tx = {
             let mut outbound = self.outbound.write().await;
             outbound.rooms.insert(room_id);
@@ -111,7 +122,11 @@ impl BridgeClient {
         };
         if let Some(tx) = maybe_tx {
             tx.send(WsEnvelope::new(WsEvent::RoomSubscribe(
-                RoomSubscribePayload { room_id, last_seq },
+                RoomSubscribePayload {
+                    room_id,
+                    last_seq,
+                    message_limit,
+                },
             )))
             .await
             .map_err(|_| BridgeError::Internal("bridge outbound channel closed".to_owned()))?;
@@ -304,6 +319,7 @@ impl BridgeClient {
                 let subscribe = WsEnvelope::new(WsEvent::RoomSubscribe(RoomSubscribePayload {
                     room_id,
                     last_seq,
+                    message_limit: None,
                 }));
                 send_raw_envelope(&mut socket, &subscribe).await?;
             }

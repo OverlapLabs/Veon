@@ -16,6 +16,7 @@ mod turns;
 mod upstream;
 
 pub use command::RoomCommand;
+pub use command::SnapshotQuery;
 pub use handle::RoomActorHandle;
 pub use registry::{RoomInvite, RoomRegistry};
 

@@ -110,7 +110,7 @@ async fn projection_source(
     String,
 > {
     let snapshot: RoomSnapshotPayload =
-        get_json(state, &format!("/api/v1/rooms/{room_id}")).await?;
+        get_json(state, &format!("/api/v1/rooms/{room_id}?limit=0")).await?;
     if snapshot.room.id != room_id {
         return Err("群聊信息已变更，请刷新后重试".to_owned());
     }

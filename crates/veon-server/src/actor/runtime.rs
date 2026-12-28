@@ -53,8 +53,8 @@ impl RoomActor {
                     participants: self.participants.clone(),
                 }));
             }
-            RoomCommand::Snapshot { last_seq, reply } => {
-                let _ = reply.send(Ok(self.build_snapshot(last_seq)));
+            RoomCommand::Snapshot { query, reply } => {
+                let _ = reply.send(Ok(self.build_snapshot(query)));
             }
             RoomCommand::UpsertParticipant { participant, reply } => {
                 let _ = reply.send(self.on_upsert_participant(participant).await);

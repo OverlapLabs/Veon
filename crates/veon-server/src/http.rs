@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use axum::extract::{Path, State, WebSocketUpgrade};
+use axum::extract::{Path, Query, State, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post};
@@ -14,7 +14,7 @@ use veon_protocol::{
     ParticipantStatus, ParticipantSummary, RoomCreationId, RoomId, RoomMode, RoomSnapshotPayload,
 };
 
-use crate::actor::RoomRegistry;
+use crate::actor::{RoomRegistry, SnapshotQuery};
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
 use crate::http_checkpoints::{create_checkpoint, publish_summary, resolve_checkpoint};
@@ -303,15 +303,33 @@ pub(crate) fn room_creator(room_id: RoomId, user: AuthenticatedUser) -> Particip
     }
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+struct RoomSnapshotQuery {
+    after_seq: Option<i64>,
+    before_seq: Option<i64>,
+    limit: Option<usize>,
+    #[serde(default)]
+    omit_attachment_data: bool,
+}
+
 async fn get_room_snapshot(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(room_id): Path<RoomId>,
+    Query(query): Query<RoomSnapshotQuery>,
 ) -> Result<Json<RoomSnapshotPayload>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
+    let snapshot = handle
+        .snapshot_query(SnapshotQuery {
+            after_seq: query.after_seq,
+            before_seq: query.before_seq,
+            limit: query.limit,
+            omit_attachment_data: query.omit_attachment_data,
+        })
+        .await?;
     Ok(Json(snapshot))
 }
 

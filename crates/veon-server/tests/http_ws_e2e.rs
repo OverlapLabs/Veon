@@ -165,6 +165,7 @@ async fn connect_ws(
         WsEvent::RoomSubscribe(RoomSubscribePayload {
             room_id,
             last_seq: None,
+            message_limit: None,
         }),
     )
     .await?;
@@ -789,5 +790,147 @@ async fn http_responses_support_gzip_compression_without_breaking_ws() -> Result
         vec![ClientCapability::Client],
     )
     .await?;
+    Ok(())
+}
+
+async fn get_snapshot_query(
+    server: &TestServer,
+    room_id: RoomId,
+    token: &str,
+    query: &str,
+) -> Result<RoomSnapshotPayload> {
+    let url = server.http_url(&format!("/api/v1/rooms/{room_id}?{query}"));
+    let snap = server
+        .client
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(snap)
+}
+
+async fn seed_paginated_room(
+    server: &TestServer,
+) -> Result<(RoomId, WsStream, veon_protocol::MessageAttachment)> {
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Paginated Room" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+    let mut ws = connect_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        DeviceId::new(),
+        room_id,
+        vec![ClientCapability::Client],
+    )
+    .await?;
+    let attachment = veon_protocol::MessageAttachment {
+        file_name: "shot.png".to_owned(),
+        mime_type: "image/png".to_owned(),
+        data_base64: "AQIDBA==".to_owned(),
+        size_bytes: 4,
+        width: Some(10),
+        height: Some(10),
+    };
+    for idx in 1..=5 {
+        send_ws(
+            &mut ws,
+            WsEvent::MessageSend(MessageSendPayload {
+                room_id,
+                content: format!("msg-{idx}"),
+                mentions: Vec::new(),
+                attachments: if idx == 5 {
+                    vec![attachment.clone()]
+                } else {
+                    Vec::new()
+                },
+            }),
+        )
+        .await?;
+        wait_for_event(&mut ws, |ev| match ev {
+            WsEvent::MessageCreated(m) if m.content == format!("msg-{idx}") => Some(()),
+            _ => None,
+        })
+        .await?;
+    }
+    Ok((room_id, ws, attachment))
+}
+
+#[tokio::test]
+async fn room_snapshot_supports_pagination_incremental_sync_and_metadata_subscribe() -> Result<()> {
+    let server = TestServer::start().await?;
+    let (room_id, mut ws, attachment) = seed_paginated_room(&server).await?;
+
+    let tail = get_snapshot_query(
+        &server,
+        room_id,
+        "dev:lin:Lin",
+        "limit=2&omit_attachment_data=true",
+    )
+    .await?;
+    assert_eq!(
+        tail.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![4, 5]
+    );
+    assert!(tail.has_more_messages);
+    assert_eq!(tail.earliest_seq, Some(1));
+    assert_eq!(tail.latest_seq, Some(5));
+    assert_eq!(tail.messages[1].attachments.len(), 1);
+    assert_eq!(tail.messages[1].attachments[0].data_base64, "");
+    assert_eq!(
+        tail.messages[1].attachments[0].file_name,
+        attachment.file_name
+    );
+
+    let older = get_snapshot_query(&server, room_id, "dev:lin:Lin", "before_seq=4&limit=2").await?;
+    assert_eq!(
+        older.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+    assert!(older.has_more_messages);
+
+    let oldest =
+        get_snapshot_query(&server, room_id, "dev:lin:Lin", "before_seq=2&limit=2").await?;
+    assert_eq!(
+        oldest.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![1]
+    );
+    assert!(!oldest.has_more_messages);
+
+    let inc = get_snapshot_query(&server, room_id, "dev:lin:Lin", "after_seq=3").await?;
+    assert_eq!(
+        inc.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![4, 5]
+    );
+    assert_eq!(
+        inc.messages[1].attachments[0].data_base64,
+        attachment.data_base64
+    );
+
+    send_ws(
+        &mut ws,
+        WsEvent::RoomSubscribe(RoomSubscribePayload {
+            room_id,
+            last_seq: None,
+            message_limit: Some(0),
+        }),
+    )
+    .await?;
+    let meta_snap = wait_for_event(&mut ws, |ev| match ev {
+        WsEvent::RoomSnapshot(snap) if snap.room.id == room_id => Some(snap),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(meta_snap.messages.len(), 0);
+    assert!(meta_snap.has_more_messages);
+    assert_eq!(meta_snap.earliest_seq, Some(1));
+    assert_eq!(meta_snap.latest_seq, Some(5));
     Ok(())
 }

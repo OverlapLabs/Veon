@@ -103,7 +103,7 @@ pub async fn send_local_handoff(
         return Ok(LocalHandoffStatus::Manual);
     };
     let Ok(snapshot) =
-        get_json::<RoomSnapshotPayload>(&state, &format!("/api/v1/rooms/{room_id}")).await
+        get_json::<RoomSnapshotPayload>(&state, &format!("/api/v1/rooms/{room_id}?limit=0")).await
     else {
         return Ok(LocalHandoffStatus::Manual);
     };

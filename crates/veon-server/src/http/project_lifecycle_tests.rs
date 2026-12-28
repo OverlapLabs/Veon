@@ -256,7 +256,13 @@ async fn room_and_project_grants_remain_separate_and_revocable() -> Result<()> {
     let Json(visible) = get_project(state.clone(), guest(), Path(id)).await?;
     assert_eq!(visible.snapshot.member_candidates.len(), 0);
     assert!(matches!(
-        get_room_snapshot(state.clone(), guest(), Path(other_room.room.id)).await,
+        get_room_snapshot(
+            state.clone(),
+            guest(),
+            Path(other_room.room.id),
+            axum::extract::Query(super::RoomSnapshotQuery::default()),
+        )
+        .await,
         Err(ServerError::Forbidden(_))
     ));
     let denied = set_member(

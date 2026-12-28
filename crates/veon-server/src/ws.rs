@@ -11,7 +11,7 @@ use veon_protocol::{
     WsEnvelope, WsEvent,
 };
 
-use crate::actor::RoomActorHandle;
+use crate::actor::{RoomActorHandle, SnapshotQuery};
 use crate::auth::AuthenticatedUser;
 use crate::error::ServerError;
 use crate::http::AppState;
@@ -110,9 +110,7 @@ async fn dispatch_event(
     })?;
 
     match event {
-        WsEvent::RoomSubscribe(sub) => {
-            subscribe_room(state, ctx, out_tx, sub.room_id, sub.last_seq).await?;
-        }
+        WsEvent::RoomSubscribe(sub) => subscribe_room(state, ctx, out_tx, sub).await?,
         WsEvent::RoomUnsubscribe(unsub) => {
             if let Some(prev) = ctx.subscribed_rooms.remove(&unsub.room_id) {
                 prev.abort();
@@ -246,16 +244,22 @@ async fn subscribe_room(
     state: &Arc<AppState>,
     ctx: &mut SessionContext,
     out_tx: &mpsc::Sender<WsEnvelope>,
-    room_id: RoomId,
-    last_seq: Option<i64>,
+    sub: veon_protocol::RoomSubscribePayload,
 ) -> Result<(), ServerError> {
+    let room_id = sub.room_id;
     let room = require_room(state, room_id).await?;
     resolve_human_participant(&room.access_meta().await?.participants, ctx.user.user_id)?;
     if ctx.capabilities.contains(&ClientCapability::Bridge) {
         room.device_connected(ctx.user.user_id, ctx.device_id).await;
     }
     let mut rx = room.subscribe();
-    let snapshot = room.snapshot(last_seq).await?;
+    let snapshot = room
+        .snapshot_query(SnapshotQuery {
+            after_seq: sub.last_seq,
+            limit: sub.message_limit.map(|n| n as usize),
+            ..Default::default()
+        })
+        .await?;
     let _ = out_tx
         .send(WsEnvelope::new(WsEvent::RoomSnapshot(snapshot)))
         .await;

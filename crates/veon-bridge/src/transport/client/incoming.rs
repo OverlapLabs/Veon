@@ -22,7 +22,12 @@ impl BridgeClient {
             }
             WsEvent::RoomSnapshot(snapshot) => {
                 self.sync_owned_participants(&snapshot.participants).await;
-                if let Some(max_seq) = snapshot.messages.iter().map(|m| m.seq).max() {
+                let latest_seq = snapshot
+                    .latest_seq
+                    .into_iter()
+                    .chain(snapshot.messages.iter().map(|m| m.seq))
+                    .max();
+                if let Some(max_seq) = latest_seq {
                     let _ = self.state.update_room_cursor(snapshot.room.id, max_seq);
                 }
                 self.restore_trusted_projections(snapshot).await;
