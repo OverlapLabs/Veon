@@ -5045,51 +5045,24 @@ button.room-project-trigger.linked:hover {
   color: var(--accent-primary);
 }
 
-.l0-mode-bar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  padding: 10px 14px 6px;
-}
-
-.l0-mode-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 6px 8px;
+.picker-share-hint {
+  margin: 0;
+  padding: 12px 16px 0;
   font-size: 12px;
-  font-weight: 500;
   color: var(--text-secondary);
-  background: var(--fill-0);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
+  line-height: 1.55;
+}
+.l0-share-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.l0-more-fields > summary {
+  font-size: 12px;
   cursor: pointer;
-  transition:
-    background-color var(--dur-fast) var(--ease-semi),
-    border-color var(--dur-fast) var(--ease-semi),
-    color var(--dur-fast) var(--ease-semi);
+  color: var(--text-secondary);
 }
-
-.l0-mode-pill:hover {
-  background: var(--fill-1);
-  color: var(--text-primary);
-}
-
-.l0-mode-pill.active {
-  background: var(--bg-elevated);
-  border-color: var(--accent-primary);
-  color: var(--accent-primary);
-  font-weight: 600;
-}
-
-.l0-mode-hint {
-  padding: 0 14px 8px;
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.45;
-  border-bottom: 1px solid var(--border-subtle);
-}
+.l0-more-fields .l0-mini-field { margin-top: 10px; }
 
 .l0-loading-row {
   display: flex;
@@ -5100,6 +5073,7 @@ button.room-project-trigger.linked:hover {
 
 .selected-card-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -5108,6 +5082,7 @@ button.room-project-trigger.linked:hover {
 
 .selected-card-footer-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }

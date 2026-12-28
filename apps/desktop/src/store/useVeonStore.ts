@@ -1848,8 +1848,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
           };
         });
         if (
-          options?.backgroundSmartSummary &&
-          !options.alreadySummarizedIndices?.has(i) &&
+          options?.backgroundSummaryIndices.has(i) &&
           isTauriRuntime() &&
           args.local_session_ref
         ) {

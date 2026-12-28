@@ -52,6 +52,7 @@ export interface SelectedInviteItem {
   excludedFiles: string[];
   editedFields: L0EditableField[];
   autoAddFiles: boolean;
+  backgroundSummary: boolean;
   redactions: ContextPacketDraft['redactions'];
   summarySource: L0SummarySource;
   requestedMode: L0ExtractionMode;
@@ -62,7 +63,6 @@ export interface SelectedInviteItem {
 
 interface InviteSelectedCardProps {
   item: SelectedInviteItem;
-  extractMode: L0ExtractionMode;
   onUpdate: (key: string, patch: Partial<SelectedInviteItem>) => void;
   onRemove: (key: string) => void;
   onExtract: (
@@ -76,7 +76,6 @@ interface InviteSelectedCardProps {
 
 export function InviteSelectedCard({
   item,
-  extractMode,
   onUpdate,
   onRemove,
   onExtract,
@@ -84,7 +83,7 @@ export function InviteSelectedCard({
 }: InviteSelectedCardProps) {
   const badge = l0SummarySourceBadge(item.summarySource);
   const willSummarizeInBackground =
-    extractMode === 'agent_summary' && item.summarySource === 'rule_based';
+    item.backgroundSummary && item.summarySource === 'rule_based';
   const markEdited = (field: L0EditableField): L0EditableField[] =>
     item.editedFields.includes(field) ? item.editedFields : [...item.editedFields, field];
   const candidateFiles = uniqueNormalizedPaths([...item.allFiles, ...item.allDirtyFiles]);
@@ -110,7 +109,7 @@ export function InviteSelectedCard({
       dirtyFiles: filterExcludedPaths(nextDirty, nextExcluded),
       excludedFiles: nextExcluded,
       editedFields: markEdited('files'),
-      autoAddFiles: currentlyIncluded ? false : item.autoAddFiles,
+      autoAddFiles: false,
     });
   };
 
@@ -155,7 +154,7 @@ export function InviteSelectedCard({
             <span>
               {item.requestedMode === 'agent_summary'
                 ? '正在整理原会话上下文…'
-                : '正在提取并脱敏 L0 上下文…'}
+                : '正在准备分享预览…'}
             </span>
           </div>
           {item.requestedMode === 'agent_summary' && (
@@ -202,13 +201,14 @@ export function InviteSelectedCard({
                   extractStatus: 'ready',
                   extractError: null,
                   summarySource: 'rule_based',
-                  goal: safeSessionGoalFallback(item.session),
-                  summary: '',
+                  goal: item.goal || safeSessionGoalFallback(item.session),
+                  backgroundSummary: false,
                   expanded: true,
+                  autoAddFiles: false,
                 })
               }
             >
-              手动填写摘要
+              {item.summary.trim() ? '保留已编辑的摘要' : '手动填写摘要'}
             </button>
           </div>
         </div>
@@ -225,9 +225,17 @@ export function InviteSelectedCard({
           )}
 
           {!item.expanded ? (
-            <div className="l0-mini-preview" title={item.summary}>
-              {item.summary}
-            </div>
+            <>
+              {item.goal && item.goal !== item.summary && <div className="l0-share-meta">目标 · {item.goal}</div>}
+              <div className="l0-mini-preview" title={item.summary}>{item.summary}</div>
+              <div className="l0-share-meta">
+                {[item.branchName, item.headCommit?.slice(0, 7),
+                  [item.findingsText, item.contractsText, item.rejectedOptionsText, item.openQuestionsText, item.assumptionsText]
+                    .some((v) => v.trim()) && '含补充信息',
+                  selectedNormSet.size ? `共享 ${selectedNormSet.size} 个路径` : '未共享文件路径',
+                ].filter(Boolean).join(' · ')}
+              </div>
+            </>
           ) : (
             <div className="l0-inline-editor">
               <div className="l0-layer-meta">
@@ -278,7 +286,7 @@ export function InviteSelectedCard({
               </div>
 
               <label className="l0-mini-field">
-                <span>目标 (Goal)</span>
+                <span>目标</span>
                 <input
                   className="input"
                   value={item.goal}
@@ -290,7 +298,7 @@ export function InviteSelectedCard({
               </label>
 
               <label className="l0-mini-field">
-                <span>共享摘要 (Summary)</span>
+                <span>共享摘要</span>
                 <textarea
                   className="textarea"
                   value={item.summary}
@@ -304,85 +312,88 @@ export function InviteSelectedCard({
                 />
               </label>
 
-              <label className="l0-mini-field">
-                <span>已确认发现（每行一条）</span>
-                <textarea
-                  className="textarea l0-mini-textarea"
-                  value={item.findingsText}
-                  onChange={(e) =>
-                    onUpdate(item.key, {
-                      findingsText: e.target.value,
-                      editedFields: markEdited('findings'),
-                    })
-                  }
-                  placeholder="已验证的事实或根因"
-                />
-              </label>
+              <details className="l0-more-fields" open={item.requestedMode === 'agent_summary'}>
+                <summary>补充信息 · 发现、约束和未决问题</summary>
+                <label className="l0-mini-field">
+                  <span>已确认发现（每行一条）</span>
+                  <textarea
+                    className="textarea l0-mini-textarea"
+                    value={item.findingsText}
+                    onChange={(e) =>
+                      onUpdate(item.key, {
+                        findingsText: e.target.value,
+                        editedFields: markEdited('findings'),
+                      })
+                    }
+                    placeholder="已验证的事实或根因"
+                  />
+                </label>
 
-              <label className="l0-mini-field">
-                <span>接口契约与约束（每行一条）</span>
-                <textarea
-                  className="textarea l0-mini-textarea"
-                  value={item.contractsText}
-                  onChange={(e) =>
-                    onUpdate(item.key, {
-                      contractsText: e.target.value,
-                      editedFields: markEdited('contracts'),
-                    })
-                  }
-                  placeholder="已确定的字段、协议或限制"
-                />
-              </label>
+                <label className="l0-mini-field">
+                  <span>接口契约与约束（每行一条）</span>
+                  <textarea
+                    className="textarea l0-mini-textarea"
+                    value={item.contractsText}
+                    onChange={(e) =>
+                      onUpdate(item.key, {
+                        contractsText: e.target.value,
+                        editedFields: markEdited('contracts'),
+                      })
+                    }
+                    placeholder="已确定的字段、协议或限制"
+                  />
+                </label>
 
-              <label className="l0-mini-field">
-                <span>已排除方案及原因（每行一条）</span>
-                <textarea
-                  className="textarea l0-mini-textarea"
-                  value={item.rejectedOptionsText}
-                  onChange={(e) =>
-                    onUpdate(item.key, {
-                      rejectedOptionsText: e.target.value,
-                      editedFields: markEdited('rejected_options'),
-                    })
-                  }
-                  placeholder="如：Offset 分页 — 新增记录会导致重复"
-                />
-              </label>
+                <label className="l0-mini-field">
+                  <span>已排除方案及原因（每行一条）</span>
+                  <textarea
+                    className="textarea l0-mini-textarea"
+                    value={item.rejectedOptionsText}
+                    onChange={(e) =>
+                      onUpdate(item.key, {
+                        rejectedOptionsText: e.target.value,
+                        editedFields: markEdited('rejected_options'),
+                      })
+                    }
+                    placeholder="如：Offset 分页 — 新增记录会导致重复"
+                  />
+                </label>
 
-              <label className="l0-mini-field">
-                <span>待群内讨论 / 阻塞问题（每行一条）</span>
-                <textarea
-                  className="textarea l0-mini-textarea"
-                  value={item.openQuestionsText}
-                  onChange={(e) =>
-                    onUpdate(item.key, {
-                      openQuestionsText: e.target.value,
-                      editedFields: markEdited('open_questions'),
-                    })
-                  }
-                  placeholder="希望其他 Agent 一起确认的问题"
-                />
-              </label>
+                <label className="l0-mini-field">
+                  <span>待群内讨论 / 阻塞问题（每行一条）</span>
+                  <textarea
+                    className="textarea l0-mini-textarea"
+                    value={item.openQuestionsText}
+                    onChange={(e) =>
+                      onUpdate(item.key, {
+                        openQuestionsText: e.target.value,
+                        editedFields: markEdited('open_questions'),
+                      })
+                    }
+                    placeholder="希望其他 Agent 一起确认的问题"
+                  />
+                </label>
 
-              <label className="l0-mini-field">
-                <span>未验证假设（每行一条）</span>
-                <textarea
-                  className="textarea l0-mini-textarea"
-                  value={item.assumptionsText}
-                  onChange={(e) =>
-                    onUpdate(item.key, {
-                      assumptionsText: e.target.value,
-                      editedFields: markEdited('assumptions'),
-                    })
-                  }
-                  placeholder="尚未验证的前提"
-                />
-              </label>
+                <label className="l0-mini-field">
+                  <span>未验证假设（每行一条）</span>
+                  <textarea
+                    className="textarea l0-mini-textarea"
+                    value={item.assumptionsText}
+                    onChange={(e) =>
+                      onUpdate(item.key, {
+                        assumptionsText: e.target.value,
+                        editedFields: markEdited('assumptions'),
+                      })
+                    }
+                    placeholder="尚未验证的前提"
+                  />
+                </label>
+              </details>
 
               {candidateFiles.length > 0 && (
                 <div className="l0-mini-field">
                   <span>
-                    共享文件路径（取消勾选将同时从引用文件与 Git 未提交清单排除）
+                    共享路径 · 已选 {selectedNormSet.size} / {candidateFiles.length}
                   </span>
                   <div className="file-toggle-grid">
                     {candidateFiles.map((file) => {
@@ -394,6 +405,7 @@ export function InviteSelectedCard({
                           key={norm}
                           type="button"
                           className={`file-toggle${on ? ' selected' : ''}`}
+                          aria-pressed={on}
                           onClick={() => handleToggleFile(file)}
                           title={isDirty ? `${file}（Git 未提交变更）` : file}
                         >
@@ -409,7 +421,14 @@ export function InviteSelectedCard({
                 </div>
               )}
 
-              {willSummarizeInBackground && (
+              {item.summarySource === 'rule_based' && (
+                <label className="l0-auth-checkbox">
+                  <input type="checkbox" checked={item.backgroundSummary}
+                    onChange={(e) => onUpdate(item.key, { backgroundSummary: e.target.checked, autoAddFiles: false })} />
+                  <span>入群后自动总结原会话并更新群内摘要</span>
+                </label>
+              )}
+              {willSummarizeInBackground && !item.editedFields.includes('files') && (
                 <label className="l0-auth-checkbox">
                   <input
                     type="checkbox"
@@ -429,22 +448,22 @@ export function InviteSelectedCard({
               className={`workflow-pill ${willSummarizeInBackground ? 'blue' : badge.tone}`}
               title={
                 willSummarizeInBackground
-                  ? '点击邀请后立即以当前基础 L0 入群，并在后台只读总结原会话后自动更新'
+                  ? '确认接入后只读总结原会话并自动更新群内摘要'
                   : undefined
               }
             >
-              {willSummarizeInBackground ? '入群后后台总结' : badge.label}
+              {willSummarizeInBackground ? '将自动更新' : badge.label}
             </span>
             <div className="selected-card-footer-actions">
-              {item.expanded && item.summarySource === 'rule_based' && (
+              {item.summarySource === 'rule_based' && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm selected-l0-toggle"
-                  title="立即提前通过原会话只读分叉预览智能总结（可选）"
+                  title="通过只读副本生成总结，核对后再接入"
                   onClick={() => onExtract(item.key, item.session, 'agent_summary')}
                 >
                   <Sparkles size={11} />
-                  <span>提前总结</span>
+                  <span>总结后预览</span>
                 </button>
               )}
               {item.expanded && item.summarySource !== 'rule_based' && (
@@ -464,7 +483,7 @@ export function InviteSelectedCard({
                 aria-expanded={item.expanded}
                 onClick={() => onUpdate(item.key, { expanded: !item.expanded })}
               >
-                <span>{item.expanded ? '收起详情' : '查看详情'}</span>
+                <span>{item.expanded ? '收起详情' : '核对与编辑'}</span>
                 <ChevronRight
                   size={12}
                   style={{

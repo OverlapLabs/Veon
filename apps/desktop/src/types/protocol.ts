@@ -268,8 +268,7 @@ export interface MountSessionResult {
 }
 
 export interface MountBatchOptions {
-  backgroundSmartSummary?: boolean;
-  alreadySummarizedIndices?: ReadonlySet<number>;
+  backgroundSummaryIndices: ReadonlySet<number>;
 }
 
 export interface BackgroundL0SummaryState {
