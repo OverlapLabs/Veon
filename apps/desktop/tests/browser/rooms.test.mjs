@@ -2,6 +2,64 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { button, workspace } from './workspace.mjs';
 
+test('recent teammates can receive, decline and accept a separate invitation without a transferable code', async (t) => {
+  const { login, path, api } = await workspace(t);
+  const lin = await login('lin');
+  const zhou = await login('zhou');
+  let codeRequests = 0;
+  lin.on('request', (r) => { if (r.url().endsWith('/invites')) codeRequests++; });
+  await zhou.getByLabel('群聊消息', {exact:true}).fill('原讨论草稿');
+  await button(lin, '创建或加入群聊').click();
+  await lin.getByRole('menuitem', {name:'创建新群聊'}).click();
+  await lin.locator('#roomTitle').fill('登录失效');
+  await button(lin, '创建').click();
+  await lin.locator('.room-header h2').filter({hasText:'登录失效'}).waitFor();
+  await button(lin, '邀请队友').click();
+  const send = button(lin, '邀请 周明');
+  const withdraw = button(lin, '撤回邀请 周明');
+  const notice = zhou.getByRole('button', {name:/群聊邀请/});
+  const accept = zhou.getByRole('dialog', {name:'群聊邀请'});
+  await send.click();
+  await notice.waitFor();
+  assert.equal((await api('zhou','/rooms')).rooms.length, 1);
+  await withdraw.click();
+  await notice.waitFor({state:'hidden'});
+  await send.click();
+  await notice.click();
+  await button(accept,'拒绝').click();
+  await notice.waitFor({state:'hidden'});
+  await send.click();
+  await notice.click();
+  await accept.getByText('登录失效', {exact:true}).waitFor();
+  assert.equal(codeRequests, 0);
+  // Simulate an accepted invitation whose HTTP response was lost.
+  let count = 0;
+  await zhou.route('**/invitations/*/accept', async (route) => {
+    count++;
+    await route.fetch();
+    await route.abort();
+  });
+  await button(accept,'加入').click();
+  await zhou.locator('.room-header h2').filter({hasText:'登录失效'}).waitFor();
+  assert.equal(count, 1);
+  assert.equal(await zhou.getByLabel('群聊消息', {exact:true}).inputValue(), '');
+  await notice.waitFor({state:'detached'});
+  const target = (await api('zhou','/rooms')).rooms.find((r)=>r.title === '登录失效');
+  const joined = await api('zhou','/rooms/' + target.id);
+  assert.equal(joined.participants.length, 2);
+  assert.ok(joined.participants.every((p) => p.kind === 'human'));
+  for (const key of ['messages','contexts','checkpoints','decisions']) assert.deepEqual(joined[key], []);
+  await zhou.locator('#room-item-' + path.split('/').at(-1)).click();
+  assert.equal(await zhou.getByLabel('群聊消息', {exact:true}).inputValue(), '原讨论草稿');
+  await button(lin, '查看邀请码').click();
+  const original = await lin.getByLabel('群聊邀请码').inputValue();
+  await button(lin, '更换邀请码').click();
+  await button(lin, '确认更换').click();
+  await lin.getByText(/已更换，旧码已失效/).waitFor();
+  assert.notEqual(await lin.getByLabel('群聊邀请码').inputValue(), original);
+  assert.equal(codeRequests, 2);
+});
+
 test('chat is the home screen, with settings and existing project access off the main path', async (t) => {
   const { api, login, path } = await workspace(t);
   const { snapshot: { project } } = await api('lin', '/projects', { name: '旧版客户端' });

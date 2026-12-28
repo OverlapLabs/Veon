@@ -13,6 +13,8 @@ import {
   type ExecutionFeedbackSeed,
 } from './components/ExecutionFeedbackDialog';
 import { RoomAccount } from './components/RoomAccount';
+import { IncomingInvitations } from './components/IncomingInvitations';
+import { recentTeammates } from './utils/teammates';
 import { MessageFeed } from './components/MessageFeed';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
@@ -93,7 +95,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; review?: boolean; participantId?: string } | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
-  const [roomInvite, setRoomInvite] = useState<{ id: string; quick: boolean } | null>(null);
+  const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [inviteModal, setInviteModal] = useState<{
     open: boolean;
     fromMention: boolean;
@@ -402,6 +404,16 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       {section === 'chats' && (
         <>
           <RoomListPane
+            invitations={<IncomingInvitations
+              invitations={store.invitations}
+              onJoined={(snap) => {
+                setDrawerOpen(false);
+                setSelectedAgentId(null);
+                void store.openRoom(snap.room.id, snap);
+                store.showToast('success', '已加入群聊「' + snap.room.title + '」');
+              }}
+              onError={(message) => { store.showToast('error', message); reloadRooms(); }}
+            />}
             account={<RoomAccount
               displayName={currentUser.display_name}
               connectionStatus={store.connection.status}
@@ -475,7 +487,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     setSelectedProjectId(projectId);
                     setSection('projects');
                   }}
-                  onInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: true })}
+                  onInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
                   onUnarchive={() => void store.unarchiveRoom(activeSnapshot.room.id)}
@@ -503,7 +515,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     store.retryBackgroundL0Summary(activeSnapshot.room.id, agent)
                   }
                   onInspectDecisions={openDecisions}
-                  onOpenInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
+                  onOpenInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={handleReplyToMessage}
                   onSummary={openSummary}
@@ -646,7 +658,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 l0SummariesByParticipant={store.activeL0Summaries}
                 onSelectTab={setDrawerTab}
                 onSelectAgent={setSelectedAgentId}
-                onInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
+                onInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
                 onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                 onMentionAgent={(agent) => triggerMentionInsert([agent])}
                 onUpdateAgentContext={openUpdateContext}
@@ -757,8 +769,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       )}
 
       <Suspense fallback={null}>
-        {roomInvite && activeSnapshot?.room.id === roomInvite.id && (
-          <RoomInviteDialog room={activeSnapshot.room} quick={roomInvite.quick}
+        {roomInvite && activeSnapshot?.room.id === roomInvite && (
+          <RoomInviteDialog room={activeSnapshot.room}
+            invitations={store.invitations}
+            people={recentTeammates(store.rooms, store.snapshots, activeSnapshot, currentUser.user_id)}
             onClose={() => setRoomInvite(null)} onToast={store.showToast} />
         )}
 

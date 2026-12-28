@@ -1,4 +1,5 @@
 import type { WorkspaceConnection } from './useWorkspaceConnection';
+import { useRoomInvitations } from './useRoomInvitations';
 import type { MentionDraft } from '../utils/draftMentions';
 import { submitDiscussion, type CreationRetry, type RoomOpenState } from '../utils/roomEntry';
 import { mergeRoomDecisions } from '../utils/draftReview';
@@ -159,6 +160,8 @@ function upsertContext(items: ContextPacket[], next: ContextPacket): ContextPack
 }
 
 export function useVeonStore({ connection, connect, disconnect, activation, scope, subscriber }: WorkspaceConnection) {
+  const invitations = useRoomInvitations(subscriber);
+  const refreshInvitations = invitations.refresh;
   const listening = useRef(false);
   const transport = useRef(0);
   const [rooms, setRoomRows] = useState<RoomSummary[]>([]);
@@ -993,14 +996,18 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
   }, [openRoom, scheduleCacheSave, setRooms, subscribe]);
 
   const loadWorkspace = useCallback(() => {
+    void refreshInvitations();
     void refreshRooms().catch(() => {});
     void refreshProjects().catch(() => {});
     void refreshLocalSessions();
-  }, [refreshLocalSessions, refreshProjects, refreshRooms]);
+  }, [refreshInvitations, refreshLocalSessions, refreshProjects, refreshRooms]);
 
   const handleWsEnvelope = useCallback(
     (env: WsEnvelope) => {
       switch (env.type) {
+        case 'room_invitations_changed':
+          void refreshInvitations();
+          break;
         case 'room_snapshot': {
           const room = storeRoomSnapshot(env.payload);
           setRooms((prev) => upsertById(prev, room));
@@ -1452,6 +1459,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
       dismissPreservedTurn,
       preserveStreamingTurn,
       reconcileActiveTurns,
+      refreshInvitations,
       refreshRoomStaleness,
       scheduleCacheSave,
       setRooms,
@@ -1983,6 +1991,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     refreshCliStatuses,
     configureAdapterCliPath,
     openRoom,
+    invitations,
     createRoom,
     joinRoomByInvite,
     archiveRoom,

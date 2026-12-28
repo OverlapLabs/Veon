@@ -338,8 +338,8 @@ function RoomHeaderContent({
             {actions.open && (
               <div className="feishu-dropdown" id={actions.id} role="menu" aria-label="更多群聊操作">
                 <button type="button" className="feishu-dropdown-item" role="menuitem" tabIndex={-1}
-                  onClick={() => actions.run(onInviteTeammate)} title="生成并复制邀请码">
-                  <UserPlus size={15} /> 复制邀请码
+                  onClick={() => actions.run(onInviteTeammate)} title="邀请最近的队友或复制邀请码">
+                  <UserPlus size={15} /> 邀请队友
                 </button>
                 {isCreator && (
                   <>

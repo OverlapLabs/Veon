@@ -1,5 +1,6 @@
 mod commands_bridge;
 mod commands_handoff;
+mod commands_invitations;
 mod commands_local_ops;
 mod commands_projects;
 mod commands_rooms;
@@ -45,6 +46,10 @@ pub fn run() {
             commands_handoff::scrub_outbound_preview,
             commands_rooms::check_health,
             commands_rooms::list_rooms,
+            commands_invitations::list_invitations,
+            commands_invitations::invite_teammate,
+            commands_invitations::accept_invitation,
+            commands_invitations::dismiss_invitation,
             commands_rooms::create_room,
             commands_rooms::get_created_room,
             commands_rooms::get_room_snapshot,

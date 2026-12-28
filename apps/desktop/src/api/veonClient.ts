@@ -50,6 +50,8 @@ import type {
   RoadmapSynthesisInput,
   RoomCreationId,
   RoomInvite,
+  RoomInvitation,
+  InviteTeammateRequest,
   RoomListResponse,
   RoomSnapshotPayload,
   RoomSummary,
@@ -376,6 +378,26 @@ export const veonClient = {
       return invoke<RoomSummary>('unarchive_room', { roomId });
     }
     return browserFetch<RoomSummary>(`/api/v1/rooms/${roomId}/unarchive`, { method: 'POST' });
+  },
+
+  async listInvitations(): Promise<RoomInvitation[]> {
+    return isTauriRuntime() ? invoke('list_invitations')
+      : browserFetch('/api/v1/invitations', { cache: 'no-store' });
+  },
+
+  async inviteTeammate(roomId: string, request: InviteTeammateRequest): Promise<RoomInvitation> {
+    return isTauriRuntime() ? invoke('invite_teammate', { roomId, request })
+      : browserFetch(`/api/v1/rooms/${roomId}/invitations`, { method: 'POST', body: JSON.stringify(request) });
+  },
+
+  async acceptInvitation(id: string): Promise<RoomSnapshotPayload> {
+    return isTauriRuntime() ? invoke('accept_invitation', { id })
+      : browserFetch(`/api/v1/invitations/${id}/accept`, { method: 'POST' });
+  },
+
+  async dismissInvitation(id: string): Promise<void> {
+    return isTauriRuntime() ? invoke('dismiss_invitation', { id })
+      : browserFetch(`/api/v1/invitations/${id}`, { method: 'DELETE' });
   },
 
   async createInvite(roomId: string, request: CreateInviteRequest): Promise<RoomInvite> {
