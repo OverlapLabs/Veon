@@ -176,6 +176,7 @@ impl RoomRepository for PgRoomRepository {
             participants,
             contexts,
             messages,
+            reply_inbox: None,
             has_more_messages: false,
             earliest_seq,
             latest_seq,

@@ -229,9 +229,10 @@ export function Composer({
   const reply = draft.replyTarget;
   const replies = useMemo(() => {
     if (!reply || !participants.some((p) => p.id === reply.senderId && p.kind === 'agent' && p.status === 'live')) return [];
-    const original = snapshot.messages.find((m) => m.id === reply.messageId && !m.is_interrupted);
+    const original = snapshot.messages.find((m) => m.id === reply.messageId && !m.is_interrupted)
+      ?? snapshot.reply_inbox?.pending.find((m) => m.id === reply.messageId);
     return original ? replyOptions(original.content) : [];
-  }, [reply, participants, snapshot.messages]);
+  }, [reply, participants, snapshot.messages, snapshot.reply_inbox]);
   const bareReply = !!reply && text.trim() === '@' + reply.senderName && !attachments.length;
 
   const roomAgents = useMemo(

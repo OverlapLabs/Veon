@@ -31,6 +31,7 @@ pub(super) fn new_snapshot(room: &RoomSummary) -> RoomSnapshotPayload {
         participants: Vec::new(),
         contexts: Vec::new(),
         messages: Vec::new(),
+        reply_inbox: None,
         has_more_messages: false,
         earliest_seq: None,
         latest_seq: None,

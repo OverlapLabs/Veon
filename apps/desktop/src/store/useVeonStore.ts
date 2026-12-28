@@ -5,6 +5,7 @@ import { mergeRoomDecisions } from '../utils/draftReview';
 import { applyRules, latestRules } from '../utils/governance';
 import { later } from '../utils/timestamp';
 import { readMessages, unreadArrivals, type UnreadByRoom } from '../utils/unread';
+import { latestInbox } from '../utils/replyInbox';
 import { newestProject, refreshProjectRows, updateProjectRow } from '../utils/projectList';
 import { refreshRoomRows, type RoomListState } from '../utils/roomList';
 import {
@@ -506,6 +507,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
             ...seqBounds,
             room: applyRules({ ...snap.room, updated_at: updatedAt }, rules),
             messages: mergedMessages,
+            reply_inbox: latestInbox(existing?.reply_inbox, snap.reply_inbox),
             ...mergeLiveMembers(snap, existing, options && 'base' in options ? options.base : existing),
             decisions: mergeRoomDecisions(roomId, existing?.decisions ?? [], snap.decisions),
             checkpoints: mergeCheckpoints(existing?.checkpoints ?? [], snap.checkpoints),

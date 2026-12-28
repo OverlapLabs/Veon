@@ -38,8 +38,42 @@ async function discussion(t) {
       room_id, turn_run_id: turn.turn_run_id, participant_id: agent.id, content, referenced_files: [], mentions: [],
     });
   };
-  return { page, input, ask, snapshot };
+  return { page, input, ask, snapshot, login, api, path, send, room_id, turns };
 }
+
+test('a fresh login can answer a question outside the loaded page and it stays answered', async (t) => {
+  const { page, ask, login, api, path, send, room_id } = await discussion(t);
+  const finish = await ask();
+  finish('@周明 需要兼容旧版吗？');
+  await page.getByTitle('展开我的待办').waitFor();
+  await page.close();
+  for (let i=1; i<=82; i++) {
+    send('message_send', {room_id, content:'补充说明 ' + i, mentions:[], attachments:[]});
+  }
+  for (let i=0; i<100; i++) {
+    if ((await api('lin', path + '?limit=1')).messages[0]?.content === '补充说明 82') break;
+    await wait(40);
+  }
+  const metadata = await api('zhou', path + '?limit=0');
+  assert.equal(metadata.messages.length, 0);
+  assert.deepEqual(metadata.reply_inbox.pending.map((m) => m.content), ['@周明 需要兼容旧版吗？']);
+  assert.deepEqual((await api('lin', path)).reply_inbox.pending, []);
+  const p = await login('zhou');
+  await button(p, '加载更早消息').waitFor();
+  assert.equal(await p.getByText('提到你', {exact:true}).count(), 0);
+  await p.getByTitle('展开我的待办').click();
+  await p.locator('.activity-inbox-main').filter({hasText:'需要兼容'}).click();
+  await p.locator('.composer-reply-banner').filter({hasText:'需要兼容'}).waitFor();
+  const input = p.getByLabel('群聊消息', {exact:true});
+  await input.press('End');
+  await p.keyboard.insertText('需要。');
+  await input.press('Control+Enter');
+  await p.locator('.composer-reply-banner').waitFor({state:'hidden'});
+  await button(p, '加载更早消息').click();
+  await p.getByRole('article').filter({hasText:'需要兼容旧版'}).first().waitFor();
+  assert.deepEqual((await api('zhou', path + '?limit=0')).reply_inbox.pending, []);
+  assert.equal(await p.getByTitle('展开我的待办').count(), 0);
+});
 
 test('transfer quotes only the source, preserves the draft and never wakes the sender', async (t) => {
   const { page, input, ask, snapshot } = await discussion(t);

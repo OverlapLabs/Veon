@@ -7,6 +7,7 @@ import type { EvidenceRecord } from "./EvidenceRecord";
 import type { ParticipantSummary } from "./ParticipantSummary";
 import type { QueuedAgentTurn } from "./QueuedAgentTurn";
 import type { RoomMessage } from "./RoomMessage";
+import type { RoomReplyInbox } from "./RoomReplyInbox";
 import type { RoomSummary } from "./RoomSummary";
 import type { TurnRun } from "./TurnRun";
 
@@ -18,4 +19,4 @@ inherited_decisions: Array<DecisionRecord>,
 /**
  * Verification evidences / artifacts inherited from prerequisite work items.
  */
-upstream_evidences: Array<EvidenceRecord>, state_version?: number, };
+upstream_evidences: Array<EvidenceRecord>, state_version?: number, reply_inbox?: RoomReplyInbox, };

@@ -50,6 +50,16 @@ pub struct RoomUnsubscribePayload {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct RoomReplyInbox {
+    pub participant_id: ParticipantId,
+    // Latest message considered, independent of the requested history page.
+    #[ts(type = "number")]
+    pub through_seq: i64,
+    pub pending: Vec<RoomMessage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct RoomSnapshotPayload {
     pub room: RoomSummary,
     pub participants: Vec<ParticipantSummary>,
@@ -81,6 +91,10 @@ pub struct RoomSnapshotPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "number", optional)]
     pub state_version: Option<u64>,
+    // Only present on a member’s own HTTP or subscription snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reply_inbox: Option<RoomReplyInbox>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
