@@ -38,6 +38,10 @@ pub struct MountSessionArgs {
     #[serde(default)]
     pub contracts: Vec<String>,
     #[serde(default)]
+    pub rejected_options: Vec<String>,
+    #[serde(default)]
+    pub open_questions: Vec<String>,
+    #[serde(default)]
     pub assumptions: Vec<String>,
     #[serde(default)]
     pub files: Vec<String>,
@@ -48,6 +52,8 @@ pub struct MountSessionArgs {
     pub head_commit: Option<String>,
     #[serde(default)]
     pub dirty_files: Vec<String>,
+    #[serde(default)]
+    pub source_session_updated_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub test_status: Option<String>,
     #[serde(default)]
@@ -315,6 +321,8 @@ fn build_mount_context(
         goal: args.goal,
         findings: args.findings,
         contracts: args.contracts,
+        rejected_options: args.rejected_options,
+        open_questions: args.open_questions,
         assumptions: args.assumptions,
         files: args.files,
         tool_name: None,
@@ -329,6 +337,7 @@ fn build_mount_context(
             .or_else(|| git.as_ref().and_then(|g| g.head_commit.clone())),
         dirty_files,
         local_session_ref: args.local_session_ref,
+        source_session_updated_at: args.source_session_updated_at,
         last_handoff_at: None,
         test_status: args.test_status,
         build_status: args.build_status,

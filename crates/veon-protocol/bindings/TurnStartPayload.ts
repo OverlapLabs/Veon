@@ -8,6 +8,7 @@ import type { RoomId } from "./RoomId";
 import type { RoomMessage } from "./RoomMessage";
 import type { RoundContextCursor } from "./RoundContextCursor";
 import type { SessionAttachMode } from "./SessionAttachMode";
+import type { TurnParticipantLabel } from "./TurnParticipantLabel";
 import type { TurnRunId } from "./TurnRunId";
 
 /**
@@ -37,4 +38,4 @@ read_only: boolean,
 /**
  * Five-segment context assembly for the turn.
  */
-baseline_decisions: Array<DecisionRecord>, upstream_evidences: Array<EvidenceRecord>, round_summary: string | null, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, context_cursor: RoundContextCursor | null, };
+baseline_decisions: Array<DecisionRecord>, upstream_evidences: Array<EvidenceRecord>, round_summary: string | null, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, participant_names: Array<TurnParticipantLabel>, context_cursor: RoundContextCursor | null, };

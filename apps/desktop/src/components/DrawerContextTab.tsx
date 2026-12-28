@@ -199,6 +199,24 @@ export function DrawerContextTab({
                     {ctx.contracts.join(' · ')}
                   </div>
                 )}
+                {(ctx.rejected_options?.length ?? 0) > 0 && (
+                  <div className="context-meta-block">
+                    <strong>已排除：</strong>
+                    {ctx.rejected_options.join(' · ')}
+                  </div>
+                )}
+                {(ctx.open_questions?.length ?? 0) > 0 && (
+                  <div className="context-meta-block">
+                    <strong>待讨论：</strong>
+                    {ctx.open_questions.join(' · ')}
+                  </div>
+                )}
+                {ctx.assumptions.length > 0 && (
+                  <div className="context-meta-block">
+                    <strong>假设：</strong>
+                    {ctx.assumptions.join(' · ')}
+                  </div>
+                )}
 
                 <div className="context-code-meta">
                   {ctx.repo_identifier && <span className="workflow-pill neutral">{ctx.repo_identifier}</span>}

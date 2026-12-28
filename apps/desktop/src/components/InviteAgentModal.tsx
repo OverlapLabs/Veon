@@ -49,11 +49,14 @@ interface SelectedInviteItem {
   summary: string;
   findingsText: string;
   contracts: string[];
+  rejectedOptions: string[];
+  openQuestions: string[];
   assumptions: string[];
   branchName: string;
   repoIdentifier: string | null;
   headCommit: string | null;
   dirtyFiles: string[];
+  sourceSessionUpdatedAt: string | null;
   allFiles: string[];
   selectedFiles: string[];
   redactions: ContextPacketDraft['redactions'];
@@ -204,11 +207,14 @@ export function InviteAgentModal({
                   summary: resolvedSummary,
                   findingsText: (draft.findings ?? []).join('\n'),
                   contracts: draft.contracts ?? [],
+                  rejectedOptions: draft.rejected_options ?? [],
+                  openQuestions: draft.open_questions ?? [],
                   assumptions: draft.assumptions ?? [],
                   branchName: draft.branch_name ?? item.branchName,
                   repoIdentifier: draft.repo_identifier ?? null,
                   headCommit: draft.head_commit ?? null,
                   dirtyFiles: draft.dirty_files ?? [],
+                  sourceSessionUpdatedAt: draft.source_session_updated_at ?? item.session.updated_at ?? null,
                   allFiles: draft.files ?? [],
                   selectedFiles: draft.files ?? [],
                   redactions: draft.redactions ?? [],
@@ -231,6 +237,8 @@ export function InviteAgentModal({
                   summary: '',
                   findingsText: '',
                   contracts: [],
+                  rejectedOptions: [],
+                  openQuestions: [],
                   assumptions: [],
                   allFiles: [],
                   selectedFiles: [],
@@ -262,11 +270,14 @@ export function InviteAgentModal({
       summary: '',
       findingsText: '',
       contracts: [],
+      rejectedOptions: [],
+      openQuestions: [],
       assumptions: [],
       branchName: session.git_branch ?? '',
       repoIdentifier: null,
       headCommit: null,
       dirtyFiles: [],
+      sourceSessionUpdatedAt: session.updated_at ?? null,
       allFiles: [],
       selectedFiles: [],
       redactions: [],
@@ -358,6 +369,8 @@ export function InviteAgentModal({
             goal: manualGoal.trim(),
             findings: [],
             contracts: [],
+            rejected_options: [],
+            open_questions: [],
             assumptions: [],
             files,
             branch_name: manualBranch.trim() || null,
@@ -426,12 +439,15 @@ export function InviteAgentModal({
           .map((l) => l.trim())
           .filter(Boolean),
         contracts: item.contracts,
+        rejected_options: item.rejectedOptions,
+        open_questions: item.openQuestions,
         assumptions: item.assumptions,
         files: item.selectedFiles,
         branch_name: item.branchName.trim() || null,
         repo_identifier: item.repoIdentifier,
         head_commit: item.headCommit,
         dirty_files: item.dirtyFiles,
+        source_session_updated_at: item.sourceSessionUpdatedAt,
       }));
       const mounted = await onMountBatch(payload);
       onMounted?.(mounted);

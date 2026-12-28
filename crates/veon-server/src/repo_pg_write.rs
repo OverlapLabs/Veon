@@ -95,17 +95,20 @@ pub(crate) async fn save_context_packet(
     sqlx::query(
         "INSERT INTO context_packets (
              id, room_id, participant_id, version, summary, goal,
-             findings, contracts, assumptions, files, tool_name, branch_name,
-             repo_identifier, head_commit, dirty_files, local_session_ref,
+             findings, contracts, rejected_options, open_questions, assumptions,
+             files, tool_name, branch_name, repo_identifier, head_commit, dirty_files,
+             local_session_ref, source_session_updated_at,
              last_handoff_at, test_status, build_status, captured_at, approved_at
          )
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 $15, $16, $17, $18, $19, $20, $21)
+                 $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
          ON CONFLICT (participant_id, version) DO UPDATE SET
              summary = EXCLUDED.summary,
              goal = EXCLUDED.goal,
              findings = EXCLUDED.findings,
              contracts = EXCLUDED.contracts,
+             rejected_options = EXCLUDED.rejected_options,
+             open_questions = EXCLUDED.open_questions,
              assumptions = EXCLUDED.assumptions,
              files = EXCLUDED.files,
              tool_name = EXCLUDED.tool_name,
@@ -114,6 +117,7 @@ pub(crate) async fn save_context_packet(
              head_commit = EXCLUDED.head_commit,
              dirty_files = EXCLUDED.dirty_files,
              local_session_ref = EXCLUDED.local_session_ref,
+             source_session_updated_at = EXCLUDED.source_session_updated_at,
              last_handoff_at = EXCLUDED.last_handoff_at,
              test_status = EXCLUDED.test_status,
              build_status = EXCLUDED.build_status,
@@ -128,6 +132,8 @@ pub(crate) async fn save_context_packet(
     .bind(&packet.goal)
     .bind(Json(&packet.findings))
     .bind(Json(&packet.contracts))
+    .bind(Json(&packet.rejected_options))
+    .bind(Json(&packet.open_questions))
     .bind(Json(&packet.assumptions))
     .bind(Json(&packet.files))
     .bind(&packet.tool_name)
@@ -136,6 +142,7 @@ pub(crate) async fn save_context_packet(
     .bind(&packet.head_commit)
     .bind(Json(&packet.dirty_files))
     .bind(&packet.local_session_ref)
+    .bind(packet.source_session_updated_at)
     .bind(packet.last_handoff_at)
     .bind(&packet.test_status)
     .bind(&packet.build_status)

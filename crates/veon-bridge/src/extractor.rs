@@ -28,6 +28,10 @@ pub struct ContextPacketDraft {
     pub goal: String,
     pub findings: Vec<String>,
     pub contracts: Vec<String>,
+    #[serde(default)]
+    pub rejected_options: Vec<String>,
+    #[serde(default)]
+    pub open_questions: Vec<String>,
     pub assumptions: Vec<String>,
     pub files: Vec<String>,
     pub tool_name: String,
@@ -38,6 +42,8 @@ pub struct ContextPacketDraft {
     pub head_commit: Option<String>,
     #[serde(default)]
     pub dirty_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_session_updated_at: Option<chrono::DateTime<Utc>>,
     #[serde(default)]
     pub captured_at: chrono::DateTime<Utc>,
     /// Any secret patterns automatically scrubbed while assembling this draft.
@@ -61,6 +67,8 @@ impl ContextPacketDraft {
             goal: self.goal,
             findings: self.findings,
             contracts: self.contracts,
+            rejected_options: self.rejected_options,
+            open_questions: self.open_questions,
             assumptions: self.assumptions,
             files: self.files,
             tool_name: self.tool_name,
@@ -69,6 +77,7 @@ impl ContextPacketDraft {
             head_commit: self.head_commit,
             dirty_files: self.dirty_files,
             local_session_ref: Some(self.session_id),
+            source_session_updated_at: self.source_session_updated_at,
             last_handoff_at: None,
             test_status: None,
             build_status: None,
@@ -141,6 +150,8 @@ pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPack
         goal,
         findings,
         contracts: Vec::new(),
+        rejected_options: Vec::new(),
+        open_questions: Vec::new(),
         assumptions: Vec::new(),
         files,
         tool_name,
@@ -148,6 +159,7 @@ pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPack
         repo_identifier: git_state.repo_identifier,
         head_commit: git_state.head_commit,
         dirty_files: git_state.dirty_files,
+        source_session_updated_at: Some(session.updated_at),
         captured_at: Utc::now(),
         redactions,
     }
@@ -287,7 +299,7 @@ fn build_l0_draft(session_id: &str, raw: &RawAntigravitySession) -> ContextPacke
         findings_raw.iter().map(|line| scrub_field(line)).collect()
     };
 
-    let assumptions: Vec<String> = extract_questions(
+    let open_questions: Vec<String> = extract_questions(
         &raw.recent_user_chunks,
         &raw.recent_agent_chunks,
         MAX_ASSUMPTIONS,
@@ -326,13 +338,16 @@ fn build_l0_draft(session_id: &str, raw: &RawAntigravitySession) -> ContextPacke
         goal,
         findings,
         contracts: Vec::new(),
-        assumptions,
+        rejected_options: Vec::new(),
+        open_questions,
+        assumptions: Vec::new(),
         files,
         tool_name: "antigravity".to_owned(),
         branch_name: branch_name.or(git_state.branch_name),
         repo_identifier: git_state.repo_identifier,
         head_commit: git_state.head_commit,
         dirty_files: git_state.dirty_files,
+        source_session_updated_at: None,
         captured_at: Utc::now(),
         redactions,
     }
@@ -399,9 +414,9 @@ mod tests {
         assert_eq!(draft.files, vec!["src/feed.ts"]);
         assert!(
             draft
-                .assumptions
+                .open_questions
                 .iter()
-                .any(|a| a.contains("total on page 1?"))
+                .any(|q| q.contains("total on page 1?"))
         );
         assert_eq!(draft.redactions.len(), 1);
         assert!(

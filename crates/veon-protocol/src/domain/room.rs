@@ -174,6 +174,10 @@ pub struct ContextPacket {
     pub goal: String,
     pub findings: Vec<String>,
     pub contracts: Vec<String>,
+    #[serde(default)]
+    pub rejected_options: Vec<String>,
+    #[serde(default)]
+    pub open_questions: Vec<String>,
     pub assumptions: Vec<String>,
     pub files: Vec<String>,
     pub tool_name: String,
@@ -188,6 +192,9 @@ pub struct ContextPacket {
     pub dirty_files: Vec<String>,
     #[serde(default)]
     pub local_session_ref: Option<String>,
+    /// Last-modified timestamp of the local session when this L0 packet was extracted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_session_updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub last_handoff_at: Option<DateTime<Utc>>,
     #[serde(default)]

@@ -5,8 +5,8 @@ use ts_rs::TS;
 use crate::domain::{
     ActiveTurnSnapshot, AdapterKind, AgentActionItem, Checkpoint, ClientCapability, ContextPacket,
     DecisionAckStatus, DecisionRecord, DecisionStatus, EvidenceRecord, MessageAttachment,
-    ParticipantSummary, QueuedAgentTurn, RejectedOption, RoomMessage, RoomState, RoomSummary,
-    RoundContextCursor, SessionAttachMode, TurnAbortReason, TurnRun,
+    ParticipantKind, ParticipantSummary, QueuedAgentTurn, RejectedOption, RoomMessage, RoomState,
+    RoomSummary, RoundContextCursor, SessionAttachMode, TurnAbortReason, TurnRun,
 };
 use crate::ids::{
     CheckpointId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId,
@@ -127,6 +127,17 @@ pub struct TurnStopPayload {
     pub turn_run_id: Option<TurnRunId>,
 }
 
+/// Lightweight participant label carried on `TurnStartPayload` for L0/L1 speaker attribution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TurnParticipantLabel {
+    pub participant_id: ParticipantId,
+    pub display_name: String,
+    pub kind: ParticipantKind,
+    #[serde(default)]
+    pub role_tag: Option<String>,
+}
+
 /// Server -> Bridge instruction granting the floor to a specific local agent session.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -167,6 +178,8 @@ pub struct TurnStartPayload {
     pub code_contexts: Vec<ContextPacket>,
     #[serde(default)]
     pub discussion_messages: Vec<RoomMessage>,
+    #[serde(default)]
+    pub participant_names: Vec<TurnParticipantLabel>,
     #[serde(default)]
     pub context_cursor: Option<RoundContextCursor>,
 }

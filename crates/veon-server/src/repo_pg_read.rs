@@ -128,8 +128,9 @@ pub(crate) async fn load_contexts(
     let rows = sqlx::query(
         "SELECT DISTINCT ON (participant_id)
                 id, room_id, participant_id, version, summary, goal,
-                findings, contracts, assumptions, files, tool_name, branch_name,
-                repo_identifier, head_commit, dirty_files, local_session_ref,
+                findings, contracts, rejected_options, open_questions, assumptions,
+                files, tool_name, branch_name, repo_identifier, head_commit, dirty_files,
+                local_session_ref, source_session_updated_at,
                 last_handoff_at, test_status, build_status, captured_at, approved_at
          FROM context_packets
          WHERE room_id = $1
@@ -153,6 +154,8 @@ pub(crate) async fn load_contexts(
                 goal: row.try_get("goal")?,
                 findings: row.try_get::<Json<Vec<String>>, _>("findings")?.0,
                 contracts: row.try_get::<Json<Vec<String>>, _>("contracts")?.0,
+                rejected_options: row.try_get::<Json<Vec<String>>, _>("rejected_options")?.0,
+                open_questions: row.try_get::<Json<Vec<String>>, _>("open_questions")?.0,
                 assumptions: row.try_get::<Json<Vec<String>>, _>("assumptions")?.0,
                 files: row.try_get::<Json<Vec<String>>, _>("files")?.0,
                 tool_name: row.try_get("tool_name")?,
@@ -161,6 +164,7 @@ pub(crate) async fn load_contexts(
                 head_commit: row.try_get("head_commit")?,
                 dirty_files: row.try_get::<Json<Vec<String>>, _>("dirty_files")?.0,
                 local_session_ref: row.try_get("local_session_ref")?,
+                source_session_updated_at: row.try_get("source_session_updated_at")?,
                 last_handoff_at: row.try_get("last_handoff_at")?,
                 test_status: row.try_get("test_status")?,
                 build_status: row.try_get("build_status")?,

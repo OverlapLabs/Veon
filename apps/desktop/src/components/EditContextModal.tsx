@@ -8,12 +8,15 @@ export interface EditContextPayload {
   goal: string;
   findings: string[];
   contracts: string[];
+  rejected_options: string[];
+  open_questions: string[];
   assumptions: string[];
   files: string[];
   branch_name: string | null;
   repo_identifier: string | null;
   head_commit: string | null;
   dirty_files: string[];
+  source_session_updated_at: string | null;
   test_status: string | null;
   build_status: string | null;
 }
@@ -37,8 +40,17 @@ export function EditContextModal({
   const [summary, setSummary] = useState(existingContext?.summary ?? '');
   const [findingsText, setFindingsText] = useState(existingContext?.findings.join('\n') ?? '');
   const [contractsText, setContractsText] = useState(existingContext?.contracts.join('\n') ?? '');
+  const [rejectedOptionsText, setRejectedOptionsText] = useState(
+    (existingContext?.rejected_options ?? []).join('\n'),
+  );
+  const [openQuestionsText, setOpenQuestionsText] = useState(
+    (existingContext?.open_questions ?? []).join('\n'),
+  );
   const [assumptionsText, setAssumptionsText] = useState(
     existingContext?.assumptions.join('\n') ?? '',
+  );
+  const [sourceSessionUpdatedAt] = useState<string | null>(
+    existingContext?.source_session_updated_at ?? null,
   );
   const [branchName, setBranchName] = useState(existingContext?.branch_name ?? '');
   const [repoIdentifier, setRepoIdentifier] = useState(existingContext?.repo_identifier ?? '');
@@ -111,12 +123,15 @@ export function EditContextModal({
         summary: summary.trim(),
         findings: splitLines(findingsText),
         contracts: splitLines(contractsText),
+        rejected_options: splitLines(rejectedOptionsText),
+        open_questions: splitLines(openQuestionsText),
         assumptions: splitLines(assumptionsText),
         files: selectedFiles,
         branch_name: branchName.trim() || null,
         repo_identifier: repoIdentifier.trim() || null,
         head_commit: headCommit.trim() || null,
         dirty_files: dirtyFiles,
+        source_session_updated_at: sourceSessionUpdatedAt,
         test_status: testStatus.trim() || null,
         build_status: buildStatus.trim() || null,
       });
@@ -204,6 +219,31 @@ export function EditContextModal({
                 style={{ minHeight: 64 }}
                 value={contractsText}
                 onChange={(e) => setContractsText(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="editRejected">已排除方案及原因（每行一条）</label>
+              <textarea
+                id="editRejected"
+                className="textarea"
+                style={{ minHeight: 54 }}
+                value={rejectedOptionsText}
+                onChange={(e) => setRejectedOptionsText(e.target.value)}
+                placeholder="如：Offset 分页 — 新增记录时会出现重复行"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="editOpenQuestions">待群内讨论 / 阻塞问题（每行一条）</label>
+              <textarea
+                id="editOpenQuestions"
+                className="textarea"
+                style={{ minHeight: 54 }}
+                value={openQuestionsText}
+                onChange={(e) => setOpenQuestionsText(e.target.value)}
+                placeholder="如：末页 next_cursor 返回 null 还是空字符串？"
               />
             </div>
           </div>

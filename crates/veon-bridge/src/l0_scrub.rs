@@ -33,6 +33,8 @@ pub fn scrub_publish_context_request(
     scrub_string(&mut req.goal, &mut findings);
     scrub_vec(&mut req.findings, &mut findings);
     scrub_vec(&mut req.contracts, &mut findings);
+    scrub_vec(&mut req.rejected_options, &mut findings);
+    scrub_vec(&mut req.open_questions, &mut findings);
     scrub_vec(&mut req.assumptions, &mut findings);
     scrub_opt_string(&mut req.test_status, &mut findings);
     scrub_opt_string(&mut req.build_status, &mut findings);
@@ -53,6 +55,8 @@ pub fn scrub_context_packet_draft(
     scrub_string(&mut draft.goal, &mut findings);
     scrub_vec(&mut draft.findings, &mut findings);
     scrub_vec(&mut draft.contracts, &mut findings);
+    scrub_vec(&mut draft.rejected_options, &mut findings);
+    scrub_vec(&mut draft.open_questions, &mut findings);
     scrub_vec(&mut draft.assumptions, &mut findings);
     draft.files = filter_safe_outbound_paths(std::mem::take(&mut draft.files), workspace_root);
     draft.dirty_files =
@@ -175,6 +179,8 @@ mod tests {
                 "Header Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc1234567890"
                     .to_owned(),
             ],
+            rejected_options: vec!["Reuse sk-ant-abcdefghijklmnopqrstuvwxyz123456".to_owned()],
+            open_questions: vec!["Should we rotate AUTH_TOKEN=supersecret123456?".to_owned()],
             assumptions: vec!["AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe".to_owned()],
             files: vec![
                 "src/api.rs".to_owned(),
@@ -189,6 +195,7 @@ mod tests {
             head_commit: None,
             dirty_files: vec!["src/api.rs".to_owned(), ".env".to_owned()],
             local_session_ref: None,
+            source_session_updated_at: None,
             last_handoff_at: None,
             test_status: Some("pass AKIAIOSFODNN7EXAMPLE".to_owned()),
             build_status: Some("ok".to_owned()),
@@ -196,11 +203,14 @@ mod tests {
         };
 
         let findings = scrub_publish_context_request(&mut req, Some(dir.path()));
-        assert_eq!(findings.len(), 6);
+        assert_eq!(findings.len(), 8);
         assert!(req.summary.contains("[REDACTED_API_KEY]"));
         assert!(req.goal.contains("[REDACTED_ENV_SECRET]"));
         assert!(req.findings[1].contains("[REDACTED_GITHUB_TOKEN]"));
         assert!(req.contracts[0].contains("[REDACTED_JWT]"));
+        assert!(req.rejected_options[0].contains("[REDACTED_"));
+        assert!(!req.rejected_options[0].contains("abcdefghijklmnopqrstuvwxyz"));
+        assert!(req.open_questions[0].contains("[REDACTED_ENV_SECRET]"));
         assert!(req.assumptions[0].contains("[REDACTED_GOOGLE_KEY]"));
         assert!(
             req.test_status

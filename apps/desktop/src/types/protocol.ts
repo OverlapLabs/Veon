@@ -76,6 +76,7 @@ export type { SetProjectMemberRequest } from '../../../../crates/veon-protocol/b
 export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';
 export type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
 export type { TurnActivityEntry } from '../../../../crates/veon-protocol/bindings/TurnActivityEntry';
+export type { TurnParticipantLabel } from '../../../../crates/veon-protocol/bindings/TurnParticipantLabel';
 export type { TurnRun } from '../../../../crates/veon-protocol/bindings/TurnRun';
 export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/TurnRunStatus';
 export type { TurnStopPayload } from '../../../../crates/veon-protocol/bindings/TurnStopPayload';
@@ -169,6 +170,8 @@ export interface ContextPacketDraft {
   goal: string;
   findings: string[];
   contracts: string[];
+  rejected_options?: string[];
+  open_questions?: string[];
   assumptions: string[];
   files: string[];
   tool_name: string;
@@ -176,6 +179,7 @@ export interface ContextPacketDraft {
   repo_identifier?: string | null;
   head_commit?: string | null;
   dirty_files?: string[];
+  source_session_updated_at?: string | null;
   captured_at?: string;
   redactions: SecretFinding[];
 }
@@ -206,12 +210,15 @@ export interface MountSessionArgs {
   goal: string;
   findings: string[];
   contracts: string[];
+  rejected_options?: string[];
+  open_questions?: string[];
   assumptions: string[];
   files: string[];
   branch_name?: string | null;
   repo_identifier?: string | null;
   head_commit?: string | null;
   dirty_files?: string[];
+  source_session_updated_at?: string | null;
   test_status?: string | null;
   build_status?: string | null;
 }

@@ -1006,9 +1006,12 @@ export const veonClient = {
         goal: args.goal,
         findings: args.findings,
         contracts: args.contracts,
+        rejected_options: args.rejected_options ?? [],
+        open_questions: args.open_questions ?? [],
         assumptions: args.assumptions,
         files: args.files,
         branch_name: args.branch_name ?? null,
+        source_session_updated_at: args.source_session_updated_at ?? undefined,
       }),
     });
     return { participant, context };
