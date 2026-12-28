@@ -152,6 +152,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, subs
     Record<string, Record<string, ContextStalenessReport>>
   >({});
   const [localSessions, setLocalSessions] = useState<DiscoveredSession[]>([]);
+  const sessionScan = useRef(0);
   const [cliStatuses, setCliStatuses] = useState<AdapterCliStatus[]>([]);
   const [discovering, setDiscovering] = useState(false);
   const [toast, setToast] = useState<{ kind: 'error' | 'success' | 'info'; message: string } | null>(
@@ -507,18 +508,21 @@ export function useVeonStore({ connection, connect, disconnect, activation, subs
   );
 
   const refreshLocalSessions = useCallback(async () => {
+    const request = ++sessionScan.current;
     setDiscovering(true);
     try {
       const [found, statuses] = await Promise.all([
-        veonClient.discoverLocalSessions(80),
+        veonClient.discoverLocalSessions(),
         veonClient.getAdapterCliStatuses().catch(() => [] as AdapterCliStatus[]),
       ]);
+      if (request !== sessionScan.current) return;
       setLocalSessions(found);
       setCliStatuses(statuses);
     } catch (err) {
+      if (request !== sessionScan.current) return;
       showToast('error', `扫描本地会话失败：${String(err)}`);
     } finally {
-      setDiscovering(false);
+      if (request === sessionScan.current) setDiscovering(false);
     }
   }, [showToast]);
 

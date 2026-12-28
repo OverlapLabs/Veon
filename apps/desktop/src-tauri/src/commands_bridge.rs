@@ -173,7 +173,10 @@ pub async fn discover_local_sessions(
     state: State<'_, DesktopState>,
     limit: Option<usize>,
 ) -> Result<Vec<DiscoveredSession>, String> {
-    Ok(state.registry.discover_all(limit.unwrap_or(30)).await)
+    Ok(state
+        .registry
+        .discover_all(limit.unwrap_or(usize::MAX))
+        .await)
 }
 
 #[tauri::command]
