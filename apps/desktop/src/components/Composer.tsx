@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { useDisclosure } from '../utils/useDisclosure';
 import { RoundTools } from './RoundTools';
-import { cancelReply, replyOptions } from '../utils/reply';
+import { cancelReply, replyOptions, shortAnswer, type singleQuestion } from '../utils/reply';
 import { computeComposerIntent } from '../utils/composerIntent';
 import { editMentionDraft, selectedMentionIds } from '../utils/draftMentions';
 import type { RoomDraft } from '../store/useVeonStore';
@@ -59,6 +59,7 @@ interface PendingMention {
 
 interface ComposerProps {
   snapshot: RoomSnapshotPayload;
+  answerCandidate: ReturnType<typeof singleQuestion>;
   streaming: StreamingTurnState | null;
   currentUserId: string;
   decisionTarget: string;
@@ -171,6 +172,7 @@ function computeMentionInsertion(
 
 export function Composer({
   snapshot,
+  answerCandidate,
   streaming,
   currentUserId,
   decisionTarget,
@@ -227,6 +229,11 @@ export function Composer({
   );
   const { isSpeaking, hasActiveLiveAgent } = intent;
   const reply = draft.replyTarget;
+  const inferred = !isSpeaking && shortAnswer(draft, answerCandidate);
+  const quote = reply ?? (inferred ? {
+    senderName: inferred.sender.display_name, seq: inferred.message.seq, excerpt: inferred.question.content,
+    question: { seq: inferred.question.seq, text: inferred.question.content },
+  } : null);
   const replies = useMemo(() => {
     if (!reply || !participants.some((p) => p.id === reply.senderId && p.kind === 'agent' && p.status === 'live')) return [];
     return replyOptions(reply.question?.text ?? reply.excerpt);
@@ -392,10 +399,13 @@ export function Composer({
   }, [popoverOpen]);
 
   const updateText = useCallback((value: string, caret: number, inserted?: { start: number; people: ParticipantSummary[] }) => {
-    const next = editMentionDraft(draftRef.current, value, caret, inserted);
+    const current = draftRef.current;
+    const answerCandidateId = !current.text && !current.replyTarget && !current.attachments.length
+      ? answerCandidate?.message.id : current.answerCandidateId;
+    const next = { ...editMentionDraft(current, value, caret, inserted), answerCandidateId };
     draftRef.current = { ...draftRef.current, ...next };
     onUpdateDraft(room.id, (cur) => ({ ...cur, ...next }));
-  }, [onUpdateDraft, room.id]);
+  }, [onUpdateDraft, room.id, answerCandidate?.message.id]);
 
   // Insert newly invited or drawer-triggered @mentions cleanly into the active room's draft.
   useEffect(() => {
@@ -590,7 +600,7 @@ export function Composer({
     await onStopTurn({ participantId: current.participant_id, turnRunId: 'turn_run_id' in current ? current.turn_run_id : current.id });
   };
 
-  const submitDraft = async (mode: 'plain' | 'discuss' | 'interrupt_and_ask') => {
+  const submitDraft = async (mode: 'plain' | 'answer' | 'discuss' | 'interrupt_and_ask') => {
     if (busy || processingImages || isArchived || bareReply) return;
     const targetRoomId = room.id;
     const curDraft = draftRef.current;
@@ -608,7 +618,10 @@ export function Composer({
     setBusy(true);
     try {
       const resolvedIds = selectedMentionIds(curDraft, participants, targetRoomId);
-      const replyToSeq = curDraft.replyTarget?.seq ?? null;
+      const implicit = mode === 'answer' && shortAnswer(curDraft, answerCandidate);
+      if (mode === 'answer' && !implicit) throw new Error('原问题已变化，请重新核对');
+      if (implicit) resolvedIds.push(implicit.sender.id);
+      const replyToSeq = curDraft.replyTarget?.seq ?? (implicit ? implicit.message.seq : null);
       if (mode === 'interrupt_and_ask') await stopCurrent();
       await onSendMessage(trimmed, resolvedIds, curDraft.attachments, replyToSeq);
       onClearDraft(targetRoomId, curDraft);
@@ -636,13 +649,7 @@ export function Composer({
     }
   };
 
-  const submit = async () => {
-    if (intent.primary.kind === 'send_and_discuss') {
-      await submitDraft('discuss');
-    } else {
-      await submitDraft('plain');
-    }
-  };
+  const submit = () => submitDraft(inferred ? 'answer' : 'plain');
 
   const stop = async (advance: boolean) => {
     if (aligning || busy) return;
@@ -818,16 +825,16 @@ export function Composer({
 
   const disabled = busy || processingImages || aligning;
   const sendActions = [
-    ...(intent.showSecondaryPlainSend ? [{ title: '仅发送', icon: ArrowUp, run: () => submitDraft('plain') }] : []),
-    ...(intent.showSecondaryDiscussSend ? [{ title: '发送并讨论', icon: Play, run: () => submitDraft('discuss') }] : []),
+    ...(inferred ? [{ title: '仅发送', icon: ArrowUp, run: () => submitDraft('plain') }] : []),
+    ...(!inferred && intent.showSecondaryDiscussSend ? [{ title: '发送并讨论', icon: Play, run: () => submitDraft('discuss') }] : []),
     ...(intent.showInterruptAndAsk ? [{ title: '打断并追问', icon: Zap, run: () => submitDraft('interrupt_and_ask') }] : []),
     ...(intent.canHandOffToNext ? [{ title: '让下一位回答', icon: SkipForward, run: () => stop(true) }] : []),
     ...(isSpeaking && canSubmit ? [{ title: '停止发言', icon: Square, run: () => stop(false) }] : []),
   ];
   const sending = busy ? '发送中' : processingImages ? '图片处理中'
-    : reply && intent.primary.kind === 'send_mentions' && intent.primary.agentCount === 1 ? '发送回复'
+    : inferred || (reply && intent.primary.kind === 'send_mentions' && intent.primary.agentCount === 1) ? '发送回复'
     : intent.primary.label;
-  const plain = intent.primary.kind === 'send_only';
+  const plain = intent.primary.kind === 'send_only' && !inferred;
   let runningIndex = 0;
 
   return (
@@ -1026,13 +1033,13 @@ export function Composer({
           </div>
         )}
 
-        {draft.replyTarget && (
+        {quote && (
           <div className="composer-reply-banner" role="status">
             <CornerUpLeft size={13} aria-hidden />
-            <span className="composer-reply-banner-text" title={reply?.question?.text ?? reply?.excerpt}>
-              <strong>回复 @{draft.replyTarget.senderName}</strong>
-              <span className="composer-reply-seq">#{reply?.question?.seq ?? draft.replyTarget.seq}</span>
-              <span className="composer-reply-excerpt">{draft.replyTarget.excerpt}</span>
+            <span className="composer-reply-banner-text" title={quote.question?.text ?? quote.excerpt}>
+              <strong>回复 @{quote.senderName}</strong>
+              <span className="composer-reply-seq">#{quote.question?.seq ?? quote.seq}</span>
+              <span className="composer-reply-excerpt">{quote.excerpt}</span>
             </span>
             {reply?.saved && <small>已保留草稿</small>}
             <button
@@ -1041,7 +1048,7 @@ export function Composer({
               aria-label={reply?.saved ? '取消回复并恢复草稿' : '取消关联回复'}
               title={reply?.saved ? '取消回复并恢复草稿' : '取消关联回复'}
               disabled={busy}
-              onClick={() => onUpdateDraft(room.id, cancelReply)}
+              onClick={() => onUpdateDraft(room.id, inferred ? { answerCandidateId: undefined } : cancelReply)}
             >
               <X size={13} />
             </button>
@@ -1098,7 +1105,7 @@ export function Composer({
               isSpeaking
                 ? '输入补充信息（不打断），或点击「打断并追问」…'
                 : hasActiveLiveAgent
-                  ? '输入需求后直接「发送并讨论」，或 @指定 Agent 按序回答'
+                  ? '发消息，@ Agent 让它回答'
                   : '发消息，@ 成员或 Agent'
             }
           />

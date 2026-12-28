@@ -89,6 +89,7 @@ export interface ReplyTarget {
 
 export interface RoomDraft extends MentionDraft {
   attachments: MessageAttachment[];
+  answerCandidateId?: string;
   replyTarget?: ReplyTarget | null;
 }
 

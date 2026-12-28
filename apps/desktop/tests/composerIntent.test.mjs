@@ -34,15 +34,15 @@ function makeSnapshot(overrides = {}) {
   };
 }
 
-test('draft without mentions defaults to send_and_discuss with plain send secondary', () => {
+test('ordinary group chat never starts agents unless the author opts into discussion', () => {
   const plan = computeComposerIntent(
     makeSnapshot(),
     { text: '请帮我核对分页接口兼容性', explicitMentions: [], attachments: [] },
     null,
   );
-  assert.equal(plan.primary.kind, 'send_and_discuss');
-  assert.equal(plan.primary.label, '发送并讨论');
-  assert.equal(plan.showSecondaryPlainSend, true);
+  assert.equal(plan.primary.kind, 'send_only');
+  assert.equal(plan.primary.label, '发送消息');
+  assert.equal(plan.showSecondaryDiscussSend, true);
 });
 
 test('empty draft offers start or continue discussion dynamically', () => {

@@ -1,5 +1,33 @@
 import type { RoomDraft } from '../store/useVeonStore';
-import type { ParticipantSummary, RoomMessage } from '../types/protocol';
+import type { AttentionItem } from './attention';
+import type { ParticipantSummary, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
+import { latestBoundary } from './round.ts';
+
+export function singleQuestion(
+  snapshot: RoomSnapshotPayload, items: AttentionItem[], selectedAgentId: string | null,
+) {
+  const questions = items.filter((i) => i.kind === 'awaiting_reply');
+  if (questions.length !== 1 || snapshot.room.state === 'agent_speaking' || snapshot.room.state === 'archived') return;
+  const { message, question = message, sender } = questions[0];
+  if (!message || !question || !sender || sender.status !== 'live' || sender.kind !== 'agent'
+    || sender.capability_mode !== 'active' || (selectedAgentId && selectedAgentId !== sender.id)
+    || snapshot.messages.at(-1)?.id !== message.id || message.seq <= (latestBoundary(snapshot.checkpoints)?.boundary_seq ?? 0)
+    || (snapshot.latest_seq ?? 0) > message.seq) return;
+  return { message, question, sender };
+}
+
+// Only start an implicit reply on a fresh draft, with a visible, unambiguous
+// answer. A new arrival must never retarget something already being written.
+export function shortAnswer(draft: RoomDraft, candidate: ReturnType<typeof singleQuestion>) {
+  if (!candidate || draft.answerCandidateId !== candidate.message.id
+    || draft.replyTarget || draft.attachments.length || draft.explicitMentions.length) return;
+  const text = draft.text.trim();
+  if (text.length > 80 || /[@?？\n]/.test(text)) return;
+  const known = /^(?:可以|不可以|好[的啊]?|行|不行|同意|不同意|没问题|确认|是的?|不是|对[的]?|不对|需要|不需要|需要调整|不用|要|不要|没错|yes|no|ok(?:ay)?)[!！.。\s]*$/i;
+  const comparable = (s: string) => s.replace(/[!！.。\s]+$/, '');
+  if (known.test(text) || replyOptions(candidate.question.content).some((option) =>
+    comparable(option.text) === comparable(text) || option.label === comparable(text))) return candidate;
+}
 
 export interface ReplyOption { label: string; text: string }
 

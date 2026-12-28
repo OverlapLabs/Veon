@@ -5,10 +5,16 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { button, workspace } from './workspace.mjs';
 
 // A disposable bridge drives the real room actor without launching a local tool.
-async function discussion(t) {
+async function discussion(t, withPeer = false) {
   const { api, apiUrl, path, snapshot, login } = await workspace(t);
   const room_id = path.split('/').at(-1);
   const device_id = crypto.randomUUID();
+  if (withPeer) {
+    const peer = await api('lin', path + '/participants', {
+      display_name: '后端', adapter_kind: 'codex', device_id, capability_mode: 'active', status: 'live',
+    });
+    await api('lin', path + '/context', { participant_id: peer.id, summary: '后端服务', goal: '确认分页协议' });
+  }
   const agent = await api('lin', path + '/participants', {
     display_name: '前端', adapter_kind: 'codex', device_id, capability_mode: 'active', status: 'live',
   });
@@ -40,6 +46,48 @@ async function discussion(t) {
   };
   return { page, input, ask, snapshot, login, api, path, send, room_id, turns };
 }
+
+test('only a fresh short answer to the sole latest question targets that agent', async (t) => {
+  const { page, ask, input, turns, snapshot } = await discussion(t, true);
+  const finish = await ask();
+  await input.fill('可以。');
+  finish('@周明 末页返回 null 可以吗？');
+  await page.getByTitle('展开我的待办').waitFor();
+  assert.equal(await page.locator('.composer-reply-banner').count(), 0, 'existing drafts stay ordinary');
+  await input.fill('');
+  await input.fill('可以。');
+  await page.locator('.composer-reply-banner').filter({hasText:'回复 @前端'}).waitFor();
+  await button(page, '取消关联回复').click();
+  assert.equal(await input.inputValue(), '可以。');
+  await button(page, '发送消息').waitFor();
+  await input.fill('');
+  await input.fill('我先查日志');
+  assert.equal(await page.locator('.composer-reply-banner').count(), 0);
+  await input.fill('可以。');
+  await button(page, '发送回复').waitFor();
+  assert.equal(await page.locator('.turn-activity-pill').count(), 0);
+  const question = (await snapshot()).messages.at(-1);
+  await input.press('Enter');
+  for (let i=0; i<100 && !turns.length; i++) await wait(40);
+  assert.equal(turns.length, 1);
+  const next = turns[0];
+  assert.equal(next.participant_id, question.sender_participant_id);
+  assert.equal(next.discussion_messages.at(-1).reply_to_seq, question.seq);
+  assert.equal(next.quoted_messages[0].content, question.content);
+});
+
+test('an ordinary message stays in chat with live agents, while discussion is explicit', async (t) => {
+  const { page, input, turns, snapshot } = await discussion(t, true);
+  await input.fill('大家好');
+  await input.press('Enter');
+  await page.getByRole('article').filter({hasText:'大家好'}).waitFor();
+  assert.equal((await snapshot()).active_turn, null);
+  await input.fill('一起看一下');
+  await button(page, '更多发送方式').click();
+  await button(page, '发送并讨论').click();
+  for (let i=0; i<100 && !turns.length; i++) await wait(40);
+  assert.equal(turns.length, 1);
+});
 
 test('a fresh login can answer a question outside the loaded page and it stays answered', async (t) => {
   const { page, ask, login, api, path, send, room_id } = await discussion(t);
@@ -145,8 +193,7 @@ test('narrow rooms combine progress and questions, a reply resolves just its sou
   second('@周明 末页如何处理？');
   await pill.filter({hasText:'等你回答 · 2'}).waitFor();
   await input.fill('先同步计划');
-  await button(page, '更多发送方式').click();
-  await button(page, '仅发送').click();
+  await button(page, '发送消息').click();
   await pill.click();
   await page.locator('.activity-inbox-main').filter({ hasText: '兼容旧版' }).click();
   await page.locator('.composer-reply-banner').waitFor();

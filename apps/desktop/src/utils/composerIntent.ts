@@ -9,7 +9,6 @@ import { canResumeDiscussion } from './round.ts';
 export type ComposerPrimaryAction =
   | { kind: 'discuss'; label: string; continuing: boolean }
   | { kind: 'send_mentions'; label: string; agentCount: number }
-  | { kind: 'send_and_discuss'; label: string; continuing: boolean }
   | { kind: 'send_only'; label: string }
   | { kind: 'supplement'; label: string };
 
@@ -22,7 +21,6 @@ export interface ComposerIntentPlan {
   mentionedHumans: ParticipantSummary[];
   speakerOrderNames: string[];
   primary: ComposerPrimaryAction;
-  showSecondaryPlainSend: boolean;
   showSecondaryDiscussSend: boolean;
   showInterruptAndAsk: boolean;
   canHandOffToNext: boolean;
@@ -124,7 +122,7 @@ export function computeComposerIntent(
 
   const base = {
     hasDraft, isSpeaking, hasActiveLiveAgent, continuing, mentionedLiveAgents, mentionedHumans, speakerOrderNames,
-    showSecondaryPlainSend: false, showSecondaryDiscussSend: false, showInterruptAndAsk: false,
+    showSecondaryDiscussSend: false, showInterruptAndAsk: false,
     canHandOffToNext, nextSpeakerName,
   };
   if (isSpeaking) return {
@@ -140,11 +138,9 @@ export function computeComposerIntent(
       label: mentionedLiveAgents.length > 1 ? '发送并依次回答' : '发送并讨论',
     },
   };
-  if (hasDraft && !orderedMentions.length && !draft.replyTarget && hasActiveLiveAgent) return {
-    ...base, primary: { kind: 'send_and_discuss', label: '发送并讨论', continuing }, showSecondaryPlainSend: true,
-  };
   return {
     ...base, primary: { kind: 'send_only', label: '发送消息' },
-    showSecondaryDiscussSend: hasActiveLiveAgent && mentionedHumans.length > 0,
+    showSecondaryDiscussSend: hasDraft && hasActiveLiveAgent && !draft.replyTarget
+      && (!orderedMentions.length || mentionedHumans.length > 0),
   };
 }

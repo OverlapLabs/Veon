@@ -25,7 +25,7 @@ import {
   saveDismissedAttentionKeys,
   type AttentionItem,
 } from './utils/attention';
-import { beginReply } from './utils/reply';
+import { beginReply, shortAnswer, singleQuestion } from './utils/reply';
 import { originalQuestion } from './utils/replyInbox';
 import { decisionSourceText, messageSources } from './utils/takeaway';
 import { localSessionBindings, sessionKey } from './utils/sessionTree';
@@ -203,6 +203,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       ),
     [activeSnapshot?.participants, currentUser?.user_id],
   );
+
+  const answerCandidate = activeSnapshot && !store.activeStreaming
+    ? singleQuestion(activeSnapshot, activeAttentionItems, selectedAgentId) : undefined;
 
   const dismissAttention = useCallback((key: string) => {
     setDismissedAttentionKeys((prev) => {
@@ -512,7 +515,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onOpenFeedback={setExecutionFeedback}
                   attention={{
                     items: activeAttentionItems,
-                    editingReplyId: store.activeDraft.replyTarget?.messageId,
+                    editingReplyId: store.activeDraft.replyTarget?.messageId
+                      ?? shortAnswer(store.activeDraft, answerCandidate)?.message.id,
                     teammates: roomTeammates,
                     onDismiss: dismissAttention,
                     onTransfer: transferQuestion,
@@ -540,6 +544,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
 
                 <Composer
                   snapshot={activeSnapshot}
+                  answerCandidate={answerCandidate}
                   mountedSessionKeys={mountedSessionKeys}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
