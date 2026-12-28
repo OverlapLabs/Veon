@@ -25,6 +25,7 @@ import {
   saveDismissedAttentionKeys,
   type AttentionItem,
 } from './utils/attention';
+import { beginReply } from './utils/reply';
 import { decisionSourceText, messageSources } from './utils/takeaway';
 import { localSessionBindings, sessionKey } from './utils/sessionTree';
 import { useVeonStore } from './store/useVeonStore';
@@ -240,37 +241,19 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     });
   };
 
-  const handleReplyToMessage = (agent: ParticipantSummary, msg?: RoomMessage) => {
-    if (activeSnapshot && msg) {
-      store.updateRoomDraft(activeSnapshot.room.id, {
-        replyTarget: {
-          messageId: msg.id,
-          seq: msg.seq,
-          senderId: agent.id,
-          senderName: agent.display_name,
-          excerpt: msg.content.replace(/\s+/g, ' ').trim().slice(0, 80),
-        },
-      });
-    }
-    triggerMentionInsert([agent]);
-  };
-
-  const handleAttentionReply = (item: AttentionItem) => {
-    if (item.sender) {
-      handleReplyToMessage(item.sender, item.message);
+  const handleReplyToMessage = (sender?: ParticipantSummary, msg?: RoomMessage) => {
+    if (!activeSnapshot) return;
+    if (!msg) {
+      if (sender) triggerMentionInsert([sender]);
       return;
     }
-    if (activeSnapshot && item.message) {
-      store.updateRoomDraft(activeSnapshot.room.id, {
-        replyTarget: {
-          messageId: item.message.id,
-          seq: item.message.seq,
-          senderId: item.message.sender_participant_id ?? '',
-          senderName: item.title,
-          excerpt: item.detail,
-        },
-      });
+    if (store.activeDraft.replyTarget) {
+      if (store.activeDraft.replyTarget.messageId !== msg.id) {
+        store.showToast('info', '请先发送或取消当前回复');
+      }
+      return;
     }
+    store.updateRoomDraft(activeSnapshot.room.id, (current) => beginReply(current, msg, sender));
   };
 
   const transferQuestion = async (item: AttentionItem, teammate: ParticipantSummary) => {
@@ -521,11 +504,12 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onOpenFeedback={setExecutionFeedback}
                   attention={{
                     items: activeAttentionItems,
+                    editingReplyId: store.activeDraft.replyTarget?.messageId,
                     teammates: roomTeammates,
                     onDismiss: dismissAttention,
                     onTransfer: transferQuestion,
                     onSelect: (item) => {
-                      if (item.kind === 'awaiting_reply') handleAttentionReply(item);
+                      if (item.kind === 'awaiting_reply') handleReplyToMessage(item.sender, item.message);
                       else if (item.kind === 'awaiting_cosign' && item.decision) {
                         setDraftModalSeed({ roomId: item.roomId, existingDecision: item.decision });
                       } else openDecisions(item.decision?.id, item.kind === 'awaiting_review', item.participantId);

@@ -97,3 +97,22 @@ test('narrow rooms combine progress and questions, a reply resolves just its sou
   const { messages } = await snapshot();
   assert.equal(messages.at(-1).reply_to_seq, messages.find((m) => m.content.includes('兼容旧版')).seq);
 });
+
+test('a suggested answer only fills a reply and restores the original draft after sending', async (t) => {
+  const { page, input, ask, snapshot } = await discussion(t);
+  const finish = await ask();
+  finish('@周明 末页返回 null 可以吗？');
+  await page.getByText('提到你', {exact:true}).waitFor();
+  await input.fill('准备另开话题');
+  await button(page.getByRole('log'), '回复').click();
+  await button(page, '可以').click();
+  assert.equal(await page.locator('.turn-activity-pill').count(), 0);
+  assert.equal(await input.inputValue(), '@前端 可以。');
+  assert.ok(!(await snapshot()).messages.at(-1).content.includes('可以。'));
+  await input.press('Control+Enter');
+  await page.getByText('可以。', { exact:false }).first().waitFor();
+  assert.equal(await input.inputValue(), '准备另开话题');
+  const { messages } = await snapshot();
+  assert.equal(messages.at(-1).content, '@前端 可以。');
+  assert.equal(messages.at(-1).reply_to_seq, messages.at(-2).seq);
+});

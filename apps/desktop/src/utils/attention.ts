@@ -118,7 +118,8 @@ export function computeRoomAttention(
       if (dismissedKeys?.has(key)) continue;
       const sender = participantById.get(message.sender_participant_id ?? '');
       items.push({
-        key, kind: 'awaiting_reply', dismissible: true, badge: '等你回答',
+        key, kind: 'awaiting_reply', dismissible: true,
+        badge: /[?？]|请确认|请补充|请协助|请回复/.test(message.content) ? '等你回答' : '提到我',
         title: (sender?.display_name ?? '成员') + ' · #' + message.seq,
         detail: excerptLine(message.content), roomId: room.id, message, sender,
       });

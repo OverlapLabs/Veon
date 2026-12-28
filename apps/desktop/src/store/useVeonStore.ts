@@ -82,6 +82,7 @@ export interface ReplyTarget {
   senderId: string;
   senderName: string;
   excerpt: string;
+  saved?: Omit<RoomDraft, 'replyTarget'>;
 }
 
 export interface RoomDraft extends MentionDraft {
@@ -607,6 +608,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     setDraftsByRoom((prev) => {
       // The user may have started a new draft while the send was awaiting a response.
       if (prev[roomId] !== sent) return prev;
+      if (sent.replyTarget?.saved) return { ...prev, [roomId]: sent.replyTarget.saved };
       const copy = { ...prev };
       delete copy[roomId];
       return copy;

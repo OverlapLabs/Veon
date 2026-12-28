@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { beginReply, cancelReply, replyOptions } from '../src/utils/reply.ts';
+
+test('only explicit short questions get suggestions and option text never injects a mention', () => {
+  const options = (s) => replyOptions(s).map((o) => o.text);
+  assert.deepEqual(options('@周明 末页返回 null 可以吗？'), ['可以。', '需要调整。']);
+  assert.deepEqual(options('是否需要保留兼容层？'), ['需要。', '不需要。']);
+  assert.deepEqual(options('选哪个？\nA. @人名\nB. 方案二'), ['我选 A。', '我选 B。']);
+  assert.deepEqual(options('用「游标」还是「页码」？'), ['选「游标」。', '选「页码」。']);
+  for (const s of ['多选？\nA. iOS\nB. Web', '是否需要缓存？谁负责？', '这是什么？',
+    '如何处理？', '说明\nA. 日志\nB. 版本', '> 可以吗？', '选哪个？\nA. first\nC. gap']) {
+    assert.deepEqual(options(s), []);
+  }
+});
+
+test('a reply isolates the existing draft, attachments and mentions, and cancel restores them unchanged', () => {
+  const draft = { text:'@小周 计划', attachments:[{file_name:'plan.png'}], explicitMentions:[{id:'z',label:'@小周',start:0}] };
+  const msg = { id:'m', seq:4, sender_participant_id:'a', content:'需要确认' };
+  const sender = { id:'a', display_name:'后端' };
+  const reply = beginReply(draft, msg, sender);
+  assert.equal(reply.text, '@后端 ');
+  assert.deepEqual(reply.attachments, []);
+  assert.deepEqual(reply.explicitMentions, [{id:'a',label:'@后端',start:0}]);
+  assert.deepEqual(cancelReply(reply), draft);
+  assert.equal(beginReply(reply, {...msg,seq:5},sender), reply);
+  const empty = {text:'',attachments:[],explicitMentions:[]};
+  assert.equal(cancelReply(beginReply(empty, msg, sender)).text, '');
+});

@@ -5,6 +5,7 @@ import type { AttentionItem } from '../utils/attention';
 
 export interface RoomAttention {
   items: AttentionItem[];
+  editingReplyId?: string;
   teammates: ParticipantSummary[];
   onSelect: (item: AttentionItem) => void;
   onTransfer: (item: AttentionItem, teammate: ParticipantSummary) => Promise<void>;

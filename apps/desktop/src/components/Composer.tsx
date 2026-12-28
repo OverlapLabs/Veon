@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useDisclosure } from '../utils/useDisclosure';
 import { RoundTools } from './RoundTools';
+import { cancelReply, replyOptions } from '../utils/reply';
 import { computeComposerIntent } from '../utils/composerIntent';
 import { editMentionDraft, selectedMentionIds } from '../utils/draftMentions';
 import type { RoomDraft } from '../store/useVeonStore';
@@ -225,6 +226,13 @@ export function Composer({
     [snapshot, draft, streaming],
   );
   const { isSpeaking, hasActiveLiveAgent } = intent;
+  const reply = draft.replyTarget;
+  const replies = useMemo(() => {
+    if (!reply || !participants.some((p) => p.id === reply.senderId && p.kind === 'agent' && p.status === 'live')) return [];
+    const original = snapshot.messages.find((m) => m.id === reply.messageId && !m.is_interrupted);
+    return original ? replyOptions(original.content) : [];
+  }, [reply, participants, snapshot.messages]);
+  const bareReply = !!reply && text.trim() === '@' + reply.senderName && !attachments.length;
 
   const roomAgents = useMemo(
     () => participants.filter((p) => p.kind === 'agent' && p.status !== 'detached'),
@@ -300,6 +308,10 @@ export function Composer({
       el.setSelectionRange(clamped, clamped);
     });
   }, []);
+
+  useEffect(() => {
+    if (reply) focusAndPlaceCaret(draftRef.current.text.length);
+  }, [reply, focusAndPlaceCaret]);
 
   // Reset transient popover/drag state on room switch while preserving each room's stored draft.
   useEffect(() => {
@@ -398,14 +410,6 @@ export function Composer({
       return;
     }
 
-    const current = draftRef.current;
-    if (current.replyTarget && validParticipants.length === 1
-      && current.replyTarget.senderId === validParticipants[0].id
-      && current.explicitMentions.some((tag) => tag.id === validParticipants[0].id)) {
-      focusAndPlaceCaret(current.text.length);
-      onConsumePendingMention();
-      return;
-    }
     const tags = validParticipants.map((p) => `@${p.display_name}`).join(' ');
     const prev = draftRef.current.text;
     const el = textareaRef.current;
@@ -588,7 +592,7 @@ export function Composer({
   };
 
   const submitDraft = async (mode: 'plain' | 'discuss' | 'interrupt_and_ask') => {
-    if (busy || processingImages || isArchived) return;
+    if (busy || processingImages || isArchived || bareReply) return;
     const targetRoomId = room.id;
     const curDraft = draftRef.current;
     const trimmed = curDraft.text.trim();
@@ -797,7 +801,7 @@ export function Composer({
     );
   }
 
-  const canSubmit = intent.hasDraft;
+  const canSubmit = intent.hasDraft && !bareReply;
   const continuing = intent.continuing;
   const alignLabel = aligning ? '启动中…' : continuing ? '继续讨论' : '发起讨论';
   const align = async () => {
@@ -821,7 +825,9 @@ export function Composer({
     ...(intent.canHandOffToNext ? [{ title: '让下一位回答', icon: SkipForward, run: () => stop(true) }] : []),
     ...(isSpeaking && canSubmit ? [{ title: '停止发言', icon: Square, run: () => stop(false) }] : []),
   ];
-  const sending = busy ? '发送中' : processingImages ? '图片处理中' : intent.primary.label;
+  const sending = busy ? '发送中' : processingImages ? '图片处理中'
+    : reply && intent.primary.kind === 'send_mentions' && intent.primary.agentCount === 1 ? '发送回复'
+    : intent.primary.label;
   const plain = intent.primary.kind === 'send_only';
   let runningIndex = 0;
 
@@ -1029,15 +1035,31 @@ export function Composer({
               <span className="composer-reply-seq">#{draft.replyTarget.seq}</span>
               <span className="composer-reply-excerpt">{draft.replyTarget.excerpt}</span>
             </span>
+            {reply?.saved && <small>已保留草稿</small>}
             <button
               type="button"
               className="icon-btn"
-              aria-label="取消关联回复"
-              title="取消关联原问题"
-              onClick={() => onUpdateDraft(room.id, (cur) => ({ ...cur, replyTarget: null }))}
+              aria-label={reply?.saved ? '取消回复并恢复草稿' : '取消关联回复'}
+              title={reply?.saved ? '取消回复并恢复草稿' : '取消关联回复'}
+              disabled={busy}
+              onClick={() => onUpdateDraft(room.id, cancelReply)}
             >
               <X size={13} />
             </button>
+          </div>
+        )}
+
+        {bareReply && replies.length > 0 && (
+          <div className="reply-options" role="group" aria-label="填入回复草稿">
+            {replies.map((option) => (
+              <button type="button" key={option.label} className="btn btn-secondary btn-sm"
+                title={'填入回复 · ' + option.label}
+                onClick={() => {
+                  const next = text.trimEnd() + ' ' + option.text;
+                  updateText(next, next.length);
+                  focusAndPlaceCaret(next.length);
+                }}><span>{option.label}</span></button>
+            ))}
           </div>
         )}
 

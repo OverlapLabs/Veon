@@ -890,8 +890,11 @@ export function MessageFeed({
 
   const pendingReplies = useMemo(() => new Set(attention.items.flatMap((item) =>
     item.message ? [item.message.id] : [])), [attention.items]);
+  const inbox = attention.editingReplyId
+    ? { ...attention, items: attention.items.filter((item) => item.message?.id !== attention.editingReplyId) }
+    : attention;
   const hasWorkingFloat = !selectedIds && (
-    streamingTurns.length > 0 || allQueuedTurns.length > 0 || attention.items.length > 0
+    streamingTurns.length > 0 || allQueuedTurns.length > 0 || inbox.items.length > 0
   );
   // Revealing a sealed round is a reading action, not a new incoming message.
   const lastVisibleMessage = history.current.at(-1);
@@ -1737,7 +1740,7 @@ export function MessageFeed({
               key={room.id}
               streaming={streamingTurns}
               queued={allQueuedTurns}
-              attention={attention}
+              attention={inbox}
               participants={participants}
               selectedAgentId={selectedAgentId}
               stoppingKeys={stoppingKeys}
