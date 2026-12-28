@@ -70,6 +70,7 @@ interface InviteAgentModalProps {
   discovering: boolean;
   defaultAttachMode: SessionAttachMode;
   initialSession?: DiscoveredSession | null;
+  initialQuery?: string;
   onRefreshSessions: () => void;
   onConfigureCliPath: (
     adapterKind: AdapterKind,
@@ -90,15 +91,19 @@ export function InviteAgentModal({
   discovering,
   defaultAttachMode,
   initialSession,
+  initialQuery,
   onRefreshSessions,
   onConfigureCliPath,
   onMountBatch,
   onClose,
   onMounted,
 }: InviteAgentModalProps) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [activeAdapter, setActiveAdapter] = useState<AdapterKind | 'all'>('all');
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [collapsedMatches, setCollapsedMatches] = useState<Record<string, boolean>>({});
+  const searchInput = useRef<HTMLInputElement>(null);
+  const tree = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<SelectedInviteItem[]>([]);
   const [manualMode, setManualMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -124,15 +129,20 @@ export function InviteAgentModal({
     return names;
   }, [participants, selected]);
 
-  const agentGroups = useMemo(
-    () => groupSessionsByAgentAndProject(localSessions, { query }),
-    [localSessions, query],
+  const allGroups = useMemo(() => groupSessionsByAgentAndProject(localSessions), [localSessions]);
+  const search = query.trim();
+  const matches = useMemo(
+    () => search ? groupSessionsByAgentAndProject(localSessions, { query: search }) : allGroups,
+    [allGroups, localSessions, search],
   );
+  const matchCount = matches.reduce((sum, g) => sum + g.totalCount, 0);
+  const currentGroup = allGroups.find((g) => g.adapterKind === activeAdapter);
+  const currentAdapter = currentGroup?.adapterKind ?? 'all';
+  const visibleGroups = currentAdapter === 'all' ? matches : matches.filter((g) => g.adapterKind === currentAdapter);
 
-  const visibleGroups = useMemo(() => {
-    if (activeAdapter === 'all') return agentGroups;
-    return agentGroups.filter((g) => g.adapterKind === activeAdapter);
-  }, [agentGroups, activeAdapter]);
+  useEffect(() => {
+    if (tree.current) tree.current.scrollTop = 0;
+  }, [search, currentAdapter]);
 
   const cliByAdapter = useMemo(
     () => new Map(cliStatuses.map((status) => [status.adapter_kind, status])),
@@ -268,7 +278,14 @@ export function InviteAgentModal({
   };
 
   const toggleProjectCollapse = (collapseKey: string) => {
-    setCollapsedProjects((prev) => ({ ...prev, [collapseKey]: !prev[collapseKey] }));
+    const setCollapsed = search ? setCollapsedMatches : setCollapsedProjects;
+    setCollapsed((prev) => ({ ...prev, [collapseKey]: !prev[collapseKey] }));
+  };
+
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    setCollapsedMatches({});
+    if (!value) searchInput.current?.focus();
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -517,12 +534,27 @@ export function InviteAgentModal({
                 <div className="search-box" style={{ flex: 1 }}>
                   <Search size={14} />
                   <input
+                    ref={searchInput}
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => changeQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === 'Enter') e.preventDefault();
+                      if (e.key === 'Escape' && query) {
+                        e.stopPropagation();
+                        changeQuery('');
+                      }
+                    }}
                     placeholder="搜索项目或会话"
                     aria-label="搜索项目或会话"
                     autoFocus
                   />
+                  {query && (
+                    <button type="button" className="icon-btn" aria-label="清空会话搜索"
+                      title="清空会话搜索 (Esc)" onClick={() => changeQuery('')}>
+                      <X size={14} />
+                    </button>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -540,50 +572,54 @@ export function InviteAgentModal({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={activeAdapter === 'all'}
-                  className={`agent-seg${activeAdapter === 'all' ? ' active' : ''}`}
+                  aria-selected={currentAdapter === 'all'}
+                  className={`agent-seg${currentAdapter === 'all' ? ' active' : ''}`}
                   onClick={() => setActiveAdapter('all')}
                 >
                   <span>全部</span>
-                  <span className="seg-count">
-                    {agentGroups.reduce((sum, g) => sum + g.totalCount, 0)}
-                  </span>
+                  <span className="seg-count">{matchCount}</span>
                 </button>
-                {agentGroups.map((g) => (
+                {allGroups.map((g) => (
                   <button
                     key={g.adapterKind}
                     type="button"
                     role="tab"
-                    aria-selected={activeAdapter === g.adapterKind}
-                    className={`agent-seg${activeAdapter === g.adapterKind ? ' active' : ''}`}
+                    aria-selected={currentAdapter === g.adapterKind}
+                    className={`agent-seg${currentAdapter === g.adapterKind ? ' active' : ''}`}
                     onClick={() => setActiveAdapter(g.adapterKind)}
                   >
                     <Avatar name={g.label} kind="agent" adapterKind={g.adapterKind} size={16} round />
                     <span>{g.label}</span>
-                    <span className="seg-count">{g.totalCount}</span>
+                    <span className="seg-count">
+                      {matches.find((match) => match.adapterKind === g.adapterKind)?.totalCount ?? 0}
+                    </span>
                   </button>
                 ))}
               </div>
 
-              <div className="picker-tree-scroll">
+              <div className="picker-tree-scroll" ref={tree} aria-busy={discovering}>
                 {visibleGroups.length === 0 ? (
-                  <div className="picker-empty">
-                    <p style={{ margin: '0 0 12px', fontSize: 13 }}>
-                      {isTauriRuntime() ? '暂无匹配会话' : '暂无本地会话'}
-                    </p>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setManualMode(true)}
-                    >
-                      <Plus size={13} />
-                      <span>手动添加</span>
-                    </button>
+                  <div className="picker-empty" role="status">
+                    {discovering ? '正在扫描本地会话…' : matchCount > 0 ? (
+                      <>
+                        <p>{currentGroup?.label} 没有匹配的会话</p>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActiveAdapter('all')}>
+                          查看全部 {matchCount} 个结果
+                        </button>
+                      </>
+                    ) : search ? (
+                      <>
+                        <p>没有匹配的项目或会话</p>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => changeQuery('')}>
+                          清空搜索
+                        </button>
+                      </>
+                    ) : '暂无本地会话'}
                   </div>
                 ) : (
                   visibleGroups.map((agentGroup) => (
                     <div key={agentGroup.adapterKind} className="tree-agent-section">
-                      {activeAdapter === 'all' && (
+                      {currentAdapter === 'all' && (
                         <div className="tree-agent-header">
                           <Avatar
                             name={agentGroup.label}
@@ -599,7 +635,7 @@ export function InviteAgentModal({
 
                       {agentGroup.projects.map((proj) => {
                         const collapseKey = `${agentGroup.adapterKind}::${proj.projectKey}`;
-                        const isCollapsed = Boolean(collapsedProjects[collapseKey]);
+                        const isCollapsed = (search ? collapsedMatches : collapsedProjects)[collapseKey] ?? false;
                         return (
                           <div key={collapseKey} className="tree-project-block">
                             <button

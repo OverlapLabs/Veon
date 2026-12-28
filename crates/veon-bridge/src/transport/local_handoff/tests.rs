@@ -187,12 +187,12 @@ for line in sys.stdin:
             )?;
         }
         assert!(
-            adapter
-                .discover_sessions()
-                .await?
+            crate::discovery::codex::discover_codex_sessions(root, 20)?
                 .iter()
                 .all(|s| s.session_id != "original")
         );
+        let catalog = adapter.discover_sessions().await?;
+        assert_eq!(catalog[20].session_id, "original");
         let writer = rusqlite::Connection::open(codex.join("sqlite/codex.db"))?;
         writer.execute_batch(
             "CREATE TABLE active_chat_turns (thread_id TEXT PRIMARY KEY);

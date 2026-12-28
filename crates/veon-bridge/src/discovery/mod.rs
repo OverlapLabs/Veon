@@ -20,17 +20,36 @@ impl DiscoveryConfig {
     pub fn from_system() -> Result<Self, BridgeError> {
         let home_dir = dirs::home_dir()
             .ok_or_else(|| BridgeError::Internal("unable to resolve user home directory".into()))?;
-        Ok(Self {
-            home_dir,
-            max_per_adapter: 20,
-        })
+        Ok(Self::with_home(home_dir))
     }
 
     pub fn with_home(home_dir: PathBuf) -> Self {
         Self {
             home_dir,
-            max_per_adapter: 20,
+            max_per_adapter: usize::MAX,
         }
+    }
+}
+
+/// The full catalog uses `usize::MAX`, which exceeds SQLite's signed LIMIT on 64-bit hosts.
+pub(super) fn sql_limit(limit: usize) -> i64 {
+    i64::try_from(limit).unwrap_or(i64::MAX)
+}
+
+/// One malformed metadata value should not discard the other sessions in the same index.
+/// Database and statement failures still propagate to the registry.
+fn metadata_row<T>(row: rusqlite::Result<T>) -> Result<Option<T>, BridgeError> {
+    match row {
+        Ok(value) => Ok(Some(value)),
+        Err(
+            rusqlite::Error::InvalidColumnType(..)
+            | rusqlite::Error::FromSqlConversionFailure(..)
+            | rusqlite::Error::IntegralValueOutOfRange(..),
+        ) => {
+            warn!("skipping unreadable local session metadata");
+            Ok(None)
+        }
+        Err(err) => Err(BridgeError::Internal(format!("read session index: {err}"))),
     }
 }
 

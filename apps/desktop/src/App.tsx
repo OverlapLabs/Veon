@@ -62,6 +62,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [inviteModal, setInviteModal] = useState<{
     open: boolean;
     fromMention: boolean;
+    query?: string;
     preselected: DiscoveredSession | null;
   }>({ open: false, fromMention: false, preselected: null });
   const [editingAgent, setEditingAgent] = useState<{
@@ -147,11 +148,13 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
 
   const openInviteAgentModal = (options?: {
     fromMention?: boolean;
+    query?: string;
     preselected?: DiscoveredSession;
   }) => {
     setInviteModal({
       open: true,
       fromMention: Boolean(options?.fromMention),
+      query: options?.query,
       preselected: options?.preselected ?? null,
     });
     void store.refreshLocalSessions();
@@ -576,6 +579,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           discovering={store.discovering}
           defaultAttachMode={store.defaultAttachMode}
           initialSession={inviteModal.preselected}
+          initialQuery={inviteModal.query}
           onRefreshSessions={() => void store.refreshLocalSessions()}
           onConfigureCliPath={store.configureAdapterCliPath}
           onMountBatch={store.mountSessionsBatch}

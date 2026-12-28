@@ -106,7 +106,7 @@ impl AgentAdapter for CodexAdapter {
 
     async fn discover_sessions(&self) -> Result<Vec<DiscoveredSession>, BridgeError> {
         let home = self.home_dir.clone();
-        tokio::task::spawn_blocking(move || discover_codex_sessions(&home, 20))
+        tokio::task::spawn_blocking(move || discover_codex_sessions(&home, usize::MAX))
             .await
             .map_err(|err| BridgeError::Internal(format!("codex discovery join: {err}")))?
     }

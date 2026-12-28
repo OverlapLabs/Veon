@@ -208,7 +208,7 @@ fn load_raw_from_db(
 
     let summary_row: Option<(String, String, String)> = conn
         .query_row(
-            "SELECT title, preview, workspace_uris \
+            "SELECT COALESCE(title, ''), COALESCE(preview, ''), COALESCE(workspace_uris, '') \
              FROM conversation_summaries \
              WHERE conversation_id = ?1",
             [session_id],

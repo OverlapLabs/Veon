@@ -1,5 +1,5 @@
 import { Bot, Cable, ChevronRight, LogOut, Moon, Palette, RefreshCw, ShieldCheck, Sun } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type {
   AdapterCliStatus,
   AdapterKind,
@@ -46,7 +46,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [activePanel, setActivePanel] = useState<SettingsPanel>('connection');
   const ack = connection.status.state === 'connected' ? connection.status.ack : null;
-  const agentGroups = groupSessionsByAgentAndProject(localSessions);
+  const agentGroups = useMemo(() => groupSessionsByAgentAndProject(localSessions), [localSessions]);
   const attachableCount = agentGroups.reduce((sum, g) => sum + g.totalCount, 0);
   const filteredInternalCount = Math.max(0, localSessions.length - attachableCount);
   const groupByAdapter = new Map(agentGroups.map((g) => [g.adapterKind, g]));
@@ -192,7 +192,7 @@ export function SettingsView({
                     <div className="settings-meta">
                       接入群聊时会在选择器中按 Agent、项目、会话展开。
                       {filteredInternalCount > 0 &&
-                        ` 已过滤 ${filteredInternalCount} 个 Veon 内部同步线程。`}
+                        ` 已隐藏 ${filteredInternalCount} 个内部或空白会话。`}
                     </div>
                   </div>
                   <span className="settings-count-badge">{attachableCount}</span>

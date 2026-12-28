@@ -879,9 +879,9 @@ export const veonClient = {
     });
   },
 
-  async discoverLocalSessions(limit = 30): Promise<DiscoveredSession[]> {
+  async discoverLocalSessions(limit?: number): Promise<DiscoveredSession[]> {
     if (isTauriRuntime()) {
-      return invoke<DiscoveredSession[]>('discover_local_sessions', { limit });
+      return invoke<DiscoveredSession[]>('discover_local_sessions', { limit: limit ?? null });
     }
     return [];
   },
