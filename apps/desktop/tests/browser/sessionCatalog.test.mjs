@@ -48,3 +48,35 @@ test('desktop scans past recent and internal sessions and selects the original o
     { adapterKind: 'codex', sessionId: 'local-123' },
   ]);
 });
+
+test('search reveals folded sessions and offers results from other tools without losing the selection', async (t) => {
+  const { login } = await workspace(t);
+  const page = await login('zhou');
+  await installCatalog(page);
+  await button(page, '接入 Agent').first().click();
+  const picker = page.getByRole('dialog');
+  const search = picker.getByLabel('搜索项目或会话');
+  const codex = picker.getByRole('tab', { name: /Codex/ });
+  await codex.click();
+  const client = picker.locator('.tree-project-row').filter({ hasText: 'Client' });
+  await client.click();
+  assert.equal(await client.getAttribute('aria-expanded'), 'false');
+  await search.fill('分页');
+  await picker.getByText('分页契约', { exact: true }).click();
+  await search.press('Enter');
+  assert.equal(await picker.getByLabel('群内 @ 名称').inputValue(), '分页契约');
+  await search.fill('分页原型');
+  assert.equal(await codex.getAttribute('aria-selected'), 'true');
+  assert.equal(await codex.locator('.seg-count').textContent(), '0');
+  await button(picker, '查看全部 1 个结果').click();
+  await picker.getByText('分页原型', { exact: true }).waitFor();
+  await search.fill('不存在的项目');
+  await button(picker, '清空搜索').click();
+  await codex.click();
+  assert.equal(await client.getAttribute('aria-expanded'), 'false');
+  await search.fill('契约');
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await picker.getByLabel('群内 @ 名称').inputValue(), '分页契约');
+  assert.equal(await client.getAttribute('aria-expanded'), 'false');
+});
