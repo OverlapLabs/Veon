@@ -245,12 +245,12 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     }
     try {
       const res = await veonClient.getProject(projectId);
-      if (!projectAccess(res.snapshot.project, currentUser.user_id).manage) {
-        store.upsertProject(res.snapshot.project);
+      const fresh = store.upsertProjectSnapshot(res.snapshot);
+      if (!projectAccess(fresh.project, currentUser.user_id).manage) {
         store.showToast('info', '当前项目为只读，或你没有管理路线图的权限');
         return;
       }
-      setRoomPatchReview({ decision, projectSnapshot: res.snapshot });
+      setRoomPatchReview({ decision, projectSnapshot: fresh });
     } catch (err) {
       store.showToast('error', `加载关联项目失败：${String(err)}`);
     }
@@ -548,11 +548,14 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           projects={store.projects}
           projectsLoading={store.projectsLoading}
           projectsLoaded={store.projectsLoaded}
+          projectSnapshots={store.projectSnapshots}
           rooms={store.rooms}
           selectedProjectId={selectedProjectId}
           onSelectProjectId={setSelectedProjectId}
           onRefreshProjects={store.refreshProjects}
           onProjectCreated={store.upsertProject}
+          onProjectSnapshot={store.upsertProjectSnapshot}
+          onEvictProjectSnapshot={store.evictProjectSnapshot}
           onRoomSnapshot={store.applyRoomSnapshot}
           onRefreshRooms={store.refreshRooms}
           onLinkProjectRoom={store.linkRoomToProject}
@@ -636,7 +639,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             )?.id ?? null
           }
           onApplied={(nextSnap) => {
-            store.upsertProject(nextSnap.project);
+            store.upsertProjectSnapshot(nextSnap);
           }}
           onToast={store.showToast}
           onClose={() => setRoomPatchReview(null)}

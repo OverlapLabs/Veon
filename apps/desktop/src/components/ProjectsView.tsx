@@ -1,7 +1,6 @@
 import { ProjectSettings } from './ProjectSettings';
 import { projectAccess, projectRoles, projectStatuses, localDay } from '../utils/projectAccess';
 import { projectQueue } from '../utils/projectQueue';
-import { newestProject } from '../utils/projectList';
 import { NextActions, WorkQueue } from './ProjectQueue';
 import { DecisionProgress } from './DecisionProgress';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -60,11 +59,14 @@ interface ProjectsViewProps {
   projects: Project[];
   projectsLoading: boolean;
   projectsLoaded: boolean;
+  projectSnapshots: Record<string, ProjectSnapshot>;
   rooms: RoomSummary[];
   selectedProjectId: string | null;
   onSelectProjectId: (projectId: string | null) => void;
   onRefreshProjects: () => Promise<Project[]>;
   onProjectCreated: (project: Project) => void;
+  onProjectSnapshot: (snapshot: ProjectSnapshot) => ProjectSnapshot;
+  onEvictProjectSnapshot: (projectId: string) => void;
   onRoomSnapshot: (snapshot: RoomSnapshotPayload) => void;
   onRefreshRooms: () => Promise<RoomSummary[]>;
   onLinkProjectRoom: (projectId: string, roomId: string, expected: RoomLinkReview) => Promise<RoomSnapshotPayload>;
@@ -78,11 +80,14 @@ export function ProjectsView({
   projects,
   projectsLoading,
   projectsLoaded,
+  projectSnapshots,
   rooms,
   selectedProjectId,
   onSelectProjectId,
   onRefreshProjects,
   onProjectCreated,
+  onProjectSnapshot,
+  onEvictProjectSnapshot,
   onRoomSnapshot,
   onRefreshRooms,
   onLinkProjectRoom,
@@ -90,8 +95,8 @@ export function ProjectsView({
   onToast,
   onOpenRoom,
 }: ProjectsViewProps) {
-  const [loaded, setSnapshot] = useState<ProjectSnapshot | null>(null);
-  const snapshot = loaded?.project.id === selectedProjectId ? loaded : null;
+  const snapshot = selectedProjectId ? (projectSnapshots[selectedProjectId] ?? null) : null;
+  const lastFetchedProjectRef = useRef<string | null>(null);
   const [settings, setSettings] = useState(false);
   const access = projectAccess(snapshot?.project, currentUserId);
   const ownerName = snapshot?.project.members?.find((m) => m.role === 'owner')?.display_name;
@@ -184,8 +189,7 @@ export function ProjectsView({
     visit.detail++;
     visit.list++;
     setSnapshotLoading(false);
-    setSnapshot((current) => newestProject(current?.project, next.project) === next.project ? next : current);
-    onProjectCreated(next.project);
+    onProjectSnapshot(next);
     return true;
   }
 
@@ -193,24 +197,22 @@ export function ProjectsView({
     if (!visit.active || projectId !== selectedProjectId) return;
     const request = ++visit.detail;
     if (!projectId) {
-      setSnapshot(null);
       setSnapshotLoading(false);
       return;
     }
+    lastFetchedProjectRef.current = projectId;
     setSnapshotLoading(true);
     try {
       const result = await veonClient.getProject(projectId);
       if (request === visit.detail && result.snapshot.project.id === projectId) {
-        setSnapshot(result.snapshot);
-        onProjectCreated(result.snapshot.project);
-        return result.snapshot;
+        return onProjectSnapshot(result.snapshot);
       }
     } catch (err) {
       if (request !== visit.detail) return;
-      if (snapshot && connectionError(err)) {
+      if (projectSnapshots[projectId] && connectionError(err)) {
         onToast('error', '刷新失败，已保留当前内容。请检查连接后重试。');
       } else {
-        setSnapshot(null);
+        onEvictProjectSnapshot(projectId);
         onToast('error', `加载项目详情失败：${String(err)}`);
       }
     } finally {
@@ -242,15 +244,13 @@ export function ProjectsView({
 
   useEffect(() => {
     if (!selectedProjectId) {
+      lastFetchedProjectRef.current = null;
       if (projects.length > 0 && projectsLoaded) {
         onSelectProjectId(projects[0].id);
-      } else {
-        setSnapshot(null);
       }
       return;
     }
-    if (snapshot?.project.id !== selectedProjectId) {
-      setSnapshot(null);
+    if (lastFetchedProjectRef.current !== selectedProjectId) {
       void loadSnapshot(selectedProjectId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -322,9 +322,9 @@ export function ProjectsView({
       setShowProjectForm(false);
       setProjectName('');
       setRepository('');
+      onProjectSnapshot(result.snapshot);
       onProjectCreated(result.snapshot.project);
       onSelectProjectId(result.snapshot.project.id);
-      setSnapshot(result.snapshot);
       onToast('success', '项目已创建');
     } catch (err) {
       onToast('error', `创建项目失败：${String(err)}`);
