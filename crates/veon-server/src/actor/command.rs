@@ -181,7 +181,7 @@ pub enum RoomCommand {
         reply: Reply<RoomSummary>,
     },
     ReportDecisionAck {
-        file_written: bool,
+        local_delivery: Option<&'static str>,
         payload: DecisionAckPayload,
         reply: Reply<DecisionRecord>,
     },

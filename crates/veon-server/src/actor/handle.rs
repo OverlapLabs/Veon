@@ -364,17 +364,17 @@ impl RoomActorHandle {
         &self,
         payload: DecisionAckPayload,
     ) -> Result<DecisionRecord, ServerError> {
-        self.report_handoff_result(payload, false).await
+        self.report_handoff_result(payload, None).await
     }
 
     pub(crate) async fn report_handoff_result(
         &self,
         payload: DecisionAckPayload,
-        file_written: bool,
+        local_delivery: Option<&'static str>,
     ) -> Result<DecisionRecord, ServerError> {
         self.call(|reply| RoomCommand::ReportDecisionAck {
             payload,
-            file_written,
+            local_delivery,
             reply,
         })
         .await

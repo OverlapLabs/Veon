@@ -190,6 +190,7 @@ pub(crate) async fn report_handoff_ack(
     Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
     Json(req): Json<ReportHandoffAckRequest>,
 ) -> Result<Json<DecisionRecord>, ServerError> {
+    use veon_protocol::SessionDeliveryResult::{Busy, Delivered, Manual, Unconfirmed};
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
     let meta = handle.access_meta().await?;
@@ -204,6 +205,14 @@ pub(crate) async fn report_handoff_ack(
         })?;
     validate_agent_owner(target, user.user_id)?;
 
+    let local_delivery = match (req.file_written, req.session_delivery) {
+        (Some(true), Some(Delivered)) => Some("veon:original"),
+        (Some(true), Some(Busy)) => Some("veon:busy"),
+        (Some(true), Some(Unconfirmed)) => Some("veon:unconfirmed"),
+        (Some(true), Some(Manual) | None) => Some("veon:file"),
+        (_, None) => None,
+        _ => return Err(ServerError::InvalidPayload("缺少本地写入回执。".into())),
+    };
     let detail = match (req.detail, req.handoff_strategy) {
         (Some(text), Some(strategy)) if !text.trim().is_empty() => {
             Some(format!("{} (strategy: {:?})", text.trim(), strategy))
@@ -222,7 +231,7 @@ pub(crate) async fn report_handoff_ack(
                 status: req.status,
                 detail,
             },
-            req.file_written == Some(true),
+            local_delivery,
         )
         .await?;
     Ok(Json(updated))

@@ -254,10 +254,10 @@ impl RoomActor {
             }
             RoomCommand::ReportDecisionAck {
                 payload,
-                file_written,
+                local_delivery,
                 reply,
             } => {
-                let _ = reply.send(self.on_report_decision_ack(payload, file_written).await);
+                let _ = reply.send(self.on_report_decision_ack(payload, local_delivery).await);
             }
             _ => {}
         }
