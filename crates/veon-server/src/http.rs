@@ -6,6 +6,7 @@ use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use sqlx::PgPool;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use veon_protocol::{
@@ -107,6 +108,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .merge(project_routes())
         .route("/ws", get(ws_upgrade))
+        .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)

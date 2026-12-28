@@ -747,3 +747,47 @@ async fn ws_message_send_roundtrips_image_attachment_and_rejects_invalid() -> Re
     assert_eq!(err.code, veon_protocol::ProtocolErrorCode::InvalidPayload);
     Ok(())
 }
+
+#[tokio::test]
+async fn http_responses_support_gzip_compression_without_breaking_ws() -> Result<()> {
+    let server = TestServer::start().await?;
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Compression Check" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+
+    let raw_client = reqwest::Client::builder().no_gzip().build()?;
+    let resp = raw_client
+        .get(server.http_url(&format!("/api/v1/rooms/{room_id}")))
+        .bearer_auth("dev:lin:Lin")
+        .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(
+        resp.headers()
+            .get(reqwest::header::CONTENT_ENCODING)
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    let compressed_bytes = resp.bytes().await?;
+    assert!(compressed_bytes.starts_with(&[0x1f, 0x8b]));
+
+    let decoded = server.get_snapshot(room_id, "dev:lin:Lin").await?;
+    assert_eq!(decoded.room.id, room_id);
+    assert_eq!(decoded.room.title, "Compression Check");
+
+    let _ws = connect_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        DeviceId::new(),
+        room_id,
+        vec![ClientCapability::Client],
+    )
+    .await?;
+    Ok(())
+}
