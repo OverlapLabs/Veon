@@ -69,9 +69,12 @@ pub struct RejectedOption {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AgentActionItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub id: Option<String>,
     #[serde(default)]
     pub participant_id: Option<ParticipantId>,
     #[serde(default)]
@@ -82,6 +85,15 @@ pub struct AgentActionItem {
     pub expected_output: String,
     #[serde(default)]
     pub boundary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub track_in_roadmap: Option<bool>,
+}
+
+impl AgentActionItem {
+    pub fn is_tracked_in_roadmap(&self) -> bool {
+        self.track_in_roadmap.unwrap_or(true)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -143,6 +155,9 @@ pub struct EvidenceRecord {
     pub reference: String,
     pub summary: String,
     pub verification_status: VerificationStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment_id: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 

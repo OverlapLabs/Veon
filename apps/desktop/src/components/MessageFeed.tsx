@@ -19,6 +19,7 @@ import {
   Layers,
   LoaderCircle,
   PauseCircle,
+  Reply,
   Sparkles,
   X,
   ZoomIn,
@@ -28,6 +29,7 @@ import type {
   BackgroundL0SummaryState,
   Checkpoint,
   ContextPacket,
+  ContextStalenessReport,
   MessageAttachment,
   ParticipantSummary,
   PreservedTurn,
@@ -42,7 +44,7 @@ import { formatBytes } from '../utils/imageAttachment';
 import { AttachmentImage, useAttachmentUrl } from './AttachmentImage';
 import { findDecisionForMessage, latestRevision, messageMatchesAgent } from '../utils/decisionMessage';
 import { decisionAgentName } from '../utils/decisionAgent';
-import { pendingHandoffs } from '../utils/pendingHandoffs';
+import type { RoomAttention } from './AttentionList';
 import { handoffSignoffs } from '../utils/handoffSignoffs';
 import { PinnedSignals } from './PinnedSignals';
 import { activePin, currentQueue, draftHistory, latestBoundary, roomHistory } from '../utils/round';
@@ -51,14 +53,17 @@ import { MessageActions, SelectionBar } from './MessageActions';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
   Avatar,
-  adapterLabel,
+  AgentAttribution,
   formatShortTime,
   ownerNameForParticipant,
   stableOwnerTone,
 } from './Avatar';
 import { MarkdownMessage } from './MarkdownMessage';
+import { TurnContextBadge } from './TurnContextBadge';
 import { TurnActivity, turnKey } from './TurnActivity';
 import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
+import { AssignmentSummary } from './AssignmentSummary';
+import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import { feedPosition, followBehavior } from '../utils/feedScroll';
 import { useFeedRead } from './useFeedRead';
 
@@ -76,19 +81,22 @@ interface MessageFeedProps {
   onLoadOlderMessages?: () => Promise<void> | void;
   streamingTurns: StreamingTurnState[];
   preservedTurns: PreservedTurn[];
+  stalenessByParticipant?: Record<string, ContextStalenessReport>;
   l0SummariesByParticipant?: Record<string, BackgroundL0SummaryState>;
   currentUserId: string;
   selectedAgentId: string | null;
   onSelectAgent: (agentId: string | null) => void;
   onInspectContext: () => void;
   onRetryL0Summary?: (agent: ParticipantSummary) => void;
-  onInspectDecisions: (id?: string) => void;
+  onInspectDecisions: (id?: string, review?: boolean, participantId?: string) => void;
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
-  onReplyToAgent: (agent: ParticipantSummary) => void;
+  onReplyToAgent: (agent: ParticipantSummary, message?: RoomMessage) => void;
   onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
   onTake: (messages: RoomMessage[], onDone?: () => void) => void;
   onSelectDecisionSource: (messages: RoomMessage[]) => void;
+  attention: RoomAttention;
+  onOpenFeedback: (seed: ExecutionFeedbackSeed) => void;
   onResolveCheckpoint?: (checkpointId: string) => Promise<void>;
   onStopTurn: (target?: StopTurnTarget) => Promise<void>;
   onDismissPreservedTurn: (turnRunId: string) => void;
@@ -204,6 +212,7 @@ export function MessageFeed({
   onLoadOlderMessages,
   streamingTurns,
   preservedTurns,
+  stalenessByParticipant,
   l0SummariesByParticipant,
   currentUserId,
   selectedAgentId,
@@ -217,6 +226,8 @@ export function MessageFeed({
   onTake,
   onSummary,
   onSelectDecisionSource,
+  attention,
+  onOpenFeedback,
   onResolveCheckpoint,
   onStopTurn,
   onDismissPreservedTurn,
@@ -879,12 +890,13 @@ export function MessageFeed({
     return () => observer.disconnect();
   }, []);
 
-  const handoffs = useMemo(
-    () => pendingHandoffs(room, decisions, participants, currentUserId),
-    [room, decisions, participants, currentUserId],
-  );
+  const pendingReplies = useMemo(() => new Set(attention.items.flatMap((item) =>
+    item.message ? [item.message.id] : [])), [attention.items]);
+  const inbox = attention.editingReplyId
+    ? { ...attention, items: attention.items.filter((item) => item.message?.id !== attention.editingReplyId) }
+    : attention;
   const hasWorkingFloat = !selectedIds && (
-    streamingTurns.length > 0 || allQueuedTurns.length > 0 || handoffs.length > 0
+    streamingTurns.length > 0 || allQueuedTurns.length > 0 || inbox.items.length > 0
   );
   // Revealing a sealed round is a reading action, not a new incoming message.
   const lastVisibleMessage = history.current.at(-1);
@@ -1059,8 +1071,6 @@ export function MessageFeed({
   const renderPreservedTurn = (turn: PreservedTurn, isAnchored: boolean, timelineKey: string) => {
     const agent = participantById.get(turn.participant_id);
     const agentName = agent?.display_name ?? 'Agent';
-    const ownerName = agent ? ownerNameForParticipant(agent, participants) : null;
-    const tone = agent ? stableOwnerTone(agent.owner_user_id, currentUserId) : 'cool';
 
     return (
       <article
@@ -1077,10 +1087,7 @@ export function MessageFeed({
         <div className="msg-body">
           <div className="msg-byline">
             <span className="msg-author">{agentName}</span>
-            {ownerName && <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>}
-            {agent?.adapter_kind && (
-              <span className="role-tag">{adapterLabel(agent.adapter_kind)}</span>
-            )}
+            {agent && <AgentAttribution agent={agent} participants={participants} />}
             <span className="role-tag">
               第 {turn.round_index}/{turn.round_limit} 轮
             </span>
@@ -1134,10 +1141,6 @@ export function MessageFeed({
     const mentionsCurrentUser = currentHumanParticipant
       ? msg.mentions.includes(currentHumanParticipant.id)
       : false;
-    const tone = sender ? stableOwnerTone(sender.owner_user_id, currentUserId) : 'cool';
-    const ownerName =
-      sender && isAgent ? ownerNameForParticipant(sender, participants) : null;
-
     const linkedContext =
       msg.kind === 'context_card' ? findContextForMessage(msg, contexts) : undefined;
     const linkedDecision =
@@ -1146,16 +1149,15 @@ export function MessageFeed({
     const successor = linkedDecision && latestRevision(linkedDecision, decisions);
 
     if (msg.kind === 'context_card') {
+      const tone = sender ? stableOwnerTone(sender.owner_user_id, currentUserId) : 'cool';
+      const ownerName = sender && isAgent ? ownerNameForParticipant(sender, participants) : null;
       const isExpanded = Boolean(expandedCards[msg.id]);
       const bgSummary = msg.sender_participant_id
         ? l0SummariesByParticipant?.[msg.sender_participant_id]
         : undefined;
-      const liveSummary = linkedContext?.summary?.trim() || msg.content;
+      const liveSummary = linkedContext?.summary?.trim() ?? (sender?.status === 'detached' ? '此会话已移出群聊' : msg.content);
       const liveGoal = linkedContext?.goal?.trim();
-      const liveFiles =
-        linkedContext && linkedContext.files.length > 0
-          ? linkedContext.files
-          : msg.referenced_files;
+      const liveFiles = linkedContext?.files ?? (sender?.status === 'detached' ? [] : msg.referenced_files);
       return (
         <article
           key={timelineKey}
@@ -1289,10 +1291,12 @@ export function MessageFeed({
     const hasText = msg.content.trim().length > 0;
     const attachments = msg.attachments ?? [];
     const hasAttachments = attachments.length > 0;
-    const showReplyAgentBtn = Boolean(mentionsCurrentUser && isAgent && sender);
+    const pendingReply = mentionsCurrentUser && pendingReplies.has(msg.id);
     const selectable = msg.kind === 'chat' && hasText && !msg.is_interrupted;
     const choosing = selectable && selectedIds !== null;
-    const useAgentReplyCard = isAgent && msg.kind === 'chat' && !msg.is_interrupted && hasText;
+    const reply = selectable && !choosing && !isArchived && mentionsCurrentUser && sender
+      ? () => onReplyToAgent(sender, msg) : undefined;
+    const useAgentReplyCard = isAgent && selectable;
 
     return (
       <article
@@ -1303,7 +1307,7 @@ export function MessageFeed({
             toggleMessage(msg.id);
           }
         } : undefined}
-        className={`msg-row${choosing ? ' choosing' : ''}${selectedIds?.has(msg.id) ? ' chosen' : ''}${isAnchored ? ' anchored-reply-row' : ''}${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
+        className={`msg-row${choosing ? ' choosing' : ''}${selectedIds?.has(msg.id) ? ' chosen' : ''}${isAnchored ? ' anchored-reply-row' : ''}${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${pendingReply ? ' mentions-current-user' : ''}`}
       >
         {choosing ? (
           <label className="message-check">
@@ -1324,15 +1328,10 @@ export function MessageFeed({
           {!isCompactFollowUp && (
             <div className="msg-byline">
               <span className="msg-author">{senderName}</span>
-              {isAgent && ownerName && (
-                <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>
-              )}
-              {isAgent && sender?.adapter_kind && adapterLabel(sender.adapter_kind) !== senderName && (
-                <span className="role-tag">{adapterLabel(sender.adapter_kind)}</span>
-              )}
+              {isAgent && <AgentAttribution agent={sender} participants={participants} />}
               {sender?.role_tag && <span className="role-tag">{sender.role_tag}</span>}
-              {mentionsCurrentUser && <span className="mention-you-badge">提到你</span>}
               <time className="msg-time">{formatShortTime(msg.created_at)}</time>
+              {pendingReply && <span className="msg-mention-status">提到你</span>}
             </div>
           )}
 
@@ -1365,6 +1364,10 @@ export function MessageFeed({
                 <div className="msg-text" style={{ fontWeight: 500 }}>
                   <MarkdownMessage text={msg.content} participantNames={participantNames} />
                 </div>
+              )}
+              {linkedDecision?.status === 'confirmed' && !successor && !isArchived && (
+                <AssignmentSummary snapshot={snapshot} decision={linkedDecision} currentUserId={currentUserId}
+                  onInspect={onInspectDecisions} onFeedback={onOpenFeedback} />
               )}
             </div>
           ) : useAgentReplyCard ? (
@@ -1430,10 +1433,24 @@ export function MessageFeed({
 
             </>
           )}
-          {selectable && !selectedIds && (
-            <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
-              onReply={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
-              onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
+          {selectable && (
+            <div className="msg-footer">
+              {pendingReply && isCompactFollowUp && <span className="msg-mention-status">提到你</span>}
+              {pendingReply && reply && (
+                <button type="button" className="msg-reply" onClick={reply}>
+                  <Reply size={14} aria-hidden />回复
+                </button>
+              )}
+              {useAgentReplyCard && msg.turn_context && (
+                <TurnContextBadge summary={msg.turn_context} currentContexts={contexts} currentDecisions={decisions}
+                  stalenessByParticipant={stalenessByParticipant} onInspectContext={onInspectContext} />
+              )}
+              {!choosing && (
+                <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
+                  onReply={pendingReply ? undefined : reply}
+                  onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
+              )}
+            </div>
           )}
         </div>
       </article>
@@ -1686,8 +1703,11 @@ export function MessageFeed({
                     turn={item.turn}
                     participant={participantById.get(item.turn.participant_id)}
                     participants={participants}
-                    currentUserId={currentUserId}
                     participantNames={participantNames}
+                    contexts={contexts}
+                    decisions={decisions}
+                    stalenessByParticipant={stalenessByParticipant}
+                    onInspectContext={onInspectContext}
                     stopping={Boolean(stoppingKeys[turnKey(item.turn)])}
                     onStop={() => stopTurn(item.turn)}
                   />
@@ -1721,8 +1741,7 @@ export function MessageFeed({
               key={room.id}
               streaming={streamingTurns}
               queued={allQueuedTurns}
-              handoffs={handoffs}
-              onInspectDecision={onInspectDecisions}
+              attention={inbox}
               participants={participants}
               selectedAgentId={selectedAgentId}
               stoppingKeys={stoppingKeys}

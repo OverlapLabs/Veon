@@ -1,3 +1,4 @@
+import { adapterLabel } from '../utils/adapterLabel';
 import antigravityIcon from '../assets/agents/antigravity.svg';
 import claudeIcon from '../assets/agents/claudecode.svg';
 import codexIcon from '../assets/agents/codex.svg';
@@ -12,7 +13,17 @@ const AGENT_ICONS: Partial<Record<AdapterKind, string>> = {
   cursor: cursorIcon,
 };
 
-export { adapterLabel } from '../utils/adapterLabel';
+export { adapterLabel };
+
+export function AgentAttribution({ agent, participants }: {
+  agent: ParticipantSummary;
+  participants: ParticipantSummary[];
+}) {
+  const owner = ownerNameForParticipant(agent, participants);
+  const tool = adapterLabel(agent.adapter_kind);
+  const label = owner + '的 ' + (agent.display_name === tool ? 'Agent' : tool);
+  return <span className="msg-attribution" title={label}>{label}</span>;
+}
 
 export function formatShortTime(iso: string): string {
   const date = new Date(iso);

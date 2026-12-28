@@ -32,7 +32,7 @@ export function MessageActions({ message, onSelect, onReply, onTake, onSummary, 
 
   return (
     <div className="mention-actions" ref={rootRef}>
-      {onReply && <button className="btn btn-secondary btn-sm" onClick={onReply}>回复 Agent</button>}
+      {onReply && <button className="btn btn-ghost btn-sm" onClick={onReply}>回复</button>}
       <button type="button" ref={triggerRef} className="icon-btn message-more"
         title="更多操作" aria-label={`消息 #${message.seq} 更多操作`} aria-expanded={open}
         aria-controls={open ? id : undefined} onClick={openMenu}>

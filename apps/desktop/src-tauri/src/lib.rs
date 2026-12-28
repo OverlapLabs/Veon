@@ -41,6 +41,8 @@ pub fn run() {
             commands_bridge::unmount_local_session,
             commands_handoff::local_handoff_receipt,
             commands_handoff::send_local_handoff,
+            commands_handoff::open_local_session,
+            commands_handoff::scrub_outbound_preview,
             commands_rooms::check_health,
             commands_rooms::list_rooms,
             commands_rooms::create_room,

@@ -2,5 +2,6 @@
 import type { DecisionAckStatus } from "./DecisionAckStatus";
 import type { HandoffStrategy } from "./HandoffStrategy";
 import type { ParticipantId } from "./ParticipantId";
+import type { SessionDeliveryResult } from "./SessionDeliveryResult";
 
-export type ReportHandoffAckRequest = { file_written?: boolean, participant_id: ParticipantId, status: DecisionAckStatus, detail?: string, handoff_strategy?: HandoffStrategy, };
+export type ReportHandoffAckRequest = { session_delivery?: SessionDeliveryResult, file_written?: boolean, participant_id: ParticipantId, status: DecisionAckStatus, detail?: string, handoff_strategy?: HandoffStrategy, };

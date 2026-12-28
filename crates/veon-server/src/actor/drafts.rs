@@ -83,7 +83,8 @@ impl RoomActor {
             next.agent_conclusions = handoff.agent_conclusions;
             next.referenced_files = referenced_files;
             next.rejected_options = req.rejected_options;
-            next.agent_actions = req.agent_actions;
+            next.agent_actions =
+                normalize_assignment_ids(existing_id, req.agent_actions, &existing.agent_actions);
             next.required_approver_user_ids = required_approvers;
             next.ai_provenance = req.ai_provenance;
             next.supersedes_decision_id = req.supersedes_decision_id;
@@ -96,8 +97,10 @@ impl RoomActor {
             }
             next
         } else {
+            let id = req.creation_id.unwrap_or_default();
+            let agent_actions = normalize_assignment_ids(id, req.agent_actions, &[]);
             DecisionRecord {
-                id: req.creation_id.unwrap_or_default(),
+                id,
                 room_id: self.summary.id,
                 author_user_id,
                 title,
@@ -113,7 +116,7 @@ impl RoomActor {
                 discussion_review: Some(discussion_review),
                 status: DecisionStatus::Draft,
                 rejected_options: req.rejected_options,
-                agent_actions: req.agent_actions,
+                agent_actions,
                 source_checkpoint_id: self.latest_reset_checkpoint().map(|cp| cp.id),
                 evidence_refs: Vec::new(),
                 evidences: Vec::new(),
@@ -258,4 +261,55 @@ impl RoomActor {
         }
         self.save_draft(record, false).await
     }
+}
+
+/// Ensures every assignment carries a stable identifier that survives edits, retries, and amendments.
+fn normalize_assignment_ids(
+    decision_id: DecisionId,
+    mut actions: Vec<veon_protocol::AgentActionItem>,
+    previous: &[veon_protocol::AgentActionItem],
+) -> Vec<veon_protocol::AgentActionItem> {
+    let mut used = std::collections::HashSet::new();
+    for action in &mut actions {
+        action.id = action
+            .id
+            .take()
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty());
+        if let Some(id) = &action.id {
+            if !used.insert(id.clone()) {
+                action.id = None;
+            }
+        }
+    }
+    let mut next_slot: usize = 0;
+    for (idx, action) in actions.iter_mut().enumerate() {
+        if action.id.is_some() {
+            continue;
+        }
+        let reused = previous.get(idx).and_then(|prev| {
+            let prev_id = prev.id.as_deref()?;
+            if !used.contains(prev_id)
+                && prev.participant_id == action.participant_id
+                && prev.owner_user_id == action.owner_user_id
+                && prev.title == action.title
+            {
+                Some(prev_id.to_owned())
+            } else {
+                None
+            }
+        });
+        let assigned = reused.unwrap_or_else(|| {
+            loop {
+                let candidate = format!("{decision_id}:a{next_slot}");
+                next_slot += 1;
+                if !used.contains(&candidate) {
+                    break candidate;
+                }
+            }
+        });
+        used.insert(assigned.clone());
+        action.id = Some(assigned);
+    }
+    actions
 }

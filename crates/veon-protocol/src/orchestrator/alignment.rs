@@ -103,13 +103,11 @@ impl RoomEngine {
             return Ok(());
         }
 
-        if !human_queued
-            && mentions.iter().any(|id| {
-                self.participants.iter().any(|participant| {
-                    participant.id == *id && participant.kind == ParticipantKind::Human
-                })
+        if mentions.iter().any(|id| {
+            self.participants.iter().any(|participant| {
+                participant.id == *id && participant.kind == ParticipantKind::Human
             })
-        {
+        }) {
             self.defer_pending_queue();
             self.rotation_enabled = false;
             self.set_state(RoomState::AwaitingHuman, effects);

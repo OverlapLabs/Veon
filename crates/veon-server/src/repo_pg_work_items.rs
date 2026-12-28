@@ -17,14 +17,16 @@ pub(crate) async fn upsert_work_item(
     sqlx::query(
         "INSERT INTO work_items
          (id, project_id, milestone_id, title, target_outcome, acceptance_criteria, status,
-          owner_user_id, linked_decision_ids, task_room_id, deliverables, effort_estimate,
-          uncertainty, verification_evidences, due_date, blocked_reason)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          owner_user_id, linked_decision_ids, source_assignment_id, task_room_id, deliverables,
+          effort_estimate, uncertainty, verification_evidences, due_date, blocked_reason)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          ON CONFLICT (id) DO UPDATE SET
           milestone_id = EXCLUDED.milestone_id, title = EXCLUDED.title,
           target_outcome = EXCLUDED.target_outcome, acceptance_criteria = EXCLUDED.acceptance_criteria,
           status = EXCLUDED.status, owner_user_id = EXCLUDED.owner_user_id,
-          linked_decision_ids = EXCLUDED.linked_decision_ids, task_room_id = EXCLUDED.task_room_id,
+          linked_decision_ids = EXCLUDED.linked_decision_ids,
+          source_assignment_id = EXCLUDED.source_assignment_id,
+          task_room_id = EXCLUDED.task_room_id,
           deliverables = EXCLUDED.deliverables, effort_estimate = EXCLUDED.effort_estimate,
           uncertainty = EXCLUDED.uncertainty, verification_evidences = EXCLUDED.verification_evidences,
           due_date = EXCLUDED.due_date, blocked_reason = EXCLUDED.blocked_reason,
@@ -44,6 +46,7 @@ pub(crate) async fn upsert_work_item(
             .map(|id| id.as_uuid())
             .collect::<Vec<_>>(),
     )
+    .bind(&item.source_assignment_id)
     .bind(item.task_room_id.map(RoomId::as_uuid))
     .bind(
         item.deliverables
@@ -67,8 +70,9 @@ pub(crate) async fn load_work_items(
 ) -> Result<Vec<WorkItem>, ServerError> {
     let rows = sqlx::query(
         "SELECT id, project_id, milestone_id, title, target_outcome, acceptance_criteria, status,
-                owner_user_id, linked_decision_ids, task_room_id, deliverables, effort_estimate,
-                uncertainty, verification_evidences, due_date, blocked_reason
+                owner_user_id, linked_decision_ids, source_assignment_id, task_room_id,
+                deliverables, effort_estimate, uncertainty, verification_evidences, due_date,
+                blocked_reason
          FROM work_items WHERE project_id = $1 ORDER BY created_at, id",
     )
     .bind(project_id.as_uuid())
@@ -122,6 +126,7 @@ fn decode_work_item(
             .into_iter()
             .map(DecisionId::from_uuid)
             .collect(),
+        source_assignment_id: row.try_get("source_assignment_id")?,
         task_room_id: row
             .try_get::<Option<Uuid>, _>("task_room_id")?
             .map(RoomId::from_uuid),

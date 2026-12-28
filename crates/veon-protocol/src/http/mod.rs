@@ -136,6 +136,10 @@ pub struct UpsertParticipantRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PublishContextRequest {
+    // When supplied, compare against the approved version inside the room actor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_version: Option<u32>,
     pub participant_id: ParticipantId,
     pub summary: String,
     pub goal: String,

@@ -11,6 +11,26 @@ export function snapshotLatestSeq(snap?: Pick<RoomSnapshotPayload, 'latest_seq' 
   return Math.max(fromMessages, fromMeta);
 }
 
+// Participants have no version. Keep only records replaced by live events while
+// this HTTP read was in flight. A later refresh can still remove stale members.
+export function mergeLiveMembers(incoming: RoomSnapshotPayload, current?: RoomSnapshotPayload, base?: RoomSnapshotPayload) {
+  const participants = new Map(incoming.participants.map((p) => [p.id, p]));
+  const contexts = new Map(incoming.contexts.map((c) => [c.participant_id, c]));
+  const previous = new Set(base?.participants);
+  for (const person of current?.participants ?? []) {
+    if (!previous.has(person)) participants.set(person.id, person);
+  }
+  const priorPackets = new Set(base?.contexts);
+  for (const packet of current?.contexts ?? []) {
+    const next = contexts.get(packet.participant_id);
+    if (next ? packet.version > next.version : !priorPackets.has(packet)) contexts.set(packet.participant_id, packet);
+  }
+  for (const person of participants.values()) {
+    if (person.status === 'detached') contexts.delete(person.id);
+  }
+  return { participants: [...participants.values()], contexts: [...contexts.values()] };
+}
+
 function mergeAttachments(existing: MessageAttachment[], incoming: MessageAttachment[]): MessageAttachment[] {
   if (existing.length === 0 || existing.length !== incoming.length) return incoming;
   return incoming.map((att, idx) => {

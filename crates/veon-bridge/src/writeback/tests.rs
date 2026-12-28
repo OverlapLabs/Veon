@@ -171,28 +171,34 @@ fn writes_participant_handoffs_and_public_contract_in_shared_workspace()
         }],
         agent_actions: vec![
             AgentActionItem {
+                id: None,
                 participant_id: Some(my_agent),
                 owner_user_id: Some(UserId::new()),
                 title: "Implement server cursor".to_owned(),
                 target_modules: vec!["crates/veon-server".to_owned()],
                 expected_output: "Cursor API".to_owned(),
                 boundary: Some("Keep protocol additive".to_owned()),
+                track_in_roadmap: None,
             },
             AgentActionItem {
+                id: None,
                 participant_id: Some(teammate_agent),
                 owner_user_id: Some(UserId::new()),
                 title: "Update desktop feed".to_owned(),
                 target_modules: vec!["apps/desktop/src".to_owned()],
                 expected_output: "Infinite scroll".to_owned(),
                 boundary: None,
+                track_in_roadmap: None,
             },
             AgentActionItem {
+                id: None,
                 participant_id: None,
                 owner_user_id: None,
                 title: "Unassigned action".to_owned(),
                 target_modules: vec!["orphan_module".to_owned()],
                 expected_output: "Discuss".to_owned(),
                 boundary: None,
+                track_in_roadmap: None,
             },
         ],
         ..Default::default()
@@ -358,12 +364,14 @@ fn sync_payload(decision: &DecisionRecord, participant_id: ParticipantId) -> Dec
 
 fn invite(decision: &mut DecisionRecord, id: ParticipantId, status: DecisionAckStatus) {
     decision.agent_actions.push(AgentActionItem {
+        id: None,
         participant_id: Some(id),
         owner_user_id: Some(UserId::new()),
         title: "对齐分页口径".to_owned(),
         target_modules: Vec::new(),
         expected_output: "确认".to_owned(),
         boundary: None,
+        track_in_roadmap: None,
     });
     decision.acks.push(veon_protocol::DecisionAck {
         delivery: None,

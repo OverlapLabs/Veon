@@ -7,9 +7,9 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 use tracing::{Instrument, info_span, warn};
 use veon_protocol::{
-    EngineInput, EngineParticipant, MessageKind, ParticipantKind, ParticipantSummary, ProjectId,
-    RoomEngine, RoomMode, RoomSnapshotPayload, RoomState, RoomStateChangedPayload, RoomSummary,
-    TurnRunId, WorkItemId, WsEvent,
+    EngineInput, EngineParticipant, MessageKind, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, ProjectId, RoomEngine, RoomMode, RoomSnapshotPayload, RoomState,
+    RoomStateChangedPayload, RoomSummary, TurnRunId, WorkItemId, WsEvent,
 };
 
 use crate::actor::command::{AppendMessageInput, SnapshotQuery};
@@ -40,6 +40,7 @@ impl RoomActor {
                 checkpoints: Vec::new(),
                 inherited_decisions: Vec::new(),
                 upstream_evidences: Vec::new(),
+                state_version: Some(1),
             },
             repo,
             turn_lease,
@@ -61,7 +62,16 @@ impl RoomActor {
                 }
             }
         }
-        let mut contexts: Vec<_> = self.contexts.values().cloned().collect();
+        let mut contexts: Vec<_> = self
+            .contexts
+            .values()
+            .filter(|c| {
+                self.participants
+                    .iter()
+                    .any(|p| p.id == c.participant_id && p.status != ParticipantStatus::Detached)
+            })
+            .cloned()
+            .collect();
         contexts.sort_by_key(|c| c.approved_at);
         let active_turns = self.active_turn_snapshots();
         let active_turn = active_turns.first().map(|a| a.turn.clone());
@@ -80,6 +90,7 @@ impl RoomActor {
             checkpoints: self.checkpoints.clone(),
             inherited_decisions: self.inherited_decisions.clone(),
             upstream_evidences: self.upstream_evidences.clone(),
+            state_version: Some(self.state_version),
         }
     }
 
@@ -107,9 +118,11 @@ impl RoomActor {
         self.pending_abort_details.clear();
         self.queued_trigger_seqs.clear();
 
+        let state_version = Some(self.bump_state_version());
         self.emit(WsEvent::RoomStateChanged(RoomStateChangedPayload {
             room_id: self.summary.id,
             state: RoomState::Idle,
+            state_version,
         }));
 
         if let Err(err) = self
@@ -124,6 +137,7 @@ impl RoomActor {
                 reply_to_seq: None,
                 turn_input_seq: None,
                 decision_id: None,
+                turn_context: None,
             })
             .await
         {
@@ -198,11 +212,7 @@ impl RoomActor {
             .unwrap_or(0)
             .saturating_add(1);
 
-        let contexts = snapshot
-            .contexts
-            .into_iter()
-            .map(|c| (c.participant_id, c))
-            .collect();
+        let contexts = active_contexts(snapshot.contexts, &snapshot.participants);
 
         let (tx, mut rx) = mpsc::channel(ACTOR_MAILBOX_CAPACITY);
         let (events_tx, _) = broadcast::channel(ROOM_BROADCAST_CAPACITY);
@@ -223,6 +233,7 @@ impl RoomActor {
             inherited_decisions: Vec::new(),
             upstream_evidences: Vec::new(),
             context_cursor_by_agent,
+            state_version: 1,
             events_tx: events_tx.clone(),
             repo,
             turn_lease,
@@ -329,6 +340,22 @@ fn build_context_cursors(
             });
     }
     cursors
+}
+
+fn active_contexts(
+    contexts: Vec<veon_protocol::ContextPacket>,
+    participants: &[ParticipantSummary],
+) -> HashMap<veon_protocol::ParticipantId, veon_protocol::ContextPacket> {
+    let active_ids: HashSet<_> = participants
+        .iter()
+        .filter(|p| p.status != ParticipantStatus::Detached)
+        .map(|p| p.id)
+        .collect();
+    contexts
+        .into_iter()
+        .filter(|c| active_ids.contains(&c.participant_id))
+        .map(|c| (c.participant_id, c))
+        .collect()
 }
 
 fn restore_engine_participants(engine: &mut RoomEngine, participants: &[ParticipantSummary]) {

@@ -60,6 +60,7 @@ impl RoomEngine {
         effects: &mut Vec<EngineEffect>,
     ) {
         if let Some(active) = self.active_turn.take() {
+            self.last_speaker = Some(active.participant_id);
             effects.push(EngineEffect::AbortTurn {
                 turn_run_id: active.turn_run_id,
                 participant_id: active.participant_id,

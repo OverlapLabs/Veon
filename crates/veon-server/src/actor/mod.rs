@@ -12,8 +12,10 @@ mod mentions;
 mod registry;
 mod restore;
 mod runtime;
+mod turn_context;
 mod turns;
 mod upstream;
+mod verification;
 
 pub use command::RoomCommand;
 pub use command::SnapshotQuery;
@@ -34,6 +36,114 @@ mod tests {
 
     use super::*;
     use crate::error::ServerError;
+
+    fn human_task(id: &str, owner: UserId) -> AgentActionItem {
+        AgentActionItem {
+            id: Some(id.into()),
+            title: id.into(),
+            owner_user_id: Some(owner),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn assignments_keep_their_own_assessments_and_blockers() -> Result<(), ServerError> {
+        use veon_protocol::{
+            AddEvidenceRequest, AssignmentRef, CheckpointKind, CreateCheckpointRequest,
+            VerificationStatus::{Failed, Pending, Verified},
+            VerifyDecisionRequest,
+        };
+        let (lin, zhou) = (UserId::new(), UserId::new());
+        let room = RoomRegistry::new()
+            .create_room("Review".into(), RoomMode::Standalone, 2, lin)
+            .await?;
+        for (user, name) in [(lin, "Lin"), (zhou, "Zhou")] {
+            room.upsert_participant(make_human(room.room_id(), user, name))
+                .await?;
+        }
+        let draft = room
+            .upsert_decision_draft(
+                lin,
+                UpsertDecisionDraftRequest {
+                    content: "Cursor".into(),
+                    agent_actions: vec![human_task("backend", lin), human_task("ios", zhou)],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let d = room.confirm_decision(lin, draft.id, invite(&[])).await?;
+        let assess = |user, id: Option<&str>, outcome| {
+            room.verify_decision(
+                user,
+                d.id,
+                VerifyDecisionRequest {
+                    expected_evidence_count: None,
+                    evidences: vec![AddEvidenceRequest {
+                        kind: "test".into(),
+                        reference: "test/run".into(),
+                        summary: "checked".into(),
+                        assignment_id: id.map(str::to_owned),
+                        verification_status: outcome,
+                    }],
+                },
+            )
+        };
+        let block = room
+            .create_checkpoint(CreateCheckpointRequest {
+                title: "API".into(),
+                summary: "No server".into(),
+                kind: CheckpointKind::Blocked,
+                assignment: Some(AssignmentRef {
+                    decision_id: d.id,
+                    assignment_id: "backend".into(),
+                }),
+                discussion_review: None,
+                source_message_ids: vec![],
+                ai_provenance: None,
+            })
+            .await?;
+        assert!(assess(lin, None, Some(Verified)).await.is_err());
+        assert!(assess(lin, Some("missing"), Some(Verified)).await.is_err());
+        assert!(assess(zhou, Some("ios"), Some(Verified)).await.is_err());
+        assert!(assess(zhou, Some("backend"), Some(Pending)).await.is_err());
+        assert_eq!(
+            assess(zhou, Some("ios"), None).await?.verification_status,
+            Pending
+        );
+        assert_eq!(
+            assess(lin, Some("ios"), Some(Verified))
+                .await?
+                .verification_status,
+            Pending
+        );
+        assert!(assess(lin, Some("backend"), Some(Verified)).await.is_err());
+        room.resolve_checkpoint(block.id).await?;
+        assert_eq!(
+            assess(lin, Some("backend"), Some(Verified))
+                .await?
+                .verification_status,
+            Verified
+        );
+        assert_eq!(
+            assess(lin, Some("ios"), Some(Failed))
+                .await?
+                .verification_status,
+            Failed
+        );
+        assert_eq!(
+            assess(lin, Some("backend"), Some(Verified))
+                .await?
+                .verification_status,
+            Failed
+        );
+        assert_eq!(
+            assess(lin, Some("ios"), Some(Verified))
+                .await?
+                .verification_status,
+            Verified
+        );
+        Ok(())
+    }
 
     fn make_agent(
         room_id: RoomId,
@@ -323,12 +433,14 @@ mod tests {
 
     fn assignment(agent: &ParticipantSummary) -> AgentActionItem {
         AgentActionItem {
+            id: None,
             participant_id: Some(agent.id),
             owner_user_id: Some(agent.owner_user_id),
             title: format!("{} integration", agent.display_name),
             target_modules: vec![format!("{}/feed", agent.display_name)],
             expected_output: "Cursor pagination".into(),
             boundary: None,
+            track_in_roadmap: None,
         }
     }
 
@@ -397,8 +509,10 @@ mod tests {
                 WsEvent::DecisionSync(s) => {
                     synced.push(s.participant_id);
                     assert_eq!(s.agent_actions.len(), 3);
-                    assert_eq!(s.agent_actions[0], assignment(&agent_a));
-                    assert_eq!(s.agent_actions[1], assignment(&agent_a));
+                    assert_eq!(s.agent_actions[0], decision.agent_actions[0]);
+                    assert_eq!(s.agent_actions[1], decision.agent_actions[1]);
+                    assert!(decision.agent_actions[0].id.is_some());
+                    assert_ne!(decision.agent_actions[0].id, decision.agent_actions[1].id);
                     assert_eq!(s.agent_actions[2].participant_id, Some(agent_b.id));
                     assert_eq!(
                         s.agent_actions[2].target_modules,
@@ -973,6 +1087,7 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].participant_id, second.id);
         let checkpoint = |kind| CreateCheckpointRequest {
+            assignment: None,
             kind,
             title: "Progress".into(),
             summary: "Use a cursor".into(),
@@ -1204,6 +1319,175 @@ mod tests {
         assert_eq!(snap.contexts.len(), 1);
         assert_eq!(snap.contexts[0].version, 2);
         assert_eq!(snap.contexts[0].summary, "Smart v2");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn manual_l0_update_preserves_local_session_ref_and_timestamp() -> Result<(), ServerError>
+    {
+        let registry = RoomRegistry::new();
+        let owner = UserId::new();
+        let handle = registry
+            .create_room("L0 Ref Preserve".to_owned(), RoomMode::Standalone, 4, owner)
+            .await?;
+        let room_id = handle.room_id();
+        let agent = make_agent(
+            room_id,
+            owner,
+            DeviceId::new(),
+            "Claude",
+            AdapterKind::ClaudeCode,
+        );
+        handle.upsert_participant(agent.clone()).await?;
+
+        let mut ctx_v1 = make_context(room_id, agent.id, "v1");
+        ctx_v1.local_session_ref = Some("session-Claude".to_owned());
+        ctx_v1.source_session_updated_at = Some(Utc::now());
+        let saved_v1 = handle.publish_context(ctx_v1).await?;
+
+        let mut ctx_v2 = make_context(room_id, agent.id, "v2");
+        ctx_v2.local_session_ref = None;
+        ctx_v2.source_session_updated_at = None;
+        let saved_v2 = handle.publish_context(ctx_v2).await?;
+        assert!(matches!(
+            handle
+                .publish_context_if_current(saved_v1.clone(), Some(saved_v1.version))
+                .await,
+            Err(ServerError::Conflict(_))
+        ));
+        assert_eq!(
+            saved_v2.local_session_ref.as_deref(),
+            Some("session-Claude")
+        );
+        assert_eq!(
+            saved_v2.source_session_updated_at,
+            saved_v1.source_session_updated_at
+        );
+        Ok(())
+    }
+
+    async fn recv_turn_start(
+        rx: &mut tokio::sync::broadcast::Receiver<veon_protocol::WsEnvelope>,
+        expected_participant: ParticipantId,
+    ) -> Result<veon_protocol::TurnStartPayload, ServerError> {
+        loop {
+            let env = rx
+                .recv()
+                .await
+                .map_err(|e| ServerError::Internal(format!("missing turn start: {e}")))?;
+            if let WsEvent::TurnStart(start) = env.event
+                && start.participant_id == expected_participant
+            {
+                return Ok(start);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn detached_context_and_interrupted_draft_are_excluded_from_next_turn()
+    -> Result<(), ServerError> {
+        let registry = RoomRegistry::new();
+        let owner = UserId::new();
+        let handle = registry
+            .create_room(
+                "Context Consistency".to_owned(),
+                RoomMode::Standalone,
+                4,
+                owner,
+            )
+            .await?;
+        let room_id = handle.room_id();
+        let human = make_human(room_id, owner, "Lin");
+        let mut agent_a = make_agent(room_id, owner, DeviceId::new(), "Codex", AdapterKind::Codex);
+        let agent_b = make_agent(
+            room_id,
+            owner,
+            DeviceId::new(),
+            "Claude",
+            AdapterKind::ClaudeCode,
+        );
+        for p in [&human, &agent_a, &agent_b] {
+            handle.upsert_participant(p.clone()).await?;
+        }
+        for (pid, label) in [(agent_a.id, "A context"), (agent_b.id, "B context")] {
+            handle
+                .publish_context(make_context(room_id, pid, label))
+                .await?;
+        }
+
+        let mut rx = handle.subscribe();
+        let first_snap = handle.snapshot(None).await?;
+        handle
+            .send_human_message(
+                human.id,
+                "@Codex check api".to_owned(),
+                vec![agent_a.id],
+                vec![],
+            )
+            .await?;
+        let start_a = recv_turn_start(&mut rx, agent_a.id).await?;
+        assert!(start_a.state_version > first_snap.state_version);
+        handle
+            .relay_turn_delta(veon_protocol::TurnDeltaPayload {
+                turn_run_id: start_a.turn_run_id,
+                room_id,
+                participant_id: agent_a.id,
+                delta: "Aborted half-baked guess".to_owned(),
+            })
+            .await?;
+        handle
+            .manual_stop_target(Some(agent_a.id), Some(start_a.turn_run_id))
+            .await?;
+
+        agent_a.status = ParticipantStatus::Detached;
+        handle.upsert_participant(agent_a.clone()).await?;
+        assert!(
+            handle
+                .snapshot(None)
+                .await?
+                .contexts
+                .iter()
+                .all(|c| c.participant_id != agent_a.id)
+        );
+
+        let reply_msg = handle
+            .send_human_message_with_reply(
+                human.id,
+                "@Claude please inspect".to_owned(),
+                vec![agent_b.id],
+                vec![],
+                Some(1),
+            )
+            .await?;
+        assert_eq!(reply_msg.reply_to_seq, Some(1));
+        let start_b = recv_turn_start(&mut rx, agent_b.id).await?;
+        assert!(
+            start_b
+                .code_contexts
+                .iter()
+                .all(|c| c.participant_id != agent_a.id)
+        );
+        assert!(
+            start_b
+                .discussion_messages
+                .iter()
+                .all(|m| !m.is_interrupted && m.kind != veon_protocol::MessageKind::ContextCard)
+        );
+        let completed = handle
+            .complete_turn(TurnDonePayload {
+                turn_run_id: start_b.turn_run_id,
+                room_id,
+                participant_id: agent_b.id,
+                content: "Clean answer".to_owned(),
+                referenced_files: vec![],
+                mentions: vec![],
+            })
+            .await?;
+        let ctx_meta = completed
+            .turn_context
+            .ok_or_else(|| ServerError::Internal("missing turn_context metadata".into()))?;
+        assert_eq!(ctx_meta.contexts.len(), 1);
+        assert_eq!(ctx_meta.contexts[0].participant_id, agent_b.id);
         Ok(())
     }
 }

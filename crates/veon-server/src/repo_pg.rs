@@ -186,6 +186,7 @@ impl RoomRepository for PgRoomRepository {
             checkpoints,
             inherited_decisions: Vec::new(),
             upstream_evidences: Vec::new(),
+            state_version: None,
         }))
     }
 

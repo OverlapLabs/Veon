@@ -56,6 +56,10 @@ pub(crate) async fn add_work_item_evidence(
         verification_status: req
             .verification_status
             .unwrap_or(VerificationStatus::Verified),
+        assignment_id: req
+            .assignment_id
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty()),
         created_at: Utc::now(),
     };
     let prerequisites = Prerequisites::new(&snapshot.work_items);

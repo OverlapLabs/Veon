@@ -9,6 +9,9 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ContextPacket,
+  ContextStalenessReport,
+  DecisionRecord,
   ParticipantSummary,
   QueuedAgentTurn,
   StreamingTurnState,
@@ -16,18 +19,22 @@ import type {
 } from '../types/protocol';
 import {
   Avatar,
-  adapterLabel,
+  AgentAttribution,
   ownerNameForParticipant,
   stableOwnerTone,
 } from './Avatar';
 import { MarkdownMessage } from './MarkdownMessage';
+import { TurnContextBadge } from './TurnContextBadge';
 
 export interface WorkingTurnCardProps {
   turn: StreamingTurnState;
   participant?: ParticipantSummary;
   participants: ParticipantSummary[];
-  currentUserId: string;
   participantNames: string[];
+  contexts?: ContextPacket[];
+  decisions?: DecisionRecord[];
+  stalenessByParticipant?: Record<string, ContextStalenessReport>;
+  onInspectContext?: () => void;
   stopping: boolean;
   onStop: () => void;
 }
@@ -56,8 +63,11 @@ export function WorkingTurnCard({
   turn,
   participant,
   participants,
-  currentUserId,
   participantNames,
+  contexts = [],
+  decisions = [],
+  stalenessByParticipant,
+  onInspectContext,
   stopping,
   onStop,
 }: WorkingTurnCardProps) {
@@ -75,8 +85,6 @@ export function WorkingTurnCard({
   const traceExpanded = userToggledTrace ?? false;
 
   const agentName = participant?.display_name ?? 'Agent';
-  const ownerName = participant ? ownerNameForParticipant(participant, participants) : null;
-  const tone = participant ? stableOwnerTone(participant.owner_user_id, currentUserId) : 'cool';
 
   return (
     <article className="msg-row anchored-reply-row">
@@ -89,10 +97,7 @@ export function WorkingTurnCard({
       <div className="msg-body">
         <div className="msg-byline">
           <span className="msg-author">{agentName}</span>
-          {ownerName && <span className={`owner-badge ${tone}`}>{ownerName}的 Agent</span>}
-          {participant?.adapter_kind && adapterLabel(participant.adapter_kind) !== agentName && (
-            <span className="role-tag">{adapterLabel(participant.adapter_kind)}</span>
-          )}
+          {participant && <AgentAttribution agent={participant} participants={participants} />}
           <span className="state-tag speaking">
             第 {turn.round_index}/{turn.round_limit} 轮
           </span>
@@ -121,6 +126,16 @@ export function WorkingTurnCard({
               </button>
             </div>
           </div>
+
+          {turn.turn_context && (
+            <TurnContextBadge
+              summary={turn.turn_context}
+              currentContexts={contexts}
+              currentDecisions={decisions}
+              stalenessByParticipant={stalenessByParticipant}
+              onInspectContext={onInspectContext}
+            />
+          )}
 
           {steps.length > 1 && (
             <div className={`thinking-trace${traceExpanded ? ' expanded' : ''}`}>

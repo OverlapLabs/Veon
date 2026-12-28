@@ -619,6 +619,7 @@ async fn late_objections_require_review_without_revoking_unchanged_signatures() 
 
     let mut last = json!({"discussion_review":{"round_id":0, "through_seq":later.seq}});
     room.create_checkpoint(veon_protocol::CreateCheckpointRequest {
+        assignment: None,
         kind: veon_protocol::CheckpointKind::ManualCheckpoint,
         title: "Switch scope".into(),
         summary: "Review compatibility".into(),

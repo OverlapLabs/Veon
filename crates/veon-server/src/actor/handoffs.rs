@@ -18,7 +18,7 @@ fn session_received(detail: Option<&str>) -> bool {
 fn merge_receipt(
     existing: &DecisionAck,
     payload: &DecisionAckPayload,
-    file_written: bool,
+    local_delivery: Option<&'static str>,
     now: DateTime<Utc>,
 ) -> Result<DecisionAck, ServerError> {
     // Two windows can answer the same invitation. A retry may read the first
@@ -33,6 +33,11 @@ fn merge_receipt(
         ));
     }
     let mut next = existing.clone();
+    let delivered = existing
+        .delivery
+        .as_ref()
+        .filter(|d| d.status == DeliveryStatus::Delivered);
+    let received = delivered.is_some_and(|d| session_received(d.detail.as_deref()));
     match payload.status {
         Pending => {
             return Err(ServerError::InvalidPayload(
@@ -40,6 +45,12 @@ fn merge_receipt(
             ));
         }
         Delivered | Failed => {
+            // A delayed projection or failure cannot undo confirmed delivery.
+            if received
+                && (payload.status == Failed || payload.detail.as_deref() != Some("veon:original"))
+            {
+                return Ok(next);
+            }
             let status = if payload.status == Delivered {
                 DeliveryStatus::Delivered
             } else {
@@ -63,20 +74,19 @@ fn merge_receipt(
                 return Ok(next);
             }
         }
-        Adopted
-            if file_written
-                && !existing
-                    .delivery
-                    .as_ref()
-                    .is_some_and(|d| d.status == DeliveryStatus::Delivered) =>
-        {
-            next.delivery = Some(DecisionDelivery {
-                status: DeliveryStatus::Delivered,
-                detail: Some("veon:file".to_owned()),
-                updated_at: now,
-            });
+        Adopted => {
+            if let Some(detail) = local_delivery
+                && (!received || detail == "veon:original")
+                && (delivered.is_none() || detail != "veon:file")
+            {
+                next.delivery = Some(DecisionDelivery {
+                    status: DeliveryStatus::Delivered,
+                    detail: Some(detail.to_owned()),
+                    updated_at: now,
+                });
+            }
         }
-        Adopted | Rejected => {}
+        Rejected => {}
     }
     if next.status != payload.status || next.detail != payload.detail {
         next.status = payload.status;
@@ -90,7 +100,7 @@ impl RoomActor {
     pub(super) async fn on_report_decision_ack(
         &mut self,
         payload: DecisionAckPayload,
-        file_written: bool,
+        local_delivery: Option<&'static str>,
     ) -> Result<DecisionRecord, ServerError> {
         let now = Utc::now();
         let id = payload.decision_id;
@@ -114,7 +124,7 @@ impl RoomActor {
             .iter_mut()
             .find(|a| a.participant_id == payload.participant_id)
             .ok_or_else(|| ServerError::InvalidPayload("not a handoff recipient".to_owned()))?;
-        let ack = merge_receipt(existing, &payload, file_written, now)?;
+        let ack = merge_receipt(existing, &payload, local_delivery, now)?;
         if *existing == ack {
             return Ok(record.clone());
         }
@@ -137,8 +147,8 @@ impl RoomActor {
         }));
         self.emit(WsEvent::DecisionUpdated(updated.clone()));
 
-        if payload.status == Delivered
-            && session_received(payload.detail.as_deref())
+        if ((payload.status == Delivered && session_received(payload.detail.as_deref()))
+            || (payload.status == Adopted && session_received(local_delivery)))
             && let Some(ctx) = self.contexts.get_mut(&payload.participant_id)
         {
             let mut packet = ctx.clone();
@@ -167,6 +177,7 @@ impl RoomActor {
                     reply_to_seq: None,
                     turn_input_seq: None,
                     decision_id: None,
+                    turn_context: None,
                 })
                 .await;
         }
@@ -198,18 +209,18 @@ mod tests {
                 detail: signed.detail.clone(),
             };
             let later = now + chrono::Duration::seconds(1);
-            assert_eq!(merge_receipt(&signed, &retry, false, later)?, signed);
+            assert_eq!(merge_receipt(&signed, &retry, None, later)?, signed);
             retry.detail = Some("Another window".into());
             for status in [first, late] {
                 retry.status = status;
                 assert!(matches!(
-                    merge_receipt(&signed, &retry, false, later),
+                    merge_receipt(&signed, &retry, None, later),
                     Err(ServerError::Conflict(_))
                 ));
             }
             retry.status = Delivered;
             retry.detail = Some("veon:original".into());
-            let delivered = merge_receipt(&signed, &retry, false, later)?;
+            let delivered = merge_receipt(&signed, &retry, None, later)?;
             assert_eq!(delivered.status, first);
             assert_eq!(delivered.detail, signed.detail);
             assert_eq!(delivered.updated_at, now);
@@ -237,26 +248,37 @@ mod tests {
             detail: Some(text.to_owned()),
         };
         let failure = update(Failed, "veon:write-failed");
-        let failed = merge_receipt(&initial, &failure, false, now)?;
+        let failed = merge_receipt(&initial, &failure, None, now)?;
         let response = update(Adopted, "accepted");
-        let signed = merge_receipt(&failed, &response, false, now)?;
+        let signed = merge_receipt(&failed, &response, None, now)?;
         assert_eq!(signed.delivery, failed.delivery);
         assert_eq!(signed.status, Adopted);
-        assert_eq!(merge_receipt(&signed, &failure, false, now)?, signed);
+        assert_eq!(merge_receipt(&signed, &failure, None, now)?, signed);
 
-        let file = merge_receipt(&failed, &response, true, now)?;
+        let file = merge_receipt(&failed, &response, Some("veon:file"), now)?;
         assert_eq!(
             file.delivery.as_ref().and_then(|d| d.detail.as_deref()),
             Some("veon:file")
         );
-        let original = merge_receipt(&initial, &update(Delivered, "veon:original"), false, now)?;
+        let combined = merge_receipt(&initial, &response, Some("veon:original"), now)?;
+        assert_eq!(combined.status, Adopted);
         assert_eq!(
-            merge_receipt(&original, &response, true, now)?.delivery,
+            combined.delivery.as_ref().and_then(|d| d.detail.as_deref()),
+            Some("veon:original")
+        );
+        assert_eq!(merge_receipt(&combined, &failure, None, now)?, combined);
+        assert_eq!(
+            merge_receipt(&combined, &update(Delivered, "veon:file"), None, now)?,
+            combined
+        );
+        let original = merge_receipt(&initial, &update(Delivered, "veon:original"), None, now)?;
+        assert_eq!(
+            merge_receipt(&original, &response, Some("veon:file"), now)?.delivery,
             original.delivery
         );
-        assert!(merge_receipt(&signed, &update(Pending, ""), false, now).is_err());
-        let rejected = merge_receipt(&initial, &update(Rejected, "wrong scope"), false, now)?;
-        let late = merge_receipt(&rejected, &failure, false, now)?;
+        assert!(merge_receipt(&signed, &update(Pending, ""), None, now).is_err());
+        let rejected = merge_receipt(&initial, &update(Rejected, "wrong scope"), None, now)?;
+        let late = merge_receipt(&rejected, &failure, None, now)?;
         assert_eq!(late.status, Rejected);
         assert_eq!(late.detail, rejected.detail);
         assert_eq!(late.delivery, failed.delivery);

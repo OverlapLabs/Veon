@@ -35,6 +35,7 @@ pub(crate) struct RoomActor {
     pub(super) inherited_decisions: Vec<DecisionRecord>,
     pub(super) upstream_evidences: Vec<EvidenceRecord>,
     pub(super) context_cursor_by_agent: HashMap<ParticipantId, veon_protocol::RoundContextCursor>,
+    pub(super) state_version: u64,
     pub(super) events_tx: broadcast::Sender<WsEnvelope>,
     pub(super) repo: Arc<dyn RoomRepository>,
     pub(super) turn_lease: Duration,
@@ -43,6 +44,11 @@ pub(crate) struct RoomActor {
 impl RoomActor {
     pub(super) fn emit(&self, event: WsEvent) {
         let _ = self.events_tx.send(WsEnvelope::new(event));
+    }
+
+    pub(super) fn bump_state_version(&mut self) -> u64 {
+        self.state_version = self.state_version.saturating_add(1);
+        self.state_version
     }
 
     pub(super) async fn handle_command(&mut self, cmd: RoomCommand) {
@@ -72,18 +78,23 @@ impl RoomActor {
             RoomCommand::UpsertParticipant { participant, reply } => {
                 let _ = reply.send(self.on_upsert_participant(participant).await);
             }
-            RoomCommand::PublishContext { packet, reply } => {
-                let _ = reply.send(self.on_publish_context(*packet).await);
+            RoomCommand::PublishContext {
+                packet,
+                expected_version,
+                reply,
+            } => {
+                let _ = reply.send(self.on_publish_context(*packet, expected_version).await);
             }
             RoomCommand::SendHumanMessage {
                 sender_participant_id: sender,
                 content,
                 mentions,
                 attachments,
+                reply_to_seq,
                 reply,
             } => {
                 let res = self
-                    .on_send_human_message(sender, content, mentions, attachments)
+                    .on_send_human_message(sender, content, mentions, attachments, reply_to_seq)
                     .await;
                 let _ = reply.send(res);
             }
@@ -231,19 +242,22 @@ impl RoomActor {
                 let _ = reply.send(res);
             }
             RoomCommand::VerifyDecision {
+                reviewer,
                 decision_id,
                 request,
                 reply,
             } => {
-                let res = self.on_verify_decision(decision_id, request).await;
+                let res = self
+                    .on_verify_decision(reviewer, decision_id, request)
+                    .await;
                 let _ = reply.send(res);
             }
             RoomCommand::ReportDecisionAck {
                 payload,
-                file_written,
+                local_delivery,
                 reply,
             } => {
-                let _ = reply.send(self.on_report_decision_ack(payload, file_written).await);
+                let _ = reply.send(self.on_report_decision_ack(payload, local_delivery).await);
             }
             _ => {}
         }
@@ -316,6 +330,7 @@ impl RoomActor {
         content: String,
         mentions: Vec<ParticipantId>,
         attachments: Vec<MessageAttachment>,
+        reply_to_seq: Option<i64>,
     ) -> Result<RoomMessage, ServerError> {
         if content.trim().is_empty() && attachments.is_empty() {
             return Err(ServerError::InvalidPayload(
@@ -326,6 +341,7 @@ impl RoomActor {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
+        let valid_reply_to = reply_to_seq.filter(|seq| self.messages.iter().any(|m| m.seq == *seq));
         let resolved_mentions = merge_mentions(&content, mentions, &self.participants);
         let message = self
             .append_message(AppendMessageInput {
@@ -336,9 +352,10 @@ impl RoomActor {
                 referenced_files: Vec::new(),
                 mentions: resolved_mentions.clone(),
                 turn_run_id: None,
-                reply_to_seq: None,
+                reply_to_seq: valid_reply_to,
                 turn_input_seq: None,
                 decision_id: None,
+                turn_context: None,
             })
             .await?;
         let prev_queue = self.queued_turn_snapshots();

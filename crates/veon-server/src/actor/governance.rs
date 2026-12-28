@@ -17,9 +17,25 @@ pub(super) fn same_review_terms(before: &DecisionRecord, after: &DecisionRecord)
         && before.source_message_ids == after.source_message_ids
         && before.referenced_files == after.referenced_files
         && before.rejected_options == after.rejected_options
-        && before.agent_actions == after.agent_actions
+        && same_agent_actions(&before.agent_actions, &after.agent_actions)
         && before.required_approver_user_ids == after.required_approver_user_ids
         && before.supersedes_decision_id == after.supersedes_decision_id
+}
+
+fn same_agent_actions(
+    before: &[veon_protocol::AgentActionItem],
+    after: &[veon_protocol::AgentActionItem],
+) -> bool {
+    before.len() == after.len()
+        && before.iter().zip(after.iter()).all(|(a, b)| {
+            a.participant_id == b.participant_id
+                && a.owner_user_id == b.owner_user_id
+                && a.title == b.title
+                && a.target_modules == b.target_modules
+                && a.expected_output == b.expected_output
+                && a.boundary == b.boundary
+                && a.is_tracked_in_roadmap() == b.is_tracked_in_roadmap()
+        })
 }
 
 /// Policies may change after a draft was saved. Newly required reviewers change

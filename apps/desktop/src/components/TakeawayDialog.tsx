@@ -1,7 +1,8 @@
 import { ChevronRight, Copy, LockKeyhole, Send, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { deliverHandoff } from '../api/deliverHandoff';
 import { useEditorDialog } from './useEditorDialog';
-import { activeDelivery, fromReceipt, nextAttempt, sendOnce, type LastAttempt } from '../utils/localDelivery';
+import { activeDelivery, fromReceipt, nextAttempt, type LastAttempt } from '../utils/localDelivery';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { DecisionRecord, DiscoveredSession, ParticipantSummary } from '../types/protocol';
 import { decisionAgentName } from '../utils/decisionAgent';
@@ -17,6 +18,7 @@ export interface TakeawaySeed {
   decision?: DecisionRecord;
   assignedId?: string;
   onDone?: () => void;
+  onReceipt?: (decision: DecisionRecord) => void;
 }
 
 interface Props {
@@ -61,6 +63,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
   const [expanded, setExpanded] = useState(Boolean(seed.assignedId));
   const [copyFailed, setCopyFailed] = useState(false);
   const [attempt, setAttempt] = useState<{ key: string; last: LastAttempt | null } | null>(null);
+  const [syncFailed, setSyncFailed] = useState('');
   const [sending, setSending] = useState('');
   const [repeat, setRepeat] = useState(false);
   const [lookup, setLookup] = useState(0);
@@ -75,6 +78,11 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
     text,
   } : null, [seed.roomId, target?.id, target?.local_session_ref, sources, assignmentId, decision, text, stale, tooLong]);
   const key = preview && JSON.stringify([userId, deviceId, preview]);
+  const receiptTarget = decision && target && choice?.targetId === target.id
+    && seed.assignedId === target.id && seed.onReceipt
+    && decisions.some((d) => d.id === decision.id && d.status === 'confirmed'
+      && d.acks.some((ack) => ack.participant_id === target.id && ack.status !== 'rejected'
+        && ack.delivery?.detail !== 'veon:original')) ? target.id : null;
   const last = attempt?.key === key ? attempt.last : null;
   const checking = Boolean(key && attempt?.key !== key && sending !== key);
   const result = key && sending === key ? 'sending' : last?.status;
@@ -126,6 +134,23 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
     }
   }
 
+  async function syncDelivery() {
+    if (!decision || !receiptTarget || !key) return true;
+    try {
+      // Only the delivery outcome leaves the device. Private notes and replies stay local.
+      const updated = await veonClient.reportHandoffAck(seed.roomId, decision.id, {
+        participant_id: receiptTarget, status: 'delivered', detail: 'veon:original',
+      });
+      seed.onReceipt?.(updated);
+      setSyncFailed('');
+      return true;
+    } catch {
+      setSyncFailed(key);
+      onToast('info', '已送入原会话，回执尚未同步。可单独重试同步。');
+      return false;
+    }
+  }
+
   async function deliver() {
     if (!canSend || !key || !preview || !target || activeDelivery(key)) return;
     if (previous && !repeat) {
@@ -136,21 +161,12 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
     if (!request) return;
     setSending(key);
     setRepeat(false);
-    const attempt = await sendOnce(key, async () => {
-      const status = await veonClient.sendLocalHandoff(
-        preview, request.requestId, request.replaces,
-        decision && {
-          id: decision.id, version: decision.version, status: decision.status, draft_revision: decision.draft_revision,
-          assigned: Boolean(choice?.targetId),
-        },
-      ).catch((error) => String(error) === 'veon:decision-changed' ? 'changed' as const : 'unconfirmed' as const);
-      if (status === 'unconfirmed') {
-        // A competing attempt or a late success may now be the authoritative receipt.
-        const current = await veonClient.localHandoffReceipt(preview).catch(() => null);
-        if (current) return fromReceipt(current)!;
-      }
-      return { ...request, status };
-    });
+    const attempt = await deliverHandoff(key, preview, request, decision, Boolean(choice?.targetId));
+    if (attempt.status === 'delivered' && !await syncDelivery()) {
+      setSending('');
+      setAttempt({ key, last: attempt });
+      return;
+    }
     const { status } = attempt;
     setSending('');
     if (status === 'changed') {
@@ -234,7 +250,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
               placeholder={choice ? '默认请 Agent 复述任务、边界和待确认的问题。' : '例如，帮我分析这两个想法的可行性。'}
               onChange={(e) => { setInstruction(e.target.value); resetAttempt(); }} />
           </div>
-          <p className="discussion-private"><LockKeyhole size={13} />{choice ? '仅本人可见，不会签收或回传进度。' : '仅供本人只读讨论，回复不会自动回群。'}</p>
+          <p className="discussion-private"><LockKeyhole size={13} />{receiptTarget ? '仅向群内同步送达回执。补充说明和回复仅本人可见。' : choice ? '仅本人可见，不会签收或回传进度。' : '仅供本人只读讨论，回复不会自动回群。'}</p>
           <button className="discussion-preview-toggle" type="button" aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}>
             <ChevronRight size={15} />预览内容 · {choice ? '含本人分工' : `${sources.length} 项`}
@@ -268,7 +284,12 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
                   setLookup((n) => n + 1);
                 }}>检查回执</button>
               )}
-              {!repeat && result === 'delivered' && (
+              {!repeat && result === 'delivered' && receiptTarget && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                  if (await syncDelivery()) finish('已同步送达回执');
+                }}>{syncFailed === key ? '重试同步回执' : '同步送达回执'}</button>
+              )}
+              {!repeat && result === 'delivered' && !receiptTarget && (
                 <button type="button" className="btn btn-ghost btn-sm" onClick={deliver}>再发一次</button>
               )}
             </div>

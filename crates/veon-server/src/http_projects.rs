@@ -144,6 +144,7 @@ pub(crate) async fn create_work_item(
         blocked_reason: None,
         owner_user_id: req.owner_user_id,
         linked_decision_ids: Vec::new(),
+        source_assignment_id: None,
         task_room_id: None,
         depends_on_work_item_ids: req.depends_on_work_item_ids,
         deliverables: Vec::new(),

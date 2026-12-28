@@ -102,7 +102,7 @@ test('a lost publication response, personal adoption and verification never dupl
     await draft.getByLabel('分工 ' + (index + 1) + ' 任务').fill(agent.display_name);
     if (index === 0) await draft.getByRole('checkbox', { name: /后端分页/ }).check();
   }
-  assert.equal(await draft.getByRole('checkbox', { checked: true }).count(), 0);
+  assert.equal(await draft.locator('.draft-invites input:checked').count(), 0);
   for (const agent of agents.slice(0, 3)) {
     await draft.getByRole('checkbox', { name: new RegExp(agent.display_name) }).check();
   }
@@ -127,13 +127,13 @@ test('a lost publication response, personal adoption and verification never dupl
   assert.equal(checkpoints.length, 1);
   assert.deepEqual(new Set(decisions[0].acks.map((a) => a.participant_id)), new Set(agents.slice(0, 3).map((p) => p.id)));
 
-  const pill = (p) => p.getByRole('button', { name: /待签收的决策/ });
+  const pill = (p) => p.getByTitle('展开我的待办');
   const card = (p) => p.locator('#decision-' + decisions[0].id);
   const work = (p) => p.getByRole('region', { name: '我的分工' });
   for (const p of [author, peer]) {
-    assert.equal(await pill(p).innerText(), '1 条决策待你签收');
+    assert.equal(await pill(p).innerText(), '待签收');
     await pill(p).click();
-    await p.locator('.activity-handoffs button').filter({ hasText: '分页约定' }).click();
+    await p.locator('.activity-inbox-main').filter({ hasText: '分页约定' }).click();
     await work(p).waitFor();
   }
   await author.getByLabel('选择我的分工').selectOption(agents[1].id);
@@ -145,10 +145,14 @@ test('a lost publication response, personal adoption and verification never dupl
   await author.getByLabel('选择我的分工').selectOption(agents[0].id);
   assert.equal(await button(work(author), '采纳').count(), 0);
 
-  await button(card(author), '更多').click();
-  await button(card(author), '验收').click();
-  await card(author).getByLabel('验收说明').fill('双方确认接口一致。');
-  await button(card(author), '记录验收结果').click();
+  for (const task of decisions[0].agent_actions) {
+    await button(card(author), '更多').click();
+    await button(card(author), '验收').click();
+    await card(author).getByLabel('验收分工范围').selectOption(task.id);
+    await card(author).getByLabel('验收说明').fill('双方确认接口一致。');
+    await button(card(author), '记录验收结果').click();
+    await card(author).getByLabel('验收说明').waitFor({ state: 'hidden' });
+  }
   for (const p of [author, peer]) {
     await card(p).getByText('验收通过', { exact: true }).first().waitFor();
     await work(p).waitFor({ state: 'hidden' });
@@ -176,8 +180,8 @@ test('a reviewer can recover a lost signature without saving over the author', a
 
   const decision = (await snapshot()).decisions[0];
   const card = (p) => p.locator('#decision-' + decision.id);
-  await card(peer).getByRole('button', { expanded: false }).first().click();
-  await button(card(peer), '审阅草案').click();
+  await peer.getByTitle('展开我的待办').click();
+  await peer.locator('.activity-inbox-main').filter({ hasText: '等你会签' }).click();
   const review = peer.getByRole('dialog');
   const writes = [];
   for (const page of [author, peer]) {
@@ -202,4 +206,184 @@ test('a reviewer can recover a lost signature without saving over the author', a
   const confirmed = (await snapshot()).decisions[0];
   assert.equal(confirmed.status, 'confirmed');
   assert.ok(confirmed.approved_by_user_ids.includes(decision.required_approver_user_ids[0]));
+});
+
+test('a scoped blocker and two reviews stay attached to the selected human tasks', async (t) => {
+  const { login, snapshot } = await workspace(t);
+  const [a, p] = await Promise.all([login('lin'), login('zhou')]);
+  const d = await startDraft(a);
+  for (const [i, title] of ['后端分页', '前端验证'].entries()) {
+    await button(d, '添加分工').click();
+    await d.getByLabel('分工 ' + (i + 1) + ' 负责人').selectOption({ label: '周明' });
+    await d.getByLabel('分工 ' + (i + 1) + ' 任务').fill(title);
+  }
+  await button(d, '确认结论').click();
+  await d.waitFor({state:'hidden'});
+  const record = (await snapshot()).decisions[0];
+  const [api, web] = record.agent_actions;
+  const work = p.getByRole('region', { name: '我的分工' });
+  await button(p.locator('.feishu-decision-card'), '详情').click();
+  const dialog = p.getByRole('dialog', { name: '更新分工' });
+  await button(work, '更新分工').click();
+  await dialog.getByLabel('分享进展说明').fill('确认末页');
+  await dialog.getByLabel('选择要更新的分工').selectOption(web.id);
+  assert.equal(await dialog.getByLabel('分享进展说明').inputValue(), '');
+  await button(dialog, '报告阻塞').click();
+  await dialog.getByLabel('阻塞标题').fill('等待环境 DEMO_PASSWORD="examplevalue"');
+  await dialog.getByLabel('报告阻塞说明').fill('暂时无法联调');
+  const loseResponse = (url) => p.route(url, async (route) => {
+    assert.ok((await route.fetch()).ok());
+    await route.abort('failed');
+  }, { times: 1 });
+  await loseResponse('**/checkpoints');
+  await button(dialog, '置顶阻塞').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const pin = (await snapshot()).checkpoints.find((cp) => cp.kind === 'blocked');
+  assert.equal(pin.assignment.assignment_id, web.id);
+  assert.doesNotMatch(pin.title, /examplevalue/);
+  await button(work, '更新分工').click();
+  await button(dialog, '提交结果').click();
+  await dialog.getByLabel('提交结果说明').fill('接口通过回归测试');
+  await dialog.getByLabel('验证引用').fill('cargo test');
+  await loseResponse('**/verify');
+  await p.route(/\/api\/v1\/rooms\/[^/]+\?limit=0$/, (route) => route.abort('failed'), { times: 1 });
+  await button(dialog, '提交并请验收').click();
+  await button(dialog, '核对提交结果').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const decision = async () => (await snapshot()).decisions[0];
+  assert.equal((await decision()).evidences.length, 1);
+  assert.equal((await decision()).evidences[0].assignment_id, api.id);
+  assert.equal((await decision()).verification_status, 'pending');
+  await a.getByTitle('展开我的待办').click();
+  await a.locator('.activity-inbox-main').filter({ hasText: '待验收' }).click();
+  const scope = a.getByLabel('验收分工范围');
+  assert.equal(await scope.inputValue(), api.id);
+  await a.getByText('验收 · 周明', { exact: true }).waitFor();
+  await scope.selectOption(web.id);
+  await a.getByLabel('验收说明').fill('还有阻塞');
+  assert.ok(await button(a, '记录验收结果').isDisabled());
+  await scope.selectOption(api.id);
+  await a.getByLabel('验收说明').fill('接口正常');
+  await button(a, '记录验收结果').click();
+  await scope.waitFor({state:'hidden'});
+  assert.equal((await decision()).verification_status, 'pending');
+  await a.locator('.pinned-signals-toggle').click();
+  await button(a, '标记已解除').click();
+  await a.locator('.pinned-signals-toggle').waitFor({state:'hidden'});
+  const card = a.locator('#decision-' + record.id);
+  await button(card, '更多').click();
+  await button(card, '验收').click();
+  assert.equal(await scope.inputValue(), web.id);
+  await a.getByLabel('验收说明').fill('前端也完成');
+  await button(a, '记录验收结果').click();
+  await work.waitFor({state:'hidden'});
+  assert.equal((await decision()).verification_status, 'verified');
+});
+
+test('adopt and deliver keeps a single original-session receipt after reopening', async (t) => {
+  const { login, snapshot, api, path } = await workspace(t);
+  const p = await login('zhou');
+  const ag = await api('zhou', path + '/participants', {
+    display_name: '后端', adapter_kind: 'codex', device_id: await p.evaluate(() => window.testDeviceId),
+    local_session_ref: 'demo-local', attach_mode: 'continue_in_place', capability_mode: 'active', status: 'live',
+  });
+  await api('zhou', path + '/context', { participant_id: ag.id, summary:'使用 cursor', goal:'确认分页协议' });
+  await p.locator('.room-header').getByText(/1 个 Agent/).waitFor();
+  const a = await login('lin');
+  const d = await startDraft(a);
+  await button(d, '添加分工').click();
+  await d.getByLabel('分工 1 负责人').selectOption(ag.id);
+  await d.getByLabel('分工 1 任务').fill('确认末页返回值');
+  await d.locator('.draft-invites input').check();
+  await p.exposeFunction('relayReceipt', ({ decisionId, request }) =>
+    api('zhou', path + '/decisions/' + decisionId + '/handoff-ack', request));
+  await p.evaluate(() => {
+    window.traceCalls = [];
+    window.__TAURI_INTERNALS__ = {
+      async invoke(command, args) {
+        window.traceCalls.push(command);
+        if (command === 'apply_local_decision_writeback') return { resume_instruction: '恢复' };
+        if (command === 'local_handoff_receipt') return null;
+        if (command === 'send_local_handoff') return 'delivered';
+        if (command === 'report_handoff_ack') return window.relayReceipt(args);
+        if (command === 'check_room_context_staleness') return {};
+        if (command === 'discover_local_sessions' || command === 'get_adapter_cli_statuses') return [];
+        throw new Error(command);
+      },
+    };
+  });
+  await button(d, '确认并邀请 1 个会话').click();
+  const view = button(p.locator('.feishu-decision-card'), '详情');
+  await view.click();
+  const work = p.getByRole('region', {name:'我的分工'});
+  const checkActionRow = async () => {
+    const row = work.locator('.handoff-actions').first();
+    await row.waitFor();
+    const tops = await row.locator('button').evaluateAll((buttons) =>
+      buttons.map((button) => Math.round(button.getBoundingClientRect().top + button.offsetHeight / 2)));
+    assert.equal(tops.length, 3);
+    assert.equal(new Set(tops).size, 1, 'the compact drawer must keep the icon and both actions on one line');
+  };
+  await checkActionRow();
+  await button(work, '采纳并带回').click();
+  await work.getByText('原会话已接收', {exact:true}).waitFor();
+  const ack = (await snapshot()).decisions[0].acks[0];
+  assert.equal(ack.status, 'adopted');
+  assert.equal(ack.delivery.detail, 'veon:original');
+  await button(p, '收起群信息').click();
+  await view.click();
+  await work.getByText('原会话已接收', {exact:true}).waitFor();
+  await checkActionRow();
+  assert.equal(await button(work, '采纳并带回').count(), 0);
+  assert.equal(await p.evaluate(() => window.traceCalls.filter((c) => c === 'send_local_handoff').length), 1);
+});
+
+test('personal work can stay in the room without a roadmap item or an agent invitation', async (t) => {
+  const { login, snapshot } = await workspace(t);
+  const page = await login('lin');
+  const d = await startDraft(page);
+  await button(d, '添加分工').click();
+  await d.getByLabel('分工 1 负责人').selectOption({label:'我本人 · 林夕'});
+  await d.getByLabel('分工 1 任务').fill('手动核对');
+  const terms = d.locator('.assignment-terms summary');
+  await terms.click();
+  await d.getByLabel('分工 1 改动边界').fill('仅核对第一页');
+  await d.getByRole('checkbox', { name: /生成路线图/ }).uncheck();
+  await terms.click();
+  await terms.getByText(/仅核对第一页/).waitFor();
+  assert.match(await terms.innerText(), /不建工单/);
+  await button(d, '确认结论').click();
+  await d.waitFor({state:'hidden'});
+  await page.getByTitle('展开我的待办').filter({hasText:'我的分工'}).waitFor();
+  const { decisions, room } = await snapshot();
+  const task = decisions[0].agent_actions[0];
+  assert.equal(task.owner_user_id, room.created_by);
+  assert.equal(task.participant_id, null);
+  assert.equal(task.track_in_roadmap, false);
+  assert.deepEqual(decisions[0].acks, []);
+  await button(page.locator('.assignment-summary'), '更新分工').click();
+  await page.getByLabel('分享进展说明').fill('已核对第一页');
+  await button(page, '发到群聊').click();
+  await page.getByText(/已核对第一页/).first().waitFor();
+  const { messages } = await snapshot();
+  assert.equal(messages.at(-1).reply_to_seq, messages.find((m) => m.kind === 'decision').seq);
+
+  const summary = page.locator('.assignment-summary');
+  await button(summary, '更新分工').click();
+  await button(page, '提交结果').click();
+  await page.getByLabel('提交结果说明').fill('完成核对');
+  await page.getByLabel('验证引用').fill('检查记录');
+  await button(page, '提交并请验收').click();
+  await button(summary, '验收分工').click();
+  const review = page.getByRole('region', { name: '决策验收' });
+  await review.getByText('边界 · 仅核对第一页', { exact: true }).waitFor();
+  assert.equal(await review.getByLabel('验收分工范围').count(), 0);
+  assert.equal(await page.getByRole('region', { name: '我的分工' }).count(), 0);
+  await review.getByLabel('验收说明').fill('已核对');
+  await button(page.locator('.feishu-decision-card'), '详情').click();
+  await button(page, '继续验收').click();
+  assert.equal(await review.getByLabel('验收说明').inputValue(), '已核对');
+  await button(review, '记录验收结果').click();
+  await review.waitFor({ state: 'hidden' });
+  assert.equal((await snapshot()).decisions[0].verification_status, 'verified');
 });

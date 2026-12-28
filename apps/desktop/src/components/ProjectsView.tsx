@@ -61,6 +61,7 @@ interface ProjectsViewProps {
   projectsLoaded: boolean;
   projectSnapshots: Record<string, ProjectSnapshot>;
   rooms: RoomSummary[];
+  roomSnapshots?: Record<string, RoomSnapshotPayload>;
   selectedProjectId: string | null;
   onSelectProjectId: (projectId: string | null) => void;
   onRefreshProjects: () => Promise<Project[]>;
@@ -82,6 +83,7 @@ export function ProjectsView({
   projectsLoaded,
   projectSnapshots,
   rooms,
+  roomSnapshots,
   selectedProjectId,
   onSelectProjectId,
   onRefreshProjects,
@@ -162,7 +164,67 @@ export function ProjectsView({
     // The request may have committed after leaving the project. Only reload the current account's list.
     if (!pending && !visit.active) void onRefreshRooms().catch(() => undefined);
   }
-  const [patchReview, setPatchReview] = useState<{ decision: DecisionRecord; workItemId?: string } | null>(null);
+  const [patchReview, setPatchReview] = useState<{
+    decision: DecisionRecord;
+    workItemId?: string;
+    localAgentId?: string | null;
+    contractOnly?: boolean;
+  } | null>(null);
+  const [loadingPatchDecisionId, setLoadingPatchDecisionId] = useState<string | null>(null);
+
+  const openDecisionPatchReview = async (dec: DecisionRecord, workItemId?: string) => {
+    const isRoomMember = rooms.some((r) => r.id === dec.room_id);
+    if (!isRoomMember) {
+      setPatchReview({
+        decision: dec,
+        workItemId,
+        localAgentId: null,
+        contractOnly: dec.agent_actions.length === 0,
+      });
+      return;
+    }
+
+    const pickLocalAgent = (roomSnap?: RoomSnapshotPayload) =>
+      roomSnap?.participants.find(
+        (p) =>
+          p.kind === 'agent' &&
+          p.status !== 'detached' &&
+          p.owner_user_id === currentUserId,
+      )?.id ?? null;
+
+    const cachedRoom = roomSnapshots?.[dec.room_id];
+    const cachedDecision = cachedRoom?.decisions.find((item) => item.id === dec.id);
+    if (cachedDecision && cachedDecision.draft_revision >= dec.draft_revision) {
+      setPatchReview({
+        decision: cachedDecision,
+        workItemId,
+        localAgentId: pickLocalAgent(cachedRoom),
+        contractOnly: false,
+      });
+      return;
+    }
+
+    setLoadingPatchDecisionId(dec.id);
+    try {
+      const freshRoom = await veonClient.getRoomSnapshot(dec.room_id, { limit: 0 });
+      const fullDecision = freshRoom.decisions.find((item) => item.id === dec.id) ?? dec;
+      setPatchReview({
+        decision: fullDecision,
+        workItemId,
+        localAgentId: pickLocalAgent(freshRoom),
+        contractOnly: false,
+      });
+    } catch {
+      setPatchReview({
+        decision: dec,
+        workItemId,
+        localAgentId: null,
+        contractOnly: dec.agent_actions.length === 0,
+      });
+    } finally {
+      setLoadingPatchDecisionId(null);
+    }
+  };
   const [confirmRollback, setConfirmRollback] = useState<string | null>(null);
   const latestPatch = snapshot?.patches.filter((p) => !p.rolled_back_at).at(-1);
   const [rollingBackPatchId, setRollingBackPatchId] = useState<string | null>(null);
@@ -1077,7 +1139,7 @@ export function ProjectsView({
                         access={access}
                         entry={opened}
                         members={snapshot.project.members}
-                        onReviewRevision={(decision) => setPatchReview({ decision, workItemId: opened.item.id })}
+                        onReviewRevision={(decision) => void openDecisionPatchReview(decision, opened.item.id)}
                         allWorkItems={snapshot.work_items}
                         milestones={snapshot.milestones}
                         rooms={[...linkedRooms, ...linkableRooms]}
@@ -1256,10 +1318,11 @@ export function ProjectsView({
                                   <button
                                     type="button"
                                     className="btn btn-primary btn-sm"
-                                    onClick={() => setPatchReview({ decision: dec })}
+                                    disabled={loadingPatchDecisionId === dec.id}
+                                    onClick={() => void openDecisionPatchReview(dec)}
                                   >
                                     <Sparkles size={12} />
-                                    <span>更新路线图</span>
+                                    <span>{loadingPatchDecisionId === dec.id ? '加载分工…' : '更新路线图'}</span>
                                   </button>
                                 )}
                               </div>
@@ -1361,6 +1424,9 @@ export function ProjectsView({
         <RoadmapPatchModal
           decision={patchReview.decision}
           workItemId={patchReview.workItemId}
+          roomId={patchReview.decision.room_id}
+          localAgentId={patchReview.localAgentId}
+          contractOnly={patchReview.contractOnly}
           projectSnapshot={snapshot}
           onApplied={acceptChange}
           onToast={onToast}

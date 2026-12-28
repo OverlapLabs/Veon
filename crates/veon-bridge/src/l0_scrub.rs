@@ -168,6 +168,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let mut req = PublishContextRequest {
+            expected_version: None,
             participant_id: ParticipantId::new(),
             summary: "Using sk-proj-abcdefghijklmnopqrstuvwxyz123456 in dev".to_owned(),
             goal: "Fix DATABASE_URL=postgres://u:secretpassword@localhost/db".to_owned(),

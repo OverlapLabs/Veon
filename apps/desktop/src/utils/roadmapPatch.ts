@@ -1,24 +1,46 @@
-import type { ProjectSnapshot, RoadmapPatchOp, RoadmapSynthesisInput, SynthesizedRoadmapPatch } from '../types/protocol';
+import type {
+  AgentActionItem,
+  ProjectSnapshot,
+  RoadmapPatchOp,
+  RoadmapSynthesisInput,
+  SynthesizedRoadmapPatch,
+} from '../types/protocol';
 
 const anonymousAuthor = '00000000-0000-0000-0000-000000000000';
 
-/** Offline browser fallback. Mirror revision handling in the native synthesizer. */
+function isDownstreamAction(action: AgentActionItem): boolean {
+  const text = [action.title, action.expected_output, ...(action.target_modules ?? [])]
+    .join(' ')
+    .toLowerCase();
+  return /ui|desktop|frontend|前端|桌面/.test(text);
+}
+
+/** Offline browser fallback. Mirror revision & per-assignment handling in the native synthesizer. */
 export function browserRoadmapPatch(input: RoadmapSynthesisInput): SynthesizedRoadmapPatch {
   const { decision, project_snapshot: project } = input;
   const operations: RoadmapPatchOp[] = [];
   const inferred: string[] = [];
-  const alreadyLinked = project.work_items.some((w) => w.linked_decision_ids.includes(decision.id));
   const earlier = new Set<string>();
-  const ledger = new Map((project.decisions ?? []).filter((d) => d.room_id === decision.room_id)
-    .map((d) => [d.id, d.supersedes_decision_id]));
+  const ledger = new Map(
+    (project.decisions ?? [])
+      .filter((d) => d.room_id === decision.room_id)
+      .map((d) => [d.id, d.supersedes_decision_id]),
+  );
   let previous = decision.supersedes_decision_id;
   while (previous && previous !== decision.id && !earlier.has(previous)) {
     earlier.add(previous);
     previous = ledger.get(previous) ?? null;
   }
+
   for (const item of project.work_items) {
-    if (!earlier.size || item.status === 'cancelled' || item.linked_decision_ids.includes(decision.id) ||
-        !item.linked_decision_ids.some((id) => earlier.has(id))) continue;
+    if (
+      !earlier.size ||
+      item.status === 'cancelled' ||
+      item.linked_decision_ids.includes(decision.id) ||
+      !item.linked_decision_ids.some((id) => earlier.has(id))
+    ) {
+      continue;
+    }
     operations.push({
       UpdateWorkItemScope: {
         work_item_id: item.id,
@@ -27,30 +49,118 @@ export function browserRoadmapPatch(input: RoadmapSynthesisInput): SynthesizedRo
       },
     });
   }
-  if (!alreadyLinked && !operations.length) {
-    inferred.push('work_items[0].uncertainty');
-    operations.push({
-      CreateWorkItem: {
-        id: crypto.randomUUID(),
-        project_id: project.project.id,
-        milestone_id: project.milestones.at(-1)?.id ?? null,
-        title: decision.title || decision.content.slice(0, 60),
-        target_outcome: decision.content.slice(0, 180),
-        acceptance_criteria: ['满足已确认决策契约并通过自动化测试'],
-        status: 'ready',
-        due_date: null,
-        blocked_reason: null,
-        owner_user_id: decision.author_user_id === anonymousAuthor ? null : decision.author_user_id,
-        linked_decision_ids: [decision.id],
-        task_room_id: null,
-        depends_on_work_item_ids: [],
-        deliverables: [],
-        verification_evidences: [],
-        effort_estimate: null,
-        uncertainty: 'medium',
-      },
+
+  const actions = decision.agent_actions ?? [];
+  const targetMilestoneId = project.milestones.at(-1)?.id ?? null;
+
+  if (actions.length > 0) {
+    const activeItems = project.work_items.filter(
+      (item) =>
+        item.status !== 'cancelled' &&
+        (item.linked_decision_ids.includes(decision.id) ||
+          item.linked_decision_ids.some((id) => earlier.has(id))),
+    );
+    const existingAssignmentIds = new Set(
+      activeItems
+        .map((item) => item.source_assignment_id?.trim())
+        .filter((id): id is string => Boolean(id)),
+    );
+    const legacyTitles = new Set(
+      activeItems
+        .filter((item) => !item.source_assignment_id)
+        .map((item) => item.title.trim().toLowerCase()),
+    );
+
+    const pendingActions = actions
+      .filter((action) => action.track_in_roadmap !== false)
+      .filter((action) => {
+        const id = action.id?.trim();
+        if (id && existingAssignmentIds.has(id)) return false;
+        const titleKey = (action.title ?? '').trim().toLowerCase();
+        const hasText = Boolean(titleKey || (action.expected_output ?? '').trim());
+        return hasText && !legacyTitles.has(titleKey);
+      })
+      .slice(0, 6);
+
+    const existingUpstreamId =
+      project.work_items.find(
+        (item) => item.status !== 'cancelled' && item.linked_decision_ids.includes(decision.id),
+      )?.id ?? null;
+    const createdIds: string[] = [];
+
+    pendingActions.forEach((action, idx) => {
+      const id = crypto.randomUUID();
+      const upstreamDep = isDownstreamAction(action)
+        ? (createdIds[0] ?? existingUpstreamId)
+        : null;
+      const deps = upstreamDep ? [upstreamDep] : [];
+      if (deps.length > 0) {
+        inferred.push(`work_items[${idx}].depends_on_work_item_ids`);
+      }
+      inferred.push(`work_items[${idx}].uncertainty`);
+
+      const criteria = [action.expected_output.trim() || '满足已确认决策契约并通过自动化测试'];
+      if (action.boundary?.trim()) {
+        criteria.push(`遵守边界：${action.boundary.trim()}`);
+      }
+      const title =
+        action.title.trim() || action.expected_output.trim().slice(0, 64) || decision.title || '分工任务';
+      operations.push({
+        CreateWorkItem: {
+          id,
+          project_id: project.project.id,
+          milestone_id: targetMilestoneId,
+          title,
+          target_outcome: action.expected_output.trim() || title,
+          acceptance_criteria: criteria,
+          status: 'ready',
+          due_date: null,
+          blocked_reason: null,
+          owner_user_id: action.owner_user_id ?? null,
+          linked_decision_ids: [decision.id],
+          source_assignment_id: action.id || undefined,
+          task_room_id: null,
+          depends_on_work_item_ids: deps,
+          deliverables: [],
+          verification_evidences: [],
+          effort_estimate: null,
+          uncertainty: 'medium',
+        },
+      });
+      createdIds.push(id);
     });
+  } else {
+    const alreadyLinked = project.work_items.some((w) =>
+      w.linked_decision_ids.includes(decision.id),
+    );
+    if (!alreadyLinked && !operations.length) {
+      inferred.push('work_items[0].uncertainty');
+      operations.push({
+        CreateWorkItem: {
+          id: crypto.randomUUID(),
+          project_id: project.project.id,
+          milestone_id: targetMilestoneId,
+          title: decision.title || decision.content.slice(0, 60),
+          target_outcome: decision.content.slice(0, 180),
+          acceptance_criteria: ['满足已确认决策契约并通过自动化测试'],
+          status: 'ready',
+          due_date: null,
+          blocked_reason: null,
+          owner_user_id:
+            decision.author_user_id === anonymousAuthor ? null : decision.author_user_id,
+          linked_decision_ids: [decision.id],
+          source_assignment_id: undefined,
+          task_room_id: null,
+          depends_on_work_item_ids: [],
+          deliverables: [],
+          verification_evidences: [],
+          effort_estimate: null,
+          uncertainty: 'medium',
+        },
+      });
+    }
   }
+
   return {
     operations,
     ai_provenance: {

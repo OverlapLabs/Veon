@@ -98,7 +98,16 @@ impl RoomActorHandle {
         &self,
         packet: ContextPacket,
     ) -> Result<ContextPacket, ServerError> {
+        self.publish_context_if_current(packet, None).await
+    }
+
+    pub async fn publish_context_if_current(
+        &self,
+        packet: ContextPacket,
+        expected_version: Option<u32>,
+    ) -> Result<ContextPacket, ServerError> {
         self.call(|reply| RoomCommand::PublishContext {
+            expected_version,
             packet: Box::new(packet),
             reply,
         })
@@ -112,11 +121,30 @@ impl RoomActorHandle {
         mentions: Vec<ParticipantId>,
         attachments: Vec<MessageAttachment>,
     ) -> Result<RoomMessage, ServerError> {
+        self.send_human_message_with_reply(
+            sender_participant_id,
+            content,
+            mentions,
+            attachments,
+            None,
+        )
+        .await
+    }
+
+    pub async fn send_human_message_with_reply(
+        &self,
+        sender_participant_id: ParticipantId,
+        content: String,
+        mentions: Vec<ParticipantId>,
+        attachments: Vec<MessageAttachment>,
+        reply_to_seq: Option<i64>,
+    ) -> Result<RoomMessage, ServerError> {
         self.call(|reply| RoomCommand::SendHumanMessage {
             sender_participant_id,
             content,
             mentions,
             attachments,
+            reply_to_seq,
             reply,
         })
         .await
@@ -306,10 +334,12 @@ impl RoomActorHandle {
 
     pub async fn verify_decision(
         &self,
+        reviewer: UserId,
         decision_id: DecisionId,
         request: VerifyDecisionRequest,
     ) -> Result<DecisionRecord, ServerError> {
         self.call(|reply| RoomCommand::VerifyDecision {
+            reviewer,
             decision_id,
             request,
             reply,
@@ -334,17 +364,17 @@ impl RoomActorHandle {
         &self,
         payload: DecisionAckPayload,
     ) -> Result<DecisionRecord, ServerError> {
-        self.report_handoff_result(payload, false).await
+        self.report_handoff_result(payload, None).await
     }
 
     pub(crate) async fn report_handoff_result(
         &self,
         payload: DecisionAckPayload,
-        file_written: bool,
+        local_delivery: Option<&'static str>,
     ) -> Result<DecisionRecord, ServerError> {
         self.call(|reply| RoomCommand::ReportDecisionAck {
             payload,
-            file_written,
+            local_delivery,
             reply,
         })
         .await

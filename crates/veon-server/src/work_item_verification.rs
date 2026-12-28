@@ -113,6 +113,7 @@ pub(crate) fn manual_signoff(
         reference: user.signoff_reference(),
         summary: note.trim().to_owned(),
         verification_status: VerificationStatus::Verified,
+        assignment_id: None,
         created_at: Utc::now(),
     })
 }

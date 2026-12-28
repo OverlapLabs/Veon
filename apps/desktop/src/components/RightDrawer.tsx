@@ -25,7 +25,9 @@ import type {
   ParticipantSummary,
   RoomSnapshotPayload,
   RoomSummary,
+  WorkItem,
 } from '../types/protocol';
+import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import {
   Avatar,
   adapterLabel,
@@ -45,7 +47,7 @@ interface RightDrawerProps {
   currentUserId: string;
   decisionAgent: DecisionAgent;
   tab: DrawerTab;
-  decisionFocus: { id: string } | null;
+  decisionFocus: { id: string; review?: boolean; participantId?: string } | null;
   onFocusDecision: (id: string) => void;
   selectedAgentId: string | null;
   stalenessByParticipant: Record<string, ContextStalenessReport>;
@@ -68,6 +70,9 @@ interface RightDrawerProps {
   onResetAgentSession: (agent: ParticipantSummary) => Promise<void>;
   onDetachAgent: (agent: ParticipantSummary) => void;
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
+  onOpenFeedback?: (seed: ExecutionFeedbackSeed) => void;
+  deviceId: string;
+  projectWorkItems?: WorkItem[];
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
@@ -102,6 +107,9 @@ export function RightDrawer({
   onResetAgentSession,
   onDetachAgent,
   onTakeDecision,
+  onOpenFeedback,
+  deviceId,
+  projectWorkItems,
   onOpenDraftModal,
   onDecisionSaved,
   onRefresh,
@@ -148,8 +156,10 @@ export function RightDrawer({
       if (currentEl) {
         const card = targetId && document.getElementById(`decision-${targetId}`);
         if (card) {
-          card.querySelector<HTMLButtonElement>('.decision-disclosure')?.focus({ preventScroll: true });
-          card.scrollIntoView({ block: 'start' });
+          const review = decisionFocus?.review && card.querySelector<HTMLElement>('.inline-verify-box');
+          const target = review || card;
+          target.querySelector<HTMLElement>(review ? 'select' : '.decision-disclosure')?.focus({ preventScroll: true });
+          target.scrollIntoView({ block: 'start' });
         } else currentEl.scrollTop = targetTop;
       }
       restoringScrollRef.current = false;
@@ -548,7 +558,10 @@ export function RightDrawer({
             onFocusDecision={onFocusDecision}
             snapshot={snapshot}
             currentUserId={currentUserId}
+            deviceId={deviceId}
+            projectWorkItems={projectWorkItems}
             onTakeDecision={onTakeDecision}
+            onOpenFeedback={onOpenFeedback}
             onOpenDraftModal={onOpenDraftModal}
             onDecisionSaved={onDecisionSaved}
             onRefresh={onRefresh}

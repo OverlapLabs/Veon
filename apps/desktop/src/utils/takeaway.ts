@@ -85,7 +85,7 @@ export function assignmentChoices(decision: DecisionRecord, participants: Partic
     if (!actions.length) return [];
     const label = targetId ? decisionAgentName(p, participants) : '我本人';
     return [{
-      id: p.id, targetId, actions, label: `${label} · ${actions.length} 项分工`,
+      id: p.id, targetId, actions, recipient: label, label: `${label} · ${actions.length} 项分工`,
       content: personalActions(decision.agent_actions, p),
     }];
   });

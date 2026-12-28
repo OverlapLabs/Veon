@@ -31,6 +31,22 @@ pub(crate) async fn create_checkpoint(
     let meta = handle.access_meta().await?;
     require_human_member(&meta.participants, user.user_id)?;
 
+    if let Some(scope) = &req.assignment {
+        let snapshot = handle.snapshot(Some(i64::MAX)).await?;
+        let allowed = snapshot.decisions.iter().any(|d| {
+            d.id == scope.decision_id
+                && (d.confirmed_by_user_id == Some(user.user_id)
+                    || meta.room.effective_dri() == user.user_id
+                    || meta.room.governance_policy.delegate_user_id == Some(user.user_id)
+                    || d.agent_actions.iter().any(|task| {
+                        task.id.as_ref() == Some(&scope.assignment_id)
+                            && task.owner_user_id == Some(user.user_id)
+                    }))
+        });
+        if !allowed {
+            return Err(ServerError::Forbidden("请为自己的分工报告阻塞。".into()));
+        }
+    }
     let checkpoint = handle.create_checkpoint(req).await?;
     Ok(Json(checkpoint))
 }

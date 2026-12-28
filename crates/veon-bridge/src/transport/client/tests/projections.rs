@@ -157,6 +157,7 @@ async fn live_consensus_never_opts_in_a_workspace_or_writes_after_unsubscribe() 
             WsEvent::RoomStateChanged(RoomStateChangedPayload {
                 room_id: room,
                 state: RoomState::Archived,
+                state_version: None,
             }),
             &tx,
         )

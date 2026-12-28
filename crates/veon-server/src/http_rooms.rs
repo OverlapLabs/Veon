@@ -221,7 +221,8 @@ pub(crate) async fn publish_context(
         repo_identifier: trim_non_empty(req.repo_identifier),
         head_commit: trim_non_empty(req.head_commit),
         dirty_files: req.dirty_files,
-        local_session_ref: trim_non_empty(req.local_session_ref),
+        local_session_ref: trim_non_empty(req.local_session_ref)
+            .or_else(|| target.local_session_ref.clone()),
         source_session_updated_at: req.source_session_updated_at,
         last_handoff_at: req.last_handoff_at,
         test_status: trim_non_empty(req.test_status),
@@ -230,7 +231,9 @@ pub(crate) async fn publish_context(
         approved_at: Utc::now(),
     };
 
-    let saved = handle.publish_context(packet).await?;
+    let saved = handle
+        .publish_context_if_current(packet, req.expected_version)
+        .await?;
     Ok(Json(saved))
 }
 

@@ -357,6 +357,7 @@ mod tests {
                     participant_id,
                     reason: TurnAbortReason::ManualStop,
                     detail: None,
+                    state_version: None,
                 })),
             )
             .await;
@@ -470,6 +471,7 @@ mod tests {
                 content: "hello desktop".to_owned(),
                 mentions: Vec::new(),
                 attachments: Vec::new(),
+                reply_to_seq: None,
             }))
             .await?;
         client.unsubscribe_room(room_id).await?;
@@ -687,6 +689,7 @@ mod tests {
                 participant_id,
                 reason: TurnAbortReason::ManualStop,
                 detail: None,
+                state_version: None,
             })),
         )
         .await;

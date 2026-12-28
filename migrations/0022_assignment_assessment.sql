@@ -1,0 +1,2 @@
+ALTER TABLE checkpoints ADD COLUMN IF NOT EXISTS assignment JSONB;
+ALTER TABLE evidences ADD COLUMN IF NOT EXISTS assignment_id TEXT;

@@ -10,9 +10,18 @@ import {
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { ContextPacket, ParticipantSummary } from '../types/protocol';
 import { computeContextDiff } from '../utils/contextDiff';
+import {
+  filterExcludedPaths,
+  loadL0SharePolicy,
+  normalizeContextPath,
+  saveL0SharePolicy,
+  toggleExcludedFile,
+  uniqueNormalizedPaths,
+} from '../utils/l0Auth';
 import { splitNonEmptyLines } from '../utils/l0Draft';
 
 export interface EditContextPayload {
+  expected_version: number;
   summary: string;
   goal: string;
   findings: string[];
@@ -25,6 +34,7 @@ export interface EditContextPayload {
   repo_identifier: string | null;
   head_commit: string | null;
   dirty_files: string[];
+  local_session_ref: string | null;
   source_session_updated_at: string | null;
   test_status: string | null;
   build_status: string | null;
@@ -34,6 +44,8 @@ interface EditContextModalProps {
   roomId: string;
   agent: ParticipantSummary;
   existingContext?: ContextPacket;
+  suspended: boolean;
+  latestContext?: ContextPacket;
   onSave: (payload: EditContextPayload) => Promise<void>;
   onClose: () => void;
 }
@@ -42,9 +54,13 @@ export function EditContextModal({
   roomId,
   agent,
   existingContext,
+  suspended,
+  latestContext,
   onSave,
   onClose,
 }: EditContextModalProps) {
+  const [reviewedVersion, setReviewedVersion] = useState(existingContext?.version ?? 0);
+  const stale = Boolean(latestContext && latestContext.version > reviewedVersion);
   const [goal, setGoal] = useState(existingContext?.goal ?? '');
   const [summary, setSummary] = useState(existingContext?.summary ?? '');
   const [findingsText, setFindingsText] = useState(existingContext?.findings.join('\n') ?? '');
@@ -61,14 +77,30 @@ export function EditContextModal({
   const [sourceSessionUpdatedAt, setSourceSessionUpdatedAt] = useState<string | null>(
     existingContext?.source_session_updated_at ?? null,
   );
+  const savedPolicy = useMemo(
+    () => loadL0SharePolicy(roomId, agent.id),
+    [roomId, agent.id],
+  );
   const [branchName, setBranchName] = useState(existingContext?.branch_name ?? '');
   const [repoIdentifier, setRepoIdentifier] = useState(existingContext?.repo_identifier ?? '');
   const [headCommit, setHeadCommit] = useState(existingContext?.head_commit ?? '');
-  const [dirtyFiles, setDirtyFiles] = useState<string[]>(existingContext?.dirty_files ?? []);
+  const [allDirtyFiles, setAllDirtyFiles] = useState<string[]>(existingContext?.dirty_files ?? []);
+  const [dirtyFiles, setDirtyFiles] = useState<string[]>(
+    filterExcludedPaths(existingContext?.dirty_files ?? [], savedPolicy.excludedFiles),
+  );
+  const [excludedFiles, setExcludedFiles] = useState<string[]>(savedPolicy.excludedFiles);
   const [testStatus, setTestStatus] = useState(existingContext?.test_status ?? '');
   const [buildStatus, setBuildStatus] = useState(existingContext?.build_status ?? '');
-  const [allFiles, setAllFiles] = useState<string[]>(existingContext?.files ?? []);
-  const [selectedFiles, setSelectedFiles] = useState<string[]>(existingContext?.files ?? []);
+  const [allFiles, setAllFiles] = useState<string[]>(
+    uniqueNormalizedPaths([
+      ...(existingContext?.files ?? []),
+      ...(existingContext?.dirty_files ?? []),
+      ...savedPolicy.excludedFiles,
+    ]),
+  );
+  const [selectedFiles, setSelectedFiles] = useState<string[]>(
+    filterExcludedPaths(existingContext?.files ?? [], savedPolicy.excludedFiles),
+  );
   const [customFile, setCustomFile] = useState('');
   const [capturingGit, setCapturingGit] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
@@ -113,6 +145,7 @@ export function EditContextModal({
   );
 
   useEffect(() => {
+    if (suspended) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.isComposing) {
         onClose();
@@ -120,7 +153,7 @@ export function EditContextModal({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, suspended]);
 
   const handleCaptureGit = async () => {
     setCapturingGit(true);
@@ -134,7 +167,9 @@ export function EditContextModal({
       if (git.branch_name) setBranchName(git.branch_name);
       if (git.repo_identifier) setRepoIdentifier(git.repo_identifier);
       if (git.head_commit) setHeadCommit(git.head_commit);
-      setDirtyFiles(git.dirty_files);
+      setAllDirtyFiles(uniqueNormalizedPaths(git.dirty_files));
+      setDirtyFiles(filterExcludedPaths(git.dirty_files, excludedFiles));
+      setAllFiles((prev) => uniqueNormalizedPaths([...prev, ...git.dirty_files]));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -161,13 +196,20 @@ export function EditContextModal({
       if (draft.branch_name) setBranchName(draft.branch_name);
       if (draft.repo_identifier) setRepoIdentifier(draft.repo_identifier);
       if (draft.head_commit) setHeadCommit(draft.head_commit);
-      if (draft.dirty_files) setDirtyFiles(draft.dirty_files);
+      if (draft.dirty_files) {
+        setAllDirtyFiles(uniqueNormalizedPaths(draft.dirty_files));
+        setDirtyFiles(filterExcludedPaths(draft.dirty_files, excludedFiles));
+      }
       if (draft.source_session_updated_at) {
         setSourceSessionUpdatedAt(draft.source_session_updated_at);
       }
-      const mergedFiles = Array.from(new Set([...allFiles, ...(draft.files ?? [])]));
+      const mergedFiles = uniqueNormalizedPaths([
+        ...allFiles,
+        ...(draft.files ?? []),
+        ...(draft.dirty_files ?? []),
+      ]);
       setAllFiles(mergedFiles);
-      setSelectedFiles(draft.files ?? []);
+      setSelectedFiles(filterExcludedPaths(draft.files ?? [], excludedFiles));
       setRedactionCount(draft.redactions?.length ?? 0);
     } catch (err) {
       setError(`重新总结原会话失败：${err instanceof Error ? err.message : String(err)}`);
@@ -179,13 +221,47 @@ export function EditContextModal({
   const addFile = () => {
     const trimmed = customFile.trim();
     if (!trimmed) return;
-    if (!allFiles.includes(trimmed)) setAllFiles((prev) => [...prev, trimmed]);
-    if (!selectedFiles.includes(trimmed)) setSelectedFiles((prev) => [...prev, trimmed]);
+    setExcludedFiles((prev) => toggleExcludedFile(prev, trimmed, true));
+    setAllFiles((prev) => uniqueNormalizedPaths([...prev, trimmed]));
+    setSelectedFiles((prev) => uniqueNormalizedPaths([...prev, trimmed]));
     setCustomFile('');
+  };
+
+  const dirtyNormSet = useMemo(
+    () => new Set(allDirtyFiles.map(normalizeContextPath)),
+    [allDirtyFiles],
+  );
+  const selectedNormSet = useMemo(
+    () =>
+      new Set([
+        ...selectedFiles.map(normalizeContextPath),
+        ...dirtyFiles.map(normalizeContextPath),
+      ]),
+    [selectedFiles, dirtyFiles],
+  );
+
+  const toggleSharedFile = (file: string) => {
+    const norm = normalizeContextPath(file);
+    const on = selectedNormSet.has(norm);
+    const nextExcluded = toggleExcludedFile(excludedFiles, file, !on);
+    setExcludedFiles(nextExcluded);
+    setSelectedFiles((prev) =>
+      on
+        ? prev.filter((f) => normalizeContextPath(f) !== norm)
+        : filterExcludedPaths([...prev, file], nextExcluded),
+    );
+    setDirtyFiles((prev) =>
+      on
+        ? prev.filter((f) => normalizeContextPath(f) !== norm)
+        : dirtyNormSet.has(norm)
+          ? filterExcludedPaths([...prev, file], nextExcluded)
+          : prev,
+    );
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (stale || suspended || submitting || summarizing || capturingGit) return;
     if (!goal.trim() || !summary.trim()) {
       setError('目标与分享摘要不能为空');
       return;
@@ -193,7 +269,10 @@ export function EditContextModal({
     setSubmitting(true);
     setError(null);
     try {
+      const safeFiles = filterExcludedPaths(selectedFiles, excludedFiles);
+      const safeDirtyFiles = filterExcludedPaths(dirtyFiles, excludedFiles);
       await onSave({
+        expected_version: reviewedVersion,
         goal: goal.trim(),
         summary: summary.trim(),
         findings: splitNonEmptyLines(findingsText),
@@ -201,14 +280,20 @@ export function EditContextModal({
         rejected_options: splitNonEmptyLines(rejectedOptionsText),
         open_questions: splitNonEmptyLines(openQuestionsText),
         assumptions: splitNonEmptyLines(assumptionsText),
-        files: selectedFiles,
+        files: safeFiles,
         branch_name: branchName.trim() || null,
         repo_identifier: repoIdentifier.trim() || null,
         head_commit: headCommit.trim() || null,
-        dirty_files: dirtyFiles,
+        dirty_files: safeDirtyFiles,
+        local_session_ref: sessionRef,
         source_session_updated_at: sourceSessionUpdatedAt,
         test_status: testStatus.trim() || null,
         build_status: buildStatus.trim() || null,
+      });
+      saveL0SharePolicy(roomId, agent.id, {
+        excludedFiles,
+        editedFields: ['goal', 'summary', 'findings', 'contracts', 'rejected_options', 'open_questions', 'assumptions', 'files'],
+        autoAddFiles: false,
       });
       onClose();
     } catch (err) {
@@ -218,6 +303,7 @@ export function EditContextModal({
     }
   };
 
+  if (suspended) return null;
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <form
@@ -424,20 +510,26 @@ export function EditContextModal({
             {allFiles.length > 0 && (
               <div className="file-toggle-grid">
                 {allFiles.map((file) => {
-                  const on = selectedFiles.includes(file);
+                  const norm = normalizeContextPath(file);
+                  const on = selectedNormSet.has(norm);
+                  const isDirty = dirtyNormSet.has(norm);
                   return (
                     <button
-                      key={file}
+                      key={norm}
                       type="button"
                       className={`file-toggle${on ? ' selected' : ''}`}
-                      onClick={() =>
-                        setSelectedFiles((prev) =>
-                          on ? prev.filter((f) => f !== file) : [...prev, file],
-                        )
+                      onClick={() => toggleSharedFile(file)}
+                      title={
+                        isDirty
+                          ? `${file}（Git 未提交变更；取消勾选将同时从引用与 Git 清单排除）`
+                          : file
                       }
                     >
                       <FileCode2 size={12} />
-                      <span>{file}</span>
+                      <span>
+                        {file}
+                        {isDirty ? ' · Git' : ''}
+                      </span>
                     </button>
                   );
                 })}
@@ -485,6 +577,17 @@ export function EditContextModal({
             </div>
           )}
 
+          {stale && latestContext && (
+            <details className="draft-updates" open>
+              <summary>共享摘要已更新到 v{latestContext.version}，请核对后再发布</summary>
+              <p>{latestContext.summary}</p>
+              <ul>{[latestContext.goal, ...latestContext.findings, ...latestContext.contracts,
+                ...latestContext.open_questions, ...latestContext.assumptions, ...latestContext.rejected_options,
+                ...new Set([...latestContext.files, ...latestContext.dirty_files])].map((line, i) => <li key={i}>{line}</li>)}</ul>
+              <button type="button" className="btn btn-secondary btn-sm"
+                onClick={() => setReviewedVersion(latestContext.version)}>已核对，继续使用我的编辑</button>
+            </details>
+          )}
           {error && <div className="connect-error">{error}</div>}
         </div>
 
@@ -492,7 +595,7 @@ export function EditContextModal({
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             取消
           </button>
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
+          <button type="submit" className="btn btn-primary" disabled={submitting || stale || capturingGit || summarizing}>
             {submitting ? '发布中...' : '发布新版本 L0'}
           </button>
         </div>

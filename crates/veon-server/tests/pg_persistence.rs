@@ -287,16 +287,14 @@ async fn run_ws_turn_and_decision(
 ) -> Result<i64> {
     let agent_id = agent.id;
     let mut ws = connect_ws(&server.ws_url(), "dev:pg_lin:PG Lin", dev_a, room_id).await?;
-    send_ws(
-        &mut ws,
-        WsEvent::MessageSend(MessageSendPayload {
-            room_id,
-            content: "Hey @Codex, verify persistence!".to_owned(),
-            mentions: Vec::new(),
-            attachments: Vec::new(),
-        }),
-    )
-    .await?;
+    let msg = MessageSendPayload {
+        room_id,
+        content: "Hey @Codex, verify persistence!".to_owned(),
+        mentions: Vec::new(),
+        attachments: Vec::new(),
+        reply_to_seq: None,
+    };
+    send_ws(&mut ws, WsEvent::MessageSend(msg)).await?;
     let turn = wait_for_event(&mut ws, |ev| match ev {
         WsEvent::TurnStart(t) => Some(t),
         _ => None,
@@ -604,6 +602,7 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
             content: "Post-restart message from Zhou".to_owned(),
             mentions: Vec::new(),
             attachments: Vec::new(),
+            reply_to_seq: None,
         }),
     )
     .await?;

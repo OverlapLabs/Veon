@@ -419,6 +419,7 @@ async fn run_two_turn_mention_handoff(
             content: "Hey @Codex, please explain the feed contract.".to_owned(),
             mentions: Vec::new(),
             attachments: Vec::new(),
+            reply_to_seq: None,
         }),
     )
     .await?;
@@ -642,6 +643,7 @@ async fn participant_update_preserves_context_detach_aborts_turn_and_reconnect_r
             content: "@Antigravity please check logs".to_owned(),
             mentions: Vec::new(),
             attachments: Vec::new(),
+            reply_to_seq: None,
         }),
     )
     .await?;
@@ -708,6 +710,7 @@ async fn ws_message_send_roundtrips_image_attachment_and_rejects_invalid() -> Re
             content: String::new(),
             mentions: Vec::new(),
             attachments: vec![attachment.clone()],
+            reply_to_seq: None,
         }),
     )
     .await?;
@@ -736,6 +739,7 @@ async fn ws_message_send_roundtrips_image_attachment_and_rejects_invalid() -> Re
             content: "bad".to_owned(),
             mentions: Vec::new(),
             attachments: vec![bad_attachment],
+            reply_to_seq: None,
         }),
     )
     .await?;
@@ -851,6 +855,7 @@ async fn seed_paginated_room(
                 } else {
                     Vec::new()
                 },
+                reply_to_seq: None,
             }),
         )
         .await?;

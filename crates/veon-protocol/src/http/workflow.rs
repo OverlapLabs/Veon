@@ -10,6 +10,9 @@ use crate::ids::{DecisionId, MessageId, ParticipantId, UserId};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CreateCheckpointRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment: Option<crate::AssignmentRef>,
     pub kind: CheckpointKind,
     pub title: String,
     pub summary: String,
@@ -116,6 +119,9 @@ pub struct AddEvidenceRequest {
     #[serde(default)]
     #[ts(optional)]
     pub verification_status: Option<VerificationStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -130,7 +136,21 @@ pub struct VerifyDecisionRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionDeliveryResult {
+    Delivered,
+    Busy,
+    Unconfirmed,
+    Manual,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct ReportHandoffAckRequest {
+    // Actual adapter outcome. Never infer session delivery from a file write.
+    #[serde(default)]
+    #[ts(optional)]
+    pub session_delivery: Option<SessionDeliveryResult>,
     // Explicit file result from local writeback, never inferred from a requested strategy.
     #[serde(default)]
     #[ts(optional)]

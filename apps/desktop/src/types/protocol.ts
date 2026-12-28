@@ -76,9 +76,13 @@ export type { SetProjectMemberRequest } from '../../../../crates/veon-protocol/b
 export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';
 export type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
 export type { TurnActivityEntry } from '../../../../crates/veon-protocol/bindings/TurnActivityEntry';
+export type { TurnContextPacketRef } from '../../../../crates/veon-protocol/bindings/TurnContextPacketRef';
+export type { TurnContextSummary } from '../../../../crates/veon-protocol/bindings/TurnContextSummary';
+export type { TurnDecisionRef } from '../../../../crates/veon-protocol/bindings/TurnDecisionRef';
 export type { TurnParticipantLabel } from '../../../../crates/veon-protocol/bindings/TurnParticipantLabel';
 export type { TurnRun } from '../../../../crates/veon-protocol/bindings/TurnRun';
 export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/TurnRunStatus';
+export type { TurnStartPayload } from '../../../../crates/veon-protocol/bindings/TurnStartPayload';
 export type { TurnStopPayload } from '../../../../crates/veon-protocol/bindings/TurnStopPayload';
 export type { UncertaintyLevel } from '../../../../crates/veon-protocol/bindings/UncertaintyLevel';
 export type { UpdateProjectRequest } from '../../../../crates/veon-protocol/bindings/UpdateProjectRequest';
@@ -111,6 +115,8 @@ import type { RoomMessage } from '../../../../crates/veon-protocol/bindings/Room
 import type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
 import type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
 import type { TurnActivityEntry } from '../../../../crates/veon-protocol/bindings/TurnActivityEntry';
+import type { TurnContextSummary } from '../../../../crates/veon-protocol/bindings/TurnContextSummary';
+import type { L0EditableField } from '../utils/l0Auth';
 
 export type SessionSurface = 'gui' | 'cli' | 'unknown';
 
@@ -232,9 +238,26 @@ export interface MountSessionArgs {
   repo_identifier?: string | null;
   head_commit?: string | null;
   dirty_files?: string[];
+  excluded_files?: string[];
+  dirty_files_reviewed?: boolean;
+  edited_fields?: L0EditableField[];
+  auto_add_files?: boolean;
   source_session_updated_at?: string | null;
   test_status?: string | null;
   build_status?: string | null;
+}
+
+export interface OpenLocalSessionResult {
+  opened: boolean;
+  adapter_kind: AdapterKind;
+  workspace_path: string;
+  resume_command: string | null;
+  detail: string;
+}
+
+export interface ScrubPreviewResult {
+  redacted_text: string;
+  findings: SecretFinding[];
 }
 
 export interface MountSessionResult {
@@ -330,6 +353,7 @@ export interface StreamingTurnState {
   activity_log: TurnActivityEntry[];
   delta_text: string;
   started_at?: string;
+  turn_context?: TurnContextSummary;
 }
 
 export interface PreservedTurn {

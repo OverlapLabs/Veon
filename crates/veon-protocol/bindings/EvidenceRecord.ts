@@ -2,4 +2,4 @@
 import type { EvidenceId } from "./EvidenceId";
 import type { VerificationStatus } from "./VerificationStatus";
 
-export type EvidenceRecord = { id: EvidenceId, kind: string, reference: string, summary: string, verification_status: VerificationStatus, created_at: string, };
+export type EvidenceRecord = { id: EvidenceId, kind: string, reference: string, summary: string, verification_status: VerificationStatus, assignment_id?: string, created_at: string, };

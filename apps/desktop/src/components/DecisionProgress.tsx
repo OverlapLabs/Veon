@@ -1,11 +1,12 @@
 import { CheckCircle2, Clock, FileCheck2, MessageSquare, XCircle } from 'lucide-react';
+import { assignmentState } from '../utils/assignmentState';
 import type { HandoffSignoffs } from '../utils/handoffSignoffs';
 import type { DecisionAck, DecisionDelivery, DecisionRecord } from '../types/protocol';
 
 const consensus = { draft: '草案', confirmed: '已确认', superseded: '已替代' };
 // Delivered means a local file exists. Only an explicit adapter receipt confirms a session update.
 const deliveryReceipts = new Map([
-  ['veon:original', { label: '原会话已接收', detail: '已写入文件并同步到原会话。' }],
+  ['veon:original', { label: '原会话已接收', detail: '原会话已接收本次交接。' }],
   ['veon:runtime', { label: '运行会话已接收', detail: '已写入文件并同步到运行会话，原会话未更新。' }],
   ['veon:new', { label: '已创建新会话', detail: '已写入文件并创建交接会话，原会话未更新。' }],
   ['veon:busy', { label: '会话忙', detail: '文件已写入。可稍后带回，或复制指令。', manual: true }],
@@ -46,6 +47,8 @@ function needsAttention(ack: DecisionAck) {
 // The shared project ledger contains no room membership or private receipts.
 export function DecisionProgress({ decision, signoffs }: { decision: DecisionRecord; signoffs?: HandoffSignoffs }) {
   const { status, version, verification_status: result } = decision;
+  const tasks = decision.agent_actions?.filter((task) => task.id) ?? [];
+  const passed = tasks.filter((task) => assignmentState(decision, task).verified).length;
   const progress = signoffs?.open && signoffs.total ? signoffs : undefined;
   const attention = progress ? [...progress.unsigned.values()].filter((acks) => acks.some(needsAttention)).length : 0;
   return (
@@ -57,7 +60,7 @@ export function DecisionProgress({ decision, signoffs }: { decision: DecisionRec
         <>
           {progress && <span>{progress.signed.size}/{progress.total} 人已签收</span>}
           {attention > 0 && <span className="handoff-attention">{attention} 人需关注</span>}
-          {result !== 'unknown' && <span className={`verification-result ${result}`}>{verification[result]}</span>}
+          {result !== 'unknown' && <span className={`verification-result ${result}`}>{passed > 0 && passed < tasks.length ? passed + '/' + tasks.length + ' 已验收' + (result === 'failed' ? ' · 需修改' : '') : verification[result]}</span>}
         </>
       )}
     </span>

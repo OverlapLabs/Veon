@@ -14,27 +14,35 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { decisionAgentName, decisionSource } from '../utils/decisionAgent';
+import { computeDecisionRevisionDiff } from '../utils/decisionDiff';
 import { latestRevision } from '../utils/decisionMessage';
 import { draftSignatures } from '../utils/decisionReviewers';
 import { pendingAmendment } from '../utils/draftReview';
 import { DecisionVerification } from './DecisionVerification';
 import { HandoffReceipts } from './HandoffReceipts';
+import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import { handoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
+import { WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   DecisionRecord,
   RoomSnapshotPayload,
+  WorkItem,
 } from '../types/protocol';
-import { DecisionProgress } from './DecisionProgress';
+import { assignmentState, canReview } from '../utils/assignmentState';
+import { DecisionProgress, handoffReceipt } from './DecisionProgress';
 import { EvidenceList } from './EvidenceList';
 import { formatShortTime } from './Avatar';
 
 interface DrawerDecisionsTabProps {
   snapshot: RoomSnapshotPayload;
-  focus: { id: string } | null;
+  focus: { id: string; review?: boolean; participantId?: string } | null;
   onFocusDecision: (id: string) => void;
   currentUserId: string;
+  deviceId: string;
+  projectWorkItems?: WorkItem[];
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
+  onOpenFeedback?: (seed: ExecutionFeedbackSeed) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
@@ -47,7 +55,10 @@ export function DrawerDecisionsTab({
   focus,
   onFocusDecision,
   currentUserId,
+  deviceId,
+  projectWorkItems,
   onTakeDecision,
+  onOpenFeedback,
   onOpenDraftModal,
   onDecisionSaved,
   onRefresh,
@@ -64,15 +75,25 @@ export function DrawerDecisionsTab({
 
   const [expandedId, setExpandedId] = useState<string | null>(() =>
     focus?.id ?? [...decisions].reverse().find((d) => d.status !== 'superseded')?.id ?? null);
+  // Keep unfinished reviews mounted when a personal request opens the same card.
+  const [verifyingIds, setVerifyingIds] = useState<string[]>([]);
+  const [moreId, setMoreId] = useState<string | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  function startReview(id: string) {
+    setMoreId(null);
+    setVerifyingIds((ids) => ids.includes(id) ? ids : [...ids, id]);
+    setReviewId(id);
+  }
   useEffect(() => {
-    if (focus) setExpandedId(focus.id);
+    if (!focus) return;
+    setExpandedId(focus.id);
+    if (focus.review) startReview(focus.id);
+    else setReviewId(null);
   }, [focus]);
 
-  const [moreId, setMoreId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [autoWriteback, setAutoWriteback] = useState<boolean | null>(null);
   const [settingsError, setSettingsError] = useState(false);
-  const [verifyingIds, setVerifyingIds] = useState<string[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -120,7 +141,7 @@ export function DrawerDecisionsTab({
 
   return (
     <>
-      {!isArchived && (
+      {!isArchived && (!reviewId || reviewId !== expandedId) && (
         <div className="decision-tools">
           <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpenDraftModal()}>
             <Plus size={13} /> 起草决策
@@ -167,7 +188,21 @@ export function DrawerDecisionsTab({
           const mine = isArchived ? [] : personalHandoffs(d, participants, currentUserId, signoffs);
           const expanded = expandedId === d.id;
           const successor = expanded && latestRevision(d, decisions);
-          const verifying = verifyingIds.includes(d.id);
+          const previousVersion = d.supersedes_decision_id
+            ? decisions.find((item) => item.id === d.supersedes_decision_id)
+            : undefined;
+          const revisionDiff =
+            expanded && previousVersion ? computeDecisionRevisionDiff(previousVersion, d) : null;
+          const reviewer = canReview(room, d, currentUserId);
+          const waiting = reviewer && d.agent_actions.some((a) => {
+            const state = assignmentState(d, a, snapshot.checkpoints);
+            return state.pending && !state.blocker;
+          });
+          const hasForm = verifyingIds.includes(d.id);
+          const verifying = reviewId === d.id;
+          const personal = verifying ? [] : mine;
+          const allInSummary = personal.length === 1 && personal[0].actions.length === d.agent_actions.length
+            && !projectWorkItems?.length && !d.evidences.some((e) => e.assignment_id);
           const signatures = draftSignatures(snapshot, d, currentUserId);
           const { assigned } = signoffs;
           const assigneeName = (pid: string | null, owner: string | null) => {
@@ -202,7 +237,7 @@ export function DrawerDecisionsTab({
                     查看最新版 v{successor.version}
                   </button>
                 )}
-                {verifying && !expanded && <span className="workflow-pill neutral">{isEffective ? '验收表单' : '验收表单 · 只读'}</span>}
+                {hasForm && !expanded && <span className="workflow-pill neutral">{isEffective ? '验收表单' : '验收表单 · 只读'}</span>}
                 {d.emergency_override && (
                   <span className="workflow-pill red" title={d.emergency_reason ?? ''}>
                     紧急覆盖
@@ -225,8 +260,61 @@ export function DrawerDecisionsTab({
               <div className="decision-body" hidden={!expanded}>
                 <p>{d.content}</p>
 
-                <HandoffReceipts decision={d} mine={mine} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
+                {revisionDiff && revisionDiff.hasChanges && (
+                  <details className="decision-subblock decision-revision-diff">
+                    <summary>较 v{revisionDiff.previousVersion} 的修订差异</summary>
+                    <ul>
+                      {revisionDiff.titleChanged && (
+                        <li>
+                          标题变更：{revisionDiff.titleChanged.from || '（空）'} → {revisionDiff.titleChanged.to || '（空）'}
+                        </li>
+                      )}
+                      {revisionDiff.contentChanged && <li>核心结论内容已修订</li>}
+                      {revisionDiff.addedActions.map((act, idx) => (
+                        <li key={`add-${act.id ?? idx}`}>
+                          <span className="workflow-pill green">新增分工</span> {act.title || act.expected_output}
+                        </li>
+                      ))}
+                      {revisionDiff.changedActions.map((entry, idx) => (
+                        <li key={`chg-${entry.current.id ?? idx}`}>
+                          <span className="workflow-pill blue">调整分工</span> {entry.current.title || entry.current.expected_output}（{entry.changedFields.join('、')}）
+                        </li>
+                      ))}
+                      {revisionDiff.removedActions.map((act, idx) => (
+                        <li key={`rem-${act.id ?? idx}`}>
+                          <span className="workflow-pill amber">移除分工</span> {act.title || act.expected_output}
+                        </li>
+                      ))}
+                      {revisionDiff.addedRejected.length > 0 && (
+                        <li>新增否决方案 {revisionDiff.addedRejected.length} 项</li>
+                      )}
+                      {revisionDiff.addedFiles.length > 0 && (
+                        <li>新增关联文件：{revisionDiff.addedFiles.join('、')}</li>
+                      )}
+                      {revisionDiff.removedFiles.length > 0 && (
+                        <li>移除关联文件：{revisionDiff.removedFiles.join('、')}</li>
+                      )}
+                    </ul>
+                  </details>
+                )}
+
+                {hasForm && (
+                  <div hidden={!verifying}>
+                    <DecisionVerification snapshot={snapshot} decision={d} currentUserId={currentUserId}
+                      busyKey={busyKey} setBusyKey={setBusyKey}
+                      onClose={() => {
+                        setVerifyingIds((ids) => ids.filter((id) => id !== d.id));
+                        setReviewId((active) => active === d.id ? null : active);
+                        if (focus?.id === d.id && focus.review) onFocusDecision(d.id);
+                      }}
+                      onRefresh={onRefresh} onDecisionSaved={onDecisionSaved} onToast={onToast} />
+                  </div>
+                )}
+
+                <HandoffReceipts focus={focus?.id === d.id ? focus : null} deviceId={deviceId} decision={d}
+                  mine={personal} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
                   busyKey={busyKey} setBusyKey={setBusyKey} onTakeDecision={onTakeDecision}
+                  onOpenFeedback={onOpenFeedback}
                   onDecisionSaved={onDecisionSaved} onRefresh={onRefresh} onToast={onToast} />
 
                 {d.rejected_options.length > 0 && (
@@ -242,18 +330,40 @@ export function DrawerDecisionsTab({
                   </details>
                 )}
 
-                {d.agent_actions.length > 0 && !(mine.length === 1 && mine[0].actions.length === d.agent_actions.length) && (
+                {d.agent_actions.length > 0 && !allInSummary && (
                   <details className="decision-subblock">
                     <summary>全部分工 ({d.agent_actions.length})</summary>
                     <ul>
-                      {d.agent_actions.map((act, idx) => (
-                        <li key={idx}>
-                          <b>{assigneeName(act.participant_id, act.owner_user_id)} · {act.title || act.expected_output}</b>
-                          {act.target_modules.length > 0 && <div>{act.target_modules.join('、')}</div>}
-                          {act.title && act.expected_output && <div>交付 · {act.expected_output}</div>}
-                          {act.boundary && <div>边界 · {act.boundary}</div>}
-                        </li>
-                      ))}
+                      {d.agent_actions.map((act, idx) => {
+                        const ack = act.participant_id
+                          ? d.acks.find((a) => a.participant_id === act.participant_id)
+                          : undefined;
+                        const ackInfo = ack ? handoffReceipt(ack) : null;
+                        const linkedWorkItem = act.id
+                          ? projectWorkItems?.find(
+                              (w) =>
+                                w.status !== 'cancelled' &&
+                                w.source_assignment_id === act.id &&
+                                w.linked_decision_ids.includes(d.id),
+                            )
+                          : undefined;
+                        const state = assignmentState(d, act, snapshot.checkpoints);
+                        const tracking = linkedWorkItem
+                          ? '工单 · ' + linkedWorkItem.title + ' · ' + WORK_ITEM_STATUS_LABEL[linkedWorkItem.status]
+                          : act.track_in_roadmap === false ? '不建工单' : room.project_id ? '未建工单' : null;
+                        return (
+                          <li key={act.id ?? idx}>
+                            <b>{assigneeName(act.participant_id, act.owner_user_id)} · {act.title || act.expected_output}</b>
+                            <div className="handoff-owner">
+                              {[isEffective && state.label, ackInfo?.label, tracking].filter(Boolean).join(' · ')}
+                            </div>
+                            {state.blocker && <div className="handoff-attention">{state.blocker.title}</div>}
+                            {act.target_modules.length > 0 && <div>{act.target_modules.join('、')}</div>}
+                            {act.title && act.expected_output && <div>交付 · {act.expected_output}</div>}
+                            {act.boundary && <div>边界 · {act.boundary}</div>}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </details>
                 )}
@@ -261,11 +371,11 @@ export function DrawerDecisionsTab({
                 {d.evidences.length > 0 && (
                   <details className="decision-subblock">
                     <summary>验收证据 ({d.evidences.length})</summary>
-                    <EvidenceList records={d.evidences} people={participants} />
+                    <EvidenceList records={d.evidences} people={participants} assignments={d.agent_actions} />
                   </details>
                 )}
 
-                <div className="decision-action-row">
+                {!verifying && <div className="decision-action-row">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => onTakeDecision(d)}>
                     <ArrowUpRight size={13} />{d.status === 'superseded' ? '带回旧版参考'
                       : mine.length ? '只带回结论' : '带回我的 Agent'}
@@ -280,15 +390,21 @@ export function DrawerDecisionsTab({
                       <span>审阅草案</span>
                     </button>
                   )}
-                  {isEffective && !isArchived && !verifying && (
+                  {(hasForm || (waiting && isEffective && !isArchived)) && (
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={!!busyKey}
+                      onClick={() => startReview(d.id)}>
+                      <ShieldCheck size={12} />{hasForm ? '继续验收' : '验收分工'}
+                    </button>
+                  )}
+                  {isEffective && !isArchived && (
                     <button type="button" className="drawer-inline-toggle" aria-expanded={moreId === d.id}
                       onClick={() => setMoreId(moreId === d.id ? null : d.id)}>
                       更多 {moreId === d.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                     </button>
                   )}
-                </div>
+                </div>}
 
-                {isEffective && !isArchived && moreId === d.id && (
+                {isEffective && !isArchived && !verifying && moreId === d.id && (
                   <div className="decision-more" role="group" aria-label="更多决策操作">
                     <button
                       type="button"
@@ -299,18 +415,15 @@ export function DrawerDecisionsTab({
                       <GitBranchPlus size={12} />
                       <span>{amendment ? '继续修订' : '修订'}</span>
                     </button>
-                    <button
+                    {!waiting && !hasForm && <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={Boolean(busyKey)}
-                      onClick={() => {
-                        setMoreId(null);
-                        setVerifyingIds((ids) => [...ids, d.id]);
-                      }}
+                      onClick={() => startReview(d.id)}
                     >
                       <ShieldCheck size={12} />
-                      <span>{d.evidences.length ? '复验' : '验收'}</span>
-                    </button>
+                      <span>{!reviewer ? '报告问题' : d.verification_status === 'verified' ? '复验' : '验收'}</span>
+                    </button>}
                     {room.project_id && onGenerateRoadmapPatch && (
                       <button
                         type="button"
@@ -322,13 +435,6 @@ export function DrawerDecisionsTab({
                       </button>
                     )}
                   </div>
-                )}
-
-                {verifying && (
-                  <DecisionVerification snapshot={snapshot} decision={d} currentUserId={currentUserId}
-                    busyKey={busyKey} setBusyKey={setBusyKey}
-                    onClose={() => setVerifyingIds((ids) => ids.filter((id) => id !== d.id))}
-                    onRefresh={onRefresh} onDecisionSaved={onDecisionSaved} onToast={onToast} />
                 )}
               </div>
             </div>

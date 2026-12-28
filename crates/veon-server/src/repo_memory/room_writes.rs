@@ -41,6 +41,7 @@ pub(super) fn new_snapshot(room: &RoomSummary) -> RoomSnapshotPayload {
         checkpoints: Vec::new(),
         inherited_decisions: Vec::new(),
         upstream_evidences: Vec::new(),
+        state_version: None,
     }
 }
 

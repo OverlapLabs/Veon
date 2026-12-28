@@ -2,4 +2,4 @@
 import type { RoomId } from "./RoomId";
 import type { RoomState } from "./RoomState";
 
-export type RoomStateChangedPayload = { room_id: RoomId, state: RoomState, };
+export type RoomStateChangedPayload = { room_id: RoomId, state: RoomState, state_version?: number, };

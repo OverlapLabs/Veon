@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
+import { computeRoomAttention, attentionSummary } from '../utils/attention';
 import { unreadMentionsMe } from '../utils/round';
 import { groupedRoomTitle, nextRoomId, type RoomListState } from '../utils/roomList';
 import type { UnreadByRoom } from '../utils/unread';
@@ -24,6 +25,7 @@ interface RoomListPaneProps {
   activeRoomId: string | null;
   currentUserId: string;
   unreadByRoom: UnreadByRoom;
+  dismissedAttentionKeys?: ReadonlySet<string>;
   onSelectRoom: (roomId: string) => void;
   onUnarchiveRoom: (roomId: string) => void;
   onOpenCreateModal: () => void;
@@ -50,6 +52,7 @@ export function RoomListPane({
   activeRoomId,
   currentUserId,
   unreadByRoom,
+  dismissedAttentionKeys,
   onSelectRoom,
   onUnarchiveRoom,
   onOpenCreateModal,
@@ -202,6 +205,8 @@ export function RoomListPane({
     const unread = pending?.size ?? 0;
     const unreadLabel = unread > 99 ? '99+' : String(unread);
     const mentioned = unreadMentionsMe(snap, pending, currentUserId);
+    const attentionItems = computeRoomAttention(snap, currentUserId, dismissedAttentionKeys);
+    const topAttention = attentionItems[0];
     const badge = stateBadge(room.state);
     const linkedProjectName = room.project_id ? projectNameById[room.project_id] ?? null : null;
     const title = groupedRoomTitle(room, linkedProjectName);
@@ -247,14 +252,16 @@ export function RoomListPane({
               </span>
             )}
             <span className="room-item-sub">
-              <span className="room-item-meta">{memberSummary}</span>
-              {unread > 0 ? (
-                <span className={`unread-pill${mentioned ? ' mentioned' : ''}`} title={`${unread} 条未读`}>
-                  {mentioned ? `@你 · ${unreadLabel}` : unreadLabel}
+              {topAttention ? (
+                <span className="room-item-meta room-attention" title={topAttention.title}>
+                  {attentionSummary(attentionItems)}
                 </span>
-              ) : (
-                badge && <span className={`state-tag ${badge.cls}`}>{badge.label}</span>
-              )}
+              ) : <span className="room-item-meta">{memberSummary}</span>}
+              {unread > 0 ? (
+                <span className={'unread-pill' + (mentioned ? ' mentioned' : '')} title={unread + ' 条未读'}>
+                  {mentioned && !topAttention ? '@你 · ' + unreadLabel : unreadLabel}
+                </span>
+              ) : !topAttention && badge && <span className={'state-tag ' + badge.cls}>{badge.label}</span>}
             </span>
           </span>
         </button>

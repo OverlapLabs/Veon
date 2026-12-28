@@ -3,4 +3,4 @@ import type { MessageAttachment } from "./MessageAttachment";
 import type { ParticipantId } from "./ParticipantId";
 import type { RoomId } from "./RoomId";
 
-export type MessageSendPayload = { room_id: RoomId, content: string, mentions: Array<ParticipantId>, attachments: Array<MessageAttachment>, };
+export type MessageSendPayload = { room_id: RoomId, content: string, mentions: Array<ParticipantId>, attachments: Array<MessageAttachment>, reply_to_seq?: number | null, };

@@ -187,6 +187,7 @@ impl RoomActor {
             reply_to_seq: None,
             turn_input_seq: None,
             decision_id: Some(confirmed.id),
+            turn_context: None,
         })
     }
 

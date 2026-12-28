@@ -30,6 +30,7 @@ import {
   saveL0ExtractMode,
   splitNonEmptyLines,
 } from '../utils/l0Draft';
+import { filterExcludedPaths, sharedDirtyPaths, uniqueNormalizedPaths } from '../utils/l0Auth';
 import {
   extractProjectName,
   formatRelativeTime,
@@ -201,35 +202,51 @@ export function InviteAgentModal({
         const resolvedGoal = (draft.goal ?? '').trim() || safeFallback;
         const resolvedSummary = (draft.summary ?? '').trim() || resolvedGoal;
         setSelected((prev) =>
-          prev.map((item) =>
-            item.key === key
-              ? {
-                  ...item,
-                  goal: resolvedGoal,
-                  summary: resolvedSummary,
-                  findingsText: (draft.findings ?? []).join('\n'),
-                  contractsText: (draft.contracts ?? []).join('\n'),
-                  rejectedOptionsText: (draft.rejected_options ?? []).join('\n'),
-                  openQuestionsText: (draft.open_questions ?? []).join('\n'),
-                  assumptionsText: (draft.assumptions ?? []).join('\n'),
-                  branchName: draft.branch_name ?? item.branchName,
-                  repoIdentifier: draft.repo_identifier ?? null,
-                  headCommit: draft.head_commit ?? null,
-                  dirtyFiles: draft.dirty_files ?? [],
-                  sourceSessionUpdatedAt:
-                    draft.source_session_updated_at ?? item.session.updated_at ?? null,
-                  allFiles: draft.files ?? [],
-                  selectedFiles: draft.files ?? [],
-                  redactions: draft.redactions ?? [],
-                  summarySource:
-                    draft.summary_source ??
-                    (mode === 'agent_summary' ? 'agent_self_summary' : 'rule_based'),
-                  extractStatus: 'ready',
-                  extractError: null,
-                  expanded: (draft.redactions?.length ?? 0) > 0 ? true : item.expanded,
-                }
-              : item,
-          ),
+          prev.map((item) => {
+            if (item.key !== key) return item;
+            const excluded = item.excludedFiles;
+            const edited = new Set(item.editedFields);
+            const rawDirty = uniqueNormalizedPaths(draft.dirty_files ?? []);
+            const rawFiles = uniqueNormalizedPaths(draft.files ?? []);
+            return {
+              ...item,
+              goal: edited.has('goal') ? item.goal : resolvedGoal,
+              summary: edited.has('summary') ? item.summary : resolvedSummary,
+              findingsText: edited.has('findings')
+                ? item.findingsText
+                : (draft.findings ?? []).join('\n'),
+              contractsText: edited.has('contracts')
+                ? item.contractsText
+                : (draft.contracts ?? []).join('\n'),
+              rejectedOptionsText: edited.has('rejected_options')
+                ? item.rejectedOptionsText
+                : (draft.rejected_options ?? []).join('\n'),
+              openQuestionsText: edited.has('open_questions')
+                ? item.openQuestionsText
+                : (draft.open_questions ?? []).join('\n'),
+              assumptionsText: edited.has('assumptions')
+                ? item.assumptionsText
+                : (draft.assumptions ?? []).join('\n'),
+              branchName: draft.branch_name ?? item.branchName,
+              repoIdentifier: draft.repo_identifier ?? null,
+              headCommit: draft.head_commit ?? null,
+              allDirtyFiles: rawDirty,
+              dirtyFiles: sharedDirtyPaths(rawDirty, { files: item.selectedFiles, dirty_files: item.dirtyFiles }, item),
+              sourceSessionUpdatedAt:
+                draft.source_session_updated_at ?? item.session.updated_at ?? null,
+              allFiles: uniqueNormalizedPaths([...item.allFiles, ...rawFiles]),
+              selectedFiles: edited.has('files') || !item.autoAddFiles
+                ? filterExcludedPaths(item.selectedFiles, excluded)
+                : filterExcludedPaths(rawFiles, excluded),
+              redactions: draft.redactions ?? [],
+              summarySource:
+                draft.summary_source ??
+                (mode === 'agent_summary' ? 'agent_self_summary' : 'rule_based'),
+              extractStatus: 'ready',
+              extractError: null,
+              expanded: (draft.redactions?.length ?? 0) > 0 ? true : item.expanded,
+            };
+          }),
         );
       })
       .catch((err: unknown) => {
@@ -294,9 +311,13 @@ export function InviteAgentModal({
       repoIdentifier: null,
       headCommit: null,
       dirtyFiles: [],
+      allDirtyFiles: [],
       sourceSessionUpdatedAt: session.updated_at ?? null,
       allFiles: [],
       selectedFiles: [],
+      excludedFiles: [],
+      editedFields: [],
+      autoAddFiles: true,
       redactions: [],
       summarySource: 'rule_based',
       requestedMode: 'quick',
@@ -460,11 +481,15 @@ export function InviteAgentModal({
         rejected_options: splitNonEmptyLines(item.rejectedOptionsText),
         open_questions: splitNonEmptyLines(item.openQuestionsText),
         assumptions: splitNonEmptyLines(item.assumptionsText),
-        files: item.selectedFiles,
+        files: filterExcludedPaths(item.selectedFiles, item.excludedFiles),
         branch_name: item.branchName.trim() || null,
         repo_identifier: item.repoIdentifier,
         head_commit: item.headCommit,
-        dirty_files: item.dirtyFiles,
+        dirty_files: filterExcludedPaths(item.dirtyFiles, item.excludedFiles),
+        excluded_files: item.excludedFiles,
+        dirty_files_reviewed: true,
+        edited_fields: item.editedFields,
+        auto_add_files: item.autoAddFiles,
         source_session_updated_at: item.sourceSessionUpdatedAt,
       }));
       const alreadySummarizedIndices = new Set<number>();

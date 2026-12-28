@@ -3,4 +3,4 @@ import type { ActiveTurnSnapshot } from "./ActiveTurnSnapshot";
 import type { QueuedAgentTurn } from "./QueuedAgentTurn";
 import type { RoomId } from "./RoomId";
 
-export type RoomQueueUpdatedPayload = { room_id: RoomId, active_turns: Array<ActiveTurnSnapshot>, queued_turns: Array<QueuedAgentTurn>, };
+export type RoomQueueUpdatedPayload = { room_id: RoomId, active_turns: Array<ActiveTurnSnapshot>, queued_turns: Array<QueuedAgentTurn>, state_version?: number, };

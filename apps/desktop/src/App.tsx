@@ -8,6 +8,10 @@ import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import type { DecisionDraftModalSeed } from './components/DecisionDraftModal';
 import type { SummarySeed } from './components/DiscussionSummaryDialog';
+import {
+  ExecutionFeedbackDialog,
+  type ExecutionFeedbackSeed,
+} from './components/ExecutionFeedbackDialog';
 import { LeftRail } from './components/LeftRail';
 import { MessageFeed } from './components/MessageFeed';
 import { RoomHeader } from './components/RoomHeader';
@@ -15,6 +19,13 @@ import { RoomListPane } from './components/RoomListPane';
 import { WorkItemEdits } from './components/WorkItemEdits';
 import { RoomRuleEdits } from './components/RoomRuleEdits';
 import type { TakeawaySeed } from './components/TakeawayDialog';
+import {
+  computeRoomAttention,
+  loadDismissedAttentionKeys,
+  saveDismissedAttentionKeys,
+  type AttentionItem,
+} from './utils/attention';
+import { beginReply } from './utils/reply';
 import { decisionSourceText, messageSources } from './utils/takeaway';
 import { localSessionBindings, sessionKey } from './utils/sessionTree';
 import { useVeonStore } from './store/useVeonStore';
@@ -78,7 +89,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   // The room feed is the primary work surface. Context stays closed until the user asks for it.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
-  const [decisionFocus, setDecisionFocus] = useState<{ id: string } | null>(null);
+  const [decisionFocus, setDecisionFocus] = useState<{ id: string; review?: boolean; participantId?: string } | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
   const [roomInvite, setRoomInvite] = useState<{ id: string; quick: boolean } | null>(null);
@@ -94,6 +105,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   } | null>(null);
   const [summary, setSummary] = useState<SummarySeed | null>(null);
   const [takeaway, setTakeaway] = useState<TakeawaySeed | null>(null);
+  const [executionFeedback, setExecutionFeedback] = useState<ExecutionFeedbackSeed | null>(null);
+  const [dismissedAttentionKeys, setDismissedAttentionKeys] = useState<Set<string>>(() =>
+    loadDismissedAttentionKeys(),
+  );
   const [draftModalSeed, setDraftModalSeed] = useState<DecisionDraftModalSeed | null>(null);
   const [roomPatchReview, setRoomPatchReview] = useState<{
     decision: DecisionRecord;
@@ -132,6 +147,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setPendingMention(null);
     setDraftModalSeed(null);
     setTakeaway(null);
+    setExecutionFeedback(null);
     setSummary(null);
     setDecisionFocus(null);
     setRoomInvite(null);
@@ -162,9 +178,94 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   );
   const managedProjects = currentUser ? store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage) : [];
   const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
+  const activeProjectWorkItems = activeSnapshot?.room.project_id
+    ? store.projectSnapshots[activeSnapshot.room.project_id]?.work_items
+    : undefined;
 
-  const openDecisions = (id?: string) => {
-    setDecisionFocus(id ? { id } : null);
+  const activeAttentionItems = useMemo(
+    () =>
+      computeRoomAttention(
+        activeSnapshot ?? undefined,
+        currentUser?.user_id ?? '',
+        dismissedAttentionKeys,
+      ),
+    [activeSnapshot, currentUser?.user_id, dismissedAttentionKeys],
+  );
+
+  const roomTeammates = useMemo(
+    () =>
+      (activeSnapshot?.participants ?? []).filter(
+        (p) =>
+          p.kind === 'human' &&
+          p.status !== 'detached' &&
+          p.owner_user_id !== currentUser?.user_id,
+      ),
+    [activeSnapshot?.participants, currentUser?.user_id],
+  );
+
+  const dismissAttention = useCallback((key: string) => {
+    setDismissedAttentionKeys((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      saveDismissedAttentionKeys(next);
+      return next;
+    });
+  }, []);
+
+  const handleStopTurn = async (target?: { participantId?: string; turnRunId?: string }) => {
+    if (!activeSnapshot) return;
+    try {
+      const resolved =
+        target ??
+        (store.activeStreaming
+          ? {
+              participantId: store.activeStreaming.participant_id,
+              turnRunId: store.activeStreaming.turn_run_id,
+            }
+          : undefined);
+      await veonClient.stopTurn(activeSnapshot.room.id, resolved);
+    } catch (err) {
+      store.showToast('error', `停止回合失败：${String(err)}`);
+    }
+  };
+
+  const handleTakeDecision = (decision: DecisionRecord, assignedId?: string) => {
+    if (!activeSnapshot) return;
+    setTakeaway({
+      decision,
+      assignedId,
+      onReceipt: assignedId ? store.upsertDecisionInRoom : undefined,
+      roomId: activeSnapshot.room.id,
+      sources: [decisionSourceText(decision)],
+    });
+  };
+
+  const handleReplyToMessage = (sender?: ParticipantSummary, msg?: RoomMessage) => {
+    if (!activeSnapshot) return;
+    if (!msg) {
+      if (sender) triggerMentionInsert([sender]);
+      return;
+    }
+    if (store.activeDraft.replyTarget) {
+      if (store.activeDraft.replyTarget.messageId !== msg.id) {
+        store.showToast('info', '请先发送或取消当前回复');
+      }
+      return;
+    }
+    store.updateRoomDraft(activeSnapshot.room.id, (current) => beginReply(current, msg, sender));
+  };
+
+  const transferQuestion = async (item: AttentionItem, teammate: ParticipantSummary) => {
+    const source = item.message;
+    if (!source || !activeSnapshot || source.room_id !== activeSnapshot.room.id ||
+      !roomTeammates.some((p) => p.id === teammate.id)) throw new Error('请重新选择成员');
+    const text = '@' + teammate.display_name + ' 请协助确认消息 #' + source.seq + ' 中的问题。';
+    await veonClient.sendMessage(item.roomId, text, [teammate.id], [], source.seq);
+  };
+
+  const openDecisions = (id?: string, review = false, participantId?: string) => {
+    setDecisionFocus(id ? { id, review, participantId } : null);
     setDrawerTab('decisions');
     setDrawerOpen(true);
   };
@@ -309,6 +410,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             activeRoomId={store.activeRoomId}
             currentUserId={currentUser.user_id}
             unreadByRoom={store.unreadByRoom}
+            dismissedAttentionKeys={dismissedAttentionKeys}
             onSelectRoom={(id) => {
               setPendingMention(null);
               setSelectedAgentId(null);
@@ -377,6 +479,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onLoadOlderMessages={() => store.loadOlderMessages(activeSnapshot.room.id)}
                   streamingTurns={store.activeStreamingTurns}
                   preservedTurns={store.activePreservedTurns}
+                  stalenessByParticipant={store.activeStaleness}
                   l0SummariesByParticipant={store.activeL0Summaries}
                   currentUserId={currentUser.user_id}
                   selectedAgentId={selectedAgentId}
@@ -391,13 +494,27 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onInspectDecisions={openDecisions}
                   onOpenInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
-                  onReplyToAgent={(agent) => triggerMentionInsert([agent])}
+                  onReplyToAgent={handleReplyToMessage}
                   onSummary={openSummary}
                   onTake={(messages, onDone) => {
                     const roomId = activeSnapshot.room.id;
                     setTakeaway({ roomId, sources: messageSources(messages, activeSnapshot.participants, roomId), onDone });
                   }}
                   onSelectDecisionSource={selectDecisionSource}
+                  onOpenFeedback={setExecutionFeedback}
+                  attention={{
+                    items: activeAttentionItems,
+                    editingReplyId: store.activeDraft.replyTarget?.messageId,
+                    teammates: roomTeammates,
+                    onDismiss: dismissAttention,
+                    onTransfer: transferQuestion,
+                    onSelect: (item) => {
+                      if (item.kind === 'awaiting_reply') handleReplyToMessage(item.sender, item.message);
+                      else if (item.kind === 'awaiting_cosign' && item.decision) {
+                        setDraftModalSeed({ roomId: item.roomId, existingDecision: item.decision });
+                      } else openDecisions(item.decision?.id, item.kind === 'awaiting_review', item.participantId);
+                    },
+                  }}
                   onResolveCheckpoint={async (checkpointId) => {
                     try {
                       const cp = await veonClient.resolveCheckpoint(activeSnapshot.room.id, checkpointId);
@@ -407,21 +524,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                       store.showToast('error', `解除失败：${String(err)}`);
                     }
                   }}
-                  onStopTurn={async (target?: { participantId?: string; turnRunId?: string }) => {
-                    try {
-                      const resolved =
-                        target ??
-                        (store.activeStreaming
-                          ? {
-                              participantId: store.activeStreaming.participant_id,
-                              turnRunId: store.activeStreaming.turn_run_id,
-                            }
-                          : undefined);
-                      await veonClient.stopTurn(activeSnapshot.room.id, resolved);
-                    } catch (err) {
-                      store.showToast('error', `停止回合失败：${String(err)}`);
-                    }
-                  }}
+                  onStopTurn={handleStopTurn}
                   onDismissPreservedTurn={(turnRunId) =>
                     store.dismissPreservedTurn(activeSnapshot.room.id, turnRunId)
                   }
@@ -439,9 +542,16 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onUpdateDraft={store.updateRoomDraft}
                   onClearDraft={store.clearRoomDraft}
                   onConsumePendingMention={consumePendingMention}
-                  onSendMessage={(content, mentions, attachments) =>
-                    veonClient.sendMessage(activeSnapshot.room.id, content, mentions, attachments)
+                  onSendMessage={(content, mentions, attachments, replyToSeq) =>
+                    veonClient.sendMessage(
+                      activeSnapshot.room.id,
+                      content,
+                      mentions,
+                      attachments,
+                      replyToSeq ?? null,
+                    )
                   }
+                  onStopTurn={(target) => veonClient.stopTurn(activeSnapshot.room.id, target)}
                   onNotifyError={(message) => store.showToast('error', message)}
                   onStartAlignment={() => veonClient.startAlignment(activeSnapshot.room.id)}
                   onContinueAlignment={(extra) =>
@@ -542,10 +652,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   }
                   void store.unmountSession(activeSnapshot.room.id, agent.id);
                 }}
-                onTakeDecision={(decision, assignedId) => setTakeaway({
-                  decision, assignedId,
-                  roomId: activeSnapshot.room.id, sources: [decisionSourceText(decision)],
-                })}
+                onTakeDecision={handleTakeDecision}
+                onOpenFeedback={setExecutionFeedback}
+                deviceId={store.connection?.device_id ?? ''}
+                projectWorkItems={activeProjectWorkItems}
                 onOpenDraftModal={(decision?: DecisionRecord) => {
                   if (decision) {
                     setDraftModalSeed({ roomId: decision.room_id, existingDecision: decision });
@@ -612,6 +722,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             projectsLoaded={store.projectsLoaded}
             projectSnapshots={store.projectSnapshots}
             rooms={store.rooms}
+            roomSnapshots={store.snapshots}
             selectedProjectId={selectedProjectId}
             onSelectProjectId={setSelectedProjectId}
             onRefreshProjects={store.refreshProjects}
@@ -661,14 +772,17 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           />
         )}
 
-        {editingAgent && activeSnapshot && (
+        {editingAgent && activeSnapshot?.room.id === editingAgent.participant.room_id && (
           <EditContextModal
             roomId={activeSnapshot.room.id}
             agent={editingAgent.participant}
             existingContext={editingAgent.context}
+            suspended={suspended}
+            latestContext={activeSnapshot.contexts.find(c => c.participant_id === editingAgent.participant.id)}
             onSave={async (payload) => {
               await veonClient.publishContext(activeSnapshot.room.id, {
                 participant_id: editingAgent.participant.id,
+                expected_version: payload.expected_version,
                 summary: payload.summary,
                 goal: payload.goal,
                 findings: payload.findings,
@@ -681,6 +795,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 repo_identifier: payload.repo_identifier ?? undefined,
                 head_commit: payload.head_commit ?? undefined,
                 dirty_files: payload.dirty_files,
+                local_session_ref: payload.local_session_ref ?? undefined,
                 source_session_updated_at: payload.source_session_updated_at ?? undefined,
                 test_status: payload.test_status ?? undefined,
                 build_status: payload.build_status ?? undefined,
@@ -772,6 +887,19 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             decisions={activeSnapshot.decisions} participants={activeSnapshot.participants} userId={currentUser?.user_id ?? ''}
             deviceId={store.connection?.device_id ?? ''} sessions={store.localSessions} onToast={store.showToast}
             onClose={() => setTakeaway(null)} />
+        )}
+
+        {executionFeedback && activeSnapshot && currentUser && executionFeedback.decision.room_id === activeSnapshot.room.id && (
+          <ExecutionFeedbackDialog
+            suspended={suspended}
+            snapshot={activeSnapshot}
+            seed={executionFeedback}
+            currentUserId={currentUser.user_id}
+            onDecisionSaved={store.upsertDecisionInRoom}
+            onCheckpointSaved={store.upsertCheckpointInRoom}
+            onToast={store.showToast}
+            onClose={() => setExecutionFeedback(null)}
+          />
         )}
 
         {draftModalSeed && activeSnapshot && decisionAgent && draftModalSeed.roomId === activeSnapshot.room.id && (

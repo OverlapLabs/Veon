@@ -122,7 +122,9 @@ pub(crate) async fn verify_decision(
         }
     }
     let submitted = req.evidences.len();
-    let verified = handle.verify_decision(decision_id, req).await?;
+    let verified = handle
+        .verify_decision(user.user_id, decision_id, req)
+        .await?;
 
     // A room may assess new terms before its project owner adopts them. Do not
     // change the work item's contract or evidence until the patch is reviewed.
@@ -142,13 +144,24 @@ pub(crate) async fn verify_decision(
             || item.linked_decision_ids.contains(&verified.id))
     {
         // Earlier assessments may predate the current work item's scope or room link.
+        let mut matches_scope = false;
+        let mut needs_review = false;
         for ev in verified.evidences.iter().rev().take(submitted).rev() {
+            // A scoped assessment may only be copied to the corresponding assignment.
+            if ev.assignment_id.is_some() && item.source_assignment_id != ev.assignment_id {
+                continue;
+            }
+            matches_scope = true;
+            needs_review |= ev.verification_status != veon_protocol::VerificationStatus::Verified;
             if !item.verification_evidences.iter().any(|e| e.id == ev.id) {
                 item.verification_evidences
                     .push(crate::project_contracts::verification_receipt(ev));
             }
         }
-        if verified.verification_status != veon_protocol::VerificationStatus::Verified {
+        if !matches_scope {
+            return Ok(Json(verified));
+        }
+        if needs_review {
             crate::work_item_verification::require_review(item);
         }
         if !item.linked_decision_ids.contains(&verified.id) {
@@ -177,6 +190,7 @@ pub(crate) async fn report_handoff_ack(
     Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
     Json(req): Json<ReportHandoffAckRequest>,
 ) -> Result<Json<DecisionRecord>, ServerError> {
+    use veon_protocol::SessionDeliveryResult::{Busy, Delivered, Manual, Unconfirmed};
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
     let meta = handle.access_meta().await?;
@@ -191,6 +205,14 @@ pub(crate) async fn report_handoff_ack(
         })?;
     validate_agent_owner(target, user.user_id)?;
 
+    let local_delivery = match (req.file_written, req.session_delivery) {
+        (Some(true), Some(Delivered)) => Some("veon:original"),
+        (Some(true), Some(Busy)) => Some("veon:busy"),
+        (Some(true), Some(Unconfirmed)) => Some("veon:unconfirmed"),
+        (Some(true), Some(Manual) | None) => Some("veon:file"),
+        (_, None) => None,
+        _ => return Err(ServerError::InvalidPayload("缺少本地写入回执。".into())),
+    };
     let detail = match (req.detail, req.handoff_strategy) {
         (Some(text), Some(strategy)) if !text.trim().is_empty() => {
             Some(format!("{} (strategy: {:?})", text.trim(), strategy))
@@ -209,7 +231,7 @@ pub(crate) async fn report_handoff_ack(
                 status: req.status,
                 detail,
             },
-            req.file_written == Some(true),
+            local_delivery,
         )
         .await?;
     Ok(Json(updated))

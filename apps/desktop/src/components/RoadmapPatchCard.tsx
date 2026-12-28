@@ -25,6 +25,10 @@ export function RoadmapPatchCard({
   op, index, included, applying, decision, workItemTitleById, onToggle, onChange,
 }: RoadmapPatchCardProps) {
   const badge = opBadge(op);
+  const linkedAssignment =
+    'CreateWorkItem' in op && op.CreateWorkItem.source_assignment_id
+      ? decision.agent_actions.find((act) => act.id === op.CreateWorkItem.source_assignment_id)
+      : undefined;
   return (
     <div className={`patch-diff-card${included ? '' : ' excluded'}`}>
       <div className="patch-diff-head">
@@ -36,6 +40,14 @@ export function RoadmapPatchCard({
             onChange={onToggle}
           />
           <span className={`workflow-pill ${badge.cls}`}>{badge.label}</span>
+          {linkedAssignment && (
+            <span
+              className="workflow-pill neutral"
+              title={`来源于分工：${linkedAssignment.title || linkedAssignment.expected_output}`}
+            >
+              分工拆单
+            </span>
+          )}
           {!included && 'CreateMilestone' in op && <strong>{op.CreateMilestone.title || '未命名里程碑'}</strong>}
           {!included && 'CreateWorkItem' in op && <strong>{op.CreateWorkItem.title || '未命名工单'}</strong>}
           {'UpdateWorkItemScope' in op && (

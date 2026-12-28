@@ -190,8 +190,8 @@ pub(crate) async fn save_checkpoint(
     sqlx::query(
         "INSERT INTO checkpoints (
              id, room_id, round_id, kind, title, summary, source_message_ids,
-             boundary_seq, resets_context, ai_provenance, resolved_at, created_at, upstream_review_for
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+             boundary_seq, resets_context, ai_provenance, resolved_at, created_at, upstream_review_for, assignment
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (id) DO UPDATE SET
              title = EXCLUDED.title,
              summary = EXCLUDED.summary,
@@ -218,6 +218,7 @@ pub(crate) async fn save_checkpoint(
     .bind(checkpoint.resolved_at)
     .bind(checkpoint.created_at)
     .bind(checkpoint.upstream_review_for.map(DecisionId::as_uuid))
+    .bind(checkpoint.assignment.as_ref().map(Json))
     .execute(pool)
     .await?;
     Ok(())
@@ -237,9 +238,10 @@ pub(crate) async fn append_message(
         "INSERT INTO messages (
              id, room_id, seq, sender_participant_id, kind, content,
              attachments, referenced_files, mentions, turn_run_id,
-             reply_to_seq, decision_id, is_interrupted, abort_reason, created_at, turn_input_seq
+             reply_to_seq, decision_id, is_interrupted, abort_reason, created_at, turn_input_seq,
+             turn_context
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(message.id.as_uuid())
     .bind(message.room_id.as_uuid())
@@ -257,6 +259,7 @@ pub(crate) async fn append_message(
     .bind(message.abort_reason.map(abort_reason_str))
     .bind(message.created_at)
     .bind(message.turn_input_seq)
+    .bind(message.turn_context.as_ref().map(Json))
     .execute(&mut *connection)
     .await?;
 

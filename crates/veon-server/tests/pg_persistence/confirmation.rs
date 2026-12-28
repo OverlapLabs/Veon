@@ -98,6 +98,7 @@ async fn scenario(repo: Arc<dyn RoomRepository>, token: &str) -> Result<RoomId> 
     let saved = reload(&repo, id).await?.snapshot(None).await?;
     assert_eq!(saved.checkpoints.len(), before.checkpoints.len() + 1);
     assert_replacement(&saved, original.id, draft.id, agent);
+    check_scoped_blocker(&repo, &saved).await?;
     assess_concurrently(&repo, id, draft.id).await?;
     Ok(id)
 }
@@ -183,6 +184,50 @@ async fn postgres_rolls_back_a_confirmation_on_a_late_message_conflict() -> Resu
     Ok(())
 }
 
+async fn check_scoped_blocker(
+    repo: &Arc<dyn RoomRepository>,
+    snapshot: &RoomSnapshotPayload,
+) -> Result<()> {
+    let decision = &snapshot.decisions[1];
+    let scope = veon_protocol::AssignmentRef {
+        decision_id: decision.id,
+        assignment_id: decision.agent_actions[0]
+            .id
+            .clone()
+            .context("generated assignment id")?,
+    };
+    let room = reload(repo, snapshot.room.id).await?;
+    let pin = room.create_checkpoint(serde_json::from_value(json!({
+        "kind":"blocked","title":"Waiting for API","summary":"Waiting for staging","assignment":scope,
+        "source_message_ids":[]
+    }))?).await?;
+    let restored = reload(repo, snapshot.room.id).await?;
+    let snapshot = restored.snapshot(None).await?;
+    let current = snapshot
+        .checkpoints
+        .iter()
+        .find(|cp| cp.id == pin.id)
+        .context("missing blocker")?;
+    assert_eq!(current.assignment.as_ref(), Some(&scope));
+    assert!(current.resolved_at.is_none());
+    let request = serde_json::from_value(json!({"evidences":[{
+        "kind":"test", "summary":"staging", "reference":"integration", "verification_status":"verified",
+        "assignment_id":scope.assignment_id,
+    }]}))?;
+    assert!(matches!(
+        restored
+            .verify_decision(snapshot.room.effective_dri(), decision.id, request)
+            .await,
+        Err(ServerError::Conflict(_))
+    ));
+    restored.resolve_checkpoint(pin.id).await?;
+    let latest = reload(repo, snapshot.room.id).await?.snapshot(None).await?;
+    assert!(latest.checkpoints.iter().any(|cp| cp.id == pin.id
+        && cp.resolved_at.is_some()
+        && cp.assignment.as_ref() == Some(&scope)));
+    Ok(())
+}
+
 async fn assess_concurrently(
     repo: &Arc<dyn RoomRepository>,
     id: RoomId,
@@ -191,6 +236,7 @@ async fn assess_concurrently(
     use veon_protocol::{VerificationStatus, VerifyDecisionRequest};
     let actor = reload(repo, id).await?;
     let other = reload(repo, id).await?;
+    let reviewer = actor.snapshot(None).await?.room.effective_dri();
     let mut pending = other.subscribe();
     let mut ack = actor.snapshot(None).await?.decisions[1].acks[0].clone();
     ack.status = DecisionAckStatus::Adopted;
@@ -203,7 +249,7 @@ async fn assess_concurrently(
         }))
     };
     actor
-        .verify_decision(decision, request(0, "verified")?)
+        .verify_decision(reviewer, decision, request(0, "verified")?)
         .await?;
     let before = repo.load_room(id).await?.context("missing assessment")?;
     let current = &before.decisions[1];
@@ -215,7 +261,7 @@ async fn assess_concurrently(
     for writer in [&actor, &other] {
         assert!(matches!(
             writer
-                .verify_decision(decision, request(0, "failed")?)
+                .verify_decision(reviewer, decision, request(0, "failed")?)
                 .await,
             Err(ServerError::Conflict(_))
         ));
@@ -223,12 +269,22 @@ async fn assess_concurrently(
     assert!(matches!(pending.try_recv(), Err(TryRecvError::Empty)));
     assert_eq!(repo.load_room(id).await?, Some(before));
     actor
-        .verify_decision(decision, request(1, "failed")?)
+        .verify_decision(reviewer, decision, request(1, "failed")?)
         .await?;
     let saved = reload(repo, id).await?.snapshot(None).await?;
     let current = &saved.decisions[1];
     assert_eq!(current.acks[0].status, DecisionAckStatus::Adopted);
     assert_eq!(current.evidences.len(), 2);
+    let assignment = current.agent_actions[0]
+        .id
+        .as_deref()
+        .context("assignment id")?;
+    assert!(
+        current
+            .evidences
+            .iter()
+            .all(|e| e.assignment_id.as_deref() == Some(assignment))
+    );
     assert_eq!(current.verification_status, VerificationStatus::Failed);
     Ok(())
 }

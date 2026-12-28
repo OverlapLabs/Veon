@@ -64,6 +64,7 @@ impl RoomActor {
 
     pub(super) async fn on_verify_decision(
         &mut self,
+        reviewer: UserId,
         decision_id: DecisionId,
         req: VerifyDecisionRequest,
     ) -> Result<DecisionRecord, ServerError> {
@@ -102,33 +103,26 @@ impl RoomActor {
                     "evidence kind, reference, and summary cannot be empty".to_owned(),
                 ));
             }
+            let (assignment_id, verification_status) = super::verification::scope(
+                &self.summary,
+                &updated,
+                reviewer,
+                &ev,
+                &self.checkpoints,
+            )?;
             let record = EvidenceRecord {
                 id: EvidenceId::new(),
                 kind: ev.kind.trim().to_owned(),
                 reference: ev.reference.trim().to_owned(),
                 summary: ev.summary.trim().to_owned(),
-                verification_status: ev
-                    .verification_status
-                    .unwrap_or(VerificationStatus::Verified),
+                verification_status,
+                assignment_id,
                 created_at: Utc::now(),
             };
             created_evidences.push(record);
         }
 
-        // Each submission is a new assessment. A past success cannot mask a regression.
-        let status = if created_evidences
-            .iter()
-            .any(|ev| ev.verification_status == VerificationStatus::Failed)
-        {
-            VerificationStatus::Failed
-        } else if created_evidences
-            .iter()
-            .all(|ev| ev.verification_status == VerificationStatus::Verified)
-        {
-            VerificationStatus::Verified
-        } else {
-            VerificationStatus::Pending
-        };
+        let status = super::verification::aggregate(&updated, &created_evidences)?;
         let change = Assessment {
             previous: &self.decisions[index],
             evidence: &created_evidences,

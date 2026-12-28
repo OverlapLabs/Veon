@@ -22,6 +22,7 @@ interface RoadmapPatchModalProps {
   workItemId?: string;
   roomId?: string | null;
   localAgentId?: string | null;
+  contractOnly?: boolean;
   onApplied: (nextSnapshot: ProjectSnapshot) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
   onClose: () => void;
@@ -38,6 +39,7 @@ export function RoadmapPatchModal({
   workItemId,
   roomId,
   localAgentId,
+  contractOnly,
   onApplied,
   onToast,
   onClose,
@@ -222,6 +224,11 @@ export function RoadmapPatchModal({
               [v{decision.version}] {decision.title || decision.content.slice(0, 60)}
             </span>
           </div>
+          {contractOnly && (
+            <div className="roadmap-contract-note" role="status">
+              未获取群内分工，本次按整条结论生成工单。
+            </div>
+          )}
 
           {decision.supersedes_decision_id && <p>{decision.content}</p>}
           {provenance && entries.length > 0 && !synthesizing && (
