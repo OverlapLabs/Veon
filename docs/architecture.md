@@ -1,15 +1,17 @@
 # Veon System Architecture, Boundaries & Rust Engineering Conventions (v1)
 
-> Product repository: [Veon](../README.md) · [简体中文说明](../README.zh-CN.md)
+> [Veon](../README.md) · [简体中文说明](../README.zh-CN.md) · [Product design (Chinese)](product-design.zh-CN.md)
 
 This document defines the v1 system architecture, server/client capability boundaries, and Rust engineering conventions for **Veon** — a real-time group chat that connects developers and their ongoing local AI coding sessions.
+
+The primary collaboration unit is one room for one feature or issue. A room has one timeline. Quoted replies refer to messages on that timeline, and checkpoints bound the context for successive rounds. Returning selected material to a local session, sealing a round and archiving the room are independent actions. A separate issue starts with a new room, fresh invitations and a new choice of local sessions. Existing project links have their own [sharing rules](decision-driven-workflow.zh-CN.md#24-跨群发布与撤回).
 
 ---
 
 ## 1. Non-Negotiable Architecture Guardrails
 
 1. **Data sovereignty & minimal cloud footprint**: Source repositories, local credentials, and full private AI chat histories **never leave the user's machine**. The server stores only room metadata, human-approved L0 context packets, public group messages (L1), and team decisions.
-2. **Human priority**. When a person sends a regular chat message or triggers a stop, the server immediately aborts active and queued agent turns (`turn.abort`), and the local bridge kills the entire child process group.
+2. **Human priority**. People can add context, queue a follow-up or explicitly stop an Agent. A stop targeting the active turn aborts it and defers the queue. The local bridge terminates the running process group.
 3. **Read-only group turns**. Local agents run in a read-only sandbox during group A2A turns, including on-demand L2 code inspection. Only the owner can authorize code changes in their local workspace. A discussion may end without a decision or handoff.
 4. **Single-source protocol truth**: All wire frames, domain IDs, and deterministic room state transitions live in `crates/veon-protocol` and export TypeScript bindings via `ts-rs`.
 
@@ -92,7 +94,7 @@ Dependency rules:
 3. **`RoomActor` Orchestrator**: One lightweight Tokio task per active room consuming `mpsc::Receiver<RoomCommand>`, wrapping the pure deterministic `RoomEngine` in `veon-protocol`:
    - Strict single-speaker **Floor Lock** with lease timeout.
    - **Zero-randomness scheduling**: explicit `@mention` handoff (baton passing) + default 2-turn budget circuit breaker (`AWAITING_HUMAN`).
-   - **Instant human preemption**. Human chat interrupts the active turn and clears queued turns. The [summary endpoint](../crates/veon-server/src/actor/checkpoints.rs) appends a reviewed note with source sequence numbers without interrupting the current speaker, scheduling mentions or sealing the round.
+   - **Human input during a turn**. A message without an active Agent mention pauses automatic handoff after the current speaker finishes. Explicit Agent mentions queue follow-ups in the [room engine](../crates/veon-protocol/src/orchestrator/mod.rs). The [summary endpoint](../crates/veon-server/src/actor/checkpoints.rs) appends a reviewed note with source sequence numbers without interrupting the current speaker, scheduling mentions or sealing the round.
 4. **Timeline & L1 Feed**: 4 message kinds (`chat`, `context_card`, `decision`, `system`), `referenced_files`, monotonic `(room_id, seq)` index, lazy delta injection to agents only when granted the floor.
 5. **Context & Decision Sync**. The server maintains versioned L0 packets, decision checkpoints and per-participant acknowledgments (`pending`, `delivered`, `adopted`, `rejected` or `failed`).
 6. **Unified WS Gateway**: Heartbeats, bounded outbound channels, in-memory streaming relay (`turn.status` / `turn.delta`), atomic persistence on `turn.done`.
@@ -124,9 +126,9 @@ Dependency rules:
 
 **Local delivery.** Manual acceptance records the person's choice. Copying, [writing local files](../apps/desktop/src-tauri/src/commands_local_ops.rs) and sending to a session are separate operations. If the owner enables automatic write-back for the room, a [fresh invitation](../crates/veon-bridge/src/transport/automatic.rs) triggers file creation and an attempt to deliver to the original session. Reconnecting can restore files without replaying a turn. A `delivered` receipt confirms file creation. The detail code identifies the session outcome. Older codes for runtime or new sessions remain readable. Delivery, adoption and verification are independent.
 
-**Upgrade order.** Upgrade the server and apply migrations through [0019](../migrations/0019_room_creation_requests.sql) before rolling out the desktop and Bridge. Migration 0019 adds a nullable room creation ID and a unique index scoped to its creator. Draft creation uses the existing decision key. Servers from before [0013](../migrations/0013_message_decision_id.sql) may still invite every Agent. New decision messages reference the exact revision with a room-scoped foreign key. Older messages retain a null reference.
+**Upgrade order.** Upgrade the server and apply migrations through [0022](../migrations/0022_assignment_assessment.sql) before rolling out the desktop and Bridge. Migration [0019](../migrations/0019_room_creation_requests.sql) adds a nullable room creation ID and a unique index scoped to its creator. Draft creation uses the existing decision key. Servers from before [0013](../migrations/0013_message_decision_id.sql) may still invite every Agent. New decision messages reference the exact revision with a room-scoped foreign key. Older messages retain a null reference.
 
-**Planned work.** The [v2 design](decision-driven-workflow.zh-CN.md#45-按需投递与跟踪) describes independent permissions for workspace files and target sessions, optional revision subscriptions and per-assignment tracking. The [acceptance scenarios](decision-driven-workflow.zh-CN.md#8-按用户任务安排交付) distinguish one-off discussions, directed handoffs and tracked work.
+**Scope.** The [product scenarios](product-design.zh-CN.md#怎么判断设计有效) focus on small groups taking the right context back to their own sessions. The [implementation notes](decision-driven-workflow.zh-CN.md#45-按需投递与跟踪) and [regression scenarios](decision-driven-workflow.zh-CN.md#8-回归场景与扩展方案) also cover existing directed handoffs and optional project features.
 
 ---
 
