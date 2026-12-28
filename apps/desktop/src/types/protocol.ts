@@ -62,6 +62,8 @@ export type { RoadmapPatch } from '../../../../crates/veon-protocol/bindings/Roa
 export type { RoadmapPatchOp } from '../../../../crates/veon-protocol/bindings/RoadmapPatchOp';
 export type { RoomGovernancePolicy } from '../../../../crates/veon-protocol/bindings/RoomGovernancePolicy';
 export type { RoomInvite } from '../../../../crates/veon-protocol/bindings/RoomInvite';
+export type { RoomInvitation } from '../../../../crates/veon-protocol/bindings/RoomInvitation';
+export type { InviteTeammateRequest } from '../../../../crates/veon-protocol/bindings/InviteTeammateRequest';
 export type { RoomLinkReview } from '../../../../crates/veon-protocol/bindings/RoomLinkReview';
 export type { RoomListResponse } from '../../../../crates/veon-protocol/bindings/RoomListResponse';
 export type { RoomMessage } from '../../../../crates/veon-protocol/bindings/RoomMessage';
@@ -266,8 +268,7 @@ export interface MountSessionResult {
 }
 
 export interface MountBatchOptions {
-  backgroundSmartSummary?: boolean;
-  alreadySummarizedIndices?: ReadonlySet<number>;
+  backgroundSummaryIndices: ReadonlySet<number>;
 }
 
 export interface BackgroundL0SummaryState {

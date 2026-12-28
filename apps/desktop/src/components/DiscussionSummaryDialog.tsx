@@ -93,7 +93,7 @@ export function DiscussionSummaryDialog({ seed, archived, onClose, onShared, onT
               ) : (
                 <div className="msg-text"><MarkdownMessage text={summary} participantNames={[]} /></div>
               )}
-              <p className="discussion-private">发到本群会保留消息来源，不会结束本轮或创建决策。</p>
+              <p className="discussion-private">发到本群会保留来源，本轮讨论继续。</p>
             </>
           )}
           {error && <p role="alert">{error}</p>}

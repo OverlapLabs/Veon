@@ -73,6 +73,7 @@ pub enum WsEvent {
 
     // Room state & timeline
     RoomSubscribe(RoomSubscribePayload),
+    RoomInvitationsChanged {},
     RoomUnsubscribe(RoomUnsubscribePayload),
     RoomSnapshot(RoomSnapshotPayload),
     RoomStateChanged(RoomStateChangedPayload),

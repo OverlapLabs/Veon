@@ -9,9 +9,7 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   X,
-  Zap,
 } from 'lucide-react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
@@ -26,8 +24,6 @@ import type {
 } from '../types/protocol';
 import {
   canSubmitInviteItems,
-  readSavedL0ExtractMode,
-  saveL0ExtractMode,
   splitNonEmptyLines,
 } from '../utils/l0Draft';
 import { filterExcludedPaths, sharedDirtyPaths, uniqueNormalizedPaths } from '../utils/l0Auth';
@@ -94,9 +90,6 @@ export function InviteAgentModal({
   const tree = useRef<HTMLDivElement>(null);
   const extractRequestIds = useRef<Map<string, number>>(new Map());
   const nextExtractId = useRef(1);
-  const [extractMode, setExtractMode] = useState<L0ExtractionMode>(
-    () => readSavedL0ExtractMode() ?? 'agent_summary',
-  );
   const [selected, setSelected] = useState<SelectedInviteItem[]>([]);
   const [manualMode, setManualMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -175,7 +168,7 @@ export function InviteAgentModal({
   const loadSessionDraft = (
     key: string,
     session: DiscoveredSession,
-    mode: L0ExtractionMode = extractMode,
+    mode: L0ExtractionMode,
     forceRefresh = false,
   ) => {
     const reqId = nextExtractId.current++;
@@ -186,6 +179,8 @@ export function InviteAgentModal({
           ? {
               ...item,
               requestedMode: mode,
+              backgroundSummary: false,
+              autoAddFiles: false,
               extractStatus: 'loading',
               extractError: null,
             }
@@ -244,7 +239,7 @@ export function InviteAgentModal({
                 (mode === 'agent_summary' ? 'agent_self_summary' : 'rule_based'),
               extractStatus: 'ready',
               extractError: null,
-              expanded: (draft.redactions?.length ?? 0) > 0 ? true : item.expanded,
+              expanded: mode === 'agent_summary' || (draft.redactions?.length ?? 0) > 0 || item.expanded,
             };
           }),
         );
@@ -257,29 +252,13 @@ export function InviteAgentModal({
             item.key === key
               ? {
                   ...item,
-                  goal: '',
-                  summary: '',
-                  findingsText: '',
-                  contractsText: '',
-                  rejectedOptionsText: '',
-                  openQuestionsText: '',
-                  assumptionsText: '',
-                  allFiles: [],
-                  selectedFiles: [],
-                  redactions: [],
                   extractStatus: 'error',
                   extractError: message || 'L0 提取失败',
-                  expanded: false,
                 }
               : item,
           ),
         );
       });
-  };
-
-  const handleSelectExtractMode = (mode: L0ExtractionMode) => {
-    setExtractMode(mode);
-    saveL0ExtractMode(mode);
   };
 
   const handleCancelSummary = (key: string, session: DiscoveredSession) => {
@@ -317,7 +296,8 @@ export function InviteAgentModal({
       selectedFiles: [],
       excludedFiles: [],
       editedFields: [],
-      autoAddFiles: true,
+      autoAddFiles: false,
+      backgroundSummary: false,
       redactions: [],
       summarySource: 'rule_based',
       requestedMode: 'quick',
@@ -327,8 +307,7 @@ export function InviteAgentModal({
     };
 
     setSelected((prev) => [...prev, initialItem]);
-    // Selecting a session only performs instant zero-token metadata/cache extraction.
-    // Smart Agent self-summarization runs in the background AFTER inviting into the room.
+    // Each new selection starts with a local preview and no permission to add more paths.
     loadSessionDraft(key, session, 'quick');
   };
 
@@ -415,6 +394,9 @@ export function InviteAgentModal({
             open_questions: [],
             assumptions: [],
             files,
+            dirty_files: [],
+            dirty_files_reviewed: true,
+            auto_add_files: false,
             branch_name: manualBranch.trim() || null,
           },
         ]);
@@ -492,16 +474,13 @@ export function InviteAgentModal({
         auto_add_files: item.autoAddFiles,
         source_session_updated_at: item.sourceSessionUpdatedAt,
       }));
-      const alreadySummarizedIndices = new Set<number>();
+      const backgroundSummaryIndices = new Set<number>();
       selected.forEach((item, index) => {
-        if (item.summarySource !== 'rule_based') {
-          alreadySummarizedIndices.add(index);
+        if (item.backgroundSummary && item.summarySource === 'rule_based') {
+          backgroundSummaryIndices.add(index);
         }
       });
-      const mounted = await onMountBatch(payload, {
-        backgroundSmartSummary: extractMode === 'agent_summary',
-        alreadySummarizedIndices,
-      });
+      const mounted = await onMountBatch(payload, { backgroundSummaryIndices });
       onMounted?.(mounted);
       onClose();
     } catch (err) {
@@ -519,6 +498,11 @@ export function InviteAgentModal({
         aria-modal="true"
         aria-label={`接入 Agent · ${roomTitle}`}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement) {
+            e.preventDefault();
+          }
+        }}
         onSubmit={handleSubmit}
       >
         <div className="modal-head">
@@ -617,7 +601,7 @@ export function InviteAgentModal({
               />
             </div>
             <div className="field">
-              <label htmlFor="mFiles">关联文件（可选）</label>
+              <label htmlFor="mFiles">共享文件路径（可选）</label>
               <input
                 id="mFiles"
                 className="input"
@@ -625,6 +609,7 @@ export function InviteAgentModal({
                 onChange={(e) => setManualFilesText(e.target.value)}
                 placeholder="api/feed.rs, web/useFeed.ts"
               />
+              <span className="field-hint">仅共享填写的路径。群内还会看到摘要和 Git 版本信息。</span>
             </div>
             {isTauriRuntime() && visibleCliStatuses.length > 0 && (
               <div className="picker-cli-stack">
@@ -835,7 +820,7 @@ export function InviteAgentModal({
             <div className="picker-right">
               <div className="picker-right-head">
                 <span>
-                  已选 <strong>{selected.length}</strong>
+                  已选 <strong>{selected.length}</strong> · 核对分享内容
                 </span>
                 {selected.length > 0 && (
                   <button
@@ -851,35 +836,9 @@ export function InviteAgentModal({
                 )}
               </div>
 
-              <div className="l0-mode-bar" role="radiogroup" aria-label="L0 上下文生成方式">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={extractMode === 'agent_summary'}
-                  className={`l0-mode-pill${extractMode === 'agent_summary' ? ' active' : ''}`}
-                  onClick={() => handleSelectExtractMode('agent_summary')}
-                  title="点击邀请后立即以基础 L0 入群，并在后台通过原会话只读分叉补充完整上下文"
-                >
-                  <Sparkles size={12} />
-                  <span>智能总结（推荐）</span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={extractMode === 'quick'}
-                  className={`l0-mode-pill${extractMode === 'quick' ? ' active' : ''}`}
-                  onClick={() => handleSelectExtractMode('quick')}
-                  title="零 Token，仅以本地元数据与 Git 状态接入，不在后台调用模型"
-                >
-                  <Zap size={12} />
-                  <span>快速接入</span>
-                </button>
-              </div>
-              <div className="l0-mode-hint">
-                {extractMode === 'agent_summary'
-                  ? '选中仅快速加载基础信息；邀请后立即入群，并在后台异步总结原会话后自动更新 L0。'
-                  : '选中与邀请均不调用模型，仅共享脱敏后的基础信息与本地 Git 状态。'}
-              </div>
+              <p className="picker-share-hint">
+                群内 Agent 只读。共享摘要、版本信息和所选路径，源码与完整对话留在本机。
+              </p>
 
               <div className="picker-selected-scroll">
                 {isTauriRuntime() && visibleCliStatuses.length > 0 && (
@@ -904,7 +863,6 @@ export function InviteAgentModal({
                     <InviteSelectedCard
                       key={item.key}
                       item={item}
-                      extractMode={extractMode}
                       onUpdate={updateSelected}
                       onRemove={(key) => {
                         extractRequestIds.current.delete(key);
@@ -952,7 +910,7 @@ export function InviteAgentModal({
                 (!manualMode && !canSubmitInviteItems(selected))
               }
             >
-              {submitting ? '邀请中...' : manualMode ? '邀请' : `邀请 (${selected.length})`}
+              {submitting ? '接入中…' : manualMode || !selected.length ? '确认接入' : `确认接入 (${selected.length})`}
             </button>
           </div>
         </div>

@@ -22,6 +22,9 @@ async function installCatalog(page) {
       async invoke(command, args) {
         if (command === 'discover_local_sessions') return sessions.slice(0, args.limit ?? sessions.length);
         if (command === 'get_adapter_cli_statuses') return [];
+        if (command === 'create_room' && window.createTestRoom) return window.createTestRoom(args.request);
+        if (command === 'subscribe_room') return;
+        if (command === 'check_room_context_staleness') return {};
         if (command === 'extract_l0_draft') {
           window.catalogSelections.push(args);
           return { findings: [], redactions: [], files: [], contracts: [], assumptions: [] };
@@ -31,6 +34,34 @@ async function installCatalog(page) {
     };
   });
 }
+
+test('a new issue opens its own optional picker without selecting or mounting a session', async (t) => {
+  const { login, api, path } = await workspace(t);
+  const page = await login('lin');
+  await page.exposeFunction('createTestRoom', (request) => api('lin', '/rooms', request));
+  await installCatalog(page);
+  await button(page, '更多群聊操作').click();
+  await page.getByRole('menuitem', {name:'为新问题建群'}).click();
+  await page.locator('#roomTitle').fill('登录失效');
+  const pick = page.getByLabel('建群后选择本地 Agent 会话');
+  assert.equal(await pick.isChecked(), false);
+  await pick.check();
+  await button(page, '创建').click();
+  const picker = page.getByRole('dialog', {name:'接入 Agent · 登录失效'});
+  await picker.getByRole('tab', {name:/Codex/}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.catalogSelections), []);
+  await picker.getByLabel('搜索项目或会话').fill('分页');
+  await picker.getByText('分页契约', {exact:true}).click();
+  await picker.getByLabel('群内 @ 名称').waitFor();
+  await button(picker, '取消').click();
+  await picker.waitFor({state:'hidden'});
+  const target = (await api('lin','/rooms')).rooms.find((r) => r.title === '登录失效');
+  const created = await api('lin','/rooms/' + target.id);
+  assert.equal(created.participants.length, 1);
+  assert.equal(created.participants[0].kind, 'human');
+  for (const key of ['messages','contexts','checkpoints','decisions']) assert.deepEqual(created[key], []);
+  assert.equal((await api('lin', path)).participants.length, 2);
+});
 
 test('desktop scans past recent and internal sessions and selects the original older thread', async (t) => {
   const { login } = await workspace(t);
@@ -104,10 +135,12 @@ test('the mention shortcut keeps the search when browsing beyond four suggestion
   assert.equal(await message.inputValue(), '@服务端');
 });
 
-test('smart L0 summary stays zero-token on selection, mounts v1 immediately, and upgrades to v2 in background', async (t) => {
+async function openPreview(t) {
   const { login } = await workspace(t);
   const page = await login('lin');
   await page.evaluate(() => {
+    // A preference from a previous group cannot authorize this one.
+    localStorage.setItem('veon_l0_extract_mode', 'agent_summary');
     const sessions = [
       {
         adapter_kind: 'codex',
@@ -158,6 +191,7 @@ test('smart L0 summary stays zero-token on selection, mounts v1 immediately, and
             session_id: 'smart-1',
             goal: '分页接口对齐',
             summary: '基础脱敏摘要 v1',
+            dirty_files: ['src/feed.rs', 'private.txt'],
             findings: [],
             contracts: [],
             rejected_options: [],
@@ -171,6 +205,7 @@ test('smart L0 summary stays zero-token on selection, mounts v1 immediately, and
           };
         }
         if (command === 'mount_local_session') {
+          window.mountArgs = args.args;
           return {
             participant: {
               id: mountedParticipantId,
@@ -260,6 +295,73 @@ test('smart L0 summary stays zero-token on selection, mounts v1 immediately, and
   assert.deepEqual(await page.evaluate(() => window.extractCalls), [
     { adapterKind: 'codex', sessionId: 'smart-1' },
   ]);
+  return {page, picker};
+}
+
+test('the default mount shares no file paths and does not inherit background permission', async (t) => {
+  const {page, picker} = await openPreview(t);
+  await picker.getByText(/未共享文件路径/).waitFor();
+  await picker.getByLabel('群内 @ 名称').press('Enter');
+  assert.equal(await page.evaluate(() => window.mountArgs), undefined);
+  await button(picker, '核对与编辑').click();
+  assert.ok(!await picker.getByLabel(/入群后自动总结/).isChecked());
+  await picker.getByLabel('共享摘要').fill('只分享我确认的版本');
+  await picker.locator('button[type="submit"]').click();
+  await picker.waitFor({state:'detached'});
+  const args = await page.evaluate(() => window.mountArgs);
+  assert.equal(args.summary, '只分享我确认的版本');
+  assert.equal(args.dirty_files_reviewed, true);
+  assert.equal(args.auto_add_files, false);
+  assert.deepEqual(args.dirty_files, []);
+  assert.deepEqual(args.files, []);
+  assert.equal(await page.evaluate(() => window.extractCalls.length), 1);
+  assert.equal(await page.evaluate(() => window.publishedContexts.length), 0);
+});
+
+test('manual entry never falls back to the unreviewed Git file list', async (t) => {
+  const {page, picker} = await openPreview(t);
+  await button(picker, '手动添加').click();
+  await picker.locator('#mName').fill('接口检查');
+  await picker.locator('#mWorkspace').fill('/work/Server');
+  await picker.locator('#mGoal').fill('核对返回值');
+  await picker.locator('#mSummary').fill('末页有两种情况');
+  await picker.locator('#mFiles').fill('src/cursor.rs');
+  await button(picker, '确认接入').click();
+  await picker.waitFor({state:'detached'});
+  const args = await page.evaluate(() => window.mountArgs);
+  assert.deepEqual(args.files, ['src/cursor.rs']);
+  assert.equal(args.dirty_files_reviewed, true);
+  assert.deepEqual(args.dirty_files, []);
+  assert.equal(args.auto_add_files, false);
+});
+
+test('a local preview can be edited before sharing and only selected paths are included', async (t) => {
+  const {page, picker} = await openPreview(t);
+  await button(picker, '总结后预览').click();
+  await button(picker,'取消总结').waitFor();
+  assert.equal(await page.evaluate(() => window.mountArgs), undefined);
+  await page.evaluate(() => window.finishBackgroundSummary());
+  const text = picker.getByLabel('共享摘要');
+  assert.match(await text.inputValue(), /后台自总结完成/);
+  await text.fill('核对后的约定');
+  const file = picker.locator('.file-toggle').filter({hasText:'src/feed.rs'});
+  assert.equal(await file.getAttribute('aria-pressed'), 'false');
+  await file.click();
+  await picker.locator('button[type="submit"]').click();
+  await picker.waitFor({state:'detached'});
+  const args = await page.evaluate(() => window.mountArgs);
+  assert.equal(args.summary, '核对后的约定');
+  assert.deepEqual(args.files, ['src/feed.rs']);
+  assert.doesNotMatch(JSON.stringify(args), /private.txt|SECRET_PREVIEW_NEVER_LEAK/);
+  assert.equal(await page.evaluate(() => window.extractCalls.length), 2);
+  assert.equal(await page.evaluate(() => window.publishedContexts.length), 0);
+});
+
+test('opting into a background summary mounts v1 immediately and updates the same session', async (t) => {
+  const {page, picker} = await openPreview(t);
+  await button(picker, '核对与编辑').click();
+  await picker.getByLabel(/入群后自动总结/).check();
+  assert.equal(await picker.getByLabel(/允许后台总结添加/).isChecked(), false);
 
   // Clicking Invite mounts immediately with v1, closes modal, and starts background summary.
   await picker.locator('button[type="submit"]').click();
@@ -275,6 +377,8 @@ test('smart L0 summary stays zero-token on selection, mounts v1 immediately, and
   await page.locator('.context-detail summary').filter({ hasText: '分页接口对齐' }).click();
   await page.getByText(/后台自总结完成/).waitFor();
   await page.getByText(/Offset 分页 — 插入重复/).waitFor();
+  const update = await page.evaluate(() => window.publishedContexts[0]);
+  assert.doesNotMatch(JSON.stringify(update), /feed.rs|private.txt/);
   assert.deepEqual(await page.evaluate(() => window.extractCalls), [
     { adapterKind: 'codex', sessionId: 'smart-1' },
     { adapterKind: 'codex', sessionId: 'smart-1', mode: 'agent_summary' },

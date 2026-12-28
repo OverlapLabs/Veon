@@ -66,6 +66,7 @@ define_id!(UserId);
 define_id!(DeviceId);
 define_id!(RoomId);
 define_id!(RoomCreationId);
+define_id!(RoomInvitationId);
 define_id!(ParticipantId);
 define_id!(ContextPacketId);
 define_id!(MessageId);

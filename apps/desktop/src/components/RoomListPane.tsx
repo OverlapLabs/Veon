@@ -19,6 +19,7 @@ import type { UnreadByRoom } from '../utils/unread';
 
 interface RoomListPaneProps {
   account: ReactNode;
+  invitations: ReactNode;
   rooms: RoomSummary[];
   listState: RoomListState;
   onReload: () => void;
@@ -47,6 +48,7 @@ function stateBadge(state: RoomState): { label: string; cls: string } | null {
 
 export function RoomListPane({
   account,
+  invitations,
   rooms,
   listState = 'ready',
   onReload,
@@ -337,6 +339,7 @@ export function RoomListPane({
           </button>
         </div>
       )}
+      {invitations}
       <div className="room-list-scroll" id={resultsId} aria-busy={listState === 'loading'}>
         {activeRoomId && listState === 'loading' && !filtered.length && (
           <div className="room-list-empty" role="status">正在加载群聊…</div>

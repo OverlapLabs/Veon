@@ -1,17 +1,18 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::body::Bytes;
+pub(crate) mod invitations;
+mod join;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use chrono::Utc;
+pub(crate) use join::{create_invite, join_room};
 use serde::Deserialize;
 use veon_protocol::{
-    AdapterKind, ContextPacket, ContextPacketId, MessageId, OrchestratorError, ParticipantId,
-    ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomInvite,
-    RoomSnapshotPayload, RoomState, RoomSummary, UserId,
+    AdapterKind, ContextPacket, ContextPacketId, MessageId, ParticipantId, ParticipantKind,
+    ParticipantSummary, RoomId, RoomState, RoomSummary, UserId,
 };
 pub use veon_protocol::{
     CreateInviteRequest, JoinRoomRequest, PublishContextRequest, RoomListResponse,
@@ -59,6 +60,7 @@ pub(crate) async fn archive_room(
         ));
     }
 
+    let _membership = state.rooms.membership.lock().await;
     let archived = handle.archive_room().await?;
     Ok(Json(archived))
 }
@@ -78,95 +80,9 @@ pub(crate) async fn unarchive_room(
         ));
     }
 
+    let _membership = state.rooms.membership.lock().await;
     let unarchived = handle.unarchive_room().await?;
     Ok(Json(unarchived))
-}
-
-pub(crate) async fn create_invite(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(room_id): Path<RoomId>,
-    body: Bytes,
-) -> Result<Json<RoomInvite>, ServerError> {
-    let user = authenticate_headers(&state, &headers).await?;
-    let req: CreateInviteRequest = if body.is_empty() {
-        CreateInviteRequest::default()
-    } else {
-        serde_json::from_slice(&body)
-            .map_err(|err| ServerError::InvalidPayload(format!("invalid invite request: {err}")))?
-    };
-
-    let handle = require_room(&state, room_id).await?;
-    let meta = handle.access_meta().await?;
-    require_human_member(&meta.participants, user.user_id)?;
-    if meta.room.state == RoomState::Archived {
-        return Err(ServerError::Orchestrator(
-            veon_protocol::OrchestratorError::RoomArchived,
-        ));
-    }
-
-    let invite = state
-        .rooms
-        .issue_invite(room_id, req.ttl_seconds, req.reuse_active.unwrap_or(false))
-        .await?;
-    Ok(Json(invite))
-}
-
-pub(crate) async fn join_room(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<JoinRoomRequest>,
-) -> Result<Json<RoomSnapshotPayload>, ServerError> {
-    let user = authenticate_headers(&state, &headers).await?;
-    let invite = state.rooms.resolve_invite(&req.invite_token).await?;
-    let handle = require_room(&state, invite.room_id).await?;
-    let meta = handle.access_meta().await?;
-    if meta.room.state == RoomState::Archived {
-        return Err(OrchestratorError::RoomArchived.into());
-    }
-
-    let requested_name = trim_non_empty(req.display_name);
-    let existing_human = meta
-        .participants
-        .iter()
-        .find(|p| p.kind == ParticipantKind::Human && p.owner_user_id == user.user_id)
-        .cloned();
-
-    if let Some(mut human) = existing_human {
-        let needs_update = human.status != ParticipantStatus::Live
-            || requested_name
-                .as_deref()
-                .is_some_and(|name| name != human.display_name);
-        if needs_update {
-            if let Some(name) = requested_name {
-                human.display_name = name;
-            }
-            human.status = ParticipantStatus::Live;
-            handle.upsert_participant(human).await?;
-        }
-    } else {
-        let participant = ParticipantSummary {
-            id: ParticipantId::new(),
-            room_id: invite.room_id,
-            kind: ParticipantKind::Human,
-            display_name: requested_name.unwrap_or(user.display_name),
-            owner_user_id: user.user_id,
-            device_id: None,
-            adapter_kind: None,
-            capability_mode: None,
-            attach_mode: None,
-            local_session_ref: None,
-            role_tag: None,
-            model: None,
-            reasoning_effort: None,
-            status: ParticipantStatus::Live,
-            has_approved_context: false,
-        };
-        handle.upsert_participant(participant).await?;
-    }
-
-    let updated = handle.snapshot(None).await?;
-    Ok(Json(updated))
 }
 
 pub(crate) async fn publish_context(

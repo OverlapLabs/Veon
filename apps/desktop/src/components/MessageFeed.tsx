@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowDownToLine,
+  ArrowUpRight,
   ArrowLeft,
   AtSign,
   BookmarkCheck,
@@ -21,6 +22,7 @@ import {
   PauseCircle,
   Reply,
   Sparkles,
+  UserPlus,
   X,
   ZoomIn,
   ZoomOut,
@@ -30,6 +32,7 @@ import type {
   Checkpoint,
   ContextPacket,
   ContextStalenessReport,
+  DecisionRecord,
   MessageAttachment,
   ParticipantSummary,
   PreservedTurn,
@@ -74,7 +77,6 @@ export interface StopTurnTarget {
 
 interface MessageFeedProps {
   snapshot: RoomSnapshotPayload;
-  displayTitle: string;
   unread?: ReadonlySet<string>;
   onRead: (roomId: string, messages: RoomMessage[]) => void;
   loadingOlderMessages?: boolean;
@@ -89,8 +91,8 @@ interface MessageFeedProps {
   onInspectContext: () => void;
   onRetryL0Summary?: (agent: ParticipantSummary) => void;
   onInspectDecisions: (id?: string, review?: boolean, participantId?: string) => void;
+  onTakeDecision: (decision: DecisionRecord) => void;
   onOpenInviteTeammate: () => void;
-  onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary, message?: RoomMessage) => void;
   onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
   onTake: (messages: RoomMessage[], onDone?: () => void) => void;
@@ -205,7 +207,6 @@ function preservedReasonLabel(reason: TurnAbortReason): string {
 
 export function MessageFeed({
   snapshot,
-  displayTitle,
   unread,
   onRead,
   loadingOlderMessages = false,
@@ -220,8 +221,8 @@ export function MessageFeed({
   onInspectContext,
   onRetryL0Summary,
   onInspectDecisions,
+  onTakeDecision,
   onOpenInviteTeammate,
-  onOpenInviteAgent,
   onReplyToAgent,
   onTake,
   onSummary,
@@ -1341,7 +1342,7 @@ export function MessageFeed({
                 {linkedDecision ? (
                   <DecisionProgress decision={linkedDecision} signoffs={handoffSignoffs(linkedDecision, participants, isArchived)} />
                 ) : (
-                  <span className="decision-badge"><CheckCircle2 size={14} />群决策</span>
+                  <span className="decision-badge"><CheckCircle2 size={14} />群结论</span>
                 )}
                 {successor && (
                   <button type="button" className="btn btn-ghost btn-sm"
@@ -1352,7 +1353,7 @@ export function MessageFeed({
                 <button type="button" className="btn btn-ghost btn-sm"
                   disabled={!linkedDecision && Boolean(msg.decision_id)}
                   onClick={() => onInspectDecisions(linkedDecision?.id)}>
-                  {linkedDecision ? '详情' : msg.decision_id ? '同步中' : '决策列表'}
+                  {linkedDecision ? '详情' : msg.decision_id ? '同步中' : '结论列表'}
                 </button>
               </div>
               {linkedDecision?.status === 'superseded' ? (
@@ -1361,9 +1362,17 @@ export function MessageFeed({
                   <div className="msg-text"><MarkdownMessage text={msg.content} participantNames={participantNames} /></div>
                 </details>
               ) : (
-                <div className="msg-text" style={{ fontWeight: 500 }}>
+                <div className="msg-text">
+                  {linkedDecision?.title && !msg.content.startsWith(linkedDecision.title)
+                    && <strong className="conclusion-title">{linkedDecision.title}</strong>}
                   <MarkdownMessage text={msg.content} participantNames={participantNames} />
                 </div>
+              )}
+              {linkedDecision?.status === 'confirmed' && !successor && !selectedIds && (
+                <button type="button" className="btn btn-ghost btn-sm take-conclusion"
+                  onClick={() => onTakeDecision(linkedDecision)} title="核对结论和私人补充，选择自己的会话">
+                  <ArrowUpRight size={14} />带回我的 Agent
+                </button>
               )}
               {linkedDecision?.status === 'confirmed' && !successor && !isArchived && (
                 <AssignmentSummary snapshot={snapshot} decision={linkedDecision} currentUserId={currentUserId}
@@ -1380,17 +1389,10 @@ export function MessageFeed({
                 onToggleExpand={() => toggleCard(msg.id)}
               />
               {!isArchived && !selectedIds && hasDecisionProposalHint(msg.content) && (
-                <div className="agent-propose-decision-cta">
-                  <Sparkles size={13} />
-                  <span>Agent 建议收敛定案</span>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => onSelectDecisionSource([msg])}
-                  >
-                    进入结构化草案审阅
-                  </button>
-                </div>
+                <button type="button" className="btn btn-ghost btn-sm take-conclusion"
+                  onClick={() => onSelectDecisionSource([msg])}>
+                  <Sparkles size={13} />提炼为结论
+                </button>
               )}
               {hasAttachments && renderAttachments(msg, attachments)}
             </>
@@ -1629,30 +1631,24 @@ export function MessageFeed({
               </div>
             </div>
           ) : (
-            <div className="room-welcome-card">
-              <h3 title={room.title}>{displayTitle}</h3>
+            <div className="room-welcome-card room-start">
+              <div className="room-start-avatars" aria-hidden="true">
+                {participants.filter((p) => p.status !== 'detached').slice(0, 4).map((p) => (
+                  <Avatar key={p.id} name={p.display_name} kind={p.kind} adapterKind={p.adapter_kind} size={38} />
+                ))}
+              </div>
+              <p>{isArchived ? '已归档，暂无消息' : participantNames.length === 1
+                ? '可以先写下问题，或邀请队友一起讨论。'
+                : '从一个问题、复现步骤或相关链接聊起。'}</p>
               {upstreamSummary && (
                 <button type="button" className="btn btn-ghost btn-sm upstream-shortcut" onClick={onInspectContext}>
                   {upstreamSummary}<ChevronRight size={13} />
                 </button>
               )}
               {!isArchived && (
-                <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={onOpenInviteTeammate}
-                  >
-                    邀请队友
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={onOpenInviteAgent}
-                  >
-                    接入 Agent
-                  </button>
-                </div>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenInviteTeammate}>
+                  <UserPlus size={15} />邀请队友
+                </button>
               )}
             </div>
           )

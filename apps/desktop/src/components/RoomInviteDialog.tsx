@@ -2,10 +2,14 @@ import { Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type { RoomInvite, RoomSummary } from '../types/protocol';
+import type { RoomInvitations } from '../store/useRoomInvitations';
+import type { Teammate } from '../utils/teammates';
+import { RecentTeammates } from './RecentTeammates';
 
 interface Props {
   room: RoomSummary;
-  quick: boolean;
+  people: Teammate[];
+  invitations: RoomInvitations;
   onClose: () => void;
   onToast: (kind: 'success', message: string) => void;
 }
@@ -16,12 +20,11 @@ function expiry(invite: RoomInvite) {
   });
 }
 
-export function RoomInviteDialog({ room, quick, onClose, onToast }: Props) {
+export function RoomInviteDialog({ room, people, invitations, onClose, onToast }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const [visible, setVisible] = useState(!quick);
   const [invite, setInvite] = useState<RoomInvite>();
-  const [busy, setBusy] = useState<'loading' | 'copying' | 'rotating' | null>('loading');
+  const [busy, setBusy] = useState<'loading' | 'copying' | 'rotating' | null>(null);
   const [manual, setManual] = useState(false);
   const [rotated, setRotated] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -33,7 +36,6 @@ export function RoomInviteDialog({ room, quick, onClose, onToast }: Props) {
   async function copy(value: RoomInvite) {
     if (Date.parse(value.expires_at) <= Date.now()) {
       setExpired(true);
-      setVisible(true);
       setBusy(null);
       return;
     }
@@ -44,7 +46,6 @@ export function RoomInviteDialog({ room, quick, onClose, onToast }: Props) {
       onToast('success', `邀请码已复制，${expiry(value)} 前有效`);
       onClose();
     } catch {
-      setVisible(true);
       setManual(true);
       setBusy(null);
       field.current?.select();
@@ -69,7 +70,6 @@ export function RoomInviteDialog({ room, quick, onClose, onToast }: Props) {
       else setBusy(null);
     } catch {
       if (!alive.current) return;
-      setVisible(true);
       setBusy(null);
       setError(rotating ? '未确认更换结果，请重新获取当前邀请码。' : '暂时无法获取邀请码，请重试。');
     }
@@ -78,18 +78,10 @@ export function RoomInviteDialog({ room, quick, onClose, onToast }: Props) {
   useEffect(() => {
     if (archived) { onClose(); return; }
     alive.current = true;
-    // Defer issuing the invitation until the dialog is mounted, including Strict Mode replay.
-    const request = window.setTimeout(() => void load(quick ? 'copy' : 'show'), 0);
-    const timer = window.setTimeout(() => setVisible(true), 600);
-    return () => { alive.current = false; clearTimeout(request); clearTimeout(timer); };
-  }, [room.id, archived, quick]);
-
-  useEffect(() => {
-    if (!visible) return;
     const modal = dialog.current!;
     modal.showModal();
-    return () => modal.close();
-  }, [visible]);
+    return () => { alive.current = false; modal.close(); };
+  }, [room.id, archived]);
 
   useEffect(() => {
     if (!invite) return;
@@ -107,7 +99,6 @@ export function RoomInviteDialog({ room, quick, onClose, onToast }: Props) {
     else onClose();
   }
 
-  if (!visible) return null;
   return (
     <dialog ref={dialog} className="discussion-dialog invite-dialog" aria-labelledby="invite-title"
       onCancel={(e) => { e.preventDefault(); dismiss(); }}>
@@ -119,7 +110,10 @@ export function RoomInviteDialog({ room, quick, onClose, onToast }: Props) {
         </header>
         <div className="modal-body">
           <strong>{room.title}</strong>
+          <p className="invite-hint">新成员加入后可查看本群的全部历史和已分享的上下文。</p>
+          {!confirm && <RecentTeammates people={people} invitations={invitations} roomId={room.id} />}
           {error ? <p role="alert">{error}</p>
+            : !invite && !busy ? <p className="invite-hint">其他同事可用邀请码加入。请只发给本次协作的成员。</p>
             : !invite ? <p role="status">{busy === 'rotating' ? '正在更换邀请码…' : '正在获取邀请码…'}</p>
             : expired ? <p role="status">邀请码已过期，请重新获取。</p>
             : confirm ? <p role="alert">更换后，已发出的旧邀请码将立即失效。</p>
@@ -130,18 +124,25 @@ export function RoomInviteDialog({ room, quick, onClose, onToast }: Props) {
                   <time dateTime={invite.expires_at}>{expiry(invite)}</time> 前有效。
                 </p>
                 {manual && <p role="alert">剪贴板不可用，请手动复制。</p>}
-                <input className="input" aria-label="群聊邀请码" readOnly autoComplete="off" value={invite.invite_token}
-                  ref={field} onFocus={(e) => e.target.select()} />
+                <input className="input" aria-label="群聊邀请码" readOnly
+                  autoComplete="off" value={invite.invite_token} ref={field} onFocus={(e) => e.target.select()} />
               </>
             )}
         </div>
         <footer className="modal-footer">
+          {!invite && !error && <button type="button" className="btn btn-ghost" disabled={!!busy}
+            onClick={() => void load('show')}>查看邀请码</button>}
           {invite && !expired && (
             <button type="button" className="btn btn-ghost" disabled={!!busy} onClick={() => setConfirm(!confirm)}>
               {confirm ? '保留原码' : '更换邀请码'}
             </button>
           )}
-          {invite && !expired && !confirm ? (
+          {!invite && !error ? (
+            <button type="button" className={people.length ? 'btn btn-secondary' : 'btn btn-primary'}
+              disabled={!!busy} onClick={() => void load('copy')}>
+              <Copy size={14} />{busy ? '获取中…' : '复制邀请码'}
+            </button>
+          ) : invite && !expired && !confirm ? (
             <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void copy(invite)}>
               <Copy size={14} />{busy ? '复制中…' : '复制邀请码'}
             </button>

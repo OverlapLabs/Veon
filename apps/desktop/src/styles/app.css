@@ -2338,6 +2338,18 @@ button.room-project-trigger.linked:hover {
   border: 1px solid var(--border-subtle);
 }
 
+.room-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  padding: 16px;
+  border: 0;
+}
+.room-start-avatars { display: flex; gap: 5px; margin-bottom: 4px; }
+.room-start .btn { color: var(--accent-primary); }
+
 .room-welcome-card h3 {
   margin: 0 0 10px;
   font-size: 16.5px;
@@ -5033,51 +5045,24 @@ button.room-project-trigger.linked:hover {
   color: var(--accent-primary);
 }
 
-.l0-mode-bar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  padding: 10px 14px 6px;
-}
-
-.l0-mode-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 6px 8px;
+.picker-share-hint {
+  margin: 0;
+  padding: 12px 16px 0;
   font-size: 12px;
-  font-weight: 500;
   color: var(--text-secondary);
-  background: var(--fill-0);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
+  line-height: 1.55;
+}
+.l0-share-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.l0-more-fields > summary {
+  font-size: 12px;
   cursor: pointer;
-  transition:
-    background-color var(--dur-fast) var(--ease-semi),
-    border-color var(--dur-fast) var(--ease-semi),
-    color var(--dur-fast) var(--ease-semi);
+  color: var(--text-secondary);
 }
-
-.l0-mode-pill:hover {
-  background: var(--fill-1);
-  color: var(--text-primary);
-}
-
-.l0-mode-pill.active {
-  background: var(--bg-elevated);
-  border-color: var(--accent-primary);
-  color: var(--accent-primary);
-  font-weight: 600;
-}
-
-.l0-mode-hint {
-  padding: 0 14px 8px;
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.45;
-  border-bottom: 1px solid var(--border-subtle);
-}
+.l0-more-fields .l0-mini-field { margin-top: 10px; }
 
 .l0-loading-row {
   display: flex;
@@ -5088,6 +5073,7 @@ button.room-project-trigger.linked:hover {
 
 .selected-card-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -5096,6 +5082,7 @@ button.room-project-trigger.linked:hover {
 
 .selected-card-footer-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
@@ -6542,22 +6529,10 @@ button.room-project-trigger.linked:hover {
   white-space: pre-wrap;
 }
 
-.agent-propose-decision-cta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  padding: 7px 10px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-subtle));
-  border: 1px solid color-mix(in srgb, var(--accent-primary) 24%, var(--border-subtle));
-  font-size: 12px;
-  color: var(--accent-primary);
-}
-
-.agent-propose-decision-cta .btn {
-  margin-left: auto;
-}
+.btn.take-conclusion { margin: 8px 0 0 -7px; color: var(--accent-primary); }
+.conclusion-title { display: block; margin-bottom: 5px; font-weight: 600; }
+.draft-extra > summary { color: var(--text-secondary); font-size: 13px; }
+.draft-extra[open] > summary { font-weight: 600; }
 
 .patch-dialog .modal-head h3 {
   display: flex;
@@ -7087,6 +7062,15 @@ ul.evidence-list {
 .room-entry-tabs { display: flex; gap: 6px; }
 .room-entry-dialog .field:last-child { margin-bottom: 0; }
 .room-entry-dialog .modal-body { padding-block: 18px; }
+.room-session-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+.room-session-option input { accent-color: var(--accent-primary); margin: 0; }
 .room-options-toggle {
   display: flex;
   align-items: center;
@@ -7112,6 +7096,32 @@ ul.evidence-list {
 .invite-dialog .input { margin-top: 14px; font: 13px var(--font-mono); user-select: text; }
 .invite-dialog .modal-footer { justify-content: space-between; }
 .invite-dialog .modal-footer > :only-child { margin-left: auto; }
+.invitation-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin: 0 12px 8px;
+  padding: 7px 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  background: var(--fill-0);
+}
+.invitation-trigger:hover { color: var(--accent-primary); }
+.invitation-trigger .unread-pill { margin-left: auto; }
+.invitation-people { border-block: 1px solid var(--border-subtle); padding: 12px 0; margin: 14px 0; }
+.invitation-people h4 { font-size: 12px; font-weight: 500; color: var(--text-muted); margin: 0; }
+.invitation-person { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.invitation-person > div { flex: 1; min-width: 0; }
+.invitation-person strong, .invitation-person small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.invitation-person small { margin-top: 3px; font-size: 12px; color: var(--text-muted); }
+.invitation-person .btn { flex: none; }
 .discussion-dialog [role="alert"], .discussion-dialog [role="status"] {
   margin: 12px 0 0;
   color: var(--status-amber-text);
@@ -7141,10 +7151,22 @@ ul.evidence-list {
 .discussion-preview-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .discussion-private { margin: 14px 0 0; color: var(--text-muted); font-size: 12px; }
 .takeaway-dialog .discussion-private { margin: 0 0 12px; }
+.takeaway-sources {
+  max-height: min(22vh, 175px);
+  overflow-y: auto;
+  margin-bottom: 16px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border-strong);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.takeaway-source + .takeaway-source { margin-top: 10px; }
+.takeaway-source > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.takeaway-source strong { font-size: 12px; color: var(--text-secondary); font-weight: 550; }
+.takeaway-source p { margin: 3px 0 0; white-space: pre-wrap; }
+.takeaway-dialog #take-note { min-height: 62px; }
 .takeaway-dialog .discussion-preview .textarea { min-height: 70px; height: clamp(80px, 100vh - 620px, 155px); }
 .discussion-preview { margin-top: 10px; }
-.discussion-chips { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 10px; }
-.discussion-chips .btn { max-width: 100%; overflow: hidden; }
 .discussion-preview .textarea { font-size: 12.5px; color: var(--text-secondary); }
 .summary-dialog { width: min(550px, calc(100vw - 32px)); }
 .summary-dialog .modal-body { padding-top: 12px; }

@@ -1,4 +1,5 @@
 mod candidates;
+mod invitations;
 mod room_writes;
 
 use std::collections::HashMap;
@@ -29,6 +30,7 @@ pub struct InMemoryRoomRepository {
     rooms: Arc<RwLock<HashMap<RoomId, RoomSnapshotPayload>>>,
     creations: Arc<RwLock<Creations>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
+    invitations: Arc<RwLock<Vec<veon_protocol::RoomInvitation>>>,
     projects: Arc<RwLock<HashMap<ProjectId, ProjectSnapshot>>>,
     evidences: Arc<RwLock<HashMap<EvidenceId, EvidenceRecord>>>,
     patch_backups: Arc<RwLock<HashMap<RoadmapPatchId, RoadmapPatchBackup>>>,
@@ -53,6 +55,10 @@ impl RoomRepository for InMemoryRoomRepository {
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
         let mut guard = self.rooms.write().await;
         if room.state == veon_protocol::RoomState::Archived {
+            self.invitations
+                .write()
+                .await
+                .retain(|i| i.room_id != room.id);
             self.invites
                 .write()
                 .await

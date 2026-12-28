@@ -1,26 +1,4 @@
-import type { L0ExtractionMode, L0SummarySource } from '../types/protocol';
-
-export const L0_EXTRACT_MODE_STORAGE_KEY = 'veon_l0_extract_mode';
-
-export function readSavedL0ExtractMode(): L0ExtractionMode | null {
-  try {
-    const raw = globalThis.localStorage?.getItem(L0_EXTRACT_MODE_STORAGE_KEY);
-    if (raw === 'agent_summary' || raw === 'quick') {
-      return raw;
-    }
-  } catch {
-    // Ignore storage access failures in restricted environments.
-  }
-  return null;
-}
-
-export function saveL0ExtractMode(mode: L0ExtractionMode): void {
-  try {
-    globalThis.localStorage?.setItem(L0_EXTRACT_MODE_STORAGE_KEY, mode);
-  } catch {
-    // Ignore storage access failures.
-  }
-}
+import type { L0SummarySource } from '../types/protocol';
 
 export interface L0SourceBadge {
   label: string;

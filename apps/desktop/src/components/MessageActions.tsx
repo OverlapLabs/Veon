@@ -54,7 +54,7 @@ export function MessageActions({ message, onSelect, onReply, onTake, onSummary, 
           )}
           {onDraft && (
             <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onDraft([message]); }}>
-              <Sparkles size={15} />提炼为决策
+              <Sparkles size={15} />提炼为结论
             </button>
           )}
         </div>
@@ -87,9 +87,9 @@ export function SelectionBar({ messages, onCancel, onTake, onSummary, onDraft }:
         disabled={!messages.length} onClick={() => onSummary(messages, onCancel)}>
         <NotebookPen size={14} /><span>保存小结</span><span className="short-label">小结</span>
       </button>}
-      {onDraft && <button type="button" className="btn btn-secondary btn-sm" title="提炼为决策" aria-label="提炼为决策"
+      {onDraft && <button type="button" className="btn btn-secondary btn-sm" title="提炼为结论" aria-label="提炼为结论"
         disabled={!messages.length} onClick={() => onDraft(messages)}>
-        <Sparkles size={14} /><span>提炼为决策</span><span className="short-label">决策</span>
+        <Sparkles size={14} /><span>提炼为结论</span><span className="short-label">结论</span>
       </button>}
       <button type="button" className="icon-btn" title="取消多选" aria-label="取消多选" onClick={onCancel}>
         <X size={16} />

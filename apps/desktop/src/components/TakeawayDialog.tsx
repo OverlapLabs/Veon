@@ -59,8 +59,11 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
   const [destination, setDestination] = useState(candidates.length === 1 ? candidates[0] : null);
   const target = candidates.find((p) => p.id === destination?.id &&
     p.local_session_ref === destination.local_session_ref && p.adapter_kind === destination.adapter_kind);
-  const [instruction, setInstruction] = useState('');
-  const [expanded, setExpanded] = useState(Boolean(seed.assignedId));
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const noteKey = (p?: ParticipantSummary) =>
+    JSON.stringify([userId, deviceId, assignmentId, p?.id, p?.adapter_kind, p?.local_session_ref]);
+  const instruction = notes[noteKey(target)] ?? '';
+  const [expanded, setExpanded] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [attempt, setAttempt] = useState<{ key: string; last: LastAttempt | null } | null>(null);
   const [syncFailed, setSyncFailed] = useState('');
@@ -208,6 +211,23 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
           <button type="button" className="icon-btn" aria-label="关闭" title="关闭" onClick={onClose}><X size={17} /></button>
         </header>
         <div className="modal-body">
+          <div className="takeaway-sources" role="group" aria-label="选中的内容">
+            {(choice ? [...sources, choice] : sources).map((source) => (
+              <div key={source.id} className="takeaway-source">
+                <div>
+                  <strong>{source.label}</strong>
+                  {sources.length > 1 && source !== choice && (
+                    <button className="icon-btn" type="button" title="从本次带回中移除"
+                      aria-label={`移除 ${source.label}`} disabled={locked}
+                      onClick={() => { setSources(sources.filter((s) => s.id !== source.id)); resetAttempt(); }}>
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+                <p>{source.content}</p>
+              </div>
+            ))}
+          </div>
           {choices.length > 0 && (
             <div className="field">
               <label htmlFor="take-scope">带回内容</label>
@@ -217,7 +237,6 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
                   const matches = local.filter((p) => !next?.targetId || p.id === next.targetId);
                   setAssignmentId(e.target.value);
                   setDestination(matches.length === 1 ? matches[0] : null);
-                  setExpanded(true);
                   resetAttempt();
                 }}>
                 <option value="">仅结论与否决理由</option>
@@ -230,7 +249,11 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
               <label htmlFor="take-target">目标会话</label>
               <select id="take-target" className="select" disabled={locked} value={target?.id ?? ''}
                 onChange={(e) => {
-                  setDestination(candidates.find((p) => p.id === e.target.value) ?? null);
+                  const next = candidates.find((p) => p.id === e.target.value);
+                  if (!destination && instruction && next && !Object.hasOwn(notes, noteKey(next))) {
+                    setNotes({ ...notes, [noteKey()]: '', [noteKey(next)]: instruction });
+                  }
+                  setDestination(next ?? null);
                   resetAttempt();
                 }}>
                 <option disabled value="">选择本机的原会话</option>
@@ -245,28 +268,20 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
             </p>
           )}
           <div className="field">
-            <label htmlFor="take-note">补充说明 <span className="field-hint">选填</span></label>
+            <label htmlFor="take-note">我的下一步 <span className="field-hint">选填 · 仅自己可见</span></label>
             <textarea id="take-note" className="textarea" rows={2} value={instruction} disabled={locked}
-              placeholder={choice ? '默认请 Agent 复述任务、边界和待确认的问题。' : '例如，帮我分析这两个想法的可行性。'}
-              onChange={(e) => { setInstruction(e.target.value); resetAttempt(); }} />
+              placeholder={choice ? '默认请 Agent 复述任务、边界和待确认的问题。' : decision?.status === 'confirmed'
+                ? '例如，帮我检查这条约定对现有接口和测试的影响。' : '例如，帮我对比这两种方案，还有哪些问题需要问清？'}
+              onChange={(e) => { setNotes({ ...notes, [noteKey(target)]: e.target.value }); resetAttempt(); }} />
           </div>
-          <p className="discussion-private"><LockKeyhole size={13} />{receiptTarget ? '仅向群内同步送达回执。补充说明和回复仅本人可见。' : choice ? '仅本人可见，不会签收或回传进度。' : '仅供本人只读讨论，回复不会自动回群。'}</p>
+          <p className="discussion-private"><LockKeyhole size={13} />{receiptTarget ? '只读讨论。仅向群内同步送达回执。' : choice ? '只读讨论，不会签收或回传进度。' : '只读讨论，不修改文件，回复不会自动回群。'}</p>
           <button className="discussion-preview-toggle" type="button" aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}>
-            <ChevronRight size={15} />预览内容 · {choice ? '含本人分工' : `${sources.length} 项`}
+            <ChevronRight size={15} />查看完整发送内容
             {sources.some((s) => s.hasAttachments) && '（仅文字）'}
           </button>
           {expanded && (
             <div className="discussion-preview">
-              {sources.length > 1 && <div className="discussion-chips">
-                {sources.map((source) => (
-                  <button key={source.id} className="btn btn-secondary btn-sm" type="button" title={source.content.slice(0, 80)}
-                    aria-label={`移除 ${source.label}`} disabled={locked}
-                    onClick={() => { setSources(sources.filter((s) => s.id !== source.id)); resetAttempt(); }}>
-                    {source.label}<X size={12} />
-                  </button>
-                ))}
-              </div>}
               <textarea readOnly value={text} rows={7} aria-label="完整发送内容" className="textarea" onFocus={(e) => e.target.select()} />
             </div>
           )}

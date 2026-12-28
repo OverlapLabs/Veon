@@ -20,6 +20,8 @@ pub const MAX_INVITE_TTL_SECONDS: i64 = 604_800;
 
 #[derive(Clone)]
 pub struct RoomRegistry {
+    pub(crate) membership: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) invitation_changes: tokio::sync::broadcast::Sender<UserId>,
     rooms: Arc<RwLock<HashMap<RoomId, RoomActorHandle>>>,
     // Link changes may touch two rooms and two projects. Serialize these
     // infrequent changes across handlers, leaving chat and project reads free.
@@ -42,6 +44,8 @@ impl RoomRegistry {
 
     pub fn with_repository(repo: Arc<dyn RoomRepository>) -> Self {
         Self {
+            membership: Arc::new(tokio::sync::Mutex::new(())),
+            invitation_changes: tokio::sync::broadcast::channel(128).0,
             rooms: Arc::new(RwLock::new(HashMap::new())),
             link_changes: Arc::new(tokio::sync::Mutex::new(())),
             bridge_connections: Arc::new(Mutex::new(HashMap::new())),

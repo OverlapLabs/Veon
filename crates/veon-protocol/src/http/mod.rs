@@ -12,7 +12,10 @@ use crate::domain::{
     AdapterCapabilityMode, AdapterKind, DEFAULT_TURN_LIMIT, ParticipantStatus, RoomMode,
     RoomSummary, SessionAttachMode,
 };
-use crate::ids::{DeviceId, ParticipantId, ProjectId, RoomCreationId, RoomId, WorkItemId};
+use crate::ids::{
+    DeviceId, ParticipantId, ProjectId, RoomCreationId, RoomId, RoomInvitationId, UserId,
+    WorkItemId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -69,6 +72,26 @@ pub struct RoomListResponse {
 pub struct RoomInvite {
     pub room_id: RoomId,
     pub invite_token: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InviteTeammateRequest {
+    pub shared_room_id: RoomId,
+    pub recipient_id: UserId,
+}
+
+// No join code: only this signed-in recipient can accept the invitation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoomInvitation {
+    pub id: RoomInvitationId,
+    pub room_id: RoomId,
+    pub room_title: String,
+    pub sender_id: UserId,
+    pub sender_name: String,
+    pub recipient_id: UserId,
     pub expires_at: DateTime<Utc>,
 }
 
