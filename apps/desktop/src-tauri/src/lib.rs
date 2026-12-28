@@ -4,6 +4,7 @@ mod commands_invitations;
 mod commands_local_ops;
 mod commands_projects;
 mod commands_rooms;
+mod commands_search;
 mod commands_workflow;
 mod http_proxy;
 mod state;
@@ -46,6 +47,7 @@ pub fn run() {
             commands_handoff::scrub_outbound_preview,
             commands_rooms::check_health,
             commands_rooms::list_rooms,
+            commands_search::search_room_history,
             commands_invitations::list_invitations,
             commands_invitations::invite_teammate,
             commands_invitations::accept_invitation,

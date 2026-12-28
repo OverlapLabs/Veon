@@ -8,10 +8,12 @@ import {
   RotateCcw,
   Search,
   UserPlus,
+  X,
 } from 'lucide-react';
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import veonLogo from '../assets/veon.svg';
 import { GroupAvatar, formatShortTime } from './Avatar';
+import { RoomHistoryResults } from './RoomHistoryResults';
 import { computeRoomAttention, attentionSummary } from '../utils/attention';
 import { unreadMentionsMe } from '../utils/round';
 import { groupedRoomTitle, nextRoomId, type RoomListState } from '../utils/roomList';
@@ -30,6 +32,7 @@ interface RoomListPaneProps {
   unreadByRoom: UnreadByRoom;
   dismissedAttentionKeys?: ReadonlySet<string>;
   onSelectRoom: (roomId: string) => void;
+  onOpenHistory: (snapshot: RoomSnapshotPayload, messageId: string) => void;
   onUnarchiveRoom: (roomId: string) => void;
   onOpenCreateModal: () => void;
   onOpenJoinModal: () => void;
@@ -59,14 +62,26 @@ export function RoomListPane({
   unreadByRoom,
   dismissedAttentionKeys,
   onSelectRoom,
+  onOpenHistory,
   onUnarchiveRoom,
   onOpenCreateModal,
   onOpenJoinModal,
 }: RoomListPaneProps) {
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<'群聊' | '聊天记录' | '结论'>('群聊');
+  const [composing, setComposing] = useState(false);
+  const searchBox = useRef<HTMLInputElement>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ archived: true });
   const [searchCollapsed, setSearchCollapsed] = useState<Record<string, boolean>>({});
   const searching = !!query.trim();
+  const historyMode = searching && scope !== '群聊';
+  function resetSearch() {
+    setQuery('');
+    setScope('群聊');
+    firstMatch.current = false;
+    setHighlightedId(null);
+    searchBox.current?.focus();
+  }
   const folded = searching ? searchCollapsed : collapsed;
   function toggleGroup(key: string) {
     const update = searching ? setSearchCollapsed : setCollapsed;
@@ -152,14 +167,21 @@ export function RoomListPane({
     if (e.key === 'Escape') {
       if (query || highlightedId) {
         e.preventDefault();
-        setQuery('');
-        firstMatch.current = false;
-        setHighlightedId(null);
+        resetSearch();
       }
       return;
     }
 
-    if (visibleRooms.length === 0) return;
+    if (historyMode) {
+      const result = document.getElementById(resultsId)?.querySelector<HTMLButtonElement>('.room-history-hit');
+      if (e.key === 'ArrowDown') { e.preventDefault(); result?.focus(); }
+      if (e.key === 'Enter') { e.preventDefault(); result?.click(); }
+      return;
+    }
+    if (visibleRooms.length === 0) {
+      if (searching && e.key === 'Enter') setScope('聊天记录');
+      return;
+    }
 
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -312,9 +334,13 @@ export function RoomListPane({
         <div className="search-box feishu-search">
           <Search size={14} />
           <input
+            ref={searchBox}
             value={query}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
             onChange={(e) => {
               const next = e.target.value;
+              if (!next.trim()) setScope('群聊');
               setQuery(next);
               setSearchCollapsed({});
               firstMatch.current = !!next.trim();
@@ -323,12 +349,20 @@ export function RoomListPane({
             onKeyDown={handleSearchKeyDown}
             onFocus={() => { if (query.trim()) setHighlightedId(visibleRooms[0]?.id ?? null); }}
             onBlur={() => { firstMatch.current = false; setHighlightedId(null); }}
-            placeholder="搜索群聊"
+            placeholder="搜索群聊、消息或结论"
             aria-label="搜索群聊"
             aria-controls={resultsId}
-            aria-activedescendant={highlightedRoom ? `room-item-${highlightedRoom.id}` : undefined}
+            aria-activedescendant={!historyMode && highlightedRoom ? `room-item-${highlightedRoom.id}` : undefined}
           />
+          {query && <button type="button" className="icon-btn" title="清空搜索 (Esc)" aria-label="清空搜索"
+            onClick={resetSearch}><X size={14} /></button>}
         </div>
+        {searching && <div className="room-search-scope" role="group" aria-label="搜索范围">
+          {(['群聊', '聊天记录', '结论'] as const).map((value) => (
+            <button key={value} type="button" className={`tab-pill${scope === value ? ' active' : ''}`}
+              aria-pressed={scope === value} onClick={() => setScope(value)}>{value}</button>
+          ))}
+        </div>}
       </div>
 
       {activeRoomId && listState === 'error' && (
@@ -340,38 +374,57 @@ export function RoomListPane({
         </div>
       )}
       {invitations}
-      <div className="room-list-scroll" id={resultsId} aria-busy={listState === 'loading'}>
-        {activeRoomId && listState === 'loading' && !filtered.length && (
-          <div className="room-list-empty" role="status">正在加载群聊…</div>
-        )}
-        {(activeRooms.length > 0 || (!filtered.length && listState === 'ready')) && <div className="room-list-section">
-          <div className="room-list-section-head">
-            <span>进行中</span>
-            <span className="room-list-section-count">{activeRooms.length}</span>
-          </div>
-          {activeRooms.length > 0 ? activeRooms.map(renderRoom) : (
-            <div className="room-list-empty">{searching ? '没有匹配的群聊' : '暂无群聊'}</div>
+      <div className="room-list-scroll" id={resultsId} aria-busy={listState === 'loading'}
+        onKeyDown={(e) => {
+          if (!historyMode || e.nativeEvent.isComposing) return;
+          if (e.key === 'Escape') resetSearch();
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+          const hits = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('.room-history-hit')];
+          const current = hits.indexOf(e.target as HTMLButtonElement);
+          if (current < 0) return;
+          e.preventDefault();
+          (hits[current + (e.key === 'ArrowDown' ? 1 : -1)] ?? searchBox.current)?.focus();
+        }}>
+        {historyMode ? !composing && (
+          <RoomHistoryResults key={JSON.stringify([currentUserId, scope, query.trim()])}
+            query={query.trim()} rooms={rooms} activeRoomId={activeRoomId} decisionsOnly={scope === '结论'}
+            onOpen={(snapshot, id) => {
+              if (snapshot.room.state === 'archived') setCollapsed((old) => ({ ...old, archived: false }));
+              onOpenHistory(snapshot, id);
+            }} />
+        ) : <>
+          {activeRoomId && listState === 'loading' && !filtered.length && (
+            <div className="room-list-empty" role="status">正在加载群聊…</div>
           )}
-        </div>}
+          {(activeRooms.length > 0 || (!filtered.length && listState === 'ready')) && <div className="room-list-section">
+            <div className="room-list-section-head">
+              <span>进行中</span>
+              <span className="room-list-section-count">{activeRooms.length}</span>
+            </div>
+            {activeRooms.length > 0 ? activeRooms.map(renderRoom) : (
+              <div className="room-list-empty">{searching ? '没有匹配的群聊' : '暂无群聊'}</div>
+            )}
+          </div>}
 
-        {archivedRooms.length > 0 && (
-          <div className="room-list-section archived-section">
-            <button
-              type="button"
-              className="room-list-section-toggle"
-              onClick={() => toggleGroup('archived')}
-              aria-expanded={isArchivedExpanded}
-            >
-              <span className="room-list-section-label">
-                <ChevronDown size={14} className={isArchivedExpanded ? '' : 'collapsed'} />
-                <Archive size={13} />
-                已归档
-              </span>
-              <span className="room-list-section-count">{archivedRooms.length}</span>
-            </button>
-            {isArchivedExpanded && archivedRooms.map(renderRoom)}
-          </div>
-        )}
+          {archivedRooms.length > 0 && (
+            <div className="room-list-section archived-section">
+              <button
+                type="button"
+                className="room-list-section-toggle"
+                onClick={() => toggleGroup('archived')}
+                aria-expanded={isArchivedExpanded}
+              >
+                <span className="room-list-section-label">
+                  <ChevronDown size={14} className={isArchivedExpanded ? '' : 'collapsed'} />
+                  <Archive size={13} />
+                  已归档
+                </span>
+                <span className="room-list-section-count">{archivedRooms.length}</span>
+              </button>
+              {isArchivedExpanded && archivedRooms.map(renderRoom)}
+            </div>
+          )}
+        </>}
       </div>
       {account}
     </section>

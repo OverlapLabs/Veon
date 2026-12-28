@@ -66,6 +66,9 @@ export type { RoomInvitation } from '../../../../crates/veon-protocol/bindings/R
 export type { InviteTeammateRequest } from '../../../../crates/veon-protocol/bindings/InviteTeammateRequest';
 export type { RoomLinkReview } from '../../../../crates/veon-protocol/bindings/RoomLinkReview';
 export type { RoomListResponse } from '../../../../crates/veon-protocol/bindings/RoomListResponse';
+export type { RoomSearchHit } from '../../../../crates/veon-protocol/bindings/RoomSearchHit';
+export type { RoomSearchPage } from '../../../../crates/veon-protocol/bindings/RoomSearchPage';
+export type { RoomSearchRequest } from '../../../../crates/veon-protocol/bindings/RoomSearchRequest';
 export type { RoomMessage } from '../../../../crates/veon-protocol/bindings/RoomMessage';
 export type { RoomMode } from '../../../../crates/veon-protocol/bindings/RoomMode';
 export type { RoomQueueUpdatedPayload } from '../../../../crates/veon-protocol/bindings/RoomQueueUpdatedPayload';

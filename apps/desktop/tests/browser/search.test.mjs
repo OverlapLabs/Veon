@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { once } from 'node:events';
+import { setTimeout as wait } from 'node:timers/promises';
+import { button, workspace } from './workspace.mjs';
+
+async function seedHistory({ apiUrl, api, path }) {
+  const room_id = path.split('/').at(-1);
+  const ws = new WebSocket(apiUrl.replace('http:', 'ws:') + '/ws');
+  const send = (type, payload) => ws.send(JSON.stringify({ v: 1, id: crypto.randomUUID(), type, payload }));
+  await once(ws, 'open');
+  try {
+    send('hello', { token: 'dev:lin:林夕', device_id:crypto.randomUUID(), hostname:'test', os:'macos', capabilities:['client'] });
+    await once(ws, 'message');
+    send('room_subscribe', { room_id, last_seq:null });
+    await once(ws, 'message');
+    for (let i=1; i<=86; i++) {
+      const content = i === 3 ? '旧版只在末页收到 null 时停止。' : '客户端记录 ' + i;
+      send('message_send', {room_id, content, mentions:[], attachments:[]});
+    }
+    await waitForLast();
+  } finally {
+    ws.close();
+  }
+  async function waitForLast() {
+    for (let i=0; i<100; i++) {
+      if ((await api('lin', path + '?limit=1')).messages[0]?.content === '客户端记录 86') return;
+      await wait(40);
+    }
+    assert.fail('room history incomplete');
+  }
+  const draft = await api('lin', path + '/decisions/draft', {title:'分页约定',content:'末页统一返回 null，过渡期客户端兼容空字符串。'});
+  const decision = await api('lin', path + '/decisions/' + draft.id + '/confirm', {});
+  await api('lin', path + '/archive', {});
+  return decision;
+}
+
+test('history search finds folded older messages, with keyboard navigation, pagination and draft isolation', async (t) => {
+  const env = await workspace(t);
+  await seedHistory(env);
+  const { room } = await env.api('zhou', '/rooms', {title:'登录失效'});
+  const page = await env.login('zhou', room);
+  const input = page.getByLabel('群聊消息',{exact:true});
+  await input.fill('我的登录问题草稿');
+  const query = page.getByLabel('搜索群聊');
+  const hits = page.locator('.room-history-hit');
+  await query.fill('旧版');
+  await query.press('Enter');
+  await hits.filter({hasText:'已归档'}).waitFor();
+  await query.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  const row = page.getByRole('log').getByText('旧版只在末页收到 null 时停止。',{exact:true});
+  await row.waitFor();
+  await page.waitForFunction(() => {
+    const log = document.querySelector('[role="log"]').getBoundingClientRect();
+    const node = [...document.querySelectorAll('[data-timeline-key]')].find((el) => el.textContent.includes('旧版只在'));
+    const item = node.getBoundingClientRect();
+    return item.top >= log.top && item.bottom <= log.bottom;
+  });
+  await query.fill('客户端记录');
+  await button(page, '查看更多').click();
+  await hits.nth(39).waitFor();
+  assert.equal(await hits.count(), 40);
+  await query.fill('分页约定');
+  await button(page,'结论').click();
+  await hits.filter({hasText:'分页约定'}).click();
+  await page.locator('.feishu-decision-card').getByText('分页约定', {exact:true}).waitFor();
+  await button(page, '清空搜索').click();
+  await page.locator('.room-item').filter({hasText:'登录失效'}).click();
+  assert.equal(await input.inputValue(), '我的登录问题草稿');
+});
+
+test('history search is optional and stale responses cannot navigate the user', async (t) => {
+  const env = await workspace(t);
+  const page = await env.login('lin');
+  const query = page.getByLabel('搜索群聊');
+  let requests = 0;
+  page.on('request', (r) => { if (r.url().endsWith('/rooms/search')) requests++; });
+  await page.getByLabel('群聊消息', {exact:true}).fill('末页旧版');
+  await button(page, '发送消息').click();
+  await page.getByRole('log').getByText('末页旧版').waitFor();
+  await query.fill('末页');
+  await page.getByText('没有匹配的群聊').waitFor();
+  assert.equal(requests,0);
+  await page.route('**/rooms/search', (route) => route.abort(), {times:1});
+  await button(page, '聊天记录').click();
+  await button(page.locator('.room-history-list'), '重试').click();
+  await page.locator('.room-history-hit').waitFor();
+  let finishRead;
+  const blocked = new Promise((resolve) => { finishRead = resolve; });
+  const lookup = '**' + env.path + '?after_seq=*';
+  await page.route(lookup, async (route) => {
+    const response = await route.fetch();
+    await blocked;
+    await route.fulfill({response});
+  }, {times:1});
+  await page.locator('.room-history-hit').click();
+  await page.getByText('正在定位…').waitFor();
+  await button(page, '清空搜索').click();
+  const completed = page.waitForResponse(lookup);
+  finishRead();
+  await completed;
+  await query.fill('末页');
+  await button(page, '聊天记录').click();
+  await page.locator('.room-history-hit').waitFor();
+  assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.id === 'search-hit').length), 0);
+  let release;
+  const delayed = new Promise((resolve) => { release = resolve; });
+  await page.route('**/rooms/search', async (route) => {
+    const response = await route.fetch();
+    await delayed;
+    await route.fulfill({response});
+  }, {times:1});
+  await query.fill('旧版');
+  await page.waitForRequest('**/rooms/search');
+  await query.fill('找不到的结论');
+  await page.getByText('没有匹配的聊天记录').waitFor();
+  release();
+  await page.waitForResponse('**/rooms/search');
+  assert.equal(await page.locator('.room-history-hit').count(), 0);
+  await query.press('Escape');
+  assert.equal(await query.inputValue(),'');
+  await page.getByRole('log').getByText('末页旧版').waitFor();
+});

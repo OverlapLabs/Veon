@@ -53,6 +53,8 @@ import type {
   RoomInvitation,
   InviteTeammateRequest,
   RoomListResponse,
+  RoomSearchPage,
+  RoomSearchRequest,
   RoomSnapshotPayload,
   RoomSummary,
   RoomUnlinkReview,
@@ -304,6 +306,11 @@ export const veonClient = {
       return invoke<RoomListResponse>('list_rooms', { includeArchived });
     }
     return browserFetch<RoomListResponse>(`/api/v1/rooms?include_archived=${includeArchived}`);
+  },
+
+  async searchRoomHistory(request: RoomSearchRequest): Promise<RoomSearchPage> {
+    if (isTauriRuntime()) return invoke('search_room_history', { request });
+    return browserFetch('/api/v1/rooms/search', { method: 'POST', body: JSON.stringify(request) });
   },
 
   async createRoom(request: CreateRoomRequest): Promise<RoomSnapshotPayload> {

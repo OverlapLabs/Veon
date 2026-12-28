@@ -77,6 +77,7 @@ export interface StopTurnTarget {
 
 interface MessageFeedProps {
   snapshot: RoomSnapshotPayload;
+  historyTarget: { roomId: string; messageId: string } | null;
   unread?: ReadonlySet<string>;
   onRead: (roomId: string, messages: RoomMessage[]) => void;
   loadingOlderMessages?: boolean;
@@ -207,6 +208,7 @@ function preservedReasonLabel(reason: TurnAbortReason): string {
 
 export function MessageFeed({
   snapshot,
+  historyTarget,
   unread,
   onRead,
   loadingOlderMessages = false,
@@ -985,6 +987,33 @@ export function MessageFeed({
       }
     }
   }, [room.id, selectedAgentId, lastVisibleMessageId, lastVisibleMessageIsMine]);
+
+  // A selected hit may be in a folded round. Reveal it once, after restoring the room scroll.
+  const lastSearchTarget = useRef<typeof historyTarget>(null);
+  useEffect(() => {
+    if (!historyTarget || historyTarget.roomId !== room.id || historyTarget === lastSearchTarget.current) return;
+    if (!showHistoricalRounds && !history.current.some((m) => m.id === historyTarget.messageId)) {
+      setExpandedHistory(historyKey);
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const feed = feedRef.current;
+      if (!feed) return;
+      const row = findTimelineNode(feed, historyTarget.messageId);
+      if (!row) return;
+      lastSearchTarget.current = historyTarget;
+      cancelAutoScrollOnUserInput();
+      // Switching to an archived room changes the composer height in this same frame.
+      // Record the new size before the resize observer can re-pin to the bottom.
+      lastFeedSizeRef.current = { width: feed.clientWidth, height: feed.clientHeight };
+      row.scrollIntoView({ block: 'center' });
+      handleFeedScroll();
+      row.getAnimations().filter((a) => a.id === 'search-hit').forEach((a) => a.cancel());
+      row.animate([{ backgroundColor: 'var(--accent-primary-soft-hover)' }, { backgroundColor: 'transparent' }],
+        { id: 'search-hit', duration: 2600, easing: 'ease-in' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [historyTarget, room.id, historyKey, showHistoricalRounds, history.current]);
 
   // Follow live multi-turn streaming, queued slots, and preserved turns only while pinned near bottom.
   useEffect(() => {

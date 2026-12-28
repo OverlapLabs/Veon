@@ -94,6 +94,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; review?: boolean; participantId?: string } | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<{ roomId: string; messageId: string } | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | 'new-topic' | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [inviteModal, setInviteModal] = useState<{
@@ -154,6 +155,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setSummary(null);
     setDecisionFocus(null);
     setRoomInvite(null);
+    setHistoryTarget((old) => old?.roomId === store.activeRoomId ? old : null);
     setInviteModal((current) => current?.roomId === store.activeRoomId ? current : null);
   }, [store.activeRoomId]);
 
@@ -443,6 +445,13 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               setSelectedAgentId(null);
               void store.openRoom(id);
             }}
+            onOpenHistory={(snapshot, messageId) => {
+              setPendingMention(null);
+              setSelectedAgentId(null);
+              setDrawerOpen(false);
+              setHistoryTarget({ roomId: snapshot.room.id, messageId });
+              void store.openRoom(snapshot.room.id, snapshot);
+            }}
             onUnarchiveRoom={(id) => void store.unarchiveRoom(id)}
             onOpenCreateModal={() => setRoomModal('create')}
             onOpenJoinModal={() => setRoomModal('join')}
@@ -500,6 +509,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
 
                 <MessageFeed
                   snapshot={activeSnapshot}
+                  historyTarget={historyTarget}
                   unread={store.unreadByRoom[activeSnapshot.room.id]}
                   onRead={store.markRead}
                   loadingOlderMessages={store.activeLoadingOlder}
