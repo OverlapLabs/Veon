@@ -34,3 +34,24 @@ test('a filtered view or delayed read cannot clear a different room or later arr
   assert.equal(readMessages(next, 'r', [message(3)]), next);
   assert.deepEqual(readMessages(next, 'r', [message(2), message(4)]), { other: state.other });
 });
+
+test('metadata-only baseline latest_seq prevents historical page loads from triggering false unreads', () => {
+  const empty = {};
+  const metadataOnly = { participants: room.participants, messages: [], latest_seq: 50 };
+  // Opening the room and loading history [1..50] stays quiet and preserves state reference.
+  assert.equal(
+    unreadArrivals(empty, metadataOnly, [message(1), message(25), message(50)], 'user', 'snapshot'),
+    empty,
+  );
+  // A live arrival after latest_seq counts as unread, and loading older history keeps only that arrival.
+  const withLive = unreadArrivals(empty, metadataOnly, [message(51)], 'user', 'live');
+  assert.deepEqual([...withLive.r], ['51']);
+  const withOlder = unreadArrivals(
+    withLive,
+    { ...metadataOnly, messages: [message(51)], latest_seq: 51 },
+    [message(10), message(50), message(51)],
+    'user',
+    'snapshot',
+  );
+  assert.deepEqual([...withOlder.r], ['51']);
+});

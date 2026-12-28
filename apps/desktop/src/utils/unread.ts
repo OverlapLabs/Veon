@@ -10,7 +10,7 @@ export function unreadArrivals(
 ) {
   const roomId = incoming[0]?.room_id;
   if (!roomId || (!before && source === 'snapshot')) return state;
-  const through = before?.messages.at(-1)?.seq ?? 0;
+  const through = Math.max(before?.messages.at(-1)?.seq ?? 0, before?.latest_seq ?? 0);
   const me = userId && before?.participants.find((p) => p.owner_user_id === userId && p.kind === 'human');
   const pending = state[roomId];
   let next: Set<string> | undefined;

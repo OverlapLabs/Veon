@@ -66,6 +66,24 @@ import type {
   WsEvent,
 } from '../types/protocol';
 
+export interface RoomSnapshotQueryOptions {
+  afterSeq?: number;
+  beforeSeq?: number;
+  limit?: number;
+  omitAttachmentData?: boolean;
+}
+
+function snapshotQuery(options?: RoomSnapshotQueryOptions): string {
+  if (!options) return '';
+  const query = new URLSearchParams();
+  if (options.afterSeq !== undefined) query.set('after_seq', String(options.afterSeq));
+  if (options.beforeSeq !== undefined) query.set('before_seq', String(options.beforeSeq));
+  if (options.limit !== undefined) query.set('limit', String(options.limit));
+  if (options.omitAttachmentData) query.set('omit_attachment_data', 'true');
+  const encoded = query.toString();
+  return encoded ? `?${encoded}` : '';
+}
+
 function unlinkQuery(review?: RoomUnlinkReview) {
   if (!review?.expected_room_id) return '';
   const query = new URLSearchParams({ expected_room_id: review.expected_room_id });
@@ -300,11 +318,47 @@ export const veonClient = {
     return browserFetch<RoomSnapshotPayload | null>(`/api/v1/rooms/creations/${creationId}`, { cache: 'no-store' });
   },
 
-  async getRoomSnapshot(roomId: string): Promise<RoomSnapshotPayload> {
+  async getRoomSnapshot(
+    roomId: string,
+    options?: RoomSnapshotQueryOptions,
+  ): Promise<RoomSnapshotPayload> {
     if (isTauriRuntime()) {
-      return invoke<RoomSnapshotPayload>('get_room_snapshot', { roomId });
+      return invoke<RoomSnapshotPayload>('get_room_snapshot', {
+        roomId,
+        afterSeq: options?.afterSeq ?? null,
+        beforeSeq: options?.beforeSeq ?? null,
+        limit: options?.limit ?? null,
+        omitAttachmentData: options?.omitAttachmentData ?? null,
+      });
     }
-    return browserFetch<RoomSnapshotPayload>(`/api/v1/rooms/${roomId}`);
+    return browserFetch<RoomSnapshotPayload>(`/api/v1/rooms/${roomId}${snapshotQuery(options)}`);
+  },
+
+  async getMessageAttachment(
+    roomId: string,
+    messageId: string,
+    index: number,
+    mimeType: string,
+  ): Promise<Blob> {
+    if (isTauriRuntime()) {
+      const buffer = await invoke<ArrayBuffer>('get_message_attachment', {
+        roomId,
+        messageId,
+        index,
+      });
+      return new Blob([buffer], { type: mimeType });
+    }
+    const res = await fetch(
+      `${browserState.serverUrl}/api/v1/rooms/${roomId}/messages/${messageId}/attachments/${index}`,
+      {
+        headers: browserState.token ? { Authorization: `Bearer ${browserState.token}` } : {},
+      },
+    );
+    if (!res.ok) {
+      const text = await res.text();
+      throw Object.assign(new Error(httpErrorMessage(res.status, text)), { status: res.status });
+    }
+    return res.blob();
   },
 
   async archiveRoom(roomId: string): Promise<RoomSummary> {
@@ -782,11 +836,22 @@ export const veonClient = {
     return browserRoadmapPatch(input);
   },
 
-  async subscribeRoom(roomId: string, lastSeq: number | null = null): Promise<void> {
+  async subscribeRoom(
+    roomId: string,
+    lastSeq: number | null = null,
+    messageLimit: number | null = null,
+  ): Promise<void> {
     if (isTauriRuntime()) {
-      return invoke('subscribe_room', { roomId, lastSeq });
+      return invoke('subscribe_room', { roomId, lastSeq, messageLimit });
     }
-    sendBrowserEvent({ type: 'room_subscribe', payload: { room_id: roomId, last_seq: lastSeq } });
+    sendBrowserEvent({
+      type: 'room_subscribe',
+      payload: {
+        room_id: roomId,
+        last_seq: lastSeq,
+        ...(messageLimit !== null ? { message_limit: messageLimit } : {}),
+      },
+    });
   },
 
   async unsubscribeRoom(roomId: string): Promise<void> {

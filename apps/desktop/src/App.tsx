@@ -345,6 +345,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   displayTitle={displayTitle}
                   unread={store.unreadByRoom[activeSnapshot.room.id]}
                   onRead={store.markRead}
+                  loadingOlderMessages={store.activeLoadingOlder}
+                  onLoadOlderMessages={() => store.loadOlderMessages(activeSnapshot.room.id)}
                   streamingTurns={store.activeStreamingTurns}
                   preservedTurns={store.activePreservedTurns}
                   currentUserId={currentUser.user_id}
