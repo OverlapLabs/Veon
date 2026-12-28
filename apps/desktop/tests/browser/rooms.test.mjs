@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { button, workspace } from './workspace.mjs';
+
+test('chat is the home screen, with settings and existing project access off the main path', async (t) => {
+  const { api, login, path } = await workspace(t);
+  const { snapshot: { project } } = await api('lin', '/projects', { name: '旧版客户端' });
+  await api('lin', '/projects/' + project.id + '/rooms', { room_id: path.split('/').at(-1) });
+  const page = await login('lin');
+  const input = page.getByLabel('群聊消息', { exact: true });
+  await input.fill('保留我的草稿');
+  assert.equal(await page.locator('.left-rail').count(), 0);
+  const linked = page.getByRole('button', { name: /旧版客户端，正式结论会共享/ });
+  await linked.click();
+  await page.getByRole('menuitem', { name: '取消关联项目' }).waitFor();
+  await page.keyboard.press('Escape');
+  await button(page, '设置').click();
+  await button(page, '查看已有项目').click();
+  await page.getByRole('complementary', { name: '项目列表' }).waitFor();
+  await button(page, '返回群聊').click();
+  assert.equal(await input.inputValue(), '保留我的草稿');
+  await button(page, '创建或加入群聊').click();
+  await page.getByRole('menuitem', { name: '创建新群聊' }).click();
+  const create = page.getByRole('dialog', { name: '新建群聊' });
+  await create.locator('#roomTitle').fill('登录失效');
+  assert.equal(await create.locator('#roomProject').count(), 0);
+  await button(create, '创建').click();
+  await page.locator('.room-header h2').filter({ hasText: '登录失效' }).waitFor();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await page.locator('.room-header .room-project-trigger').count(), 0);
+  assert.equal(await page.locator('.room-list-section').count(), 1);
+  await page.getByLabel('搜索群聊').fill('旧版客户端');
+  await page.getByLabel('搜索群聊').press('Enter');
+  await linked.waitFor();
+  assert.equal(await input.inputValue(), '保留我的草稿');
+});

@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import type { CreateRoomRequest, Project } from '../types/protocol';
+import type { CreateRoomRequest } from '../types/protocol';
 import { roomEntryError, type CreationRetry } from '../utils/roomEntry';
 import { useEditorDialog } from './useEditorDialog';
 
 interface CreateJoinRoomModalProps {
   suspended: boolean;
   initialTab: 'create' | 'join';
-  projects?: Project[];
   onCreate: (request: CreateRoomRequest, retry?: CreationRetry) => Promise<CreationRetry | null>;
   onReload: () => void;
   onJoin: (inviteToken: string) => Promise<void>;
@@ -15,13 +14,12 @@ interface CreateJoinRoomModalProps {
 }
 
 export function CreateJoinRoomModal({
-  initialTab, projects = [], onCreate, onJoin, onReload, onClose, suspended,
+  initialTab, onCreate, onJoin, onReload, onClose, suspended,
 }: CreateJoinRoomModalProps) {
   const dialog = useEditorDialog(suspended);
   const entry = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState(initialTab);
   const [title, setTitle] = useState('');
-  const [projectId, setProjectId] = useState('');
   const [limit, setLimit] = useState(2);
   const [options, setOptions] = useState(false);
   const [inviteToken, setInviteToken] = useState('');
@@ -29,12 +27,10 @@ export function CreateJoinRoomModal({
   const [error, setError] = useState('');
   const [retries, setRetries] = useState<Record<string, CreationRetry>>({});
   const creating = tab === 'create';
-  const formKey = JSON.stringify([title.trim(), projectId, limit]);
+  const formKey = JSON.stringify([title.trim(), limit]);
   const retry = creating ? retries[formKey] : undefined;
   const checking = retry?.status === 'unknown';
-  const project = projects.find((p) => p.id === projectId);
-  const missing = creating && !!projectId && !project;
-  const canSubmit = !submitting && (!missing || checking) && !!(creating ? title : inviteToken).trim();
+  const canSubmit = !submitting && !!(creating ? title : inviteToken).trim();
   const action = !creating ? '加入' : checking ? '核对创建结果' : retry ? '重试创建' : '创建';
 
   function cancel() {
@@ -53,7 +49,7 @@ export function CreateJoinRoomModal({
     try {
       if (creating) {
         const next = await onCreate({
-          title: title.trim(), mode: 'standalone', default_turn_limit: limit, project_id: projectId || undefined,
+          title: title.trim(), mode: 'standalone', default_turn_limit: limit,
         }, retry);
         if (next) {
           setRetries((prev) => ({ ...prev, [formKey]: next }));
@@ -103,24 +99,9 @@ export function CreateJoinRoomModal({
                 aria-controls="room-options" disabled={submitting} onClick={() => setOptions(!options)}>
                 {options ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 更多设置
-                <span title={project?.name}>{missing ? '项目不可用' : project?.name ?? '独立快速群'} · {limit} 轮</span>
+                <span>Agent 最多连续发言 {limit} 轮</span>
               </button>
               <div id="room-options" hidden={!options}>
-                {(projects.length > 0 || missing) && (
-                  <div className="field">
-                    <label htmlFor="roomProject">关联项目（可选）</label>
-                    <select id="roomProject" className="select" value={projectId} disabled={submitting}
-                      onChange={(e) => { setProjectId(e.target.value); setError(''); }}>
-                      <option value="">暂不关联</option>
-                      {missing && <option value={projectId} disabled>项目不可用</option>}
-                      {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                    <span className="field-hint">
-                      {project ? '项目成员可见已确认的结论和否决理由，原讨论保留在群内。'
-                        : '可稍后关联项目。需要任务群时，在工单内创建或关联。'}
-                    </span>
-                  </div>
-                )}
                 <div className="field">
                   <label htmlFor="turnLimit">Agent 连续发言上限</label>
                   <select id="turnLimit" className="select" value={limit} disabled={submitting}
@@ -139,7 +120,6 @@ export function CreateJoinRoomModal({
             </div>
           )}
           {checking ? <div role="alert">暂时无法确认创建结果。可再次核对，或返回群聊列表查看。</div>
-            : missing ? <div role="alert">项目已不可用，请在更多设置中重新选择。</div>
             : error ? <div role="alert">{error}</div>
             : retry && <div role="status">还没查到这个群。重试不会重复建群。</div>}
         </div>

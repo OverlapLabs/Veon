@@ -69,7 +69,7 @@ test('transfer quotes only the source, preserves the draft and never wakes the s
 
 test('narrow rooms combine progress and questions, a reply resolves just its source', async (t) => {
   const { page, input, ask, snapshot } = await discussion(t);
-  await page.setViewportSize({ width: 688, height: 520 });
+  await page.setViewportSize({ width: 610, height: 520 });
   const first = await ask();
   first('@周明 需要兼容旧版吗？');
   const pill = page.getByTitle('展开我的待办');

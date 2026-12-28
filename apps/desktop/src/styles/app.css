@@ -98,7 +98,6 @@ code {
 .tab-pill:focus-visible,
 .tool-btn:focus-visible,
 .drawer-tab:focus-visible,
-.rail-btn:focus-visible,
 .room-item:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
@@ -439,7 +438,7 @@ code {
   line-height: 1.5;
 }
 
-/* ==================== 4-Zone Workspace Shell ==================== */
+/* ==================== Workspace Shell ==================== */
 .workspace-shell {
   height: 100%;
   display: flex;
@@ -450,135 +449,53 @@ code {
 .window-drag-strip {
   position: fixed;
   top: 0;
-  left: var(--rail-w);
+  left: 0;
   right: 0;
   height: 12px;
   z-index: 25;
 }
 
-/* Zone 1: Left Rail */
-.left-rail {
-  width: var(--rail-w);
-  flex: none;
-  background: var(--bg-rail);
-  border-right: 1px solid var(--border-subtle);
+.secondary-screen { flex-direction: column; }
+.secondary-screen > .full-pane { min-height: 0; }
+.return-bar {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  padding: 46px 0 18px;
-  gap: 10px;
-  user-select: none;
+  min-height: 52px;
+  padding: 8px 14px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
 }
+.mac-overlay .return-bar, .mac-overlay .room-list-header { padding-left: 86px; }
 
-.rail-brand {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  margin-bottom: 4px;
-  border-radius: 10px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
+.room-account {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-top: 1px solid var(--border-subtle);
+  padding: 12px 14px 12px 20px;
+  flex: none;
 }
-
-.rail-brand img {
-  width: 24px;
-  height: auto;
+.account-name {
+  flex: 1;
+  min-width: 0;
+  margin-left: 5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-weight: 550;
+  font-size: 13px;
 }
-
-.rail-brand + .rail-avatar-wrap {
-  margin-top: 2px;
-}
-
-.rail-avatar-wrap {
-  position: relative;
-  margin-bottom: 14px;
-}
-
-.rail-avatar-wrap .status-dot {
+.account-avatar { position: relative; }
+.account-avatar .status-dot {
   position: absolute;
   right: -1px;
   bottom: -1px;
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--bg-rail);
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--bg-sidebar);
 }
 
-.rail-nav {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.rail-btn {
-  position: relative;
-  width: 48px;
-  height: 48px;
-  border-radius: 11px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  color: var(--text-muted);
-  transition:
-    background-color var(--dur-fast) var(--ease-semi),
-    color var(--dur-fast) var(--ease-semi),
-    transform var(--dur-fast) var(--ease-semi);
-}
-
-.rail-btn:hover {
-  background: var(--fill-0);
-  color: var(--text-primary);
-}
-
-.rail-btn:active {
-  transform: scale(0.96);
-}
-
-.rail-btn.active {
-  background: var(--bg-selected-flat);
-  color: var(--accent-primary);
-}
-
-.rail-label {
-  font-size: 10.5px;
-  font-weight: 550;
-  line-height: 1;
-}
-
-.rail-theme-btn {
-  width: 38px;
-  height: 38px;
-}
-
-.rail-badge {
-  position: absolute;
-  top: 4px;
-  right: 5px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--status-red);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 600;
-  display: grid;
-  place-items: center;
-}
-
-.rail-bottom {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
-/* Zone 2: Conversation List */
+/* Conversation list */
 .room-list-pane {
   width: var(--list-w);
   flex: none;
@@ -591,7 +508,8 @@ code {
 
 .room-list-header {
   height: var(--header-h);
-  padding: 10px 14px 2px 20px;
+  flex: none;
+  padding: 2px 14px 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -599,8 +517,9 @@ code {
 
 .room-list-title-wrap {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 9px;
+  user-select: none;
 }
 
 .pane-eyebrow {
@@ -613,7 +532,7 @@ code {
 }
 
 .room-list-heading {
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.015em;
 }
@@ -728,6 +647,7 @@ code {
 }
 
 .search-box input {
+  min-width: 0;
   border: none;
   outline: none;
   background: transparent;
@@ -5409,39 +5329,10 @@ button.room-project-trigger.linked:hover {
   background: var(--bg-canvas);
 }
 
-.full-pane-header {
-  height: var(--header-h);
-  padding: 0 28px;
-  border-bottom: 1px solid var(--border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.full-pane-header h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
-}
-
 .full-pane-body {
   flex: 1;
   overflow-y: auto;
   padding: 24px 28px;
-}
-
-.settings-header {
-  padding-right: 28px;
-}
-
-.settings-header h2 {
-  margin-top: 2px;
-}
-
-.settings-header-note {
-  color: var(--text-muted);
-  font-size: 12px;
 }
 
 .settings-layout {
@@ -5453,6 +5344,7 @@ button.room-project-trigger.linked:hover {
 
 .settings-nav {
   min-width: 0;
+  overflow-y: auto;
   padding: 24px 14px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);

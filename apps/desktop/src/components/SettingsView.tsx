@@ -13,6 +13,7 @@ import { AdapterCliConfigBox } from './AdapterCliConfigBox';
 import { Avatar, adapterLabel } from './Avatar';
 
 interface SettingsViewProps {
+  onOpenProjects?: () => void;
   connection: ConnectionInfo;
   localSessions: DiscoveredSession[];
   cliStatuses: AdapterCliStatus[];
@@ -32,6 +33,7 @@ interface SettingsViewProps {
 type SettingsPanel = 'connection' | 'agents' | 'appearance';
 
 export function SettingsView({
+  onOpenProjects,
   connection,
   localSessions,
   cliStatuses,
@@ -57,21 +59,9 @@ export function SettingsView({
 
   return (
     <section className="full-pane settings-pane">
-      <header className="full-pane-header settings-header" data-tauri-drag-region>
-        <div data-tauri-drag-region>
-          <span className="pane-eyebrow" data-tauri-drag-region>
-            工作区
-          </span>
-          <h2 data-tauri-drag-region>设置</h2>
-        </div>
-        <span className="settings-header-note" data-tauri-drag-region>
-          只显示当前范围的设置
-        </span>
-      </header>
-
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="设置导航">
-          <div className="settings-nav-heading">管理</div>
+          <div className="settings-nav-heading">设置</div>
           <button
             type="button"
             className={`settings-nav-item${activePanel === 'connection' ? ' active' : ''}`}
@@ -156,6 +146,11 @@ export function SettingsView({
                 </div>
               </div>
 
+              {onOpenProjects && (
+                <button type="button" className="btn btn-sm btn-secondary" onClick={onOpenProjects}>
+                  查看已有项目 <ChevronRight size={14} />
+                </button>
+              )}
               <div className="settings-info-card">
                 <ShieldCheck size={17} />
                 <div>
@@ -172,7 +167,7 @@ export function SettingsView({
                 <div>
                   <span className="panel-kicker">接入</span>
                   <h3>本地 Agent</h3>
-                  <p>先按 Agent 查看，再进入项目和具体会话，保持选择范围清晰。</p>
+                  <p>查看本机的工具、工作区与会话。</p>
                 </div>
                 <button
                   type="button"

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Archive,
   ChevronDown,
@@ -10,6 +10,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
+import veonLogo from '../assets/veon.svg';
 import { GroupAvatar, formatShortTime } from './Avatar';
 import { computeRoomAttention, attentionSummary } from '../utils/attention';
 import { unreadMentionsMe } from '../utils/round';
@@ -17,6 +18,7 @@ import { groupedRoomTitle, nextRoomId, type RoomListState } from '../utils/roomL
 import type { UnreadByRoom } from '../utils/unread';
 
 interface RoomListPaneProps {
+  account: ReactNode;
   rooms: RoomSummary[];
   listState: RoomListState;
   onReload: () => void;
@@ -44,6 +46,7 @@ function stateBadge(state: RoomState): { label: string; cls: string } | null {
 }
 
 export function RoomListPane({
+  account,
   rooms,
   listState = 'ready',
   onReload,
@@ -68,8 +71,7 @@ export function RoomListPane({
     update((prev) => ({ ...prev, [key]: !prev[key] }));
   }
   function selectRoom(room: RoomSummary) {
-    const group = room.state === 'archived' ? 'archived' : room.project_id;
-    if (searching && group) setCollapsed((prev) => ({ ...prev, [group]: false }));
+    if (searching && room.state === 'archived') setCollapsed((prev) => ({ ...prev, archived: false }));
     onSelectRoom(room.id);
   }
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -114,44 +116,15 @@ export function RoomListPane({
     () => filtered.filter((room) => room.state !== 'archived'),
     [filtered],
   );
-  const projectGroups = useMemo(() => {
-    const byProject = new Map<string, RoomSummary[]>();
-    for (const room of activeRooms) {
-      if (!room.project_id) continue;
-      const list = byProject.get(room.project_id) ?? [];
-      list.push(room);
-      byProject.set(room.project_id, list);
-    }
-    return Array.from(byProject.entries())
-      .map(([projectId, items]) => ({
-        projectId,
-        name: projectNameById[projectId] ?? '已关联项目',
-        rooms: items,
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-  }, [activeRooms, projectNameById]);
-  const standaloneRooms = useMemo(
-    () => activeRooms.filter((room) => !room.project_id),
-    [activeRooms],
-  );
   const archivedRooms = useMemo(
     () => filtered.filter((room) => room.state === 'archived'),
     [filtered],
   );
   const isArchivedExpanded = !folded.archived;
-  const visibleRooms = useMemo(() => {
-    const list: RoomSummary[] = [];
-    for (const group of projectGroups) {
-      if (!folded[group.projectId]) {
-        list.push(...group.rooms);
-      }
-    }
-    list.push(...standaloneRooms);
-    if (isArchivedExpanded) {
-      list.push(...archivedRooms);
-    }
-    return list;
-  }, [archivedRooms, folded, isArchivedExpanded, projectGroups, standaloneRooms]);
+  const visibleRooms = useMemo(
+    () => isArchivedExpanded ? [...activeRooms, ...archivedRooms] : activeRooms,
+    [activeRooms, archivedRooms, isArchivedExpanded],
+  );
 
   // New queries start at the first match. Later messages can reorder that same result set.
   useLayoutEffect(() => {
@@ -243,7 +216,7 @@ export function RoomListPane({
               <span className="room-item-title" title={room.title}>{title}</span>
               <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
             </span>
-            {isArchived && linkedProjectName && (
+            {linkedProjectName && (
               <span className="room-item-project-row">
                 <span className="room-project-tag" title={`已关联项目：${linkedProjectName}`}>
                   <FolderKanban size={10} />
@@ -287,12 +260,8 @@ export function RoomListPane({
     <section className="room-list-pane" aria-label="群聊列表">
       <div className="room-list-header" data-tauri-drag-region>
         <div className="room-list-title-wrap" data-tauri-drag-region>
-          <span className="pane-eyebrow" data-tauri-drag-region>
-            工作区
-          </span>
-          <span className="room-list-heading" data-tauri-drag-region>
-            群聊
-          </span>
+          <img src={veonLogo} alt="" width={28} data-tauri-drag-region />
+          <span className="room-list-heading" data-tauri-drag-region>Veon</span>
         </div>
         <div className="plus-menu-wrap" ref={menuRef}>
           <button
@@ -372,36 +341,12 @@ export function RoomListPane({
         {activeRoomId && listState === 'loading' && !filtered.length && (
           <div className="room-list-empty" role="status">正在加载群聊…</div>
         )}
-        {projectGroups.map((group) => {
-          const isOpen = !folded[group.projectId];
-          return (
-            <div key={group.projectId} className="room-list-section">
-              <button
-                type="button"
-                className="room-list-section-toggle"
-                onClick={() => toggleGroup(group.projectId)}
-                aria-expanded={isOpen}
-              >
-                <span className="room-list-section-label">
-                  <ChevronDown size={14} className={isOpen ? '' : 'collapsed'} />
-                  <FolderKanban size={13} />
-                  <span title={group.name}>{group.name}</span>
-                </span>
-                <span className="room-list-section-count">{group.rooms.length}</span>
-              </button>
-              {isOpen && group.rooms.map(renderRoom)}
-            </div>
-          );
-        })}
-
-        {(standaloneRooms.length > 0 || (!filtered.length && listState === 'ready')) && <div className="room-list-section">
+        {(activeRooms.length > 0 || (!filtered.length && listState === 'ready')) && <div className="room-list-section">
           <div className="room-list-section-head">
-            <span>{projectGroups.length > 0 ? '独立快速群' : '进行中'}</span>
-            <span className="room-list-section-count">{standaloneRooms.length}</span>
+            <span>进行中</span>
+            <span className="room-list-section-count">{activeRooms.length}</span>
           </div>
-          {standaloneRooms.length > 0 ? (
-            standaloneRooms.map(renderRoom)
-          ) : (
+          {activeRooms.length > 0 ? activeRooms.map(renderRoom) : (
             <div className="room-list-empty">{searching ? '没有匹配的群聊' : '暂无群聊'}</div>
           )}
         </div>}
@@ -425,6 +370,7 @@ export function RoomListPane({
           </div>
         )}
       </div>
+      {account}
     </section>
   );
 }
