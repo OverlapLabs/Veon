@@ -1,3 +1,5 @@
+pub(crate) mod search;
+
 use async_trait::async_trait;
 use veon_protocol::{
     Checkpoint, ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
@@ -178,7 +180,7 @@ pub trait InvitationRepository: Send + Sync {
 }
 
 #[async_trait]
-pub trait RoomRepository: InvitationRepository {
+pub trait RoomRepository: InvitationRepository + RoomSearchRepository {
     async fn upsert_user(
         &self,
         user: &AuthenticatedUser,
@@ -256,4 +258,13 @@ pub trait RoomRepository: InvitationRepository {
         &self,
         patch_id: RoadmapPatchId,
     ) -> Result<Option<RoadmapPatchBackup>, ServerError>;
+}
+
+#[async_trait]
+pub trait RoomSearchRepository: Send + Sync {
+    async fn search_history(
+        &self,
+        user: UserId,
+        request: &veon_protocol::RoomSearchRequest,
+    ) -> Result<veon_protocol::RoomSearchPage, ServerError>;
 }

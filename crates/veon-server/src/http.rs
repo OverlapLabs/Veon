@@ -52,6 +52,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(crate::http_rooms::invitations::routes())
         .route("/healthz", get(healthz))
         .route("/api/v1/rooms", get(list_rooms).post(create_room))
+        .route("/api/v1/rooms/search", post(crate::http_rooms::search))
         .route(
             "/api/v1/rooms/creations/{creation_id}",
             get(get_created_room),

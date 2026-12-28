@@ -1,6 +1,7 @@
 mod invitations;
 mod invites;
 mod rooms;
+mod search;
 
 use async_trait::async_trait;
 use sqlx::types::Json;

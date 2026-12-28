@@ -32,6 +32,30 @@ const fn default_include_archived() -> bool {
     true
 }
 
+pub(crate) async fn search(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(mut request): Json<veon_protocol::RoomSearchRequest>,
+) -> Result<Json<veon_protocol::RoomSearchPage>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    request.query = request.query.trim().to_owned();
+    if request.query.is_empty()
+        || request.query.contains('\0')
+        || request.query.chars().count() > 128
+    {
+        return Err(ServerError::InvalidPayload(
+            "search requires 1–128 characters".into(),
+        ));
+    }
+    Ok(Json(
+        state
+            .rooms
+            .repository()
+            .search_history(user.user_id, &request)
+            .await?,
+    ))
+}
+
 pub(crate) async fn list_rooms(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

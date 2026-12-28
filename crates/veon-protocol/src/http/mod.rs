@@ -1,7 +1,9 @@
 mod projects;
+mod search;
 mod workflow;
 
 pub use projects::*;
+pub use search::*;
 pub use workflow::*;
 
 use chrono::{DateTime, Utc};
