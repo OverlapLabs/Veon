@@ -4,6 +4,7 @@ import { decisionAgentName } from '../utils/decisionAgent';
 import { draftAssignee } from '../utils/draftEdits';
 
 interface Props {
+  currentUserId: string;
   actions: AgentActionItem[];
   participants: ParticipantSummary[];
   targets: ParticipantSummary[];
@@ -14,8 +15,9 @@ interface Props {
   inferred: boolean;
 }
 
-export function DecisionAssignments({ actions, participants, targets, invited, reset, onChange, onInvite, inferred }: Props) {
+export function DecisionAssignments({ currentUserId, actions, participants, targets, invited, reset, onChange, onInvite, inferred }: Props) {
   const humans = participants.filter((p) => p.kind === 'human' && p.status !== 'detached');
+  const self = humans.find((p) => p.owner_user_id === currentUserId);
   const agents = participants.filter((p) => p.kind === 'agent' && ['live', 'offline'].includes(p.status));
   const update = (index: number, patch: Partial<AgentActionItem>) =>
     onChange(actions.map((a, i) => i === index ? { ...a, ...patch } : a));
@@ -42,8 +44,10 @@ export function DecisionAssignments({ actions, participants, targets, invited, r
       {actions.map((a, i) => {
         const assignee = draftAssignee(a, participants);
         const invalid = !assignee && Boolean(a.participant_id || a.owner_user_id);
+        const terms = [a.boundary, a.expected_output, a.target_modules.filter((v) => v.trim()).join('、')]
+          .map((value) => value?.trim()).filter(Boolean).join(' · ');
         return (
-          <div className="workflow-action-card" key={i}>
+          <div className="workflow-action-card" key={a.id ?? i}>
             <div className="draft-assignee">
               <select className="select" aria-label={`分工 ${i + 1} 负责人`}
                 value={assignee?.id ?? (invalid ? 'unavailable' : '')}
@@ -53,8 +57,9 @@ export function DecisionAssignments({ actions, participants, targets, invited, r
                 }}>
                 <option value="">待分配</option>
                 {invalid && <option disabled value="unavailable">需重新指定</option>}
-                {humans.length > 0 && <optgroup label="仅分配给成员">
-                  {humans.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+                {self && <option value={self.id}>我本人 · {self.display_name}</option>}
+                {humans.some((p) => p !== self) && <optgroup label="分给成员">
+                  {humans.filter((p) => p !== self).map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
                 </optgroup>}
                 {agents.length > 0 && <optgroup label="指定 Agent">
                   {agents.map((p) => <option key={p.id} value={p.id}>
@@ -70,27 +75,29 @@ export function DecisionAssignments({ actions, participants, targets, invited, r
               </button>
             </div>
             {invalid && <span className="field-hint">原负责人不可用，请重新指定或改为待分配。</span>}
-            <div className="field-row">
-              <input className="input" value={a.target_modules.join('，')} aria-label={`分工 ${i + 1} 负责模块`}
-                placeholder="负责模块，用逗号分隔"
-                onChange={(e) => update(i, { target_modules: e.target.value.split(/[,，]/) })} />
-              <input className="input" value={a.expected_output} aria-label={`分工 ${i + 1} 预期产出`}
-                placeholder="预期产出" onChange={(e) => update(i, { expected_output: e.target.value })} />
-            </div>
-            <div className="draft-assignment-footer">
-              <input className="input" value={a.boundary ?? ''} aria-label={`分工 ${i + 1} 改动边界`}
-                placeholder="改动边界，例如仅修改服务端接口"
-                onChange={(e) => update(i, { boundary: e.target.value || null })} />
-              <button
-                type="button"
-                className={`assignment-track-pill${a.track_in_roadmap === false ? ' muted' : ' active'}`}
-                aria-pressed={a.track_in_roadmap !== false}
-                title="决定生成路线图时是否为该项分工独立拆出工单"
-                onClick={() => update(i, { track_in_roadmap: a.track_in_roadmap === false })}
-              >
-                {a.track_in_roadmap === false ? '不建工单' : '纳入路线图'}
-              </button>
-            </div>
+            <details className="assignment-terms">
+              <summary>
+                交付与范围{a.track_in_roadmap === false && ' · 不建工单'}
+                {terms && <span title={terms}> · {terms}</span>}
+              </summary>
+              <div className="assignment-fields">
+                <div className="field-row">
+                  <input className="input" value={a.target_modules.join('，')} aria-label={`分工 ${i + 1} 负责模块`}
+                    placeholder="负责模块，用逗号分隔"
+                    onChange={(e) => update(i, { target_modules: e.target.value.split(/[,，]/) })} />
+                  <input className="input" value={a.expected_output} aria-label={`分工 ${i + 1} 预期产出`}
+                    placeholder="预期产出" onChange={(e) => update(i, { expected_output: e.target.value })} />
+                </div>
+                <input className="input" value={a.boundary ?? ''} aria-label={`分工 ${i + 1} 改动边界`}
+                  placeholder="改动边界，例如仅修改服务端接口"
+                  onChange={(e) => update(i, { boundary: e.target.value || null })} />
+                <label>
+                  <input type="checkbox" checked={a.track_in_roadmap !== false}
+                    onChange={(e) => update(i, { track_in_roadmap: e.target.checked })} />
+                  生成路线图时，为这项分工建议创建工单
+                </label>
+              </div>
+            </details>
           </div>
         );
       })}

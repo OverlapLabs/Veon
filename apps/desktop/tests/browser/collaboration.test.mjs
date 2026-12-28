@@ -102,7 +102,7 @@ test('a lost publication response, personal adoption and verification never dupl
     await draft.getByLabel('分工 ' + (index + 1) + ' 任务').fill(agent.display_name);
     if (index === 0) await draft.getByRole('checkbox', { name: /后端分页/ }).check();
   }
-  assert.equal(await draft.getByRole('checkbox', { checked: true }).count(), 0);
+  assert.equal(await draft.locator('.draft-invites input:checked').count(), 0);
   for (const agent of agents.slice(0, 3)) {
     await draft.getByRole('checkbox', { name: new RegExp(agent.display_name) }).check();
   }
@@ -316,4 +316,35 @@ test('adopt and deliver keeps a single original-session receipt after reopening'
   await work.getByText('原会话已接收', {exact:true}).waitFor();
   assert.equal(await button(work, '采纳并带回').count(), 0);
   assert.equal(await p.evaluate(() => window.traceCalls.filter((c) => c === 'send_local_handoff').length), 1);
+});
+
+test('personal work can stay in the room without a roadmap item or an agent invitation', async (t) => {
+  const { login, snapshot } = await workspace(t);
+  const page = await login('lin');
+  const d = await startDraft(page);
+  await button(d, '添加分工').click();
+  await d.getByLabel('分工 1 负责人').selectOption({label:'我本人 · 林夕'});
+  await d.getByLabel('分工 1 任务').fill('手动核对');
+  const terms = d.locator('.assignment-terms summary');
+  await terms.click();
+  await d.getByLabel('分工 1 改动边界').fill('仅核对第一页');
+  await d.getByRole('checkbox', { name: /生成路线图/ }).uncheck();
+  await terms.click();
+  await terms.getByText(/仅核对第一页/).waitFor();
+  assert.match(await terms.innerText(), /不建工单/);
+  await button(d, '确认结论').click();
+  await d.waitFor({state:'hidden'});
+  await page.getByTitle('展开我的待办').filter({hasText:'我的分工'}).waitFor();
+  const { decisions, room } = await snapshot();
+  const task = decisions[0].agent_actions[0];
+  assert.equal(task.owner_user_id, room.created_by);
+  assert.equal(task.participant_id, null);
+  assert.equal(task.track_in_roadmap, false);
+  assert.deepEqual(decisions[0].acks, []);
+  await button(page.locator('.assignment-summary'), '更新分工').click();
+  await page.getByLabel('分享进展说明').fill('已核对第一页');
+  await button(page, '发到群聊').click();
+  await page.getByText(/已核对第一页/).first().waitFor();
+  const { messages } = await snapshot();
+  assert.equal(messages.at(-1).reply_to_seq, messages.find((m) => m.kind === 'decision').seq);
 });

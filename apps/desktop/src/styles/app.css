@@ -6085,7 +6085,7 @@ button.room-project-trigger.linked:hover {
 .draft-impact { flex: 1 1 180px; margin-right: auto; }
 .draft-assignments { margin-bottom: 8px; }
 .draft-assignee { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) auto; gap: 6px; align-items: center; }
-.draft-fields .workflow-action-card { display: grid; gap: 6px; }
+.draft-fields .workflow-action-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .draft-fields .field-row { gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .draft-fields :is(input, select) { min-width: 0; }
 .draft-invites { margin-top: 12px; }
@@ -7377,39 +7377,17 @@ ul.evidence-list {
 .feedback-preview summary { cursor: pointer; }
 .feedback-preview pre { max-height: 22vh; overflow: auto; white-space: pre-wrap; }
 
-/* Per-Assignment Tracking, Revision Diffs & Roadmap Contract Note */
-.draft-assignment-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.assignment-terms summary {
+  list-style-position: inside;
+  padding: 2px 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-
-.draft-assignment-footer .input {
-  flex: 1;
-  min-width: 0;
-}
-
-.assignment-track-pill {
-  flex-shrink: 0;
-  padding: 4px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 550;
-  border: 1px solid var(--border-subtle);
-  background: var(--fill-0);
-  color: var(--text-secondary);
-  transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
-}
-
-.assignment-track-pill.active {
-  background: var(--accent-primary-soft);
-  border-color: var(--border-accent-subtle);
-  color: var(--accent-primary);
-}
-
-.assignment-track-pill.muted {
-  color: var(--text-muted);
-}
+.assignment-terms[open] summary span { display: none; }
+.assignment-fields { margin-top: 6px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.assignment-fields label { display: flex; gap: 6px; align-items: center; padding: 2px 4px; }
+.assignment-fields input[type="checkbox"] { margin: 0; accent-color: var(--accent-primary); }
 
 .decision-revision-diff ul {
   margin: 6px 0 0;

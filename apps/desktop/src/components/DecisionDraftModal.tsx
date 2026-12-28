@@ -563,7 +563,7 @@ export function DecisionDraftModal({
             />
           </div>
 
-          <DecisionAssignments actions={agentActions} participants={participants}
+          <DecisionAssignments currentUserId={currentUserId} actions={agentActions} participants={participants}
             inferred={inferredSet.has('agent_actions')}
             targets={canConfirm || (canEmergencyOverride && emergencyOpen) ? targets : []}
             invited={invited} reset={inviteReset} onChange={changeAssignments}
