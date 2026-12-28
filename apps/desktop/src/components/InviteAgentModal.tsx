@@ -4,27 +4,31 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  FileCode2,
   Folder,
   GitBranch,
   Plus,
   RefreshCw,
   Search,
-  ShieldAlert,
-  SlidersHorizontal,
-  Trash2,
+  Sparkles,
   X,
+  Zap,
 } from 'lucide-react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   AdapterCliStatus,
   AdapterKind,
-  ContextPacketDraft,
   DiscoveredSession,
+  L0ExtractionMode,
   MountSessionArgs,
   ParticipantSummary,
   SessionAttachMode,
 } from '../types/protocol';
+import {
+  canSubmitInviteItems,
+  readSavedL0ExtractMode,
+  saveL0ExtractMode,
+  splitNonEmptyLines,
+} from '../utils/l0Draft';
 import {
   extractProjectName,
   formatRelativeTime,
@@ -36,34 +40,8 @@ import {
   suggestAgentMentionName,
 } from '../utils/sessionTree';
 import { AdapterCliConfigBox } from './AdapterCliConfigBox';
-import { Avatar, adapterLabel } from './Avatar';
-
-interface SelectedInviteItem {
-  key: string;
-  session: DiscoveredSession;
-  displayName: string;
-  attachMode: SessionAttachMode;
-  workspaceRoot: string;
-  roleTag: string;
-  goal: string;
-  summary: string;
-  findingsText: string;
-  contracts: string[];
-  rejectedOptions: string[];
-  openQuestions: string[];
-  assumptions: string[];
-  branchName: string;
-  repoIdentifier: string | null;
-  headCommit: string | null;
-  dirtyFiles: string[];
-  sourceSessionUpdatedAt: string | null;
-  allFiles: string[];
-  selectedFiles: string[];
-  redactions: ContextPacketDraft['redactions'];
-  extractStatus: 'loading' | 'ready' | 'error';
-  extractError: string | null;
-  expanded: boolean;
-}
+import { Avatar } from './Avatar';
+import { InviteSelectedCard, type SelectedInviteItem } from './InviteSelectedCard';
 
 interface InviteAgentModalProps {
   roomId: string;
@@ -109,6 +87,14 @@ export function InviteAgentModal({
   const [collapsedMatches, setCollapsedMatches] = useState<Record<string, boolean>>({});
   const searchInput = useRef<HTMLInputElement>(null);
   const tree = useRef<HTMLDivElement>(null);
+  const extractRequestIds = useRef<Map<string, number>>(new Map());
+  const nextExtractId = useRef(1);
+  const [savedModePref, setSavedModePref] = useState<L0ExtractionMode | null>(() =>
+    readSavedL0ExtractMode(),
+  );
+  const [extractMode, setExtractMode] = useState<L0ExtractionMode>(
+    () => readSavedL0ExtractMode() ?? 'quick',
+  );
   const [selected, setSelected] = useState<SelectedInviteItem[]>([]);
   const [manualMode, setManualMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -184,17 +170,32 @@ export function InviteAgentModal({
     [relevantCliStatuses],
   );
 
-  const loadSessionDraft = (key: string, session: DiscoveredSession) => {
+  const loadSessionDraft = (
+    key: string,
+    session: DiscoveredSession,
+    mode: L0ExtractionMode = extractMode,
+    forceRefresh = false,
+  ) => {
+    const reqId = nextExtractId.current++;
+    extractRequestIds.current.set(key, reqId);
     setSelected((prev) =>
       prev.map((item) =>
         item.key === key
-          ? { ...item, extractStatus: 'loading', extractError: null }
+          ? {
+              ...item,
+              requestedMode: mode,
+              extractStatus: 'loading',
+              extractError: null,
+            }
           : item,
       ),
     );
+    const options =
+      mode === 'quick' && !forceRefresh ? undefined : { mode, forceRefresh };
     void veonClient
-      .extractL0Draft(session.adapter_kind, session.session_id)
+      .extractL0Draft(session.adapter_kind, session.session_id, options)
       .then((draft) => {
+        if (extractRequestIds.current.get(key) !== reqId) return;
         const safeFallback = safeSessionGoalFallback(session);
         const resolvedGoal = (draft.goal ?? '').trim() || safeFallback;
         const resolvedSummary = (draft.summary ?? '').trim() || resolvedGoal;
@@ -206,18 +207,22 @@ export function InviteAgentModal({
                   goal: resolvedGoal,
                   summary: resolvedSummary,
                   findingsText: (draft.findings ?? []).join('\n'),
-                  contracts: draft.contracts ?? [],
-                  rejectedOptions: draft.rejected_options ?? [],
-                  openQuestions: draft.open_questions ?? [],
-                  assumptions: draft.assumptions ?? [],
+                  contractsText: (draft.contracts ?? []).join('\n'),
+                  rejectedOptionsText: (draft.rejected_options ?? []).join('\n'),
+                  openQuestionsText: (draft.open_questions ?? []).join('\n'),
+                  assumptionsText: (draft.assumptions ?? []).join('\n'),
                   branchName: draft.branch_name ?? item.branchName,
                   repoIdentifier: draft.repo_identifier ?? null,
                   headCommit: draft.head_commit ?? null,
                   dirtyFiles: draft.dirty_files ?? [],
-                  sourceSessionUpdatedAt: draft.source_session_updated_at ?? item.session.updated_at ?? null,
+                  sourceSessionUpdatedAt:
+                    draft.source_session_updated_at ?? item.session.updated_at ?? null,
                   allFiles: draft.files ?? [],
                   selectedFiles: draft.files ?? [],
                   redactions: draft.redactions ?? [],
+                  summarySource:
+                    draft.summary_source ??
+                    (mode === 'agent_summary' ? 'agent_self_summary' : 'rule_based'),
                   extractStatus: 'ready',
                   extractError: null,
                   expanded: (draft.redactions?.length ?? 0) > 0 ? true : item.expanded,
@@ -227,6 +232,7 @@ export function InviteAgentModal({
         );
       })
       .catch((err: unknown) => {
+        if (extractRequestIds.current.get(key) !== reqId) return;
         const message = err instanceof Error ? err.message : String(err);
         setSelected((prev) =>
           prev.map((item) =>
@@ -236,10 +242,10 @@ export function InviteAgentModal({
                   goal: '',
                   summary: '',
                   findingsText: '',
-                  contracts: [],
-                  rejectedOptions: [],
-                  openQuestions: [],
-                  assumptions: [],
+                  contractsText: '',
+                  rejectedOptionsText: '',
+                  openQuestionsText: '',
+                  assumptionsText: '',
                   allFiles: [],
                   selectedFiles: [],
                   redactions: [],
@@ -251,6 +257,27 @@ export function InviteAgentModal({
           ),
         );
       });
+  };
+
+  const handleSelectExtractMode = (mode: L0ExtractionMode) => {
+    setExtractMode(mode);
+    setSavedModePref(mode);
+    saveL0ExtractMode(mode);
+    if (mode === 'agent_summary') {
+      for (const item of selected) {
+        if (
+          item.extractStatus !== 'loading' &&
+          item.summarySource === 'rule_based'
+        ) {
+          loadSessionDraft(item.key, item.session, 'agent_summary');
+        }
+      }
+    }
+  };
+
+  const handleCancelSummary = (key: string, session: DiscoveredSession) => {
+    // Invalidate the in-flight agent_summary request and fall back to fast scrubbed extraction.
+    loadSessionDraft(key, session, 'quick');
   };
 
   const addSessionToSelection = (session: DiscoveredSession) => {
@@ -269,10 +296,10 @@ export function InviteAgentModal({
       goal: '',
       summary: '',
       findingsText: '',
-      contracts: [],
-      rejectedOptions: [],
-      openQuestions: [],
-      assumptions: [],
+      contractsText: '',
+      rejectedOptionsText: '',
+      openQuestionsText: '',
+      assumptionsText: '',
       branchName: session.git_branch ?? '',
       repoIdentifier: null,
       headCommit: null,
@@ -281,13 +308,15 @@ export function InviteAgentModal({
       allFiles: [],
       selectedFiles: [],
       redactions: [],
+      summarySource: 'rule_based',
+      requestedMode: extractMode,
       extractStatus: 'loading',
       extractError: null,
       expanded: false,
     };
 
     setSelected((prev) => [...prev, initialItem]);
-    loadSessionDraft(key, session);
+    loadSessionDraft(key, session, extractMode);
   };
 
   const preselectedKey = useRef<string | null>(null);
@@ -434,14 +463,11 @@ export function InviteAgentModal({
         role_tag: item.roleTag.trim() || null,
         summary: item.summary.trim(),
         goal: item.goal.trim(),
-        findings: item.findingsText
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean),
-        contracts: item.contracts,
-        rejected_options: item.rejectedOptions,
-        open_questions: item.openQuestions,
-        assumptions: item.assumptions,
+        findings: splitNonEmptyLines(item.findingsText),
+        contracts: splitNonEmptyLines(item.contractsText),
+        rejected_options: splitNonEmptyLines(item.rejectedOptionsText),
+        open_questions: splitNonEmptyLines(item.openQuestionsText),
+        assumptions: splitNonEmptyLines(item.assumptionsText),
         files: item.selectedFiles,
         branch_name: item.branchName.trim() || null,
         repo_identifier: item.repoIdentifier,
@@ -789,12 +815,45 @@ export function InviteAgentModal({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={() => setSelected([])}
+                    onClick={() => {
+                      extractRequestIds.current.clear();
+                      setSelected([]);
+                    }}
                   >
                     清空
                   </button>
                 )}
               </div>
+
+              <div className="l0-mode-bar" role="radiogroup" aria-label="L0 上下文生成方式">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={extractMode === 'quick'}
+                  className={`l0-mode-pill${extractMode === 'quick' ? ' active' : ''}`}
+                  onClick={() => handleSelectExtractMode('quick')}
+                  title="零 Token，从本地元数据与 Git 状态快速生成脱敏摘要"
+                >
+                  <Zap size={12} />
+                  <span>快速接入</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={extractMode === 'agent_summary'}
+                  className={`l0-mode-pill${extractMode === 'agent_summary' ? ' active' : ''}`}
+                  onClick={() => handleSelectExtractMode('agent_summary')}
+                  title="通过原会话临时只读分叉自总结完整进展、契约、已排除方案与待讨论问题"
+                >
+                  <Sparkles size={12} />
+                  <span>智能总结（推荐）</span>
+                </button>
+              </div>
+              {savedModePref === null && (
+                <div className="l0-mode-hint">
+                  首次使用默认零 Token 快速接入；选择后将记住偏好。
+                </div>
+              )}
 
               <div className="picker-selected-scroll">
                 {isTauriRuntime() && visibleCliStatuses.length > 0 && (
@@ -816,172 +875,17 @@ export function InviteAgentModal({
                   </div>
                 ) : (
                   selected.map((item) => (
-                    <div key={item.key} className="selected-card">
-                      <div className="selected-card-top">
-                        <Avatar
-                          name={adapterLabel(item.session.adapter_kind)}
-                          kind="agent"
-                          adapterKind={item.session.adapter_kind}
-                          size={24}
-                          round
-                        />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <input
-                            className="inline-name-input"
-                            value={item.displayName}
-                            onChange={(e) => updateSelected(item.key, { displayName: e.target.value })}
-                            title="群内 @ 提及名称（可修改）"
-                            aria-label="群内 @ 名称"
-                          />
-                          <div className="selected-card-sub">
-                            {adapterLabel(item.session.adapter_kind)} ·{' '}
-                            {extractProjectName(item.session.workspace_path)}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="icon-btn selected-card-remove"
-                          onClick={() =>
-                            setSelected((prev) => prev.filter((x) => x.key !== item.key))
-                          }
-                          title="移除"
-                          aria-label={`移除 ${item.displayName}`}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-
-                      <div className="selected-card-controls">
-                        {item.session.adapter_kind === 'antigravity' &&
-                        item.session.surface === 'gui' ? (
-                          <span
-                            className="role-tag"
-                            title="Antigravity GUI 与 agy 使用独立会话库，群聊只读，不会修改原 GUI 会话"
-                          >
-                            只读讨论副本
-                          </span>
-                        ) : (
-                          <select
-                            className="mini-select"
-                            aria-label={`${item.displayName} 接入方式`}
-                            value={item.attachMode}
-                            onChange={(e) =>
-                              updateSelected(item.key, {
-                                attachMode: e.target.value as SessionAttachMode,
-                              })
-                            }
-                          >
-                            {item.session.supported_attach_modes.includes('fork_new_session') && (
-                              <option value="fork_new_session">Fork 新会话</option>
-                            )}
-                            {item.session.supported_attach_modes.includes('continue_in_place') && (
-                              <option value="continue_in_place">原地继续</option>
-                            )}
-                          </select>
-                        )}
-
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm selected-l0-toggle"
-                          aria-expanded={item.expanded}
-                          disabled={item.extractStatus !== 'ready'}
-                          onClick={() => updateSelected(item.key, { expanded: !item.expanded })}
-                        >
-                          <SlidersHorizontal size={12} />
-                          <span>{item.expanded ? '收起' : 'L0'}</span>
-                        </button>
-                      </div>
-
-                      {item.extractStatus === 'loading' ? (
-                        <div className="l0-mini-status">正在提取并脱敏 L0 上下文...</div>
-                      ) : item.extractStatus === 'error' ? (
-                        <div className="l0-mini-error">
-                          <div className="l0-mini-error-msg">
-                            <AlertTriangle size={12} />
-                            <span>提取失败：{item.extractError}</span>
-                          </div>
-                          <div className="l0-mini-error-actions">
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => loadSessionDraft(item.key, item.session)}
-                            >
-                              重试提取
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() =>
-                                updateSelected(item.key, {
-                                  extractStatus: 'ready',
-                                  extractError: null,
-                                  goal: safeSessionGoalFallback(item.session),
-                                  summary: '',
-                                  expanded: true,
-                                })
-                              }
-                            >
-                              手动填写摘要
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          {item.redactions.length > 0 && (
-                            <div className="l0-mini-alert">
-                              <ShieldAlert size={12} />
-                              <span>已脱敏 {item.redactions.length} 处</span>
-                            </div>
-                          )}
-                          {!item.expanded ? (
-                            <div className="l0-mini-preview" title={item.summary}>
-                              {item.summary}
-                            </div>
-                          ) : (
-                            <div className="l0-inline-editor">
-                              <input
-                                className="input"
-                                value={item.goal}
-                                onChange={(e) => updateSelected(item.key, { goal: e.target.value })}
-                                placeholder="目标（Goal）"
-                              />
-                              <textarea
-                                className="textarea"
-                                value={item.summary}
-                                onChange={(e) =>
-                                  updateSelected(item.key, { summary: e.target.value })
-                                }
-                                placeholder="分享到群里的 L0 摘要"
-                              />
-                              {item.allFiles.length > 0 && (
-                                <div className="file-toggle-grid">
-                                  {item.allFiles.map((file) => {
-                                    const on = item.selectedFiles.includes(file);
-                                    return (
-                                      <button
-                                        key={file}
-                                        type="button"
-                                        className={`file-toggle${on ? ' selected' : ''}`}
-                                        onClick={() =>
-                                          updateSelected(item.key, {
-                                            selectedFiles: on
-                                              ? item.selectedFiles.filter((f) => f !== file)
-                                              : [...item.selectedFiles, file],
-                                          })
-                                        }
-                                      >
-                                        <FileCode2 size={10} />
-                                        <span>{file}</span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
+                    <InviteSelectedCard
+                      key={item.key}
+                      item={item}
+                      onUpdate={updateSelected}
+                      onRemove={(key) => {
+                        extractRequestIds.current.delete(key);
+                        setSelected((prev) => prev.filter((x) => x.key !== key));
+                      }}
+                      onExtract={loadSessionDraft}
+                      onCancelSummary={handleCancelSummary}
+                    />
                   ))
                 )}
               </div>
@@ -1018,14 +922,7 @@ export function InviteAgentModal({
               disabled={
                 submitting ||
                 missingRequiredClis.length > 0 ||
-                (!manualMode &&
-                  (selected.length === 0 ||
-                    selected.some(
-                      (item) =>
-                        item.extractStatus !== 'ready' ||
-                        !item.goal.trim() ||
-                        !item.summary.trim(),
-                    )))
+                (!manualMode && !canSubmitInviteItems(selected))
               }
             >
               {submitting ? '邀请中...' : manualMode ? '邀请' : `邀请 (${selected.length})`}

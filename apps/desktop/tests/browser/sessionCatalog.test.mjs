@@ -103,3 +103,73 @@ test('the mention shortcut keeps the search when browsing beyond four suggestion
   await button(picker, '取消').click();
   assert.equal(await message.inputValue(), '@服务端');
 });
+
+test('smart L0 summary toggles mode, blocks invite on extraction failure without leaking preview, and falls back cleanly', async (t) => {
+  const { login } = await workspace(t);
+  const page = await login('lin');
+  await page.evaluate(() => {
+    const sessions = [
+      {
+        adapter_kind: 'codex',
+        session_id: 'smart-1',
+        workspace_path: '/work/Server',
+        title: '分页接口对齐',
+        name: '分页接口对齐',
+        preview: 'SECRET_PREVIEW_NEVER_LEAK sk-proj-secret12345678901234567890',
+        surface: 'cli',
+        updated_at: new Date(Date.UTC(2026, 11, 1)).toISOString(),
+        supported_attach_modes: ['fork_new_session'],
+        recommended_attach_mode: 'fork_new_session',
+      },
+    ];
+    window.extractCalls = [];
+    window.__TAURI_INTERNALS__ = {
+      async invoke(command, args) {
+        if (command === 'discover_local_sessions') return sessions;
+        if (command === 'get_adapter_cli_statuses') return [];
+        if (command === 'extract_l0_draft') {
+          window.extractCalls.push(args);
+          if (args.mode === 'agent_summary') {
+            throw new Error('mock CLI timeout');
+          }
+          return {
+            session_id: 'smart-1',
+            goal: '对齐游标分页接口',
+            summary: '已完成游标分页后端接口，等待确认末页约定',
+            findings: ['游标索引已就绪'],
+            contracts: ['GET /feed -> { next_cursor }'],
+            rejected_options: ['Offset 分页 — 插入重复'],
+            open_questions: ['末页 next_cursor 返回 null 吗？'],
+            assumptions: [],
+            files: ['src/feed.rs'],
+            tool_name: 'codex',
+            branch_name: 'feat/cursor',
+            summary_source: 'rule_based',
+            redactions: [],
+          };
+        }
+        throw new Error('Unexpected local command ' + command);
+      },
+    };
+  });
+
+  await button(page, '接入 Agent').first().click();
+  const picker = page.getByRole('dialog');
+  await picker.getByRole('radio', { name: /智能总结/ }).click();
+  await picker.getByText('分页接口对齐', { exact: true }).click();
+  await picker.getByText(/智能总结失败：mock CLI timeout/).waitFor();
+  assert.equal(await picker.getByText(/SECRET_PREVIEW_NEVER_LEAK/).count(), 0);
+  const submitBtn = picker.locator('button[type="submit"]');
+  assert.equal(await submitBtn.isDisabled(), true);
+
+  await button(picker, '改用快速摘要').click();
+  await picker.getByText('已完成游标分页后端接口，等待确认末页约定').waitFor();
+  assert.equal(await submitBtn.isDisabled(), false);
+
+  await button(picker, '查看详情').click();
+  assert.equal(await picker.getByPlaceholder(/Offset 分页/).inputValue(), 'Offset 分页 — 插入重复');
+  assert.deepEqual(await page.evaluate(() => window.extractCalls), [
+    { adapterKind: 'codex', sessionId: 'smart-1', mode: 'agent_summary' },
+    { adapterKind: 'codex', sessionId: 'smart-1' },
+  ]);
+});
