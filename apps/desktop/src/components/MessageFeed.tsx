@@ -43,7 +43,7 @@ import { formatBytes } from '../utils/imageAttachment';
 import { AttachmentImage, useAttachmentUrl } from './AttachmentImage';
 import { findDecisionForMessage, latestRevision, messageMatchesAgent } from '../utils/decisionMessage';
 import { decisionAgentName } from '../utils/decisionAgent';
-import { pendingHandoffs } from '../utils/pendingHandoffs';
+import type { RoomAttention } from './AttentionList';
 import { handoffSignoffs } from '../utils/handoffSignoffs';
 import { PinnedSignals } from './PinnedSignals';
 import { activePin, currentQueue, draftHistory, latestBoundary, roomHistory } from '../utils/round';
@@ -60,6 +60,8 @@ import {
 import { MarkdownMessage } from './MarkdownMessage';
 import { TurnActivity, turnKey } from './TurnActivity';
 import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
+import { AssignmentSummary } from './AssignmentSummary';
+import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import { feedPosition, followBehavior } from '../utils/feedScroll';
 import { useFeedRead } from './useFeedRead';
 
@@ -84,13 +86,15 @@ interface MessageFeedProps {
   onSelectAgent: (agentId: string | null) => void;
   onInspectContext: () => void;
   onRetryL0Summary?: (agent: ParticipantSummary) => void;
-  onInspectDecisions: (id?: string) => void;
+  onInspectDecisions: (id?: string, review?: boolean, participantId?: string) => void;
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary, message?: RoomMessage) => void;
   onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
   onTake: (messages: RoomMessage[], onDone?: () => void) => void;
   onSelectDecisionSource: (messages: RoomMessage[]) => void;
+  attention: RoomAttention;
+  onOpenFeedback: (seed: ExecutionFeedbackSeed) => void;
   onResolveCheckpoint?: (checkpointId: string) => Promise<void>;
   onStopTurn: (target?: StopTurnTarget) => Promise<void>;
   onDismissPreservedTurn: (turnRunId: string) => void;
@@ -220,6 +224,8 @@ export function MessageFeed({
   onTake,
   onSummary,
   onSelectDecisionSource,
+  attention,
+  onOpenFeedback,
   onResolveCheckpoint,
   onStopTurn,
   onDismissPreservedTurn,
@@ -882,12 +888,10 @@ export function MessageFeed({
     return () => observer.disconnect();
   }, []);
 
-  const handoffs = useMemo(
-    () => pendingHandoffs(room, decisions, participants, currentUserId),
-    [room, decisions, participants, currentUserId],
-  );
+  const pendingReplies = useMemo(() => new Set(attention.items.flatMap((item) =>
+    item.message ? [item.message.id] : [])), [attention.items]);
   const hasWorkingFloat = !selectedIds && (
-    streamingTurns.length > 0 || allQueuedTurns.length > 0 || handoffs.length > 0
+    streamingTurns.length > 0 || allQueuedTurns.length > 0 || attention.items.length > 0
   );
   // Revealing a sealed round is a reading action, not a new incoming message.
   const lastVisibleMessage = history.current.at(-1);
@@ -1289,7 +1293,7 @@ export function MessageFeed({
     const hasText = msg.content.trim().length > 0;
     const attachments = msg.attachments ?? [];
     const hasAttachments = attachments.length > 0;
-    const showReplyAgentBtn = Boolean(mentionsCurrentUser && isAgent && sender);
+    const pendingReply = mentionsCurrentUser && pendingReplies.has(msg.id);
     const selectable = msg.kind === 'chat' && hasText && !msg.is_interrupted;
     const choosing = selectable && selectedIds !== null;
     const useAgentReplyCard = isAgent && msg.kind === 'chat' && !msg.is_interrupted && hasText;
@@ -1303,7 +1307,7 @@ export function MessageFeed({
             toggleMessage(msg.id);
           }
         } : undefined}
-        className={`msg-row${choosing ? ' choosing' : ''}${selectedIds?.has(msg.id) ? ' chosen' : ''}${isAnchored ? ' anchored-reply-row' : ''}${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
+        className={`msg-row${choosing ? ' choosing' : ''}${selectedIds?.has(msg.id) ? ' chosen' : ''}${isAnchored ? ' anchored-reply-row' : ''}${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${pendingReply ? ' mentions-current-user' : ''}`}
       >
         {choosing ? (
           <label className="message-check">
@@ -1331,7 +1335,7 @@ export function MessageFeed({
                 <span className="role-tag">{adapterLabel(sender.adapter_kind)}</span>
               )}
               {sender?.role_tag && <span className="role-tag">{sender.role_tag}</span>}
-              {mentionsCurrentUser && <span className="mention-you-badge">提到你</span>}
+              {pendingReply && <span className="mention-you-badge">提到你</span>}
               <time className="msg-time">{formatShortTime(msg.created_at)}</time>
             </div>
           )}
@@ -1365,6 +1369,10 @@ export function MessageFeed({
                 <div className="msg-text" style={{ fontWeight: 500 }}>
                   <MarkdownMessage text={msg.content} participantNames={participantNames} />
                 </div>
+              )}
+              {linkedDecision?.status === 'confirmed' && !successor && !isArchived && (
+                <AssignmentSummary snapshot={snapshot} decision={linkedDecision} currentUserId={currentUserId}
+                  onInspect={onInspectDecisions} onFeedback={onOpenFeedback} />
               )}
             </div>
           ) : useAgentReplyCard ? (
@@ -1436,7 +1444,7 @@ export function MessageFeed({
           )}
           {selectable && !selectedIds && (
             <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
-              onReply={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender, msg) : undefined}
+              onReply={!isArchived && mentionsCurrentUser && sender ? () => onReplyToAgent(sender, msg) : undefined}
               onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
           )}
         </div>
@@ -1729,8 +1737,7 @@ export function MessageFeed({
               key={room.id}
               streaming={streamingTurns}
               queued={allQueuedTurns}
-              handoffs={handoffs}
-              onInspectDecision={onInspectDecisions}
+              attention={attention}
               participants={participants}
               selectedAgentId={selectedAgentId}
               stoppingKeys={stoppingKeys}

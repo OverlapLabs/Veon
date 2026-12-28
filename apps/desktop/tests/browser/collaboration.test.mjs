@@ -127,13 +127,13 @@ test('a lost publication response, personal adoption and verification never dupl
   assert.equal(checkpoints.length, 1);
   assert.deepEqual(new Set(decisions[0].acks.map((a) => a.participant_id)), new Set(agents.slice(0, 3).map((p) => p.id)));
 
-  const pill = (p) => p.getByRole('button', { name: /待签收的决策/ });
+  const pill = (p) => p.getByTitle('展开我的待办');
   const card = (p) => p.locator('#decision-' + decisions[0].id);
   const work = (p) => p.getByRole('region', { name: '我的分工' });
   for (const p of [author, peer]) {
-    assert.equal(await pill(p).innerText(), '1 条决策待你签收');
+    assert.equal(await pill(p).innerText(), '待签收');
     await pill(p).click();
-    await p.locator('.activity-handoffs button').filter({ hasText: '分页约定' }).click();
+    await p.locator('.activity-inbox-main').filter({ hasText: '分页约定' }).click();
     await work(p).waitFor();
   }
   await author.getByLabel('选择我的分工').selectOption(agents[1].id);
@@ -180,8 +180,8 @@ test('a reviewer can recover a lost signature without saving over the author', a
 
   const decision = (await snapshot()).decisions[0];
   const card = (p) => p.locator('#decision-' + decision.id);
-  await card(peer).getByRole('button', { expanded: false }).first().click();
-  await button(card(peer), '审阅草案').click();
+  await peer.getByTitle('展开我的待办').click();
+  await peer.locator('.activity-inbox-main').filter({ hasText: '等你会签' }).click();
   const review = peer.getByRole('dialog');
   const writes = [];
   for (const page of [author, peer]) {
@@ -245,8 +245,8 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
   const decision = async () => (await snapshot()).decisions[0];
   assert.equal((await decision()).evidences[0].assignment_id, api.id);
   assert.equal((await decision()).verification_status, 'pending');
-  await button(a.locator('.feishu-decision-card'), '详情').click();
-  await button(a, '验收分工').click();
+  await a.getByTitle('展开我的待办').click();
+  await a.locator('.activity-inbox-main').filter({ hasText: '待验收' }).click();
   const scope = a.getByLabel('验收分工范围');
   assert.equal(await scope.inputValue(), api.id);
   await scope.selectOption(web.id);

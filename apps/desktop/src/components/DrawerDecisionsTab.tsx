@@ -36,7 +36,7 @@ import { formatShortTime } from './Avatar';
 
 interface DrawerDecisionsTabProps {
   snapshot: RoomSnapshotPayload;
-  focus: { id: string } | null;
+  focus: { id: string; review?: boolean; participantId?: string } | null;
   onFocusDecision: (id: string) => void;
   currentUserId: string;
   deviceId: string;
@@ -76,7 +76,9 @@ export function DrawerDecisionsTab({
   const [expandedId, setExpandedId] = useState<string | null>(() =>
     focus?.id ?? [...decisions].reverse().find((d) => d.status !== 'superseded')?.id ?? null);
   useEffect(() => {
-    if (focus) setExpandedId(focus.id);
+    if (!focus) return;
+    setExpandedId(focus.id);
+    if (focus.review) setVerifyingIds((ids) => ids.includes(focus.id) ? ids : [...ids, focus.id]);
   }, [focus]);
 
   const [moreId, setMoreId] = useState<string | null>(null);
@@ -281,7 +283,7 @@ export function DrawerDecisionsTab({
                   </details>
                 )}
 
-                <HandoffReceipts deviceId={deviceId} decision={d} mine={mine} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
+                <HandoffReceipts focus={focus?.id === d.id ? focus : null} deviceId={deviceId} decision={d} mine={mine} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
                   busyKey={busyKey} setBusyKey={setBusyKey} onTakeDecision={onTakeDecision}
                   onOpenFeedback={onOpenFeedback}
                   onDecisionSaved={onDecisionSaved} onRefresh={onRefresh} onToast={onToast} />

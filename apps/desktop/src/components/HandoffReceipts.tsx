@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   Copy,
@@ -47,6 +47,7 @@ interface Props {
   mine: ReturnType<typeof personalHandoffs>;
   currentUserId: string;
   deviceId: string;
+  focus: { participantId?: string } | null;
   busyKey: string | null;
   setBusyKey: (key: string | null) => void;
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
@@ -63,6 +64,9 @@ export function HandoffReceipts(props: Props) {
   const answer = useHandoffAnswer(props);
   const { room, participants } = snapshot;
   const [selectedId, setSelectedId] = useState('');
+  useEffect(() => {
+    if (props.focus?.participantId && !answer.pending) setSelectedId(props.focus.participantId);
+  }, [props.focus]);
   const selected = mine.find((choice) => choice.id === selectedId) ?? mine[0];
   const desktop = isTauriRuntime();
   const participantById = new Map(participants.map((p) => [p.id, p]));

@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { button, workspace } from './workspace.mjs';
+
+// A disposable bridge drives the real room actor without launching a local tool.
+async function discussion(t) {
+  const { api, apiUrl, path, snapshot, login } = await workspace(t);
+  const room_id = path.split('/').at(-1);
+  const device_id = crypto.randomUUID();
+  const agent = await api('lin', path + '/participants', {
+    display_name: '前端', adapter_kind: 'codex', device_id, capability_mode: 'active', status: 'live',
+  });
+  await api('lin', path + '/context', { participant_id: agent.id, summary: '使用 cursor', goal: '确认分页协议' });
+  const ws = new WebSocket(apiUrl.replace('http:', 'ws:') + '/ws');
+  t.after(() => ws.close());
+  const turns = [];
+  ws.onmessage = ({ data }) => {
+    const event = JSON.parse(data);
+    if (event.type === 'turn_start') turns.push(event.payload);
+  };
+  const send = (type, payload) => ws.send(JSON.stringify({ v: 1, id: crypto.randomUUID(), type, payload }));
+  await once(ws, 'open');
+  send('hello', { token: 'dev:lin:林夕', device_id, hostname: 'test', os: 'macos', capabilities: ['client', 'bridge'] });
+  await once(ws, 'message');
+  send('room_subscribe', { room_id, last_seq: null });
+  await once(ws, 'message');
+  const page = await login('zhou');
+  const input = page.getByLabel('群聊消息', { exact: true });
+  const ask = async () => {
+    await input.fill('@前端 请检查接口。');
+    await input.press('Control+Enter');
+    for (let i = 0; i < 100 && !turns.length; i++) await wait(50);
+    const turn = turns.shift();
+    assert.ok(turn);
+    return (content) => send('turn_done', {
+      room_id, turn_run_id: turn.turn_run_id, participant_id: agent.id, content, referenced_files: [], mentions: [],
+    });
+  };
+  return { page, input, ask, snapshot };
+}
+
+test('transfer quotes only the source, preserves the draft and never wakes the sender', async (t) => {
+  const { page, input, ask, snapshot } = await discussion(t);
+  await page.setViewportSize({ width: 710, height: 510 });
+  const finish = await ask();
+  finish('@周明 末页返回 null 可以吗？');
+  await page.getByText('提到你', { exact: true }).waitFor();
+  await input.fill('只写了一半的草稿');
+  const pill = page.getByTitle('展开我的待办');
+  await pill.click();
+  await button(page, '转交给成员').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await input.inputValue(), '只写了一半的草稿');
+  await pill.click();
+  await button(page, '转交给成员').click();
+  await button(page, '发到群聊').click();
+  await pill.waitFor({ state: 'detached' });
+  await page.getByText(/请协助确认消息/).first().waitFor();
+  assert.equal(await input.inputValue(), '只写了一半的草稿');
+  const state = await snapshot();
+  const [question, transfer] = state.messages.slice(-2);
+  assert.equal(transfer.reply_to_seq, question.seq);
+  assert.deepEqual(transfer.mentions, [state.participants.find((p) => p.display_name === '林夕').id]);
+  assert.doesNotMatch(transfer.content, /@前端|@周明|草稿/);
+  assert.equal(state.active_turn, null);
+});
+
+test('narrow rooms combine progress and questions, a reply resolves just its source', async (t) => {
+  const { page, input, ask, snapshot } = await discussion(t);
+  await page.setViewportSize({ width: 688, height: 520 });
+  const first = await ask();
+  first('@周明 需要兼容旧版吗？');
+  const pill = page.getByTitle('展开我的待办');
+  await pill.waitFor();
+  const second = await ask();
+  const merged = page.getByTitle('展开讨论进度与待办');
+  await merged.click();
+  assert.equal(await page.locator('.turn-activity-pill').count(), 1);
+  await page.keyboard.press('Escape');
+  second('@周明 末页如何处理？');
+  await pill.filter({hasText:'等你回答 · 2'}).waitFor();
+  await input.fill('先同步计划');
+  await button(page, '更多发送方式').click();
+  await button(page, '仅发送').click();
+  await pill.click();
+  await page.locator('.activity-inbox-main').filter({ hasText: '兼容旧版' }).click();
+  await page.locator('.composer-reply-banner').waitFor();
+  await input.press('End');
+  await page.keyboard.insertText('兼容。');
+  await input.press('Control+Enter');
+  await page.getByTitle('展开讨论进度与待办').click();
+  const remaining = page.locator('.activity-inbox-main');
+  await remaining.filter({hasText:'末页如何处理'}).waitFor();
+  assert.equal(await remaining.count(), 1);
+  const { messages } = await snapshot();
+  assert.equal(messages.at(-1).reply_to_seq, messages.find((m) => m.content.includes('兼容旧版')).seq);
+});

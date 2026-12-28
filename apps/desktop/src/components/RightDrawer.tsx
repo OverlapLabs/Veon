@@ -47,7 +47,7 @@ interface RightDrawerProps {
   currentUserId: string;
   decisionAgent: DecisionAgent;
   tab: DrawerTab;
-  decisionFocus: { id: string } | null;
+  decisionFocus: { id: string; review?: boolean; participantId?: string } | null;
   onFocusDecision: (id: string) => void;
   selectedAgentId: string | null;
   stalenessByParticipant: Record<string, ContextStalenessReport>;
@@ -156,8 +156,10 @@ export function RightDrawer({
       if (currentEl) {
         const card = targetId && document.getElementById(`decision-${targetId}`);
         if (card) {
-          card.querySelector<HTMLButtonElement>('.decision-disclosure')?.focus({ preventScroll: true });
-          card.scrollIntoView({ block: 'start' });
+          const review = decisionFocus?.review && card.querySelector<HTMLElement>('.inline-verify-box');
+          const target = review || card;
+          target.querySelector<HTMLElement>(review ? 'select' : '.decision-disclosure')?.focus({ preventScroll: true });
+          target.scrollIntoView({ block: 'start' });
         } else currentEl.scrollTop = targetTop;
       }
       restoringScrollRef.current = false;

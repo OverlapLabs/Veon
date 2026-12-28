@@ -98,7 +98,7 @@ export function DecisionAssignments({ actions, participants, targets, invited, r
         <div className="draft-invites">
           <span>邀请接收分工</span>
           {reset && <span className="field-hint" role="status">分工已变更，已清空邀请。需要交接时请重新勾选。</span>}
-          <span className="field-hint">每人只需签收一次。信任本群的设备会尝试自动接收。</span>
+          <span className="field-hint">不勾选也会通知负责人。勾选后，受信任的设备会尝试自动接收。</span>
           <div>
             {targets.map((p) => (
               <label key={p.id}>

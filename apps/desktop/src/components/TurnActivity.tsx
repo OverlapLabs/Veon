@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, ChevronUp, Clock, Inbox, LoaderCircle, Square, X } from 'lucide-react';
 import type { ParticipantSummary, QueuedAgentTurn, StreamingTurnState } from '../types/protocol';
-import type { PendingHandoff } from '../utils/pendingHandoffs';
+import { attentionSummary } from '../utils/attention';
+import { AttentionList, type RoomAttention } from './AttentionList';
 import { useDisclosure } from '../utils/useDisclosure';
 import { Avatar, ownerNameForParticipant } from './Avatar';
 
@@ -11,8 +12,7 @@ interface TurnActivityProps {
   streaming: StreamingTurnState[];
   queued: QueuedAgentTurn[];
   participants: ParticipantSummary[];
-  handoffs: PendingHandoff[];
-  onInspectDecision: (decisionId: string) => void;
+  attention: RoomAttention;
   selectedAgentId: string | null;
   stoppingKeys: Record<string, boolean>;
   onStop: (turn: Turn) => void;
@@ -58,34 +58,6 @@ function ActivityPill({ title, icon, summary, children }: ActivityPillProps) {
   );
 }
 
-function HandoffList({ items, onSelect }: {
-  items: PendingHandoff[];
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <>
-      <header>
-        <strong>待签收的决策</strong>
-        <span>查看决策详情</span>
-      </header>
-      <ul className="activity-handoffs">
-        {items.map((item) => (
-          <li key={item.decisionId}>
-            <button type="button" onClick={() => onSelect(item.decisionId)}>
-              <span>
-                <strong title={item.title}>{item.title}</strong>
-                <span title={item.agents.join('、')}>v{item.version} · {item.agents.join('、')}</span>
-              </span>
-              <small>{item.count} 项分工</small>
-              <ArrowUpRight size={15} aria-hidden="true" />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
 export function TurnActivity({
   streaming,
   queued,
@@ -94,13 +66,13 @@ export function TurnActivity({
   stoppingKeys,
   onStop,
   onSelectAgent,
-  handoffs,
-  onInspectDecision,
+  attention,
 }: TurnActivityProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const turns: Turn[] = [...streaming, ...queued];
-  const count = handoffs.length;
+  const count = attention.items.length;
+  const inbox = attentionSummary(attention.items);
   const both = turns.length > 0 && count > 0;
   // The room list, open drawer and return-to-bottom button all affect the usable width.
   useLayoutEffect(() => {
@@ -131,20 +103,15 @@ export function TurnActivity({
         : solo.state === 'deferred' ? '待继续' : '排队中'}
     </>
   ) : summary;
-  const handoffList = (close: () => void) => (
-    <HandoffList items={handoffs} onSelect={(id) => {
-      close();
-      onInspectDecision(id);
-    }} />
-  );
+  const inboxList = (close: () => void) => <AttentionList attention={attention} close={close} />;
 
   return (
     <div ref={rowRef} className="activity-row">
       {turns.length > 0 && (
         <ActivityPill
-          title={merged ? '讨论进度与待签收决策' : 'Agent 进度'}
+          title={merged ? '讨论进度与待办' : 'Agent 进度'}
           icon={streaming.length ? <LoaderCircle className="spin" size={15} /> : <Clock size={14} />}
-          summary={merged ? `${turns.length} 个回合 · ${count} 条待签收` : progress}
+          summary={merged ? `${turns.length} 个回合 · ${inbox}` : progress}
         >
           {(close) => <>
             <header>
@@ -208,17 +175,17 @@ export function TurnActivity({
                 );
               })}
             </ul>
-            {merged && handoffList(close)}
+            {merged && inboxList(close)}
           </>}
         </ActivityPill>
       )}
       {count > 0 && !merged && (
         <ActivityPill
-          title="待签收的决策"
+          title="我的待办"
           icon={<Inbox className="activity-inbox" size={15} />}
-          summary={`${count} 条决策待你签收`}
+          summary={inbox}
         >
-          {handoffList}
+          {inboxList}
         </ActivityPill>
       )}
     </div>
