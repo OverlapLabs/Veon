@@ -96,6 +96,24 @@ pub fn resolve_veon_daemon_command() -> String {
         if sibling.is_file() {
             return sibling.to_string_lossy().to_string();
         }
+        // Workspace dev builds place `veon-desktop` under `apps/desktop/src-tauri/target/{debug,release}`
+        // while `veon-daemon` is built in the repository root `target/{debug,release}`.
+        for ancestor in dir.ancestors().skip(1).take(6) {
+            for profile in ["debug", "release"] {
+                let candidate = ancestor.join("target").join(profile).join(bin_name);
+                if candidate.is_file() {
+                    return candidate.to_string_lossy().to_string();
+                }
+            }
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        for sub in [[".local", "bin"], [".cargo", "bin"]] {
+            let candidate = home.join(sub[0]).join(sub[1]).join(bin_name);
+            if candidate.is_file() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
     }
     bin_name.to_owned()
 }
