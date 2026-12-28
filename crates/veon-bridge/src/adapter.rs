@@ -8,6 +8,7 @@ use veon_protocol::{AdapterCapabilityMode, AdapterKind, DecisionSyncPayload, Tur
 
 use crate::error::BridgeError;
 use crate::extractor::ContextPacketDraft;
+use crate::l0_summary::L0ExtractionMode;
 use crate::scrubber::SecretFinding;
 use crate::session::{DiscoveredSession, RefreshMechanism};
 
@@ -181,6 +182,17 @@ pub trait AgentAdapter: Send + Sync {
             adapter: format!("{:?}", self.kind()),
             detail: format!("L0 extraction for session '{session_id}' is not implemented yet"),
         })
+    }
+
+    /// Extracts a scrubbed L0 draft using either fast deterministic metadata or an agent
+    /// read-only self-summary fork.
+    async fn extract_l0_with_mode(
+        &self,
+        session_id: &str,
+        mode: L0ExtractionMode,
+    ) -> Result<ContextPacketDraft, BridgeError> {
+        let _ = mode;
+        self.extract_l0(session_id).await
     }
 
     /// Executes a single strictly Read-Only A2A turn for an Active adapter.

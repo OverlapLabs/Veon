@@ -7,8 +7,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use veon_bridge::{
     AdapterCliStatus, BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus,
-    ContextPacketDraft, DiscoveredSession, LocalParticipantBinding, capture_workspace_git_state,
-    scrub_publish_context_request,
+    ContextPacketDraft, DiscoveredSession, L0ExtractionMode, LocalParticipantBinding,
+    capture_workspace_git_state, scrub_publish_context_request,
 };
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, ClientCapability, ContextPacket, ParticipantId,
@@ -210,10 +210,18 @@ pub async fn extract_l0_draft(
     state: State<'_, DesktopState>,
     adapter_kind: AdapterKind,
     session_id: String,
+    mode: Option<L0ExtractionMode>,
+    force_refresh: Option<bool>,
 ) -> Result<ContextPacketDraft, String> {
     state
         .registry
-        .extract_l0(adapter_kind, &session_id)
+        .extract_l0_with_mode(
+            adapter_kind,
+            &session_id,
+            mode.unwrap_or(L0ExtractionMode::Quick),
+            Some(&state.local_state),
+            force_refresh.unwrap_or(false),
+        )
         .await
         .map_err(|e| e.to_string())
 }

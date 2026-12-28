@@ -164,6 +164,10 @@ export interface ContextStalenessReport {
   current_dirty_files: string[];
 }
 
+export type L0ExtractionMode = 'quick' | 'agent_summary';
+
+export type L0SummarySource = 'rule_based' | 'agent_self_summary' | 'cached_agent_summary';
+
 export interface ContextPacketDraft {
   session_id: string;
   summary: string;
@@ -180,6 +184,7 @@ export interface ContextPacketDraft {
   head_commit?: string | null;
   dirty_files?: string[];
   source_session_updated_at?: string | null;
+  summary_source?: L0SummarySource;
   captured_at?: string;
   redactions: SecretFinding[];
 }

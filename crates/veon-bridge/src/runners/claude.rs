@@ -18,7 +18,9 @@ use crate::adapter::{
 use crate::discovery::{DiscoveryConfig, claude::discover_claude_sessions};
 use crate::error::BridgeError;
 use crate::extractor::{ContextPacketDraft, draft_from_discovered_session};
+use crate::l0_summary::L0ExtractionMode;
 pub use crate::runners::claude_stream::parse_claude_stream_line;
+use crate::runners::l0_runners::summarize_claude_l0;
 use crate::runners::process::{
     DECISION_FOLLOWUP_TIMEOUT, resolve_binary_with_home, run_one_shot_cli, run_streaming_cli,
 };
@@ -165,6 +167,33 @@ impl AgentAdapter for ClaudeCodeAdapter {
                 ))
             })?;
         Ok(draft_from_discovered_session(&found))
+    }
+
+    async fn extract_l0_with_mode(
+        &self,
+        session_id: &str,
+        mode: L0ExtractionMode,
+    ) -> Result<ContextPacketDraft, BridgeError> {
+        let sessions = self.discover_sessions().await?;
+        let found = sessions
+            .into_iter()
+            .find(|s| s.session_id == session_id)
+            .ok_or_else(|| {
+                BridgeError::SessionNotFound(format!(
+                    "claude code session '{session_id}' not found"
+                ))
+            })?;
+        let base = draft_from_discovered_session(&found);
+        if mode == L0ExtractionMode::Quick {
+            return Ok(base);
+        }
+        let binary =
+            self.resolve_claude_binary()
+                .ok_or_else(|| BridgeError::AdapterUnavailable {
+                    adapter: "claude_code".to_owned(),
+                    detail: "could not locate 'claude' CLI binary for L0 self-summary".to_owned(),
+                })?;
+        summarize_claude_l0(&binary, &self.home_dir, &found, &base).await
     }
 
     async fn run_read_only_turn(

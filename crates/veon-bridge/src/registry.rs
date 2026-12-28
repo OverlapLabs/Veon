@@ -9,6 +9,7 @@ use crate::adapter::{AdapterCliStatus, AgentAdapter};
 use crate::discovery::DiscoveryConfig;
 use crate::error::BridgeError;
 use crate::extractor::ContextPacketDraft;
+use crate::l0_summary::{L0ExtractionMode, refresh_draft_layer1_git};
 use crate::runners::{AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter};
 use crate::session::DiscoveredSession;
 use crate::state::LocalStateStore;
@@ -76,13 +77,49 @@ impl AdapterRegistry {
         kind: AdapterKind,
         session_id: &str,
     ) -> Result<ContextPacketDraft, BridgeError> {
+        self.extract_l0_with_mode(kind, session_id, L0ExtractionMode::Quick, None, false)
+            .await
+    }
+
+    /// Extracts an L0 draft in either fast deterministic mode or agent self-summary mode,
+    /// reusing the local SQLite draft cache when the source session has not changed.
+    pub async fn extract_l0_with_mode(
+        &self,
+        kind: AdapterKind,
+        session_id: &str,
+        mode: L0ExtractionMode,
+        state: Option<&LocalStateStore>,
+        force_refresh: bool,
+    ) -> Result<ContextPacketDraft, BridgeError> {
         let adapter = self
             .get(kind)
             .ok_or_else(|| BridgeError::AdapterUnavailable {
                 adapter: format!("{kind:?}"),
                 detail: "adapter is not registered".to_owned(),
             })?;
-        adapter.extract_l0(session_id).await
+        if mode == L0ExtractionMode::Quick {
+            return adapter.extract_l0(session_id).await;
+        }
+
+        if let Some(store) = state
+            && !force_refresh
+            && let Ok(live_base) = adapter.extract_l0(session_id).await
+            && let Some(updated_at) = live_base.source_session_updated_at
+        {
+            let key = updated_at.to_rfc3339();
+            if let Ok(Some(mut cached)) = store.get_cached_l0_draft(kind, session_id, &key) {
+                refresh_draft_layer1_git(&mut cached, &live_base, None);
+                return Ok(cached);
+            }
+        }
+
+        let draft = adapter.extract_l0_with_mode(session_id, mode).await?;
+        if let Some(store) = state
+            && let Some(updated_at) = draft.source_session_updated_at
+        {
+            let _ = store.put_cached_l0_draft(kind, session_id, &updated_at.to_rfc3339(), &draft);
+        }
+        Ok(draft)
     }
 
     /// Returns CLI readiness for all registered adapters in deterministic display order.

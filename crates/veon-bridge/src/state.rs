@@ -83,6 +83,14 @@ impl LocalStateStore {
                 workspace_root TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (room_id, participant_id)
+            );
+            CREATE TABLE IF NOT EXISTS l0_draft_cache (
+                adapter_kind TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                session_updated_at TEXT NOT NULL,
+                draft_json TEXT NOT NULL,
+                cached_at TEXT NOT NULL,
+                PRIMARY KEY (adapter_kind, session_id)
             );",
         )
         .map_err(|err| BridgeError::Internal(format!("init local bridge schema failed: {err}")))?;

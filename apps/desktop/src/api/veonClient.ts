@@ -31,6 +31,7 @@ import type {
   GitCodeState,
   HealthResponse,
   JoinRoomRequest,
+  L0ExtractionMode,
   LinkProjectRoomRequest,
   LinkWorkItemRoomRequest,
   LocalWritebackArgs,
@@ -971,9 +972,20 @@ export const veonClient = {
     throw new Error('本地 CLI 路径配置仅在 Tauri 桌面端可用');
   },
 
-  async extractL0Draft(adapterKind: AdapterKind, sessionId: string): Promise<ContextPacketDraft> {
+  async extractL0Draft(
+    adapterKind: AdapterKind,
+    sessionId: string,
+    options?: { mode?: L0ExtractionMode; forceRefresh?: boolean },
+  ): Promise<ContextPacketDraft> {
     if (isTauriRuntime()) {
-      return invoke<ContextPacketDraft>('extract_l0_draft', { adapterKind, sessionId });
+      const payload: Record<string, unknown> = { adapterKind, sessionId };
+      if (options?.mode && options.mode !== 'quick') {
+        payload.mode = options.mode;
+      }
+      if (options?.forceRefresh) {
+        payload.forceRefresh = true;
+      }
+      return invoke<ContextPacketDraft>('extract_l0_draft', payload);
     }
     throw new Error('本地会话提取仅在 Tauri 桌面端可用');
   },
