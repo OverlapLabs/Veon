@@ -1,4 +1,5 @@
 mod commands_bridge;
+mod commands_calls;
 mod commands_handoff;
 mod commands_invitations;
 mod commands_local_ops;
@@ -7,13 +8,43 @@ mod commands_rooms;
 mod commands_search;
 mod commands_workflow;
 mod http_proxy;
+mod local_ipc_bridge;
 mod state;
 
-use tracing_subscriber::EnvFilter;
+use std::sync::Arc;
 
+use tauri::Manager;
+use tracing::warn;
+use tracing_subscriber::EnvFilter;
+use veon_bridge::{default_ipc_descriptor_path, start_local_ipc_server};
+
+use crate::local_ipc_bridge::DesktopIpcBridge;
 use crate::state::DesktopState;
 
-pub fn run() {
+fn spawn_desktop_ipc(app: &tauri::App) {
+    let state = app.state::<DesktopState>();
+    let bridge = DesktopIpcBridge {
+        app: app.handle().clone(),
+        http: state.http.clone(),
+        local_state: state.local_state.clone(),
+        session: Arc::clone(&state.session),
+        pending_staged_calls: Arc::clone(&state.pending_staged_calls),
+    };
+    let ipc_guard = Arc::clone(&state.ipc_guard);
+    tauri::async_runtime::spawn(async move {
+        match default_ipc_descriptor_path() {
+            Ok(path) => match start_local_ipc_server(Arc::new(bridge), path).await {
+                Ok(guard) => {
+                    *ipc_guard.lock().await = Some(guard);
+                }
+                Err(err) => warn!(error = %err, "failed to start desktop local IPC server"),
+            },
+            Err(err) => warn!(error = %err, "failed to resolve IPC descriptor path"),
+        }
+    });
+}
+
+fn init_desktop_state() -> DesktopState {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
@@ -21,16 +52,24 @@ pub fn run() {
         )
         .try_init();
 
-    let desktop_state = match DesktopState::new() {
+    match DesktopState::new() {
         Ok(s) => s,
         Err(err) => {
             eprintln!("Failed to initialize Veon desktop state: {err}");
             std::process::exit(1);
         }
-    };
+    }
+}
+
+pub fn run() {
+    let desktop_state = init_desktop_state();
 
     let result = tauri::Builder::default()
         .manage(desktop_state)
+        .setup(|app| {
+            spawn_desktop_ipc(app);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands_bridge::connect_workspace,
             commands_bridge::disconnect_workspace,
@@ -52,6 +91,17 @@ pub fn run() {
             commands_invitations::invite_teammate,
             commands_invitations::accept_invitation,
             commands_invitations::dismiss_invitation,
+            commands_calls::list_people,
+            commands_calls::create_call,
+            commands_calls::answer_call,
+            commands_calls::decline_call,
+            commands_calls::get_call_outcome,
+            commands_calls::match_call_sessions,
+            commands_calls::list_contact_aliases,
+            commands_calls::save_contact_aliases,
+            commands_calls::resolve_staged_call,
+            commands_calls::get_mcp_registration_statuses,
+            commands_calls::register_mcp_client_config,
             commands_rooms::create_room,
             commands_rooms::get_created_room,
             commands_rooms::get_room_snapshot,

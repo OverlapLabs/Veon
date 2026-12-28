@@ -59,18 +59,20 @@ pub async fn check_room_context_staleness(
         }
     }
 
-    let session_timestamps: HashMap<(veon_protocol::AdapterKind, String), chrono::DateTime<chrono::Utc>> =
-        if needs_session_scan {
-            state
-                .registry
-                .discover_all(usize::MAX)
-                .await
-                .into_iter()
-                .map(|s| ((s.adapter_kind, s.session_id), s.updated_at))
-                .collect()
-        } else {
-            HashMap::new()
-        };
+    let session_timestamps: HashMap<
+        (veon_protocol::AdapterKind, String),
+        chrono::DateTime<chrono::Utc>,
+    > = if needs_session_scan {
+        state
+            .registry
+            .discover_all(usize::MAX)
+            .await
+            .into_iter()
+            .map(|s| ((s.adapter_kind, s.session_id), s.updated_at))
+            .collect()
+    } else {
+        HashMap::new()
+    };
 
     let mut reports = HashMap::new();
     for (ctx, binding) in bound {
