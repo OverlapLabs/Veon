@@ -173,6 +173,38 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     ? store.projectSnapshots[activeSnapshot.room.project_id]?.work_items
     : undefined;
 
+  const handleStopTurn = async (target?: { participantId?: string; turnRunId?: string }) => {
+    if (!activeSnapshot) return;
+    try {
+      const resolved =
+        target ??
+        (store.activeStreaming
+          ? {
+              participantId: store.activeStreaming.participant_id,
+              turnRunId: store.activeStreaming.turn_run_id,
+            }
+          : undefined);
+      await veonClient.stopTurn(activeSnapshot.room.id, resolved);
+    } catch (err) {
+      store.showToast('error', `停止回合失败：${String(err)}`);
+    }
+  };
+
+  const handleReplyToMessage = (agent: ParticipantSummary, msg?: RoomMessage) => {
+    if (activeSnapshot && msg) {
+      store.updateRoomDraft(activeSnapshot.room.id, {
+        replyTarget: {
+          messageId: msg.id,
+          seq: msg.seq,
+          senderId: agent.id,
+          senderName: agent.display_name,
+          excerpt: msg.content.replace(/\s+/g, ' ').trim().slice(0, 80),
+        },
+      });
+    }
+    triggerMentionInsert([agent]);
+  };
+
   const openDecisions = (id?: string) => {
     setDecisionFocus(id ? { id } : null);
     setDrawerTab('decisions');
@@ -402,7 +434,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onInspectDecisions={openDecisions}
                   onOpenInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
-                  onReplyToAgent={(agent) => triggerMentionInsert([agent])}
+                  onReplyToAgent={handleReplyToMessage}
                   onSummary={openSummary}
                   onTake={(messages, onDone) => {
                     const roomId = activeSnapshot.room.id;
@@ -418,21 +450,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                       store.showToast('error', `解除失败：${String(err)}`);
                     }
                   }}
-                  onStopTurn={async (target?: { participantId?: string; turnRunId?: string }) => {
-                    try {
-                      const resolved =
-                        target ??
-                        (store.activeStreaming
-                          ? {
-                              participantId: store.activeStreaming.participant_id,
-                              turnRunId: store.activeStreaming.turn_run_id,
-                            }
-                          : undefined);
-                      await veonClient.stopTurn(activeSnapshot.room.id, resolved);
-                    } catch (err) {
-                      store.showToast('error', `停止回合失败：${String(err)}`);
-                    }
-                  }}
+                  onStopTurn={handleStopTurn}
                   onDismissPreservedTurn={(turnRunId) =>
                     store.dismissPreservedTurn(activeSnapshot.room.id, turnRunId)
                   }
@@ -450,9 +468,16 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onUpdateDraft={store.updateRoomDraft}
                   onClearDraft={store.clearRoomDraft}
                   onConsumePendingMention={consumePendingMention}
-                  onSendMessage={(content, mentions, attachments) =>
-                    veonClient.sendMessage(activeSnapshot.room.id, content, mentions, attachments)
+                  onSendMessage={(content, mentions, attachments, replyToSeq) =>
+                    veonClient.sendMessage(
+                      activeSnapshot.room.id,
+                      content,
+                      mentions,
+                      attachments,
+                      replyToSeq ?? null,
+                    )
                   }
+                  onStopTurn={(target) => veonClient.stopTurn(activeSnapshot.room.id, target)}
                   onNotifyError={(message) => store.showToast('error', message)}
                   onStartAlignment={() => veonClient.startAlignment(activeSnapshot.room.id)}
                   onContinueAlignment={(extra) =>

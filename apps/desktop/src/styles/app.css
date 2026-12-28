@@ -7378,6 +7378,34 @@ ul.evidence-list {
   line-height: 1.5;
 }
 
+.composer-actions-group { position: relative; }
+.composer-actions-group .feishu-dropdown { inset: auto 0 calc(100% + 6px) auto; min-width: 152px; }
+.composer-actions-group .tool-btn { min-width: 24px; padding: 4px; }
+.composer-reply-banner, .composer-speaker-order {
+  margin: 6px 12px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.composer-reply-banner, .composer-reply-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.composer-reply-banner .icon-btn { width: 22px; height: 22px; }
+.composer-reply-banner-text strong { max-width: 50%; font-weight: 500; }
+.composer-reply-banner-text strong, .composer-reply-excerpt, .composer-speaker-order {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-reply-seq, .composer-reply-excerpt { color: var(--text-muted); }
+@container chat (max-width: 380px) {
+  .composer-actions-group .align-action span { display: none; }
+  .composer-actions-group .align-action { width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+}
+
 .feedback-dialog .modal-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; }
 .feedback-dialog .modal-body > .btn { justify-self: start; white-space: normal; }
 .feedback-dialog .textarea { resize: vertical; }

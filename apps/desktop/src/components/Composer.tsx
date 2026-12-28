@@ -13,15 +13,21 @@ import {
 import {
   ArrowUp,
   AtSign,
+  ChevronUp,
+  CornerUpLeft,
   FastForward,
   FolderPlus,
   ImagePlus,
   Play,
+  SkipForward,
+  Square,
   X,
+  Zap,
 } from 'lucide-react';
+import { useDisclosure } from '../utils/useDisclosure';
 import { RoundTools } from './RoundTools';
+import { computeComposerIntent } from '../utils/composerIntent';
 import { editMentionDraft, selectedMentionIds } from '../utils/draftMentions';
-import { canResumeDiscussion } from '../utils/round';
 import type { RoomDraft } from '../store/useVeonStore';
 import type {
   DiscoveredSession,
@@ -69,7 +75,9 @@ interface ComposerProps {
     content: string,
     mentions: string[],
     attachments: MessageAttachment[],
+    replyToSeq?: number | null,
   ) => Promise<void>;
+  onStopTurn?: (target?: { participantId?: string; turnRunId?: string }) => Promise<void>;
   onNotifyError?: (message: string) => void;
   onStartAlignment: () => Promise<void>;
   onContinueAlignment: (extraTurns: number) => Promise<void>;
@@ -173,6 +181,7 @@ export function Composer({
   onClearDraft,
   onConsumePendingMention,
   onSendMessage,
+  onStopTurn,
   onNotifyError,
   onStartAlignment,
   onContinueAlignment,
@@ -183,6 +192,7 @@ export function Composer({
   onOpenCheckpoints,
 }: ComposerProps) {
   const { text, attachments } = draft;
+  const sendOptions = useDisclosure();
   const [caretPos, setCaretPos] = useState(() => draft.text.length);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
@@ -210,7 +220,11 @@ export function Composer({
   const roomIdRef = useRef(room.id);
   roomIdRef.current = room.id;
   const isArchived = room.state === 'archived';
-  const isSpeaking = room.state === 'agent_speaking' || Boolean(streaming);
+  const intent = useMemo(
+    () => computeComposerIntent(snapshot, draft, streaming),
+    [snapshot, draft, streaming],
+  );
+  const { isSpeaking, hasActiveLiveAgent } = intent;
 
   const roomAgents = useMemo(
     () => participants.filter((p) => p.kind === 'agent' && p.status !== 'detached'),
@@ -219,9 +233,6 @@ export function Composer({
   const roomHumans = useMemo(
     () => participants.filter((p) => p.kind === 'human' && p.status !== 'detached'),
     [participants],
-  );
-  const hasActiveLiveAgent = roomAgents.some(
-    (a) => a.status === 'live' && a.capability_mode === 'active',
   );
 
   const activeTrigger = useMemo(
@@ -387,6 +398,14 @@ export function Composer({
       return;
     }
 
+    const current = draftRef.current;
+    if (current.replyTarget && validParticipants.length === 1
+      && current.replyTarget.senderId === validParticipants[0].id
+      && current.explicitMentions.some((tag) => tag.id === validParticipants[0].id)) {
+      focusAndPlaceCaret(current.text.length);
+      onConsumePendingMention();
+      return;
+    }
     const tags = validParticipants.map((p) => `@${p.display_name}`).join(' ');
     const prev = draftRef.current.text;
     const el = textareaRef.current;
@@ -561,7 +580,14 @@ export function Composer({
     );
   };
 
-  const submit = async () => {
+  const stopCurrent = async () => {
+    if (!onStopTurn) return;
+    const current = streaming ?? snapshot.active_turns?.[0]?.turn ?? snapshot.active_turn;
+    if (!current) throw new Error('当前发言已变化，请重试');
+    await onStopTurn({ participantId: current.participant_id, turnRunId: 'turn_run_id' in current ? current.turn_run_id : current.id });
+  };
+
+  const submitDraft = async (mode: 'plain' | 'discuss' | 'interrupt_and_ask') => {
     if (busy || processingImages || isArchived) return;
     const targetRoomId = room.id;
     const curDraft = draftRef.current;
@@ -579,18 +605,51 @@ export function Composer({
     setBusy(true);
     try {
       const resolvedIds = selectedMentionIds(curDraft, participants, targetRoomId);
-      await onSendMessage(trimmed, resolvedIds, curDraft.attachments);
+      const replyToSeq = curDraft.replyTarget?.seq ?? null;
+      if (mode === 'interrupt_and_ask') await stopCurrent();
+      await onSendMessage(trimmed, resolvedIds, curDraft.attachments, replyToSeq);
       onClearDraft(targetRoomId, curDraft);
       if (roomIdRef.current === targetRoomId && draftRef.current === curDraft) {
         setCaretPos(0);
         setPopoverOpen(false);
         setHasNavigatedPopover(false);
       }
+      const needsAlignmentTrigger =
+        (mode === 'discuss' || mode === 'interrupt_and_ask') &&
+        intent.mentionedLiveAgents.length === 0 &&
+        hasActiveLiveAgent;
+      if (needsAlignmentTrigger) {
+        try {
+          if (intent.continuing) await onContinueAlignment(room.default_turn_limit);
+          else await onStartAlignment();
+        } catch {
+          onNotifyError?.('消息已发送，未能启动讨论。可单独重试讨论。');
+        }
+      }
     } catch (err) {
       onNotifyError?.(`发送消息失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy(false);
     }
+  };
+
+  const submit = async () => {
+    if (intent.primary.kind === 'send_and_discuss') {
+      await submitDraft('discuss');
+    } else {
+      await submitDraft('plain');
+    }
+  };
+
+  const stop = async (advance: boolean) => {
+    if (aligning || busy) return;
+    setAligning(true);
+    try {
+      await stopCurrent();
+      if (advance) await onContinueAlignment(room.default_turn_limit);
+    } catch (err) {
+      onNotifyError?.(String(err));
+    } finally { setAligning(false); }
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -738,9 +797,8 @@ export function Composer({
     );
   }
 
-  const trimmedText = text.trim();
-  const canSubmit = attachments.length > 0 || (trimmedText.length > 0 && trimmedText !== '@');
-  const continuing = canResumeDiscussion(snapshot);
+  const canSubmit = intent.hasDraft;
+  const continuing = intent.continuing;
   const alignLabel = aligning ? '启动中…' : continuing ? '继续讨论' : '发起讨论';
   const align = async () => {
     if (aligning) return;
@@ -755,6 +813,16 @@ export function Composer({
     }
   };
 
+  const disabled = busy || processingImages || aligning;
+  const sendActions = [
+    ...(intent.showSecondaryPlainSend ? [{ title: '仅发送', icon: ArrowUp, run: () => submitDraft('plain') }] : []),
+    ...(intent.showSecondaryDiscussSend ? [{ title: '发送并讨论', icon: Play, run: () => submitDraft('discuss') }] : []),
+    ...(intent.showInterruptAndAsk ? [{ title: '打断并追问', icon: Zap, run: () => submitDraft('interrupt_and_ask') }] : []),
+    ...(intent.canHandOffToNext ? [{ title: '让下一位回答', icon: SkipForward, run: () => stop(true) }] : []),
+    ...(isSpeaking && canSubmit ? [{ title: '停止发言', icon: Square, run: () => stop(false) }] : []),
+  ];
+  const sending = busy ? '发送中' : processingImages ? '图片处理中' : intent.primary.label;
+  const plain = intent.primary.kind === 'send_only';
   let runningIndex = 0;
 
   return (
@@ -953,6 +1021,32 @@ export function Composer({
           </div>
         )}
 
+        {draft.replyTarget && (
+          <div className="composer-reply-banner" role="status">
+            <CornerUpLeft size={13} aria-hidden />
+            <span className="composer-reply-banner-text">
+              <strong>回复 @{draft.replyTarget.senderName}</strong>
+              <span className="composer-reply-seq">#{draft.replyTarget.seq}</span>
+              <span className="composer-reply-excerpt">{draft.replyTarget.excerpt}</span>
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="取消关联回复"
+              title="取消关联原问题"
+              onClick={() => onUpdateDraft(room.id, (cur) => ({ ...cur, replyTarget: null }))}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
+        {intent.speakerOrderNames.length > 1 && (
+          <div className="composer-speaker-order" role="status" title={intent.speakerOrderNames.join(' → ')}>
+            依次回答 · {intent.speakerOrderNames.join(' → ')}
+          </div>
+        )}
+
         <div className="composer-input-row">
           <textarea
             ref={textareaRef}
@@ -979,7 +1073,13 @@ export function Composer({
             onKeyDown={handleKeyDown}
             aria-label="群聊消息"
             title="Enter 发送，Shift + Enter 换行"
-            placeholder={isSpeaking ? '发消息，Agent 发言结束后处理…' : '发消息，@ 成员或 Agent'}
+            placeholder={
+              isSpeaking
+                ? '输入补充信息（不打断），或点击「打断并追问」…'
+                : hasActiveLiveAgent
+                  ? '输入需求后直接「发送并讨论」，或 @指定 Agent 按序回答'
+                  : '发消息，@ 成员或 Agent'
+            }
           />
         </div>
         <div className="composer-toolbar">
@@ -1016,30 +1116,42 @@ export function Composer({
               onCheckpoints={onOpenCheckpoints}
             />
           </div>
-          <div className="toolbar-group">
-            {!isSpeaking && hasActiveLiveAgent && (
-              <button
-                type="button"
-                className="tool-btn align-action"
-                aria-label={alignLabel}
-                disabled={aligning}
-                onClick={() => void align()}
-                title={`${continuing ? '继续' : '发起'} Agent 只读对齐，最多 ${room.default_turn_limit} 轮`}
-              >
-                {continuing ? <FastForward size={14} /> : <Play size={13} />}
-                <span>{alignLabel}</span>
+          <div className="toolbar-group composer-actions-group" ref={sendOptions.rootRef}>
+            {sendActions.length > 0 && (
+              <>
+                <button type="button" ref={sendOptions.triggerRef} className="tool-btn"
+                  title="更多发送方式" aria-label="更多发送方式" aria-expanded={sendOptions.open}
+                  disabled={disabled} onClick={sendOptions.toggle}><ChevronUp size={15} /></button>
+                {sendOptions.open && (
+                  <div className="feishu-dropdown" role="group" aria-label="发送方式">
+                    {sendActions.map(({ title, icon: Icon, run }) => (
+                      <button type="button" className="feishu-dropdown-item" key={title} disabled={disabled}
+                        onClick={() => { sendOptions.close(); void run(); }}>
+                        <Icon size={14} />{title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+            {isSpeaking && !canSubmit ? (
+              <button type="button" className="btn btn-secondary composer-send" disabled={disabled}
+                onClick={() => void stop(false)} title="停止发言" aria-label="停止发言">
+                <Square size={12} fill="currentColor" />
+              </button>
+            ) : intent.primary.kind === 'discuss' ? (
+              <button type="button" className="btn btn-primary btn-sm align-action"
+                aria-label={alignLabel} disabled={disabled} onClick={() => void align()}
+                title={alignLabel + ' · 只读，最多 ' + room.default_turn_limit + ' 轮'}>
+                {continuing ? <FastForward size={14} /> : <Play size={13} />}<span>{alignLabel}</span>
+              </button>
+            ) : (
+              <button type="button" className={plain ? 'btn btn-primary composer-send' : 'btn btn-primary btn-sm align-action'}
+                disabled={disabled || !canSubmit} title={sending + ' (Enter)'} aria-label={sending}
+                onClick={() => void submit()}>
+                <ArrowUp size={plain ? 18 : 15} strokeWidth={2.3} />{!plain && <span>{sending}</span>}
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-primary composer-send"
-              onClick={() => void submit()}
-              disabled={busy || processingImages || !canSubmit}
-              title="发送消息 (Enter)"
-              aria-label={busy ? '发送中' : processingImages ? '图片处理中' : '发送消息'}
-            >
-              <ArrowUp size={18} strokeWidth={2.3} />
-            </button>
           </div>
         </div>
       </div>
