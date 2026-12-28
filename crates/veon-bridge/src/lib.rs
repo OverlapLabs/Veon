@@ -27,8 +27,9 @@ pub use adapter::{
 pub use discovery::{DiscoveryConfig, discover_all_sessions};
 pub use error::BridgeError;
 pub use extractor::{
-    ContextPacketDraft, ContextStalenessReport, GitCodeState, capture_workspace_git_state,
-    draft_from_discovered_session, extract_antigravity_l0, inspect_context_staleness,
+    ContextPacketDraft, ContextStalenessReason, ContextStalenessReport, GitCodeState,
+    capture_workspace_git_state, draft_from_discovered_session, extract_antigravity_l0,
+    inspect_context_staleness, inspect_context_staleness_with_session,
 };
 pub use l0_scrub::{
     filter_safe_outbound_paths, scrub_context_packet_draft, scrub_publish_context_request,

@@ -153,8 +153,15 @@ export interface GitCodeState {
   dirty_files: string[];
 }
 
+export type ContextStalenessReason =
+  | 'fresh'
+  | 'code_changed'
+  | 'session_progressed'
+  | 'code_and_session_changed';
+
 export interface ContextStalenessReport {
   is_stale: boolean;
+  reason?: ContextStalenessReason;
   head_changed: boolean;
   dirty_files_changed: boolean;
   captured_head_commit: string | null;
@@ -162,6 +169,8 @@ export interface ContextStalenessReport {
   current_branch: string | null;
   current_repo_identifier: string | null;
   current_dirty_files: string[];
+  captured_session_updated_at?: string | null;
+  current_session_updated_at?: string | null;
 }
 
 export type L0ExtractionMode = 'quick' | 'agent_summary';

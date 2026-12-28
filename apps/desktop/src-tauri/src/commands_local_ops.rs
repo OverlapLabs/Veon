@@ -10,8 +10,8 @@ use veon_bridge::{
     CheckpointSynthesisInput, ContextStalenessReport, DecisionSynthesisInput,
     DeterministicLocalSynthesizer, GitCodeState, LocalParticipantBinding, LocalRunnerSynthesizer,
     RoadmapSynthesisInput, SynthesizedCheckpoint, SynthesizedDecisionDraft,
-    SynthesizedRoadmapPatch, Synthesizer, capture_workspace_git_state, inspect_context_staleness,
-    write_decision_file,
+    SynthesizedRoadmapPatch, Synthesizer, capture_workspace_git_state,
+    inspect_context_staleness_with_session, write_decision_file,
 };
 use veon_protocol::{
     ContextPacket, DecisionRecord, ParticipantId, ParticipantStatus, ParticipantSummary, RoomId,
@@ -48,11 +48,45 @@ pub async fn check_room_context_staleness(
     let Ok(client) = state.active_client().await else {
         return Ok(HashMap::new());
     };
-    let mut reports = HashMap::new();
+    let mut bound = Vec::new();
+    let mut needs_session_scan = false;
     for ctx in &contexts {
-        if let Some(root) = client.workspace_root_for(room_id, ctx.participant_id).await {
-            reports.insert(ctx.participant_id, inspect_context_staleness(ctx, &root));
+        if let Some(binding) = client.binding_for(room_id, ctx.participant_id).await {
+            if ctx.local_session_ref.is_some() && ctx.source_session_updated_at.is_some() {
+                needs_session_scan = true;
+            }
+            bound.push((ctx, binding));
         }
+    }
+
+    let session_timestamps: HashMap<(veon_protocol::AdapterKind, String), chrono::DateTime<chrono::Utc>> =
+        if needs_session_scan {
+            state
+                .registry
+                .discover_all(usize::MAX)
+                .await
+                .into_iter()
+                .map(|s| ((s.adapter_kind, s.session_id), s.updated_at))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+
+    let mut reports = HashMap::new();
+    for (ctx, binding) in bound {
+        let current_session_updated_at = ctx.local_session_ref.as_deref().and_then(|session_id| {
+            session_timestamps
+                .get(&(binding.adapter.kind(), session_id.to_owned()))
+                .copied()
+        });
+        reports.insert(
+            ctx.participant_id,
+            inspect_context_staleness_with_session(
+                ctx,
+                &binding.workspace_root,
+                current_session_updated_at,
+            ),
+        );
     }
     Ok(reports)
 }

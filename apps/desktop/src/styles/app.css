@@ -5177,6 +5177,57 @@ button.room-project-trigger.linked:hover {
   min-height: 50px;
 }
 
+.l0-diff-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--fill-0);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.l0-diff-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.l0-diff-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.l0-diff-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.l0-diff-add {
+  color: var(--status-green-text, #1a7f37);
+  background: var(--status-green-bg, rgba(26, 127, 55, 0.1));
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+}
+
+.l0-diff-del {
+  color: var(--danger-text, #d93025);
+  background: var(--danger-bg, rgba(217, 48, 37, 0.08));
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  text-decoration: line-through;
+}
+
+.l0-diff-arrow {
+  color: var(--text-muted);
+}
+
 .l0-mini-alert {
   display: flex;
   align-items: center;

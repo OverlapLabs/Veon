@@ -121,7 +121,7 @@ export function DrawerContextTab({
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={onRefreshStaleness}
-            title="检测本地 Git HEAD 与未提交变更漂移"
+            title="零 Token 检测本地 Git 代码状态与原会话进展变化"
           >
             <RefreshCw size={12} />
             <span>检测漂移</span>
@@ -137,6 +137,19 @@ export function DrawerContextTab({
             const agent = participantById.get(ctx.participant_id);
             const contextTitle = agent?.display_name ?? ctx.tool_name;
             const stale = stalenessByParticipant[ctx.participant_id];
+            const codeStale =
+              stale?.reason === 'code_changed' ||
+              stale?.reason === 'code_and_session_changed' ||
+              (!stale?.reason && Boolean(stale?.head_changed || stale?.dirty_files_changed));
+            const sessionStale =
+              stale?.reason === 'session_progressed' ||
+              stale?.reason === 'code_and_session_changed';
+            const staleBadgeLabel =
+              codeStale && sessionStale
+                ? '代码与会话已更新'
+                : sessionStale
+                  ? '会话有新进展'
+                  : '代码已变化';
             const isMine = agent?.owner_user_id === currentUserId;
             return (
               <details key={ctx.id} className="drawer-card context-detail">
@@ -156,10 +169,14 @@ export function DrawerContextTab({
                     {stale?.is_stale && (
                       <span
                         className="workflow-pill amber"
-                        title={`捕获于 ${stale.captured_head_commit ?? '未知'}，当前 ${stale.current_head_commit ?? '未知'}`}
+                        title={
+                          sessionStale && !codeStale
+                            ? '原本地会话在 L0 发布后产生了新对话进展'
+                            : `捕获于 ${stale.captured_head_commit ?? '未知'}，当前 ${stale.current_head_commit ?? '未知'}`
+                        }
                       >
                         <AlertTriangle size={11} />
-                        L0 已过期
+                        {staleBadgeLabel}
                       </span>
                     )}
                     <span className="role-tag">v{ctx.version}</span>
@@ -169,17 +186,18 @@ export function DrawerContextTab({
                 {stale?.is_stale && isMine && agent && !isArchived && (
                   <div className="stale-l0-banner">
                     <span>
-                      代码状态已变化
-                      {stale.head_changed
-                        ? `（HEAD → ${stale.current_head_commit ?? '变更'}）`
-                        : '（工作区文件变更）'}
+                      {codeStale && sessionStale
+                        ? `原会话有新进展且代码状态变化${stale.head_changed ? `（HEAD → ${stale.current_head_commit ?? '变更'}）` : ''}`
+                        : sessionStale
+                          ? '原本地会话产生了新进展（代码未变），建议增量更新 L0'
+                          : `代码状态已变化${stale.head_changed ? `（HEAD → ${stale.current_head_commit ?? '变更'}）` : '（工作区文件变更）'}`}
                     </span>
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       onClick={() => onUpdateAgentContext(agent)}
                     >
-                      刷新 L0
+                      更新 L0
                     </button>
                   </div>
                 )}

@@ -10,7 +10,8 @@ pub use crate::extractor_antigravity::extract_antigravity_l0;
 use crate::extractor_parse::extract_safe_files;
 use crate::git_state::detect_git_branch;
 pub use crate::git_state::{
-    ContextStalenessReport, GitCodeState, capture_workspace_git_state, inspect_context_staleness,
+    ContextStalenessReason, ContextStalenessReport, GitCodeState, capture_workspace_git_state,
+    inspect_context_staleness, inspect_context_staleness_with_session,
 };
 use crate::l0_summary::L0SummarySource;
 use crate::scrubber::{SecretFinding, scrub_outbound_text};
