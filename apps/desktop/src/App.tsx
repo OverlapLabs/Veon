@@ -377,6 +377,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onLoadOlderMessages={() => store.loadOlderMessages(activeSnapshot.room.id)}
                   streamingTurns={store.activeStreamingTurns}
                   preservedTurns={store.activePreservedTurns}
+                  l0SummariesByParticipant={store.activeL0Summaries}
                   currentUserId={currentUser.user_id}
                   selectedAgentId={selectedAgentId}
                   onSelectAgent={setSelectedAgentId}
@@ -384,6 +385,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     setDrawerTab('context');
                     setDrawerOpen(true);
                   }}
+                  onRetryL0Summary={(agent) =>
+                    store.retryBackgroundL0Summary(activeSnapshot.room.id, agent)
+                  }
                   onInspectDecisions={openDecisions}
                   onOpenInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}

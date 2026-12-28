@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type WheelEvent } from 'react';
 import { flushSync } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowDownToLine,
   ArrowLeft,
@@ -16,6 +17,7 @@ import {
   GitBranch,
   History,
   Layers,
+  LoaderCircle,
   PauseCircle,
   Sparkles,
   X,
@@ -23,6 +25,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type {
+  BackgroundL0SummaryState,
   Checkpoint,
   ContextPacket,
   MessageAttachment,
@@ -34,6 +37,7 @@ import type {
   StreamingTurnState,
   TurnAbortReason,
 } from '../types/protocol';
+import { collapseDuplicateContextCards } from '../utils/contextCard';
 import { formatBytes } from '../utils/imageAttachment';
 import { AttachmentImage, useAttachmentUrl } from './AttachmentImage';
 import { findDecisionForMessage, latestRevision, messageMatchesAgent } from '../utils/decisionMessage';
@@ -72,10 +76,12 @@ interface MessageFeedProps {
   onLoadOlderMessages?: () => Promise<void> | void;
   streamingTurns: StreamingTurnState[];
   preservedTurns: PreservedTurn[];
+  l0SummariesByParticipant?: Record<string, BackgroundL0SummaryState>;
   currentUserId: string;
   selectedAgentId: string | null;
   onSelectAgent: (agentId: string | null) => void;
   onInspectContext: () => void;
+  onRetryL0Summary?: (agent: ParticipantSummary) => void;
   onInspectDecisions: (id?: string) => void;
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
@@ -198,10 +204,12 @@ export function MessageFeed({
   onLoadOlderMessages,
   streamingTurns,
   preservedTurns,
+  l0SummariesByParticipant,
   currentUserId,
   selectedAgentId,
   onSelectAgent,
   onInspectContext,
+  onRetryL0Summary,
   onInspectDecisions,
   onOpenInviteTeammate,
   onOpenInviteAgent,
@@ -356,9 +364,12 @@ export function MessageFeed({
   const showHistoricalRounds = expandedHistory === historyKey;
   useEffect(() => setExpandedHistory(null), [historyKey]);
 
-  const scopedMessages = useMemo(() => selectedAgent
-    ? messages.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions, checkpoints))
-    : messages, [selectedAgent, messages, decisions, checkpoints]);
+  const scopedMessages = useMemo(() => {
+    const deduped = collapseDuplicateContextCards(messages, checkpoints);
+    return selectedAgent
+      ? deduped.filter((msg) => messageMatchesAgent(msg, selectedAgent, decisions, checkpoints))
+      : deduped;
+  }, [selectedAgent, messages, decisions, checkpoints]);
   const history = useMemo(() => roomHistory(scopedMessages, latestSealingCheckpoint),
     [scopedMessages, latestSealingCheckpoint]);
   const visibleMessages = showHistoricalRounds ? scopedMessages : history.current;
@@ -1136,6 +1147,15 @@ export function MessageFeed({
 
     if (msg.kind === 'context_card') {
       const isExpanded = Boolean(expandedCards[msg.id]);
+      const bgSummary = msg.sender_participant_id
+        ? l0SummariesByParticipant?.[msg.sender_participant_id]
+        : undefined;
+      const liveSummary = linkedContext?.summary?.trim() || msg.content;
+      const liveGoal = linkedContext?.goal?.trim();
+      const liveFiles =
+        linkedContext && linkedContext.files.length > 0
+          ? linkedContext.files
+          : msg.referenced_files;
       return (
         <article
           key={timelineKey}
@@ -1167,18 +1187,49 @@ export function MessageFeed({
                     <span className="l0-compact-verb">
                       L0{linkedContext ? ` v${linkedContext.version}` : ''}
                     </span>
+                    {bgSummary?.status === 'running' && (
+                      <span className="workflow-pill blue">
+                        <LoaderCircle size={10} className="spin" />
+                        后台总结中…
+                      </span>
+                    )}
+                    {bgSummary?.status === 'failed' && (
+                      <span className="workflow-pill amber">
+                        <AlertTriangle size={10} />
+                        总结失败
+                      </span>
+                    )}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={onInspectContext}
-                >
-                  详情
-                </button>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  {bgSummary?.status === 'failed' && sender && onRetryL0Summary && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onRetryL0Summary(sender)}
+                    >
+                      重试
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={onInspectContext}
+                  >
+                    详情
+                  </button>
+                </div>
               </div>
 
-              {isExpanded && <div className="l0-compact-summary">{msg.content}</div>}
+              {isExpanded && liveGoal && liveGoal !== liveSummary && (
+                <div
+                  className="l0-compact-summary"
+                  style={{ fontWeight: 550, color: 'var(--text-primary)' }}
+                >
+                  {liveGoal}
+                </div>
+              )}
+              {isExpanded && <div className="l0-compact-summary">{liveSummary}</div>}
               {isExpanded &&
                 linkedContext?.findings &&
                 linkedContext.findings.length > 0 && (
@@ -1188,8 +1239,32 @@ export function MessageFeed({
                     ))}
                   </ul>
                 )}
+              {isExpanded &&
+                linkedContext?.contracts &&
+                linkedContext.contracts.length > 0 && (
+                  <div className="l0-compact-summary">
+                    <strong>契约：</strong>
+                    {linkedContext.contracts.join(' · ')}
+                  </div>
+                )}
+              {isExpanded &&
+                linkedContext?.rejected_options &&
+                linkedContext.rejected_options.length > 0 && (
+                  <div className="l0-compact-summary">
+                    <strong>已排除：</strong>
+                    {linkedContext.rejected_options.join(' · ')}
+                  </div>
+                )}
+              {isExpanded &&
+                linkedContext?.open_questions &&
+                linkedContext.open_questions.length > 0 && (
+                  <div className="l0-compact-summary">
+                    <strong>待讨论：</strong>
+                    {linkedContext.open_questions.join(' · ')}
+                  </div>
+                )}
 
-              {isExpanded && (linkedContext?.branch_name || msg.referenced_files.length > 0) && (
+              {isExpanded && (linkedContext?.branch_name || liveFiles.length > 0) && (
                 <div className="msg-files" style={{ marginTop: 7 }}>
                   {linkedContext?.branch_name && (
                     <span className="file-pill" title={linkedContext.branch_name}>
@@ -1197,7 +1272,7 @@ export function MessageFeed({
                       {linkedContext.branch_name}
                     </span>
                   )}
-                  {msg.referenced_files.map((file) => (
+                  {liveFiles.map((file) => (
                     <span key={file} className="file-pill" title={file}>
                       <FileCode2 size={11} />
                       {file}

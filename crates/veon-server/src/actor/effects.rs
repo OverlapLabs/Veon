@@ -158,19 +158,29 @@ impl RoomActor {
         self.emit(WsEvent::ParticipantUpdated(updated_participant));
         self.contexts.insert(participant_id, packet.clone());
         self.emit(WsEvent::ContextPublished(packet.clone()));
-        self.append_message(AppendMessageInput {
-            sender_participant_id: Some(participant_id),
-            kind: MessageKind::ContextCard,
-            content: packet.summary.clone(),
-            attachments: Vec::new(),
-            referenced_files: packet.files.clone(),
-            mentions: Vec::new(),
-            turn_run_id: None,
-            reply_to_seq: None,
-            turn_input_seq: None,
-            decision_id: None,
-        })
-        .await?;
+        let round_floor_seq = self
+            .latest_reset_checkpoint()
+            .map_or(0, |cp| cp.boundary_seq);
+        let has_card_in_current_round = self.messages.iter().any(|m| {
+            m.seq > round_floor_seq
+                && m.kind == MessageKind::ContextCard
+                && m.sender_participant_id == Some(participant_id)
+        });
+        if !has_card_in_current_round {
+            self.append_message(AppendMessageInput {
+                sender_participant_id: Some(participant_id),
+                kind: MessageKind::ContextCard,
+                content: packet.summary.clone(),
+                attachments: Vec::new(),
+                referenced_files: packet.files.clone(),
+                mentions: Vec::new(),
+                turn_run_id: None,
+                reply_to_seq: None,
+                turn_input_seq: None,
+                decision_id: None,
+            })
+            .await?;
+        }
         self.apply_effects(effects).await;
         Ok(packet)
     }
