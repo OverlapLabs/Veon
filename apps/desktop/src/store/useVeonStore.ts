@@ -24,6 +24,7 @@ import {
 } from '../utils/turnSync';
 import { mergeCheckpoints, queueAfterCheckpoint } from '../utils/round';
 import {
+  mergeLiveMembers,
   mergeRoomMessages,
   mergeSnapshotSeqBounds,
   ROOM_MESSAGE_PAGE_SIZE,
@@ -452,7 +453,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
   const storeRoomSnapshot = useCallback(
     (
       incoming: RoomSnapshotPayload,
-      options?: { requestStartedAt?: number; isPagination?: boolean },
+      options?: { requestStartedAt?: number; isPagination?: boolean; base?: RoomSnapshotPayload },
     ) => {
       const roomId = incoming.room.id;
       const before = snapshotsRef.current[roomId];
@@ -504,10 +505,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
             ...seqBounds,
             room: applyRules({ ...snap.room, updated_at: updatedAt }, rules),
             messages: mergedMessages,
-            contexts: snap.contexts.map(ctx => {
-              const prior = existing?.contexts.find(c => c.participant_id === ctx.participant_id);
-              return prior && prior.version > ctx.version ? prior : ctx;
-            }),
+            ...mergeLiveMembers(snap, existing, options && 'base' in options ? options.base : existing),
             decisions: mergeRoomDecisions(roomId, existing?.decisions ?? [], snap.decisions),
             checkpoints: mergeCheckpoints(existing?.checkpoints ?? [], snap.checkpoints),
           },
@@ -733,7 +731,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
   const applyRoomSnapshot = useCallback(
     (
       snap: RoomSnapshotPayload,
-      options?: { requestStartedAt?: number; isPagination?: boolean },
+      options?: { requestStartedAt?: number; isPagination?: boolean; base?: RoomSnapshotPayload },
     ) => {
       const room = storeRoomSnapshot(snap, options);
       setRooms((prev) =>
@@ -896,7 +894,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
           omitAttachmentData: true,
         });
         historyLoadedRooms.current.add(roomId);
-        storeRoomSnapshot(older, { isPagination: true });
+        storeRoomSnapshot(older, { isPagination: true, base: current });
       } catch (err) {
         showToast('error', `加载更早消息失败：${err instanceof Error ? err.message : String(err)}`);
       } finally {
@@ -944,10 +942,10 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
         }
         if (request !== openRequest.current) return;
         historyLoadedRooms.current.add(roomId);
-        applyRoomSnapshot(snapshot, { requestStartedAt });
+        applyRoomSnapshot(snapshot, { requestStartedAt, base: cached });
       }
       if (request !== openRequest.current) return;
-      void refreshRoomStaleness(roomId, snapshot.contexts);
+      void refreshRoomStaleness(roomId, snapshotsRef.current[roomId]?.contexts ?? snapshot.contexts);
       const subscribed = await subscription;
       if (request === openRequest.current) setRoomOpenState(subscribed ? 'ready' : 'subscription_failed');
     },
@@ -1632,7 +1630,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
                 )
                 .then((snap) => {
                   historyLoadedRooms.current.add(roomId);
-                  storeRoomSnapshot(snap);
+                  storeRoomSnapshot(snap, { base: cached });
                 })
                 .catch(() => {})
             : Promise.resolve(),

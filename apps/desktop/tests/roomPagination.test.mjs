@@ -80,3 +80,13 @@ test('mergeSnapshotSeqBounds derives has_more_messages accurately across metadat
   );
   assert.deepEqual(full, { earliest_seq: 1, latest_seq: 101, has_more_messages: false });
 });
+
+test('a delayed open cannot lose a new agent or restore a detached context', async () => {
+  const { mergeLiveMembers } = await import('../src/utils/roomPagination.ts');
+  const old = { id:'old', status:'live' };
+  const base = { participants:[old], contexts:[{participant_id:'old',version:1}] };
+  const live = { participants:[{...old,status:'detached'},{id:'new',status:'live'}],
+    contexts:[{participant_id:'new',version:1}] };
+  assert.deepEqual(mergeLiveMembers(base,live,base),live);
+  assert.deepEqual(mergeLiveMembers({participants:[],contexts:[]},live,live),{participants:[],contexts:[]});
+});

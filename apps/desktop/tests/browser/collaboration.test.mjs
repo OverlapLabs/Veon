@@ -271,15 +271,14 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
 });
 
 test('adopt and deliver keeps a single original-session receipt after reopening', async (t) => {
-  const { login, snapshot, api, path, reconnect } = await workspace(t);
+  const { login, snapshot, api, path } = await workspace(t);
   const p = await login('zhou');
   const ag = await api('zhou', path + '/participants', {
     display_name: '后端', adapter_kind: 'codex', device_id: await p.evaluate(() => window.testDeviceId),
     local_session_ref: 'demo-local', attach_mode: 'continue_in_place', capability_mode: 'active', status: 'live',
   });
   await api('zhou', path + '/context', { participant_id: ag.id, summary:'使用 cursor', goal:'确认分页协议' });
-  await reconnect(p, 'zhou');
-  if (await p.locator('.room-header').count() === 0) await p.locator('.room-item').first().click();
+  await p.locator('.room-header').getByText(/1 个 Agent/).waitFor();
   const a = await login('lin');
   const d = await startDraft(a);
   await button(d, '添加分工').click();
