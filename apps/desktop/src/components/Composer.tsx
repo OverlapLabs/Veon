@@ -75,6 +75,7 @@ interface ComposerProps {
   onContinueAlignment: (extraTurns: number) => Promise<void>;
   onOpenInviteModal: (options?: {
     fromMention?: boolean;
+    query?: string;
     preselected?: DiscoveredSession;
   }) => void;
   onSummary: (messages: import('../types/protocol').RoomMessage[]) => void;
@@ -247,20 +248,17 @@ export function Composer({
   }, [roomHumans, filterQuery]);
 
   const matchingLocalToInvite = useMemo(() => {
-    const clean = localSessions.filter(
-      (s) => !isInternalVeonSession(s) && !mountedSessionKeys.has(sessionKey(s)),
-    );
-    const filtered = filterQuery
-      ? clean.filter((s) => {
-          const project = extractProjectName(s.workspace_path).toLowerCase();
-          return (
-            sessionDisplayTitle(s).toLowerCase().includes(filterQuery) ||
-            project.includes(filterQuery) ||
-            adapterLabel(s.adapter_kind).toLowerCase().includes(filterQuery)
-          );
-        })
-      : clean;
-    return filtered.slice(0, 4);
+    const matches: DiscoveredSession[] = [];
+    for (const session of localSessions) {
+      if (isInternalVeonSession(session) || mountedSessionKeys.has(sessionKey(session))) continue;
+      if (filterQuery &&
+          !sessionDisplayTitle(session).toLowerCase().includes(filterQuery) &&
+          !extractProjectName(session.workspace_path).toLowerCase().includes(filterQuery) &&
+          !adapterLabel(session.adapter_kind).toLowerCase().includes(filterQuery)) continue;
+      matches.push(session);
+      if (matches.length === 4) break;
+    }
+    return matches;
   }, [localSessions, mountedSessionKeys, filterQuery]);
 
   const options = useMemo<MentionOption[]>(() => {
@@ -448,7 +446,7 @@ export function Composer({
     } else {
       setPopoverOpen(false);
       setHasNavigatedPopover(false);
-      onOpenInviteModal({ fromMention: true });
+      onOpenInviteModal({ fromMention: true, query: activeTrigger?.query });
     }
   };
 

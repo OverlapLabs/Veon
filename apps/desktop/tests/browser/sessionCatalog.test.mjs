@@ -80,3 +80,26 @@ test('search reveals folded sessions and offers results from other tools without
   assert.equal(await picker.getByLabel('群内 @ 名称').inputValue(), '分页契约');
   assert.equal(await client.getAttribute('aria-expanded'), 'false');
 });
+
+test('the mention shortcut keeps the search when browsing beyond four suggestions', async (t) => {
+  const { login } = await workspace(t);
+  const page = await login('lin');
+  await installCatalog(page);
+  await button(page, '接入 Agent').first().click();
+  const picker = page.getByRole('dialog');
+  await picker.getByRole('tab', { name: /Codex/ }).waitFor();
+  await button(picker, '取消').click();
+  const message = page.getByLabel('群聊消息', { exact: true });
+  await message.fill('@分页契约');
+  await page.locator('.mention-opt-name').filter({ hasText: '分页契约' }).waitFor();
+  await message.fill('@服务端');
+  await page.locator('.mention-opt-name').filter({ hasText: '服务端联调' }).nth(3).waitFor();
+  assert.equal(await page.locator('.invite-pill-mini').count(), 4);
+  await button(page, '更多 Agent 会话...').click();
+  assert.equal(await picker.getByLabel('搜索项目或会话').inputValue(), '服务端');
+  assert.equal(await picker.locator('.agent-seg.active .seg-count').textContent(), '103');
+  await picker.getByText('服务端联调 122', { exact: true }).click();
+  assert.equal(await picker.getByLabel('群内 @ 名称').inputValue(), '服务端联调 122');
+  await button(picker, '取消').click();
+  assert.equal(await message.inputValue(), '@服务端');
+});

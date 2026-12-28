@@ -70,6 +70,7 @@ interface InviteAgentModalProps {
   discovering: boolean;
   defaultAttachMode: SessionAttachMode;
   initialSession?: DiscoveredSession | null;
+  initialQuery?: string;
   onRefreshSessions: () => void;
   onConfigureCliPath: (
     adapterKind: AdapterKind,
@@ -90,13 +91,14 @@ export function InviteAgentModal({
   discovering,
   defaultAttachMode,
   initialSession,
+  initialQuery,
   onRefreshSessions,
   onConfigureCliPath,
   onMountBatch,
   onClose,
   onMounted,
 }: InviteAgentModalProps) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [activeAdapter, setActiveAdapter] = useState<AdapterKind | 'all'>('all');
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
   const [collapsedMatches, setCollapsedMatches] = useState<Record<string, boolean>>({});
