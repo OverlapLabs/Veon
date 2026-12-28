@@ -5,7 +5,7 @@ import { mergeRoomDecisions } from '../utils/draftReview';
 import { applyRules, latestRules } from '../utils/governance';
 import { later } from '../utils/timestamp';
 import { readMessages, unreadArrivals, type UnreadByRoom } from '../utils/unread';
-import { latestInbox } from '../utils/replyInbox';
+import { isQuestionTransfer, latestInbox, originalQuestion } from '../utils/replyInbox';
 import { newestProject, refreshProjectRows, updateProjectRow } from '../utils/projectList';
 import { refreshRoomRows, type RoomListState } from '../utils/roomList';
 import {
@@ -83,6 +83,7 @@ export interface ReplyTarget {
   senderId: string;
   senderName: string;
   excerpt: string;
+  question?: { seq: number; text: string };
   saved?: Omit<RoomDraft, 'replyTarget'>;
 }
 
@@ -1143,6 +1144,22 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
         case 'message_created': {
           const msg = env.payload;
           const existingSnap = snapshotsRef.current[msg.room_id];
+          // A newly delegated question can predate the recipient's history page.
+          // Refresh the private projection only, never insert a gap in pagination.
+          if (existingSnap && isQuestionTransfer(msg)
+            && originalQuestion(existingSnap, msg) === msg
+            && existingSnap.participants.some((p) => p.owner_user_id === viewer.current
+              && p.kind === 'human' && msg.mentions.includes(p.id))) {
+            void veonClient.getRoomSnapshot(msg.room_id, { limit: 0, omitAttachmentData: true })
+              .then((snap) => updateSnapshots((prev) => {
+                const room = prev[msg.room_id];
+                if (!room || !snap.reply_inbox || !room.participants.some((p) =>
+                  p.id === snap.reply_inbox?.participant_id && p.owner_user_id === viewer.current)) return prev;
+                return { ...prev, [msg.room_id]: {
+                  ...room, reply_inbox: latestInbox(room.reply_inbox, snap.reply_inbox),
+                } };
+              })).catch(() => {}); // The next subscription also recovers the projection.
+          }
           if (!existingSnap) {
             pendingMessagesByRoomRef.current[msg.room_id] = mergeRoomMessages(
               pendingMessagesByRoomRef.current[msg.room_id] ?? [],

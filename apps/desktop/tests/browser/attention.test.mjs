@@ -75,8 +75,8 @@ test('a fresh login can answer a question outside the loaded page and it stays a
   assert.equal(await p.getByTitle('展开我的待办').count(), 0);
 });
 
-test('transfer quotes only the source, preserves the draft and never wakes the sender', async (t) => {
-  const { page, input, ask, snapshot } = await discussion(t);
+test('transfer keeps the draft private and only the recipient’s answer wakes the original agent', async (t) => {
+  const { page, input, ask, snapshot, login, turns, api, path, send, room_id } = await discussion(t);
   await page.setViewportSize({ width: 710, height: 510 });
   const finish = await ask();
   finish('@周明 末页返回 null 可以吗？');
@@ -99,6 +99,35 @@ test('transfer quotes only the source, preserves the draft and never wakes the s
   assert.deepEqual(transfer.mentions, [state.participants.find((p) => p.display_name === '林夕').id]);
   assert.doesNotMatch(transfer.content, /@前端|@周明|草稿/);
   assert.equal(state.active_turn, null);
+  assert.equal(turns.length, 0);
+  assert.deepEqual((await api('zhou', path + '?limit=0')).reply_inbox.pending, []);
+  for (let i=1; i<=82; i++) {
+    send('message_send', {room_id, content:'正常聊天 ' + i, mentions:[], attachments:[]});
+  }
+  for (let i=0; i<100; i++) {
+    if ((await api('lin', path + '?limit=1')).messages[0]?.content === '正常聊天 82') break;
+    await wait(40);
+  }
+  const recipient = await login('lin');
+  await button(recipient, '加载更早消息').waitFor();
+  assert.equal(await recipient.getByText('提到你', {exact:true}).count(), 0);
+  await recipient.getByTitle('展开我的待办').click();
+  await recipient.locator('.activity-inbox-main').filter({hasText:'周明 转交'}).filter({hasText:'返回 null'}).click();
+  await recipient.locator('.composer-reply-banner').filter({hasText:'回复 @前端'}).waitFor();
+  await button(recipient, '可以').click();
+  const answer = recipient.getByLabel('群聊消息', {exact:true});
+  assert.equal(await answer.inputValue(), '@前端 可以。');
+  await answer.press('Control+Enter');
+  for (let i=0; i<100 && !turns.length; i++) await wait(40);
+  assert.equal(turns.length, 1);
+  const turn = turns[0];
+  assert.equal(turn.participant_id, question.sender_participant_id);
+  const sent = turn.discussion_messages.at(-1);
+  assert.equal(sent.reply_to_seq, transfer.seq);
+  assert.deepEqual(sent.mentions, [question.sender_participant_id]);
+  assert.deepEqual(turn.quoted_messages.map((m) => m.content), [question.content]);
+  assert.deepEqual((await snapshot()).reply_inbox.pending, []);
+  await recipient.getByTitle('展开我的待办').waitFor({state:'hidden'});
 });
 
 test('narrow rooms combine progress and questions, a reply resolves just its source', async (t) => {

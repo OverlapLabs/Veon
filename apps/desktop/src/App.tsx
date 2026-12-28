@@ -26,6 +26,7 @@ import {
   type AttentionItem,
 } from './utils/attention';
 import { beginReply } from './utils/reply';
+import { originalQuestion } from './utils/replyInbox';
 import { decisionSourceText, messageSources } from './utils/takeaway';
 import { localSessionBindings, sessionKey } from './utils/sessionTree';
 import { useVeonStore } from './store/useVeonStore';
@@ -253,7 +254,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       }
       return;
     }
-    store.updateRoomDraft(activeSnapshot.room.id, (current) => beginReply(current, msg, sender));
+    const question = originalQuestion(activeSnapshot, msg);
+    const author = activeSnapshot.participants.find((p) => p.id === question.sender_participant_id);
+    store.updateRoomDraft(activeSnapshot.room.id, (current) => beginReply(current, msg, author, question));
   };
 
   const transferQuestion = async (item: AttentionItem, teammate: ParticipantSummary) => {

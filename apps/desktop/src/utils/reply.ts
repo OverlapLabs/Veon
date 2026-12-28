@@ -27,7 +27,7 @@ export function replyOptions(content: string): ReplyOption[] {
   return labels.map((label) => ({ label, text: label + '。' }));
 }
 
-export function beginReply(current: RoomDraft, message: RoomMessage, sender?: ParticipantSummary): RoomDraft {
+export function beginReply(current: RoomDraft, message: RoomMessage, sender?: ParticipantSummary, question = message): RoomDraft {
   if (current.replyTarget) return current;
   const mention = sender && sender.status !== 'detached' ? '@' + sender.display_name : '';
   const saved = current.text || current.attachments.length
@@ -37,8 +37,9 @@ export function beginReply(current: RoomDraft, message: RoomMessage, sender?: Pa
     explicitMentions: mention && sender ? [{ start: 0, label: mention, id: sender.id }] : [],
     attachments: [],
     replyTarget: {
-      senderName: sender?.display_name ?? '原消息', senderId: message.sender_participant_id ?? '',
-      messageId: message.id, seq: message.seq, excerpt: message.content.replace(/\s+/g, ' ').trim().slice(0, 120),
+      senderName: sender?.display_name ?? '原消息', senderId: question.sender_participant_id ?? '',
+      messageId: message.id, seq: message.seq, excerpt: question.content.replace(/\s+/g, ' ').trim().slice(0, 120),
+      question: { seq: question.seq, text: question.content },
       saved,
     },
   };

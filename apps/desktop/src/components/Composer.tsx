@@ -229,10 +229,8 @@ export function Composer({
   const reply = draft.replyTarget;
   const replies = useMemo(() => {
     if (!reply || !participants.some((p) => p.id === reply.senderId && p.kind === 'agent' && p.status === 'live')) return [];
-    const original = snapshot.messages.find((m) => m.id === reply.messageId && !m.is_interrupted)
-      ?? snapshot.reply_inbox?.pending.find((m) => m.id === reply.messageId);
-    return original ? replyOptions(original.content) : [];
-  }, [reply, participants, snapshot.messages, snapshot.reply_inbox]);
+    return replyOptions(reply.question?.text ?? reply.excerpt);
+  }, [reply, participants]);
   const bareReply = !!reply && text.trim() === '@' + reply.senderName && !attachments.length;
 
   const roomAgents = useMemo(
@@ -1031,9 +1029,9 @@ export function Composer({
         {draft.replyTarget && (
           <div className="composer-reply-banner" role="status">
             <CornerUpLeft size={13} aria-hidden />
-            <span className="composer-reply-banner-text">
+            <span className="composer-reply-banner-text" title={reply?.question?.text ?? reply?.excerpt}>
               <strong>回复 @{draft.replyTarget.senderName}</strong>
-              <span className="composer-reply-seq">#{draft.replyTarget.seq}</span>
+              <span className="composer-reply-seq">#{reply?.question?.seq ?? draft.replyTarget.seq}</span>
               <span className="composer-reply-excerpt">{draft.replyTarget.excerpt}</span>
             </span>
             {reply?.saved && <small>已保留草稿</small>}

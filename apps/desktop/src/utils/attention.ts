@@ -7,7 +7,7 @@ import type {
 import { assignmentState, canReview } from './assignmentState.ts';
 import { draftSignatures } from './decisionReviewers.ts';
 import { handoffSignoffs, personalHandoffs } from './handoffSignoffs.ts';
-import { pendingQuestions } from './replyInbox.ts';
+import { originalQuestion, pendingQuestions } from './replyInbox.ts';
 
 export type AttentionKind =
   | 'handoff_issue'
@@ -25,6 +25,7 @@ export interface AttentionItem {
   roomId: string;
   overdue?: boolean;
   message?: RoomMessage;
+  question?: RoomMessage;
   sender?: ParticipantSummary;
   decision?: DecisionRecord;
   participantId?: string;
@@ -108,12 +109,14 @@ export function computeRoomAttention(
     for (const message of pendingQuestions(snapshot, me.id)) {
       const key = scopedKey('reply:' + message.id);
       if (dismissedKeys?.has(key)) continue;
-      const sender = participantById.get(message.sender_participant_id ?? '');
+      const question = originalQuestion(snapshot, message);
+      const sender = participantById.get(question.sender_participant_id ?? '');
+      const via = question !== message && participantById.get(message.sender_participant_id ?? '');
       items.push({
         key, kind: 'awaiting_reply', dismissible: true,
         badge: '等你回答',
-        title: (sender?.display_name ?? '成员') + ' · #' + message.seq,
-        detail: excerptLine(message.content), roomId: room.id, message, sender,
+        title: (sender?.display_name ?? '成员') + ' · #' + question.seq + (via ? ' · ' + via.display_name + ' 转交' : ''),
+        detail: excerptLine(question.content), roomId: room.id, message, question, sender,
       });
     }
   }

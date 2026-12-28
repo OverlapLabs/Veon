@@ -2,6 +2,31 @@ import type { RoomMessage, RoomSnapshotPayload } from '../types/protocol';
 
 type Inbox = RoomSnapshotPayload['reply_inbox'];
 
+export function isQuestionTransfer(message: RoomMessage): boolean {
+  return message.kind === 'chat' && !message.is_interrupted && !message.turn_run_id
+    && message.mentions.length === 1 && message.reply_to_seq != null && message.reply_to_seq < message.seq
+    && message.content.trim().endsWith(' 请协助确认消息 #' + message.reply_to_seq + ' 中的问题。');
+}
+
+/** The pending item is the relay. Keep its id for resolution and use the root
+ * question for display, answer options and the actual @recipient. */
+export function originalQuestion(snapshot: RoomSnapshotPayload, message: RoomMessage): RoomMessage {
+  if (!isQuestionTransfer(message)) return message;
+  const { pending = [], quoted = [] } = snapshot.reply_inbox ?? {};
+  const bySeq = new Map([...quoted, ...pending, ...snapshot.messages].map((m) => [m.seq, m]));
+  let current = message;
+  while (isQuestionTransfer(current)) {
+    const source = bySeq.get(current.reply_to_seq!);
+    if (!source || source.room_id !== snapshot.room.id || source.is_interrupted || source.kind !== 'chat'
+      || !current.sender_participant_id || !source.mentions.includes(current.sender_participant_id)
+      || !snapshot.participants.some((p) => p.id === current.sender_participant_id && p.kind === 'human')) {
+      return message;
+    }
+    current = source;
+  }
+  return current;
+}
+
 export function latestInbox(current: Inbox, incoming: Inbox): Inbox {
   if (!current) return incoming;
   if (!incoming) return current;
