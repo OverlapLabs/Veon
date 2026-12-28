@@ -1,4 +1,5 @@
 import { decisionAgentFor } from './utils/decisionAgent';
+import type { DecisionFocus, InspectDecision } from './utils/assignmentState';
 import { projectAccess } from './utils/projectAccess';
 import { groupedRoomTitle } from './utils/roomList';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -92,7 +93,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   // The room feed is the primary work surface. Context stays closed until the user asks for it.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
-  const [decisionFocus, setDecisionFocus] = useState<{ id: string; review?: boolean; participantId?: string } | null>(null);
+  const [decisionFocus, setDecisionFocus] = useState<DecisionFocus | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{ roomId: string; messageId: string } | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | 'new-topic' | null>(null);
@@ -275,8 +276,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     await veonClient.sendMessage(item.roomId, text, [teammate.id], [], source.seq);
   };
 
-  const openDecisions = (id?: string, review = false, participantId?: string) => {
-    setDecisionFocus(id ? { id, review, participantId } : null);
+  const openDecisions: InspectDecision = (id, focus) => {
+    setDecisionFocus(id ? { id, ...focus } : null);
     setDrawerTab('decisions');
     setDrawerOpen(true);
   };
@@ -550,7 +551,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                       if (item.kind === 'awaiting_reply') handleReplyToMessage(item.sender, item.message);
                       else if (item.kind === 'awaiting_cosign' && item.decision) {
                         setDraftModalSeed({ roomId: item.roomId, existingDecision: item.decision });
-                      } else openDecisions(item.decision?.id, item.kind === 'awaiting_review', item.participantId);
+                      } else openDecisions(item.decision?.id, {
+                        review: item.kind === 'awaiting_review',
+                        participantId: item.participantId, assignmentId: item.assignmentId,
+                      });
                     },
                   }}
                   onResolveCheckpoint={async (checkpointId) => {

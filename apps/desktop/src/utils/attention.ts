@@ -29,6 +29,7 @@ export interface AttentionItem {
   sender?: ParticipantSummary;
   decision?: DecisionRecord;
   participantId?: string;
+  assignmentId?: string;
   dismissible?: boolean;
 }
 
@@ -159,7 +160,7 @@ export function computeRoomAttention(
       if (waiting.length) items.push({
         key: scopedKey('review:' + decision.id), kind: 'awaiting_review', badge: '待验收',
         title: decLabel, detail: waiting.map((task) => task.title || task.expected_output).join('、'),
-        roomId: room.id, decision,
+        roomId: room.id, decision, assignmentId: waiting[0].id,
       });
     }
     // Multiple invitations to one person share a single signature and one drawer.
@@ -171,12 +172,13 @@ export function computeRoomAttention(
       });
       if (!open.length) return [];
       const title = open.map((a) => a.title || a.expected_output).join('、');
-      if (!choice.needsHelp || !choice.delivery) return [{ choice, title }];
+      const assignmentId = open[0].id;
+      if (!choice.needsHelp || !choice.delivery) return [{ choice, title, assignmentId }];
       items.push({
         key: scopedKey('delivery:' + decision.id + ':' + choice.id), kind: 'handoff_issue',
         badge: '交接待处理',
         title: deliveryIssueSummary(choice.delivery.detail),
-        detail: title + ' · ' + choice.recipient, roomId: room.id, decision, participantId: choice.id,
+        detail: title + ' · ' + choice.recipient, roomId: room.id, decision, participantId: choice.id, assignmentId,
       });
       return [];
     });
@@ -194,6 +196,7 @@ export function computeRoomAttention(
         roomId: room.id, decision,
         dismissible: !signing,
         participantId: actionable[0].choice.id,
+        assignmentId: actionable[0].assignmentId,
       });
     }
   }

@@ -13,7 +13,7 @@ import { deliveryOf, handoffInstruction } from '../utils/handoff';
 import type { HandoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
 import { deliverHandoff } from '../api/deliverHandoff';
 import { assignmentChoices, decisionSourceText, localTargets, takeawayText, type LocalDelivery } from '../utils/takeaway';
-import { assignmentState } from '../utils/assignmentState';
+import { assignmentState, nextAssignment, nextRecipient, type DecisionFocus } from '../utils/assignmentState';
 import { HandoffChip, handoffReceipt } from './DecisionProgress';
 import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import { useHandoffAnswer } from './useHandoffAnswer';
@@ -47,7 +47,7 @@ interface Props {
   mine: ReturnType<typeof personalHandoffs>;
   currentUserId: string;
   deviceId: string;
-  focus: { participantId?: string } | null;
+  focus: DecisionFocus | null;
   busyKey: string | null;
   setBusyKey: (key: string | null) => void;
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
@@ -67,7 +67,8 @@ export function HandoffReceipts(props: Props) {
   useEffect(() => {
     if (props.focus?.participantId && !answer.pending) setSelectedId(props.focus.participantId);
   }, [props.focus]);
-  const selected = mine.find((choice) => choice.id === selectedId) ?? mine[0];
+  const selected = mine.find((choice) => choice.id === selectedId) ?? nextRecipient(d, mine, snapshot.checkpoints);
+  const next = selected && nextAssignment(d, selected.actions, snapshot.checkpoints, props.focus?.assignmentId);
   const desktop = isTauriRuntime();
   const participantById = new Map(participants.map((p) => [p.id, p]));
   const [manualCopy, setManualCopy] = useState<{ key: string; text: string } | null>(null);
@@ -242,7 +243,7 @@ export function HandoffReceipts(props: Props) {
       mode,
       decision: d,
       participant: selectedAgent,
-      assignmentId: selected.actions[0]?.id,
+      assignmentId: next?.id,
     });
   };
 

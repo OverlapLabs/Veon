@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type WheelEvent } from 'react';
+import type { InspectDecision } from '../utils/assignmentState';
 import { flushSync } from 'react-dom';
 import {
   AlertTriangle,
@@ -91,7 +92,7 @@ interface MessageFeedProps {
   onSelectAgent: (agentId: string | null) => void;
   onInspectContext: () => void;
   onRetryL0Summary?: (agent: ParticipantSummary) => void;
-  onInspectDecisions: (id?: string, review?: boolean, participantId?: string) => void;
+  onInspectDecisions: InspectDecision;
   onTakeDecision: (decision: DecisionRecord) => void;
   onOpenInviteTeammate: () => void;
   onReplyToAgent: (agent: ParticipantSummary, message?: RoomMessage) => void;

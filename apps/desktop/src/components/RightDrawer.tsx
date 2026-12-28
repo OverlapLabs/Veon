@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { DecisionFocus } from '../utils/assignmentState';
 import {
   AlertTriangle,
   AtSign,
@@ -47,7 +48,7 @@ interface RightDrawerProps {
   currentUserId: string;
   decisionAgent: DecisionAgent;
   tab: DrawerTab;
-  decisionFocus: { id: string; review?: boolean; participantId?: string } | null;
+  decisionFocus: DecisionFocus | null;
   onFocusDecision: (id: string) => void;
   selectedAgentId: string | null;
   stalenessByParticipant: Record<string, ContextStalenessReport>;

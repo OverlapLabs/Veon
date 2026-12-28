@@ -30,14 +30,14 @@ import type {
   RoomSnapshotPayload,
   WorkItem,
 } from '../types/protocol';
-import { assignmentState, canReview } from '../utils/assignmentState';
+import { assignmentState, canReview, type DecisionFocus } from '../utils/assignmentState';
 import { DecisionProgress, handoffReceipt } from './DecisionProgress';
 import { EvidenceList } from './EvidenceList';
 import { formatShortTime } from './Avatar';
 
 interface DrawerDecisionsTabProps {
   snapshot: RoomSnapshotPayload;
-  focus: { id: string; review?: boolean; participantId?: string } | null;
+  focus: DecisionFocus | null;
   onFocusDecision: (id: string) => void;
   currentUserId: string;
   deviceId: string;
@@ -304,6 +304,7 @@ export function DrawerDecisionsTab({
                 {hasForm && (
                   <div hidden={!verifying}>
                     <DecisionVerification snapshot={snapshot} decision={d} currentUserId={currentUserId}
+                      focus={focus?.id === d.id && focus.review ? focus : null}
                       busyKey={busyKey} setBusyKey={setBusyKey}
                       onClose={() => {
                         setVerifyingIds((ids) => ids.filter((id) => id !== d.id));

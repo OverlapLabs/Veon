@@ -4,7 +4,7 @@ import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   Checkpoint, DecisionRecord, ParticipantSummary, RoomSnapshotPayload, ScrubPreviewResult,
 } from '../types/protocol';
-import { assignmentState } from '../utils/assignmentState';
+import { assignmentState, nextAssignment } from '../utils/assignmentState';
 import { filterExcludedPaths, loadL0SharePolicy } from '../utils/l0Auth';
 import { useEditorDialog } from './useEditorDialog';
 
@@ -56,7 +56,8 @@ export function ExecutionFeedbackDialog({
   const tasks = decision?.agent_actions.filter((a) => a.owner_user_id === currentUserId
     && a.participant_id === targetId && !assignmentState(decision, a).verified) ?? [];
   const [mode, setMode] = useState(seed.mode);
-  const [id, setId] = useState(seed.assignmentId ?? tasks[0]?.id ?? '');
+  const [id, setId] = useState(() => seed.assignmentId ??
+    (decision && nextAssignment(decision, tasks, snapshot.checkpoints)?.id) ?? '');
   const task = tasks.find((a) => a.id === id);
   const title = task?.title || task?.expected_output || '';
   const state = task && decision && assignmentState(decision, task, snapshot.checkpoints);
@@ -169,7 +170,7 @@ export function ExecutionFeedbackDialog({
           evidences: [{ kind: draft.kind, reference: header, summary, assignment_id: id, verification_status: 'pending' }],
         });
         onDecisionSaved(updated);
-        onToast('success', '已提交结果，等待验收');
+        onToast('success', state?.blocker ? '已提交结果，解除阻塞后可验收' : '已提交结果，等待验收');
       }
       onClose();
     } catch (err) {
@@ -198,7 +199,9 @@ export function ExecutionFeedbackDialog({
           {tasks.length > 1 ? (
             <select className="select" aria-label="选择要更新的分工" value={id} disabled={locked}
               onChange={(e) => { setId(e.target.value); setError(''); }}>
-              {tasks.map((a) => <option key={a.id} value={a.id}>{a.title || a.expected_output}</option>)}
+              {tasks.map((a) => <option key={a.id} value={a.id}>
+                {a.title || a.expected_output} · {decision && assignmentState(decision, a, snapshot.checkpoints).label}
+              </option>)}
             </select>
           ) : <strong>{title}</strong>}
           <div className="room-entry-tabs" role="group" aria-label="更新方式">
@@ -251,7 +254,8 @@ export function ExecutionFeedbackDialog({
         <footer className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={!!busy}>取消</button>
           <button type="submit" className="btn btn-primary" disabled={!!busy || (!pending && (!ready || !parts))}>
-            {busy === 'check' ? '核对中…' : pending ? '核对提交结果' : busy === 'submit' ? '提交中…' : modes[mode].submit}
+            {busy === 'check' ? '核对中…' : pending ? '核对提交结果' : busy === 'submit' ? '提交中…'
+              : mode === 'result' && state?.blocker ? '提交结果并保留阻塞' : modes[mode].submit}
           </button>
         </footer>
       </form>

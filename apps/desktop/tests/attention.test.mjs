@@ -217,6 +217,18 @@ test('a reply or a skip affects only that message and that account', () => {
   assert.deepEqual(computeRoomAttention({...snap,room:{...snap.room,state:'archived'}},'u1'),[]);
 });
 
+test('attention retains different task ids for a reviewer and the person continuing work', () => {
+  const tasks = ['api','web','test'].map((id) => ({id,title:id,expected_output:'',target_modules:[],owner_user_id:'u2',participant_id:'a1'}));
+  const d = {id:'d',room_id:'room-1',status:'confirmed',title:'分页',version:1,acks:[],agent_actions:tasks,
+    evidences:[{assignment_id:'api',verification_status:'pending'}]};
+  const snap = baseSnapshot({decisions:[d], checkpoints:[{assignment:{decision_id:'d',assignment_id:'web'}}]});
+  const [mine] = computeRoomAttention(snap,'u2');
+  assert.equal(mine.assignmentId,'test');
+  assert.equal(mine.title,'test');
+  const [review] = computeRoomAttention(snap,'u1');
+  assert.equal(review.assignmentId,'api');
+});
+
 test('an uninvited assignment surfaces for its owner then moves to the reviewer', () => {
   const task = {id:'a',title:'接口',expected_output:'',target_modules:[],owner_user_id:'u2',participant_id:'a1'};
   const d = {id:'d',room_id:'room-1',status:'confirmed',title:'分页',version:1,acks:[],agent_actions:[task],evidences:[]};
