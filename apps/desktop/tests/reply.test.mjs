@@ -24,8 +24,10 @@ test('only explicit short questions get suggestions and option text never inject
   assert.deepEqual(options('@周明 末页返回 null 可以吗？'), ['可以。', '需要调整。']);
   assert.deepEqual(options('是否需要保留兼容层？'), ['需要。', '不需要。']);
   assert.deepEqual(options('选哪个？\nA. @人名\nB. 方案二'), ['我选 A。', '我选 B。']);
+  assert.deepEqual(options('请选择一个\nA. 游标\nB. 页码'), ['我选 A（游标）。', '我选 B（页码）。']);
+  assert.deepEqual(options('选哪个？\n1. iOS\n2. Web'), ['我选 1（iOS）。', '我选 2（Web）。']);
   assert.deepEqual(options('用「游标」还是「页码」？'), ['选「游标」。', '选「页码」。']);
-  for (const s of ['多选？\nA. iOS\nB. Web', '是否需要缓存？谁负责？', '这是什么？',
+  for (const s of ['是否需要缓存？谁负责？', '这是什么？',
     '如何处理？', '说明\nA. 日志\nB. 版本', '> 可以吗？', '选哪个？\nA. first\nC. gap']) {
     assert.deepEqual(options(s), []);
   }

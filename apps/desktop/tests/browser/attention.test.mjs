@@ -240,6 +240,31 @@ test('a mention keeps the reply and sources together without selecting the messa
   await button(row, '多选').waitFor({ state: 'hidden' });
 });
 
+test('multiple choices toggle within a draft, respect manual edits and preserve the full question', async (t) => {
+  const { page, input, ask, snapshot } = await discussion(t);
+  await page.setViewportSize({width:620, height:554});
+  const finish = await ask();
+  finish('@周明 哪些端需要兼容（可多选）？\nA. iOS\nB. 网页\nC. Android');
+  await button(page.getByRole('log'), '回复').click();
+  await button(page, '查看原问题 · 前端').click();
+  await page.locator('.reply-original').filter({hasText:'C. Android'}).waitFor();
+  await button(page, '收起原问题 · 前端').click();
+  const web = button(page, 'B · 网页');
+  await web.click();
+  await button(page, 'A · iOS').click();
+  assert.equal(await web.getAttribute('aria-pressed'), 'true');
+  assert.equal(await input.inputValue(), '@前端 我选 A（iOS）、B（网页）。');
+  await web.click();
+  assert.equal(await input.inputValue(), '@前端 我选 A（iOS）。');
+  await input.press('End');
+  await page.keyboard.insertText('只针对旧版。');
+  await web.waitFor({state:'hidden'});
+  assert.equal((await snapshot()).active_turn, null);
+  await input.press('Enter');
+  await page.getByRole('article').filter({hasText:'只针对旧版。'}).waitFor();
+  assert.equal((await snapshot()).messages.at(-1).content, '@前端 我选 A（iOS）。只针对旧版。');
+});
+
 test('a suggested answer only fills a reply and restores the original draft after sending', async (t) => {
   const { page, input, ask, snapshot } = await discussion(t);
   const finish = await ask();

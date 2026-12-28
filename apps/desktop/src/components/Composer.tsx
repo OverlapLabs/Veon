@@ -14,7 +14,6 @@ import {
   ArrowUp,
   AtSign,
   ChevronUp,
-  CornerUpLeft,
   FastForward,
   FolderPlus,
   ImagePlus,
@@ -26,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useDisclosure } from '../utils/useDisclosure';
 import { RoundTools } from './RoundTools';
+import { ReplyPreview } from './ReplyPreview';
 import { cancelReply, replyOptions, shortAnswer, type singleQuestion } from '../utils/reply';
 import { computeComposerIntent } from '../utils/composerIntent';
 import { editMentionDraft, selectedMentionIds } from '../utils/draftMentions';
@@ -1033,41 +1033,15 @@ export function Composer({
           </div>
         )}
 
-        {quote && (
-          <div className="composer-reply-banner" role="status">
-            <CornerUpLeft size={13} aria-hidden />
-            <span className="composer-reply-banner-text" title={quote.question?.text ?? quote.excerpt}>
-              <strong>回复 @{quote.senderName}</strong>
-              <span className="composer-reply-seq">#{quote.question?.seq ?? quote.seq}</span>
-              <span className="composer-reply-excerpt">{quote.excerpt}</span>
-            </span>
-            {reply?.saved && <small>已保留草稿</small>}
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={reply?.saved ? '取消回复并恢复草稿' : '取消关联回复'}
-              title={reply?.saved ? '取消回复并恢复草稿' : '取消关联回复'}
-              disabled={busy}
-              onClick={() => onUpdateDraft(room.id, inferred ? { answerCandidateId: undefined } : cancelReply)}
-            >
-              <X size={13} />
-            </button>
-          </div>
-        )}
-
-        {bareReply && replies.length > 0 && (
-          <div className="reply-options" role="group" aria-label="填入回复草稿">
-            {replies.map((option) => (
-              <button type="button" key={option.label} className="btn btn-secondary btn-sm"
-                title={'填入回复 · ' + option.label}
-                onClick={() => {
-                  const next = text.trimEnd() + ' ' + option.text;
-                  updateText(next, next.length);
-                  focusAndPlaceCaret(next.length);
-                }}><span>{option.label}</span></button>
-            ))}
-          </div>
-        )}
+        {quote && <ReplyPreview
+          key={quote.seq} quote={quote} saved={!!reply?.saved} busy={busy}
+          options={attachments.length ? [] : replies} text={text}
+          onCancel={() => onUpdateDraft(room.id, inferred ? { answerCandidateId: undefined } : cancelReply)}
+          onFill={(next) => {
+            updateText(next, next.length);
+            focusAndPlaceCaret(next.length);
+          }}
+        />}
 
         {intent.speakerOrderNames.length > 1 && (
           <div className="composer-speaker-order" role="status" title={intent.speakerOrderNames.join(' → ')}>
