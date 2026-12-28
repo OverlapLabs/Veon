@@ -77,6 +77,10 @@ pub struct RoomSnapshotPayload {
     /// Verification evidences / artifacts inherited from prerequisite work items.
     #[serde(default)]
     pub upstream_evidences: Vec<EvidenceRecord>,
+    // Monotonic room actor state revision so clients ignore out-of-order HTTP snapshots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub state_version: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -85,6 +89,9 @@ pub struct RoomQueueUpdatedPayload {
     pub room_id: RoomId,
     pub active_turns: Vec<ActiveTurnSnapshot>,
     pub queued_turns: Vec<QueuedAgentTurn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub state_version: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -92,6 +99,9 @@ pub struct RoomQueueUpdatedPayload {
 pub struct RoomStateChangedPayload {
     pub room_id: RoomId,
     pub state: RoomState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub state_version: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -102,6 +112,9 @@ pub struct MessageSendPayload {
     pub mentions: Vec<ParticipantId>,
     #[serde(default)]
     pub attachments: Vec<MessageAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null", optional)]
+    pub reply_to_seq: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -182,6 +195,9 @@ pub struct TurnStartPayload {
     pub participant_names: Vec<TurnParticipantLabel>,
     #[serde(default)]
     pub context_cursor: Option<RoundContextCursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub state_version: Option<u64>,
 }
 
 /// Bridge -> Server -> Clients lightweight tool-activity heartbeat (e.g. reading a file).
@@ -227,6 +243,9 @@ pub struct TurnAbortPayload {
     pub reason: TurnAbortReason,
     #[serde(default)]
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub state_version: Option<u64>,
 }
 
 /// Bridge -> Server failure notification so the orchestrator releases the floor cleanly.

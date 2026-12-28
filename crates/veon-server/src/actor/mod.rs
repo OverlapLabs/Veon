@@ -12,6 +12,7 @@ mod mentions;
 mod registry;
 mod restore;
 mod runtime;
+mod turn_context;
 mod turns;
 mod upstream;
 
@@ -1208,6 +1209,175 @@ mod tests {
         assert_eq!(snap.contexts.len(), 1);
         assert_eq!(snap.contexts[0].version, 2);
         assert_eq!(snap.contexts[0].summary, "Smart v2");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn manual_l0_update_preserves_local_session_ref_and_timestamp() -> Result<(), ServerError>
+    {
+        let registry = RoomRegistry::new();
+        let owner = UserId::new();
+        let handle = registry
+            .create_room("L0 Ref Preserve".to_owned(), RoomMode::Standalone, 4, owner)
+            .await?;
+        let room_id = handle.room_id();
+        let agent = make_agent(
+            room_id,
+            owner,
+            DeviceId::new(),
+            "Claude",
+            AdapterKind::ClaudeCode,
+        );
+        handle.upsert_participant(agent.clone()).await?;
+
+        let mut ctx_v1 = make_context(room_id, agent.id, "v1");
+        ctx_v1.local_session_ref = Some("session-Claude".to_owned());
+        ctx_v1.source_session_updated_at = Some(Utc::now());
+        let saved_v1 = handle.publish_context(ctx_v1).await?;
+
+        let mut ctx_v2 = make_context(room_id, agent.id, "v2");
+        ctx_v2.local_session_ref = None;
+        ctx_v2.source_session_updated_at = None;
+        let saved_v2 = handle.publish_context(ctx_v2).await?;
+        assert!(matches!(
+            handle
+                .publish_context_if_current(saved_v1.clone(), Some(saved_v1.version))
+                .await,
+            Err(ServerError::Conflict(_))
+        ));
+        assert_eq!(
+            saved_v2.local_session_ref.as_deref(),
+            Some("session-Claude")
+        );
+        assert_eq!(
+            saved_v2.source_session_updated_at,
+            saved_v1.source_session_updated_at
+        );
+        Ok(())
+    }
+
+    async fn recv_turn_start(
+        rx: &mut tokio::sync::broadcast::Receiver<veon_protocol::WsEnvelope>,
+        expected_participant: ParticipantId,
+    ) -> Result<veon_protocol::TurnStartPayload, ServerError> {
+        loop {
+            let env = rx
+                .recv()
+                .await
+                .map_err(|e| ServerError::Internal(format!("missing turn start: {e}")))?;
+            if let WsEvent::TurnStart(start) = env.event
+                && start.participant_id == expected_participant
+            {
+                return Ok(start);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn detached_context_and_interrupted_draft_are_excluded_from_next_turn()
+    -> Result<(), ServerError> {
+        let registry = RoomRegistry::new();
+        let owner = UserId::new();
+        let handle = registry
+            .create_room(
+                "Context Consistency".to_owned(),
+                RoomMode::Standalone,
+                4,
+                owner,
+            )
+            .await?;
+        let room_id = handle.room_id();
+        let human = make_human(room_id, owner, "Lin");
+        let mut agent_a = make_agent(room_id, owner, DeviceId::new(), "Codex", AdapterKind::Codex);
+        let agent_b = make_agent(
+            room_id,
+            owner,
+            DeviceId::new(),
+            "Claude",
+            AdapterKind::ClaudeCode,
+        );
+        for p in [&human, &agent_a, &agent_b] {
+            handle.upsert_participant(p.clone()).await?;
+        }
+        for (pid, label) in [(agent_a.id, "A context"), (agent_b.id, "B context")] {
+            handle
+                .publish_context(make_context(room_id, pid, label))
+                .await?;
+        }
+
+        let mut rx = handle.subscribe();
+        let first_snap = handle.snapshot(None).await?;
+        handle
+            .send_human_message(
+                human.id,
+                "@Codex check api".to_owned(),
+                vec![agent_a.id],
+                vec![],
+            )
+            .await?;
+        let start_a = recv_turn_start(&mut rx, agent_a.id).await?;
+        assert!(start_a.state_version > first_snap.state_version);
+        handle
+            .relay_turn_delta(veon_protocol::TurnDeltaPayload {
+                turn_run_id: start_a.turn_run_id,
+                room_id,
+                participant_id: agent_a.id,
+                delta: "Aborted half-baked guess".to_owned(),
+            })
+            .await?;
+        handle
+            .manual_stop_target(Some(agent_a.id), Some(start_a.turn_run_id))
+            .await?;
+
+        agent_a.status = ParticipantStatus::Detached;
+        handle.upsert_participant(agent_a.clone()).await?;
+        assert!(
+            handle
+                .snapshot(None)
+                .await?
+                .contexts
+                .iter()
+                .all(|c| c.participant_id != agent_a.id)
+        );
+
+        let reply_msg = handle
+            .send_human_message_with_reply(
+                human.id,
+                "@Claude please inspect".to_owned(),
+                vec![agent_b.id],
+                vec![],
+                Some(1),
+            )
+            .await?;
+        assert_eq!(reply_msg.reply_to_seq, Some(1));
+        let start_b = recv_turn_start(&mut rx, agent_b.id).await?;
+        assert!(
+            start_b
+                .code_contexts
+                .iter()
+                .all(|c| c.participant_id != agent_a.id)
+        );
+        assert!(
+            start_b
+                .discussion_messages
+                .iter()
+                .all(|m| !m.is_interrupted && m.kind != veon_protocol::MessageKind::ContextCard)
+        );
+        let completed = handle
+            .complete_turn(TurnDonePayload {
+                turn_run_id: start_b.turn_run_id,
+                room_id,
+                participant_id: agent_b.id,
+                content: "Clean answer".to_owned(),
+                referenced_files: vec![],
+                mentions: vec![],
+            })
+            .await?;
+        let ctx_meta = completed
+            .turn_context
+            .ok_or_else(|| ServerError::Internal("missing turn_context metadata".into()))?;
+        assert_eq!(ctx_meta.contexts.len(), 1);
+        assert_eq!(ctx_meta.contexts[0].participant_id, agent_b.id);
         Ok(())
     }
 }

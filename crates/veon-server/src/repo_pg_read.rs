@@ -4,7 +4,8 @@ use uuid::Uuid;
 use veon_protocol::{
     AiProvenance, Checkpoint, CheckpointId, ContextPacket, ContextPacketId, DecisionId, DeviceId,
     MessageAttachment, MessageId, ParticipantId, ParticipantSummary, ProjectId,
-    RoomGovernancePolicy, RoomId, RoomMessage, RoomSummary, TurnRunId, UserId, WorkItemId,
+    RoomGovernancePolicy, RoomId, RoomMessage, RoomSummary, TurnContextSummary, TurnRunId, UserId,
+    WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -185,7 +186,8 @@ pub(crate) async fn load_messages(
     let rows = sqlx::query(
         "SELECT id, room_id, seq, sender_participant_id, kind, content,
                 attachments, referenced_files, mentions, turn_run_id,
-                reply_to_seq, turn_input_seq, decision_id, is_interrupted, abort_reason, created_at
+                reply_to_seq, turn_input_seq, decision_id, is_interrupted, abort_reason,
+                turn_context, created_at
          FROM messages
          WHERE room_id = $1
          ORDER BY seq ASC",
@@ -226,6 +228,9 @@ pub(crate) async fn load_messages(
                     .map(DecisionId::from_uuid),
                 is_interrupted: row.try_get("is_interrupted")?,
                 abort_reason,
+                turn_context: row
+                    .try_get::<Option<Json<TurnContextSummary>>, _>("turn_context")?
+                    .map(|v| v.0),
                 created_at: row.try_get("created_at")?,
             })
         })

@@ -325,6 +325,7 @@ fn build_mount_context(
     };
     PublishContextRequest {
         participant_id,
+        expected_version: None,
         summary: args.summary,
         goal: args.goal,
         findings: args.findings,

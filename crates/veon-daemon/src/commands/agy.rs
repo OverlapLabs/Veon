@@ -78,6 +78,7 @@ pub async fn run_test_agy(
             decision_id: None,
             is_interrupted: false,
             abort_reason: None,
+            turn_context: None,
             created_at: chrono::Utc::now(),
         }],
         read_only: true,

@@ -18,4 +18,4 @@ inherited_decisions: Array<DecisionRecord>,
 /**
  * Verification evidences / artifacts inherited from prerequisite work items.
  */
-upstream_evidences: Array<EvidenceRecord>, };
+upstream_evidences: Array<EvidenceRecord>, state_version?: number, };

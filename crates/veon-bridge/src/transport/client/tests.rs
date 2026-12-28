@@ -330,6 +330,7 @@ fn a_verified_archived_or_rebound_invitation_cannot_start_a_late_delivery() -> T
     let archive = WsEvent::RoomStateChanged(RoomStateChangedPayload {
         room_id: agent.room_id,
         state: RoomState::Archived,
+        state_version: None,
     });
     for event in [
         WsEvent::DecisionVerified(DecisionStatusPayload {

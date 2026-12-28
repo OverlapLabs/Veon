@@ -167,6 +167,7 @@ impl RoomActor {
                     reply_to_seq: None,
                     turn_input_seq: None,
                     decision_id: None,
+                    turn_context: None,
                 })
                 .await;
         }

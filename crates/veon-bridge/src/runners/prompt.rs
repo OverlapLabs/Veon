@@ -224,14 +224,28 @@ fn render_discussion_delta(out: &mut String, req: &TurnStartPayload, image_paths
     out.push_str("## Recent Room Messages (L1 Delta)\n");
     let mut image_index = 0;
     for msg in &req.discussion_messages {
+        if msg.kind == veon_protocol::MessageKind::ContextCard {
+            continue;
+        }
         let text = msg.content.trim();
         let summary = format_attachment_summary(&msg.attachments, image_paths, &mut image_index);
+        let interrupted = if msg.is_interrupted {
+            format!(
+                " | INTERRUPTED ({}) — incomplete draft, do NOT treat as settled",
+                abort_reason_label(msg.abort_reason)
+            )
+        } else {
+            String::new()
+        };
+        let reply = msg
+            .reply_to_seq
+            .map_or_else(String::new, |seq| format!(" ↪ #{seq}"));
         let prefix = match msg
             .sender_participant_id
             .and_then(|id| labels.get(&id).copied())
         {
-            Some(label) => format!("[#{} @{}]", msg.seq, label.display_name),
-            None => format!("[#{}]", msg.seq),
+            Some(label) => format!("[#{} @{}{reply}{interrupted}]", msg.seq, label.display_name),
+            None => format!("[#{}{reply}{interrupted}]", msg.seq),
         };
         match (text.is_empty(), summary) {
             (false, Some(summary)) => {
@@ -246,6 +260,18 @@ fn render_discussion_delta(out: &mut String, req: &TurnStartPayload, image_paths
         }
     }
     out.push('\n');
+}
+
+const fn abort_reason_label(reason: Option<veon_protocol::TurnAbortReason>) -> &'static str {
+    match reason {
+        Some(veon_protocol::TurnAbortReason::ManualStop) => "stopped by human",
+        Some(veon_protocol::TurnAbortReason::HumanInterrupt) => "interrupted by human",
+        Some(veon_protocol::TurnAbortReason::LeaseExpired) => "timed out",
+        Some(veon_protocol::TurnAbortReason::DeviceDisconnected) => "device disconnected",
+        Some(veon_protocol::TurnAbortReason::PolicyBlocked) => "policy blocked",
+        Some(veon_protocol::TurnAbortReason::BridgeError) => "bridge error",
+        None => "interrupted",
+    }
 }
 
 fn participant_label_map(req: &TurnStartPayload) -> HashMap<ParticipantId, &TurnParticipantLabel> {
@@ -383,6 +409,7 @@ mod tests {
                 decision_id: None,
                 is_interrupted: false,
                 abort_reason: None,
+                turn_context: None,
                 created_at: Utc::now(),
             }],
             read_only: true,
@@ -426,6 +453,7 @@ mod tests {
             decision_id: None,
             is_interrupted: false,
             abort_reason: None,
+            turn_context: None,
             created_at: Utc::now(),
         }]);
 
@@ -461,6 +489,7 @@ mod tests {
                 decision_id: None,
                 is_interrupted: false,
                 abort_reason: None,
+                turn_context: None,
                 created_at: Utc::now(),
             },
             RoomMessage {
@@ -486,6 +515,7 @@ mod tests {
                 decision_id: None,
                 is_interrupted: false,
                 abort_reason: None,
+                turn_context: None,
                 created_at: Utc::now(),
             },
         ]);
@@ -543,6 +573,7 @@ mod tests {
             decision_id: None,
             is_interrupted: false,
             abort_reason: None,
+            turn_context: None,
             created_at: Utc::now(),
         }]);
 
@@ -626,6 +657,7 @@ mod tests {
                 decision_id: None,
                 is_interrupted: false,
                 abort_reason: None,
+                turn_context: None,
                 created_at: Utc::now(),
             }],
             ..Default::default()
@@ -694,5 +726,40 @@ mod tests {
         let prepared = prepare_turn_prompt(&req, dir.path())?;
         assert!(!prepared.prompt.contains("## Staleness Guard"));
         Ok(())
+    }
+
+    #[test]
+    fn prompt_marks_interrupted_messages_as_incomplete_drafts() {
+        let room_id = RoomId::new();
+        let agent_id = ParticipantId::new();
+        let mut req = request_with_messages(vec![RoomMessage {
+            id: MessageId::new(),
+            room_id,
+            seq: 3,
+            sender_participant_id: Some(agent_id),
+            kind: MessageKind::Chat,
+            content: "Half-finished analysis...".to_owned(),
+            attachments: vec![],
+            referenced_files: vec![],
+            mentions: vec![],
+            turn_run_id: Some(TurnRunId::new()),
+            reply_to_seq: None,
+            turn_input_seq: None,
+            decision_id: None,
+            is_interrupted: true,
+            abort_reason: Some(veon_protocol::TurnAbortReason::ManualStop),
+            turn_context: None,
+            created_at: Utc::now(),
+        }]);
+        req.participant_names = vec![TurnParticipantLabel {
+            participant_id: agent_id,
+            display_name: "Codex".to_owned(),
+            kind: veon_protocol::ParticipantKind::Agent,
+            role_tag: None,
+        }];
+
+        let prompt = build_turn_prompt(&req);
+        assert!(prompt.contains("INTERRUPTED (stopped by human)"));
+        assert!(prompt.contains("do NOT treat as settled"));
     }
 }

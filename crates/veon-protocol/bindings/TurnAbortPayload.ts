@@ -7,4 +7,4 @@ import type { TurnRunId } from "./TurnRunId";
 /**
  * Server -> Bridge (and broadcast to clients) abort directive.
  */
-export type TurnAbortPayload = { turn_run_id: TurnRunId, room_id: RoomId, participant_id: ParticipantId, reason: TurnAbortReason, detail: string | null, };
+export type TurnAbortPayload = { turn_run_id: TurnRunId, room_id: RoomId, participant_id: ParticipantId, reason: TurnAbortReason, detail: string | null, state_version?: number, };

@@ -217,6 +217,7 @@ pub async fn send_message(
     content: String,
     mentions: Vec<ParticipantId>,
     attachments: Option<Vec<MessageAttachment>>,
+    reply_to_seq: Option<i64>,
 ) -> Result<(), String> {
     let client = state.active_client().await?;
     client
@@ -225,6 +226,7 @@ pub async fn send_message(
             content,
             mentions,
             attachments: attachments.unwrap_or_default(),
+            reply_to_seq,
         }))
         .await
         .map_err(|e| e.to_string())

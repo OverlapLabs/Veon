@@ -248,6 +248,7 @@ mod tests {
             content: "look at this".to_owned(),
             mentions: Vec::new(),
             attachments: vec![sample_attachment()],
+            reply_to_seq: None,
         };
         let send_json = serde_json::to_string(&send_payload)?;
         let decoded_send: MessageSendPayload = serde_json::from_str(&send_json)?;
@@ -274,6 +275,7 @@ mod tests {
             decision_id: None,
             is_interrupted: false,
             abort_reason: None,
+            turn_context: None,
             created_at: Utc::now(),
         };
         let msg_json = serde_json::to_string(&msg)?;

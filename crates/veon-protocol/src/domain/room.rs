@@ -5,7 +5,7 @@ use ts_rs::TS;
 use crate::attachments::MessageAttachment;
 use crate::domain::decision::AiProvenance;
 use crate::domain::governance::RoomGovernancePolicy;
-use crate::domain::turn::TurnAbortReason;
+use crate::domain::turn::{TurnAbortReason, TurnContextSummary};
 use crate::ids::{
     CheckpointId, ContextPacketId, DecisionId, DeviceId, MessageId, ParticipantId, ProjectId,
     RoomId, TurnRunId, UserId, WorkItemId,
@@ -305,5 +305,8 @@ pub struct RoomMessage {
     pub is_interrupted: bool,
     #[serde(default)]
     pub abort_reason: Option<TurnAbortReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turn_context: Option<TurnContextSummary>,
     pub created_at: DateTime<Utc>,
 }

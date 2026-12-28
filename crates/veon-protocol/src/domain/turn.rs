@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::ids::{DeviceId, ParticipantId, RoomId, TurnRunId};
+use crate::ids::{DecisionId, DeviceId, ParticipantId, RoomId, TurnRunId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +33,34 @@ pub struct TurnActivityEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct TurnContextPacketRef {
+    pub participant_id: ParticipantId,
+    pub display_name: String,
+    pub version: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TurnDecisionRef {
+    pub decision_id: DecisionId,
+    pub title: String,
+    pub version: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TurnContextSummary {
+    #[serde(default)]
+    pub contexts: Vec<TurnContextPacketRef>,
+    #[serde(default)]
+    pub decisions: Vec<TurnDecisionRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checkpoint_round: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct ActiveTurnSnapshot {
     pub turn: TurnRun,
     pub status_text: String,
@@ -43,6 +71,9 @@ pub struct ActiveTurnSnapshot {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub trigger_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turn_context: Option<TurnContextSummary>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

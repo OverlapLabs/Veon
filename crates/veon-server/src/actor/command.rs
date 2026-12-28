@@ -4,9 +4,10 @@ use veon_protocol::{
     AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
     CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
     MessageAttachment, MessageId, MessageKind, ParticipantId, ParticipantSummary, ProjectId,
-    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnActivityEntry, TurnDeltaPayload,
-    TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest,
-    UpsertDecisionDraftRequest, UserId, VerifyDecisionRequest, WorkItemId,
+    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnActivityEntry, TurnContextPacketRef,
+    TurnContextSummary, TurnDecisionRef, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
+    TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId,
+    VerifyDecisionRequest, WorkItemId,
 };
 
 use crate::error::ServerError;
@@ -72,6 +73,7 @@ pub enum RoomCommand {
         reply: Reply<ParticipantSummary>,
     },
     PublishContext {
+        expected_version: Option<u32>,
         packet: Box<ContextPacket>,
         reply: Reply<ContextPacket>,
     },
@@ -80,6 +82,7 @@ pub enum RoomCommand {
         content: String,
         mentions: Vec<ParticipantId>,
         attachments: Vec<MessageAttachment>,
+        reply_to_seq: Option<i64>,
         reply: Reply<RoomMessage>,
     },
     StartAlignment {
@@ -201,6 +204,49 @@ pub(super) struct AppendMessageInput {
     pub reply_to_seq: Option<i64>,
     pub turn_input_seq: Option<i64>,
     pub decision_id: Option<DecisionId>,
+    pub turn_context: Option<TurnContextSummary>,
+}
+
+pub(super) fn build_turn_context_summary(
+    code_contexts: &[ContextPacket],
+    participants: &[ParticipantSummary],
+    baseline_decisions: &[DecisionRecord],
+    checkpoint_round: Option<u32>,
+) -> Option<TurnContextSummary> {
+    let contexts: Vec<TurnContextPacketRef> = code_contexts
+        .iter()
+        .map(|ctx| {
+            let display_name = participants
+                .iter()
+                .find(|p| p.id == ctx.participant_id)
+                .map_or_else(|| ctx.tool_name.clone(), |p| p.display_name.clone());
+            TurnContextPacketRef {
+                participant_id: ctx.participant_id,
+                display_name,
+                version: ctx.version,
+            }
+        })
+        .collect();
+    let decisions: Vec<TurnDecisionRef> = baseline_decisions
+        .iter()
+        .map(|dec| TurnDecisionRef {
+            decision_id: dec.id,
+            title: if dec.title.trim().is_empty() {
+                dec.content.chars().take(40).collect()
+            } else {
+                dec.title.clone()
+            },
+            version: dec.version.max(1),
+        })
+        .collect();
+    if contexts.is_empty() && decisions.is_empty() && checkpoint_round.is_none() {
+        return None;
+    }
+    Some(TurnContextSummary {
+        contexts,
+        decisions,
+        checkpoint_round,
+    })
 }
 
 const MAX_ACTIVITY_LOG_ENTRIES: usize = 24;

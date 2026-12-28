@@ -119,8 +119,14 @@ async fn dispatch_event(
         WsEvent::MessageSend(p) => {
             let (room, sender_id) =
                 require_human_in_room(state, p.room_id, ctx.user.user_id).await?;
-            room.send_human_message(sender_id, p.content, p.mentions, p.attachments)
-                .await?;
+            room.send_human_message_with_reply(
+                sender_id,
+                p.content,
+                p.mentions,
+                p.attachments,
+                p.reply_to_seq,
+            )
+            .await?;
         }
         WsEvent::AlignStart(p) => {
             require_human_in_room(state, p.room_id, ctx.user.user_id)
@@ -143,6 +149,18 @@ async fn dispatch_event(
                 .manual_stop_target(p.participant_id, p.turn_run_id)
                 .await?;
         }
+        other => dispatch_bridge_or_decision_event(state, ctx, other).await?,
+    }
+
+    Ok(())
+}
+
+async fn dispatch_bridge_or_decision_event(
+    state: &Arc<AppState>,
+    ctx: &SessionContext,
+    event: WsEvent,
+) -> Result<(), ServerError> {
+    match event {
         WsEvent::TurnStatus(payload) => {
             require_owned_bridge_agent(state, payload.room_id, payload.participant_id, ctx)
                 .await?
@@ -192,7 +210,6 @@ async fn dispatch_event(
             ));
         }
     }
-
     Ok(())
 }
 

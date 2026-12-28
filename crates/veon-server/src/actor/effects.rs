@@ -1,10 +1,9 @@
 use chrono::Utc;
 use tracing::warn;
 use veon_protocol::{
-    ActiveTurnSnapshot, ContextPacket, DeviceId, EngineEffect, EngineInput, EngineParticipant,
-    MessageId, MessageKind, OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus,
-    ParticipantSummary, QueuedAgentTurn, RoomMessage, RoomQueueUpdatedPayload, RoomState,
-    RoomStateChangedPayload, TurnAbortReason, TurnRunId, UserId, WsEvent,
+    ContextPacket, DeviceId, EngineEffect, EngineInput, EngineParticipant, MessageId, MessageKind,
+    OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary,
+    RoomMessage, RoomState, RoomStateChangedPayload, TurnAbortReason, TurnRunId, UserId, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -12,64 +11,6 @@ use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
 
 impl RoomActor {
-    pub(super) fn sorted_active_turn_ids(&self) -> Vec<TurnRunId> {
-        let mut ids: Vec<TurnRunId> = self.active_turns.keys().copied().collect();
-        ids.sort();
-        ids
-    }
-
-    pub(super) fn active_turn_snapshots(&self) -> Vec<ActiveTurnSnapshot> {
-        let mut snapshots: Vec<ActiveTurnSnapshot> = self
-            .active_turns
-            .values()
-            .map(|rt| ActiveTurnSnapshot {
-                turn: rt.turn.clone(),
-                status_text: rt.status_text.clone(),
-                active_file: rt.active_file.clone(),
-                activity_log: rt.activity_log.clone(),
-                partial_content: rt.partial_content.clone(),
-                trigger_seq: rt.trigger_seq,
-            })
-            .collect();
-        snapshots.sort_by(|a, b| {
-            a.turn
-                .started_at
-                .cmp(&b.turn.started_at)
-                .then_with(|| a.turn.id.cmp(&b.turn.id))
-        });
-        snapshots
-    }
-
-    pub(super) fn queued_turn_snapshots(&self) -> Vec<QueuedAgentTurn> {
-        self.engine
-            .queued_turns()
-            .into_iter()
-            .map(|mut item| {
-                item.trigger_seq = self.queued_trigger_seqs.get(&item.participant_id).copied();
-                item
-            })
-            .collect()
-    }
-
-    pub(super) fn emit_queue_updated(&self) {
-        self.emit(WsEvent::RoomQueueUpdated(RoomQueueUpdatedPayload {
-            room_id: self.summary.id,
-            active_turns: self.active_turn_snapshots(),
-            queued_turns: self.queued_turn_snapshots(),
-        }));
-    }
-
-    pub(super) fn prune_stale_queued_trigger_seqs(&mut self) {
-        let queued_ids: Vec<ParticipantId> = self
-            .engine
-            .queued_turns()
-            .into_iter()
-            .map(|item| item.participant_id)
-            .collect();
-        self.queued_trigger_seqs
-            .retain(|pid, _| queued_ids.contains(pid));
-    }
-
     pub(super) async fn on_upsert_participant(
         &mut self,
         participant: ParticipantSummary,
@@ -106,6 +47,9 @@ impl RoomActor {
         } else {
             self.participants.push(participant.clone());
         }
+        if participant.status == ParticipantStatus::Detached {
+            self.contexts.remove(&participant.id);
+        }
         self.emit(WsEvent::ParticipantUpdated(participant.clone()));
         if self
             .summary
@@ -122,6 +66,7 @@ impl RoomActor {
     pub(super) async fn on_publish_context(
         &mut self,
         mut packet: ContextPacket,
+        expected_version: Option<u32>,
     ) -> Result<ContextPacket, ServerError> {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
@@ -132,12 +77,30 @@ impl RoomActor {
                 "participant {participant_id} not found"
             )));
         };
-        let next_version = self
-            .contexts
-            .get(&participant_id)
-            .map_or(1, |prev| prev.version.saturating_add(1));
+        let prev_context = self.contexts.get(&participant_id);
+        if existing.status == ParticipantStatus::Detached {
+            return Err(ServerError::Conflict("该 Agent 已移出群聊。".into()));
+        }
+        if expected_version.is_some_and(|v| v != prev_context.map_or(0, |prev| prev.version)) {
+            return Err(ServerError::Conflict(
+                "共享摘要已有更新，请核对最新版本后再发布。".into(),
+            ));
+        }
+        let next_version = prev_context.map_or(1, |prev| prev.version.saturating_add(1));
         if packet.version < next_version {
             packet.version = next_version;
+        }
+        if packet.local_session_ref.is_none() {
+            packet.local_session_ref = prev_context
+                .and_then(|prev| prev.local_session_ref.clone())
+                .or_else(|| existing.local_session_ref.clone());
+        }
+        if packet.source_session_updated_at.is_none() {
+            packet.source_session_updated_at =
+                prev_context.and_then(|prev| prev.source_session_updated_at);
+        }
+        if packet.last_handoff_at.is_none() {
+            packet.last_handoff_at = prev_context.and_then(|prev| prev.last_handoff_at);
         }
         let mut updated_participant = existing.clone();
         updated_participant.has_approved_context = true;
@@ -178,6 +141,7 @@ impl RoomActor {
                 reply_to_seq: None,
                 turn_input_seq: None,
                 decision_id: None,
+                turn_context: None,
             })
             .await?;
         }
@@ -210,6 +174,7 @@ impl RoomActor {
             decision_id: input.decision_id,
             is_interrupted: false,
             abort_reason: None,
+            turn_context: input.turn_context,
             created_at: Utc::now(),
         }
     }
@@ -238,6 +203,7 @@ impl RoomActor {
             decision_id: None,
             is_interrupted: true,
             abort_reason: Some(reason),
+            turn_context: None,
             created_at: Utc::now(),
         };
         self.persist_and_emit_message(message).await
@@ -253,6 +219,7 @@ impl RoomActor {
     }
 
     pub(super) fn publish_message(&mut self, message: &RoomMessage) {
+        self.bump_state_version();
         self.next_seq = message.seq.saturating_add(1);
         self.messages.push(message.clone());
         self.summary.updated_at = message.created_at;
@@ -313,9 +280,11 @@ impl RoomActor {
                     if let Err(err) = self.repo.save_room(&self.summary).await {
                         warn!(error = %err, "failed to persist room state change");
                     }
+                    let state_version = Some(self.bump_state_version());
                     self.emit(WsEvent::RoomStateChanged(RoomStateChangedPayload {
                         room_id: self.summary.id,
                         state,
+                        state_version,
                     }));
                 }
                 EngineEffect::AbortTurn {

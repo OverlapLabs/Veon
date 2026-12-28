@@ -778,4 +778,71 @@ mod tests {
         )));
         Ok(())
     }
+
+    #[test]
+    fn question_for_human_defers_even_a_manually_queued_speaker() -> Result<(), OrchestratorError> {
+        let mut engine = RoomEngine::with_default_limit(RoomId::new());
+        let (first, next, person) = (
+            ParticipantId::new(),
+            ParticipantId::new(),
+            ParticipantId::new(),
+        );
+        for p in [
+            agent(first, DeviceId::new(), true),
+            agent(next, DeviceId::new(), true),
+            human(person),
+        ] {
+            engine.handle(EngineInput::UpsertParticipant(p))?;
+        }
+        engine.handle(EngineInput::HumanMessage {
+            mentions: vec![first],
+        })?;
+        let Some(turn) = engine.active_turn().map(|t| t.turn_run_id) else {
+            panic!("missing speaker")
+        };
+        engine.handle(EngineInput::HumanMessage {
+            mentions: vec![next],
+        })?;
+        engine.handle(EngineInput::TurnCompleted {
+            turn_run_id: turn,
+            mentions: vec![person],
+        })?;
+        assert_eq!(engine.state(), RoomState::AwaitingHuman);
+        assert_eq!(engine.queued_turns()[0].state, AgentQueueState::Deferred);
+        Ok(())
+    }
+
+    #[test]
+    fn manual_stop_then_continue_rotates_to_next_agent() -> Result<(), OrchestratorError> {
+        let mut engine = RoomEngine::with_default_limit(RoomId::new());
+        let agent_a = ParticipantId::new();
+        let agent_b = ParticipantId::new();
+        let dev = DeviceId::new();
+
+        engine.handle(EngineInput::UpsertParticipant(agent(agent_a, dev, true)))?;
+        engine.handle(EngineInput::UpsertParticipant(agent(agent_b, dev, true)))?;
+
+        let effects = engine.handle(EngineInput::HumanMessage {
+            mentions: vec![agent_a],
+        })?;
+        let turn_a = match effects.last() {
+            Some(EngineEffect::GrantFloor { turn_run_id, .. }) => *turn_run_id,
+            other => panic!("expected Agent A to start, got {other:?}"),
+        };
+
+        engine.handle(EngineInput::ManualStop {
+            participant_id: Some(agent_a),
+            turn_run_id: Some(turn_a),
+        })?;
+        assert_eq!(engine.state(), RoomState::AwaitingHuman);
+
+        let next = engine.handle(EngineInput::ContinueAlignment {
+            extra_turns: Some(1),
+        })?;
+        assert!(matches!(
+            next.last(),
+            Some(EngineEffect::GrantFloor { participant_id, .. }) if *participant_id == agent_b
+        ));
+        Ok(())
+    }
 }

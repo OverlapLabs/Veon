@@ -6,10 +6,11 @@ import type { MessageKind } from "./MessageKind";
 import type { ParticipantId } from "./ParticipantId";
 import type { RoomId } from "./RoomId";
 import type { TurnAbortReason } from "./TurnAbortReason";
+import type { TurnContextSummary } from "./TurnContextSummary";
 import type { TurnRunId } from "./TurnRunId";
 
 export type RoomMessage = { id: MessageId, room_id: RoomId, seq: number, sender_participant_id: ParticipantId | null, kind: MessageKind, content: string, attachments: Array<MessageAttachment>, referenced_files: Array<string>, mentions: Array<ParticipantId>, turn_run_id: TurnRunId | null, 
 /**
  * Sequence number of the triggering message so completed/interrupted replies anchor in place.
  */
-reply_to_seq: number | null, decision_id?: DecisionId, is_interrupted: boolean, abort_reason: TurnAbortReason | null, created_at: string, };
+reply_to_seq: number | null, decision_id?: DecisionId, is_interrupted: boolean, abort_reason: TurnAbortReason | null, turn_context?: TurnContextSummary, created_at: string, };

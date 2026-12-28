@@ -3,12 +3,12 @@ use tokio::time::Instant;
 use tracing::warn;
 use veon_protocol::{
     DeviceId, EngineInput, MessageKind, OrchestratorError, ParticipantId, RoomMessage,
-    SessionAttachMode, TurnAbortPayload, TurnAbortReason, TurnActivityEntry, TurnDeltaPayload,
-    TurnDonePayload, TurnFailedPayload, TurnParticipantLabel, TurnRun, TurnRunId, TurnRunStatus,
+    SessionAttachMode, TurnAbortPayload, TurnAbortReason, TurnActivityEntry, TurnContextSummary,
+    TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRun, TurnRunId, TurnRunStatus,
     TurnStartPayload, TurnStatusPayload, WsEvent,
 };
 
-use crate::actor::command::{AppendMessageInput, push_turn_activity};
+use crate::actor::command::{AppendMessageInput, build_turn_context_summary, push_turn_activity};
 use crate::actor::mentions::merge_mentions;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
@@ -20,6 +20,7 @@ pub(crate) struct ActiveTurnRuntime {
     pub activity_log: Vec<TurnActivityEntry>,
     pub partial_content: String,
     pub trigger_seq: Option<i64>,
+    pub turn_context: Option<TurnContextSummary>,
     input_seq: i64,
     pub lease_deadline: Instant,
     pub hard_deadline: Instant,
@@ -97,6 +98,7 @@ impl RoomActor {
                 reply_to_seq: completed.trigger_seq,
                 turn_input_seq: Some(completed.input_seq),
                 decision_id: None,
+                turn_context: completed.turn_context,
             })
             .await?;
         let consumed = consumed_sequence(&message);
@@ -196,12 +198,14 @@ impl RoomActor {
         }
 
         let detail = self.pending_abort_details.remove(&turn_run_id);
+        let state_version = Some(self.bump_state_version());
         self.emit(WsEvent::TurnAbort(TurnAbortPayload {
             turn_run_id,
             room_id: self.summary.id,
             participant_id,
             reason,
             detail,
+            state_version,
         }));
     }
 
@@ -233,6 +237,17 @@ impl RoomActor {
             .queued_trigger_seqs
             .remove(&participant_id)
             .or(self.last_trigger_seq);
+        let cursor = self.advance_floor_cursor(participant_id);
+        let discussion_messages = self.collect_turn_messages(participant_id, cursor.last_seen_seq);
+        let baseline_decisions = self.active_decision_baseline();
+        let code_contexts = self.collect_active_code_contexts();
+        let checkpoint_round = self.latest_reset_checkpoint().map(|cp| cp.round_id);
+        let turn_context = build_turn_context_summary(
+            &code_contexts,
+            &self.participants,
+            &baseline_decisions,
+            checkpoint_round,
+        );
         self.active_turns.insert(
             turn_run_id,
             ActiveTurnRuntime {
@@ -242,66 +257,36 @@ impl RoomActor {
                 activity_log: Vec::new(),
                 partial_content: String::new(),
                 trigger_seq,
+                turn_context,
                 input_seq: self.messages.last().map_or(0, |message| message.seq),
                 lease_deadline: now + self.turn_lease,
                 hard_deadline: now + self.turn_lease.saturating_mul(3),
             },
         );
-
-        let floor_cursor = self.initial_context_cursor();
-        let cursor = {
-            let entry = self
-                .context_cursor_by_agent
-                .entry(participant_id)
-                .or_insert_with(|| floor_cursor.clone());
-            if entry.round_id < floor_cursor.round_id
-                || entry.last_seen_seq < floor_cursor.last_seen_seq
-            {
-                entry.checkpoint_id = floor_cursor.checkpoint_id;
-                entry.round_id = floor_cursor.round_id;
-                entry.last_seen_seq = entry.last_seen_seq.max(floor_cursor.last_seen_seq);
-            }
-            entry.clone()
-        };
-        let discussion_messages: Vec<_> = self
-            .messages
-            .iter()
-            .filter(|m| m.seq > cursor.last_seen_seq)
-            // With a mid-turn follow-up, the previous reply sits after the unread input.
-            // Its author already has it. Other agents still need to receive it.
-            .filter(|m| m.sender_participant_id != Some(participant_id) || m.turn_run_id.is_none())
-            .cloned()
-            .collect();
         let participant = self.participants.iter().find(|p| p.id == participant_id);
-        let mut code_contexts: Vec<_> = self.contexts.values().cloned().collect();
-        code_contexts.sort_by_key(|c| c.approved_at);
-        let participant_names: Vec<_> = self
-            .participants
-            .iter()
-            .map(|p| TurnParticipantLabel {
-                participant_id: p.id,
-                display_name: p.display_name.clone(),
-                kind: p.kind,
-                role_tag: p.role_tag.clone(),
-            })
-            .collect();
+        let participant_names = self.turn_participant_labels();
+        let local_session_ref = participant.and_then(|p| p.local_session_ref.clone());
+        let attach_mode = participant
+            .and_then(|p| p.attach_mode)
+            .unwrap_or(SessionAttachMode::ContinueInPlace);
+        let model = participant.and_then(|p| p.model.clone());
+        let reasoning_effort = participant.and_then(|p| p.reasoning_effort.clone());
+        let state_version = Some(self.bump_state_version());
 
         self.emit(WsEvent::TurnStart(TurnStartPayload {
             turn_run_id,
             room_id: self.summary.id,
             participant_id,
-            local_session_ref: participant.and_then(|p| p.local_session_ref.clone()),
+            local_session_ref,
             runtime_session_ref: None,
-            attach_mode: participant
-                .and_then(|p| p.attach_mode)
-                .unwrap_or(SessionAttachMode::ContinueInPlace),
-            model: participant.and_then(|p| p.model.clone()),
-            reasoning_effort: participant.and_then(|p| p.reasoning_effort.clone()),
+            attach_mode,
+            model,
+            reasoning_effort,
             round_index,
             round_limit,
             trigger_seq,
             read_only: true,
-            baseline_decisions: self.active_decision_baseline(),
+            baseline_decisions,
             upstream_evidences: self.upstream_evidences.clone(),
             round_summary: self.latest_reset_checkpoint().map(|cp| cp.summary.clone()),
             pinned_checkpoints: self.active_pinned_checkpoints(cursor.round_id),
@@ -309,6 +294,7 @@ impl RoomActor {
             discussion_messages,
             participant_names,
             context_cursor: Some(cursor),
+            state_version,
         }));
     }
 

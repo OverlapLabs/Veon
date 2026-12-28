@@ -263,6 +263,7 @@ mod tests {
             decision_id: None,
             is_interrupted: false,
             abort_reason: None,
+            turn_context: None,
             created_at: Utc::now(),
         }
     }

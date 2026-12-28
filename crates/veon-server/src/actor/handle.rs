@@ -98,7 +98,16 @@ impl RoomActorHandle {
         &self,
         packet: ContextPacket,
     ) -> Result<ContextPacket, ServerError> {
+        self.publish_context_if_current(packet, None).await
+    }
+
+    pub async fn publish_context_if_current(
+        &self,
+        packet: ContextPacket,
+        expected_version: Option<u32>,
+    ) -> Result<ContextPacket, ServerError> {
         self.call(|reply| RoomCommand::PublishContext {
+            expected_version,
             packet: Box::new(packet),
             reply,
         })
@@ -112,11 +121,30 @@ impl RoomActorHandle {
         mentions: Vec<ParticipantId>,
         attachments: Vec<MessageAttachment>,
     ) -> Result<RoomMessage, ServerError> {
+        self.send_human_message_with_reply(
+            sender_participant_id,
+            content,
+            mentions,
+            attachments,
+            None,
+        )
+        .await
+    }
+
+    pub async fn send_human_message_with_reply(
+        &self,
+        sender_participant_id: ParticipantId,
+        content: String,
+        mentions: Vec<ParticipantId>,
+        attachments: Vec<MessageAttachment>,
+        reply_to_seq: Option<i64>,
+    ) -> Result<RoomMessage, ServerError> {
         self.call(|reply| RoomCommand::SendHumanMessage {
             sender_participant_id,
             content,
             mentions,
             attachments,
+            reply_to_seq,
             reply,
         })
         .await
