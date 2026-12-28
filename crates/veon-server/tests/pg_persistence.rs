@@ -158,6 +158,7 @@ async fn connect_ws(
         WsEvent::RoomSubscribe(RoomSubscribePayload {
             room_id,
             last_seq: None,
+            message_limit: None,
         }),
     )
     .await?;

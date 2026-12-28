@@ -37,6 +37,9 @@ pub struct RoomSubscribePayload {
     pub room_id: RoomId,
     #[ts(type = "number | null")]
     pub last_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message_limit: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -52,6 +55,14 @@ pub struct RoomSnapshotPayload {
     pub participants: Vec<ParticipantSummary>,
     pub contexts: Vec<ContextPacket>,
     pub messages: Vec<RoomMessage>,
+    #[serde(default)]
+    pub has_more_messages: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null", optional)]
+    pub earliest_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null", optional)]
+    pub latest_seq: Option<i64>,
     pub active_turn: Option<TurnRun>,
     #[serde(default)]
     pub active_turns: Vec<ActiveTurnSnapshot>,

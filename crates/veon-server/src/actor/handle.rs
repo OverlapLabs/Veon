@@ -2,13 +2,13 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
     AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
     CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
-    MessageAttachment, ParticipantId, ParticipantSummary, ProjectId, RoomId, RoomMessage,
-    RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
-    TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId,
-    VerifyDecisionRequest, WorkItemId, WsEnvelope,
+    MessageAttachment, MessageId, ParticipantId, ParticipantSummary, ProjectId, RoomId,
+    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload,
+    TurnFailedPayload, TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest,
+    UpsertDecisionDraftRequest, UserId, VerifyDecisionRequest, WorkItemId, WsEnvelope,
 };
 
-use crate::actor::command::{Reply, RoomCommand};
+use crate::actor::command::{Reply, RoomAccessMeta, RoomCommand, SnapshotQuery};
 use crate::error::ServerError;
 
 #[derive(Clone)]
@@ -50,12 +50,40 @@ impl RoomActorHandle {
             .map_err(|_| ServerError::Internal("room actor dropped reply".to_owned()))?
     }
 
+    pub(crate) async fn access_meta(&self) -> Result<RoomAccessMeta, ServerError> {
+        self.call(|reply| RoomCommand::AccessMeta { reply }).await
+    }
+
     pub async fn snapshot(
         &self,
         last_seq: Option<i64>,
     ) -> Result<RoomSnapshotPayload, ServerError> {
-        self.call(|reply| RoomCommand::Snapshot { last_seq, reply })
+        self.snapshot_query(SnapshotQuery {
+            after_seq: last_seq,
+            ..Default::default()
+        })
+        .await
+    }
+
+    pub async fn snapshot_query(
+        &self,
+        query: SnapshotQuery,
+    ) -> Result<RoomSnapshotPayload, ServerError> {
+        self.call(|reply| RoomCommand::Snapshot { query, reply })
             .await
+    }
+
+    pub async fn message_attachment(
+        &self,
+        message_id: MessageId,
+        index: usize,
+    ) -> Result<Option<MessageAttachment>, ServerError> {
+        self.call(|reply| RoomCommand::MessageAttachment {
+            message_id,
+            index,
+            reply,
+        })
+        .await
     }
 
     pub async fn upsert_participant(

@@ -29,6 +29,30 @@ pub async fn get_json<T: DeserializeOwned>(state: &DesktopState, path: &str) -> 
     decode_response(resp).await
 }
 
+pub async fn get_bytes(state: &DesktopState, path: &str) -> Result<Vec<u8>, String> {
+    let (base, token) = state.active_credentials().await?;
+    let resp = state
+        .http
+        .get(format!("{base}{path}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
+    let status = resp.status();
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("failed to read server response: {e}"))?;
+    if !status.is_success() {
+        if let Ok(err) = serde_json::from_slice::<ErrorPayload>(&bytes) {
+            return Err(err.message);
+        }
+        let body_text = String::from_utf8_lossy(&bytes);
+        return Err(format!("server returned HTTP {status}: {body_text}"));
+    }
+    Ok(bytes.to_vec())
+}
+
 pub async fn post_json<Req: Serialize + Sync, Res: DeserializeOwned>(
     state: &DesktopState,
     path: &str,

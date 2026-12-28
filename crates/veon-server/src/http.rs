@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
-use axum::extract::{Path, State, WebSocketUpgrade};
+use axum::extract::{Path, Query, State, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use sqlx::PgPool;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use veon_protocol::{
@@ -13,7 +14,7 @@ use veon_protocol::{
     ParticipantStatus, ParticipantSummary, RoomCreationId, RoomId, RoomMode, RoomSnapshotPayload,
 };
 
-use crate::actor::RoomRegistry;
+use crate::actor::{RoomRegistry, SnapshotQuery};
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
 use crate::http_checkpoints::{create_checkpoint, publish_summary, resolve_checkpoint};
@@ -34,8 +35,8 @@ use crate::http_projects::{
     update_work_item,
 };
 use crate::http_rooms::{
-    archive_room, create_invite, join_room, list_rooms, publish_context, require_human_member,
-    require_room, unarchive_room,
+    archive_room, create_invite, get_message_attachment, join_room, list_rooms, publish_context,
+    require_human_member, require_room, unarchive_room,
 };
 use crate::ws::handle_socket;
 
@@ -56,6 +57,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/v1/rooms/join", post(join_room))
         .route("/api/v1/rooms/{room_id}", get(get_room_snapshot))
+        .route(
+            "/api/v1/rooms/{room_id}/messages/{message_id}/attachments/{index}",
+            get(get_message_attachment),
+        )
         .route("/api/v1/rooms/{room_id}/archive", post(archive_room))
         .route("/api/v1/rooms/{room_id}/unarchive", post(unarchive_room))
         .route("/api/v1/rooms/{room_id}/invites", post(create_invite))
@@ -107,6 +112,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .merge(project_routes())
         .route("/ws", get(ws_upgrade))
+        .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -301,15 +307,33 @@ pub(crate) fn room_creator(room_id: RoomId, user: AuthenticatedUser) -> Particip
     }
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+struct RoomSnapshotQuery {
+    after_seq: Option<i64>,
+    before_seq: Option<i64>,
+    limit: Option<usize>,
+    #[serde(default)]
+    omit_attachment_data: bool,
+}
+
 async fn get_room_snapshot(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(room_id): Path<RoomId>,
+    Query(query): Query<RoomSnapshotQuery>,
 ) -> Result<Json<RoomSnapshotPayload>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
+    let snapshot = handle
+        .snapshot_query(SnapshotQuery {
+            after_seq: query.after_seq,
+            before_seq: query.before_seq,
+            limit: query.limit,
+            omit_attachment_data: query.omit_attachment_data,
+        })
+        .await?;
     Ok(Json(snapshot))
 }
 

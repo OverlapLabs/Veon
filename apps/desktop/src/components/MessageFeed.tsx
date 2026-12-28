@@ -34,7 +34,8 @@ import type {
   StreamingTurnState,
   TurnAbortReason,
 } from '../types/protocol';
-import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
+import { formatBytes } from '../utils/imageAttachment';
+import { AttachmentImage, useAttachmentUrl } from './AttachmentImage';
 import { findDecisionForMessage, latestRevision, messageMatchesAgent } from '../utils/decisionMessage';
 import { decisionAgentName } from '../utils/decisionAgent';
 import { pendingHandoffs } from '../utils/pendingHandoffs';
@@ -67,6 +68,8 @@ interface MessageFeedProps {
   displayTitle: string;
   unread?: ReadonlySet<string>;
   onRead: (roomId: string, messages: RoomMessage[]) => void;
+  loadingOlderMessages?: boolean;
+  onLoadOlderMessages?: () => Promise<void> | void;
   streamingTurns: StreamingTurnState[];
   preservedTurns: PreservedTurn[];
   currentUserId: string;
@@ -91,6 +94,8 @@ const LIGHTBOX_MAX_ZOOM = 3;
 const LIGHTBOX_ZOOM_STEP = 0.25;
 
 interface LightboxState {
+  roomId: string;
+  messageId: string;
   attachments: MessageAttachment[];
   index: number;
 }
@@ -189,6 +194,8 @@ export function MessageFeed({
   displayTitle,
   unread,
   onRead,
+  loadingOlderMessages = false,
+  onLoadOlderMessages,
   streamingTurns,
   preservedTurns,
   currentUserId,
@@ -213,6 +220,7 @@ export function MessageFeed({
   const isRestoringScrollRef = useRef(false);
   const restoreRafRef = useRef<number | null>(null);
   const lastFeedSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const pendingPrependRef = useRef<{ roomId: string; prevScrollHeight: number; prevScrollTop: number } | null>(null);
   const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
   const scrollMemoryRef = useRef<Map<string, SavedFeedScroll>>(new Map());
   const activeContextKeyRef = useRef(`${snapshot.room.id}::${selectedAgentId ?? '__all__'}`);
@@ -235,6 +243,8 @@ export function MessageFeed({
   const downloadFeedbackTimerRef = useRef<number | null>(null);
 
   const { room, messages, participants, contexts, decisions, checkpoints } = snapshot;
+  const firstLoadedSeq = messages[0]?.seq ?? null;
+  const hasOlderOnServer = Boolean(snapshot.has_more_messages);
   const isArchived = room.state === 'archived';
   const upstreamSummary = [
     snapshot.inherited_decisions.length && `${snapshot.inherited_decisions.length} 条上游契约`,
@@ -751,6 +761,45 @@ export function MessageFeed({
     }
   };
 
+  // Preserve viewport position when older messages are prepended to the top of the feed.
+  useLayoutEffect(() => {
+    const pending = pendingPrependRef.current;
+    if (!pending) return;
+    if (pending.roomId !== room.id) {
+      pendingPrependRef.current = null;
+      return;
+    }
+    const feed = feedRef.current;
+    if (feed && feed.scrollHeight > pending.prevScrollHeight) {
+      feed.scrollTop = pending.prevScrollTop + (feed.scrollHeight - pending.prevScrollHeight);
+      pendingPrependRef.current = null;
+      handleFeedScroll();
+    }
+  }, [room.id, firstLoadedSeq, messages.length]);
+
+  const handleLoadOlder = () => {
+    if (!onLoadOlderMessages || loadingOlderMessages) return;
+    cancelAutoScrollOnUserInput();
+    const feed = feedRef.current;
+    if (feed) {
+      pendingPrependRef.current = {
+        roomId: room.id,
+        prevScrollHeight: feed.scrollHeight,
+        prevScrollTop: feed.scrollTop,
+      };
+    }
+    void Promise.resolve(onLoadOlderMessages()).finally(() => {
+      // Clear pending guard if the fetch returned no additional messages.
+      if (pendingPrependRef.current?.roomId === room.id) {
+        window.requestAnimationFrame(() => {
+          if (pendingPrependRef.current?.roomId === room.id) {
+            pendingPrependRef.current = null;
+          }
+        });
+      }
+    });
+  };
+
   // Preserve reading position (or stay glued to bottom) when RightDrawer opens/closes or window resizes.
   useEffect(() => {
     const feed = feedRef.current;
@@ -966,21 +1015,23 @@ export function MessageFeed({
   const renderAttachments = (msg: RoomMessage, attachments: MessageAttachment[]) => (
     <div className={`msg-attachments${attachments.length === 1 ? ' single' : ''}`}>
       {attachments.map((att, attIdx) => {
-        const src = attachmentDataUrl(att);
         const dims = att.width && att.height ? `${att.width} × ${att.height}` : null;
         return (
           <button
             key={`${msg.id}-att-${attIdx}`}
             type="button"
             className="msg-attachment-btn"
-            onClick={() => setLightbox({ attachments, index: attIdx })}
+            onClick={() =>
+              setLightbox({ roomId: room.id, messageId: msg.id, attachments, index: attIdx })
+            }
             title={`预览 ${att.file_name}${dims ? ` (${dims})` : ''} · ${formatBytes(att.size_bytes)}`}
           >
-            {src ? (
-              <img src={src} alt={att.file_name} loading="lazy" />
-            ) : (
-              <span className="msg-attachment-fallback">{att.file_name}</span>
-            )}
+            <AttachmentImage
+              roomId={room.id}
+              messageId={msg.id}
+              index={attIdx}
+              attachment={att}
+            />
             <span className="msg-attachment-overlay" aria-hidden="true">
               <ZoomIn size={15} />
             </span>
@@ -1315,9 +1366,13 @@ export function MessageFeed({
   };
 
   const activeLightboxAttachment = lightbox ? lightbox.attachments[lightbox.index] : null;
-  const activeLightboxSrc = activeLightboxAttachment
-    ? attachmentDataUrl(activeLightboxAttachment)
-    : '';
+  const { url: activeLightboxSrc, loading: activeLightboxLoading } = useAttachmentUrl(
+    lightbox?.roomId ?? null,
+    lightbox?.messageId ?? null,
+    lightbox?.index ?? 0,
+    activeLightboxAttachment,
+    Boolean(lightbox),
+  );
 
   const handleLightboxWheel = (e: WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -1414,6 +1469,22 @@ export function MessageFeed({
         onTouchStart={cancelAutoScrollOnUserInput}
         onPointerDown={cancelAutoScrollOnUserInput}
       >
+        {hasOlderOnServer &&
+          onLoadOlderMessages &&
+          (!latestSealingCheckpoint || showHistoricalRounds || historyCount === 0) && (
+            <div className="round-history">
+              <button
+                type="button"
+                className="round-history-pill"
+                disabled={loadingOlderMessages}
+                onClick={handleLoadOlder}
+              >
+                <History size={14} />
+                {loadingOlderMessages ? '正在加载更早消息...' : '加载更早消息'}
+              </button>
+            </div>
+          )}
+
         {historyCount > 0 && (
           <div className="round-history">
             <button
@@ -1431,7 +1502,7 @@ export function MessageFeed({
           </div>
         )}
 
-        {timelineItems.length === 0 && historyCount === 0 && (
+        {timelineItems.length === 0 && historyCount === 0 && !hasOlderOnServer && (
           selectedAgent ? (
             <div className="room-welcome-card">
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}>
@@ -1668,7 +1739,9 @@ export function MessageFeed({
                   }}
                 />
               ) : (
-                <div className="msg-attachment-fallback">无法预览此图片格式</div>
+                <div className="msg-attachment-fallback">
+                  {activeLightboxLoading ? '正在加载原图...' : '无法预览此图片格式'}
+                </div>
               )}
 
               {lightbox.attachments.length > 1 && (

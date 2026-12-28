@@ -168,11 +168,17 @@ impl RoomRepository for PgRoomRepository {
         let decisions = repo_pg_decisions::load_decisions(&self.pool, room_id).await?;
         let checkpoints = load_checkpoints(&self.pool, room_id).await?;
 
+        let earliest_seq = messages.first().map(|m| m.seq);
+        let latest_seq = messages.last().map(|m| m.seq);
+
         Ok(Some(RoomSnapshotPayload {
             room,
             participants,
             contexts,
             messages,
+            has_more_messages: false,
+            earliest_seq,
+            latest_seq,
             active_turn: None,
             active_turns: Vec::new(),
             queued_turns: Vec::new(),

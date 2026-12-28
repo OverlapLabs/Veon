@@ -165,6 +165,7 @@ async fn connect_ws(
         WsEvent::RoomSubscribe(RoomSubscribePayload {
             room_id,
             last_seq: None,
+            message_limit: None,
         }),
     )
     .await?;
@@ -745,5 +746,260 @@ async fn ws_message_send_roundtrips_image_attachment_and_rejects_invalid() -> Re
     })
     .await?;
     assert_eq!(err.code, veon_protocol::ProtocolErrorCode::InvalidPayload);
+    Ok(())
+}
+
+#[tokio::test]
+async fn http_responses_support_gzip_compression_without_breaking_ws() -> Result<()> {
+    let server = TestServer::start().await?;
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Compression Check" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+
+    let raw_client = reqwest::Client::builder().no_gzip().build()?;
+    let resp = raw_client
+        .get(server.http_url(&format!("/api/v1/rooms/{room_id}")))
+        .bearer_auth("dev:lin:Lin")
+        .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(
+        resp.headers()
+            .get(reqwest::header::CONTENT_ENCODING)
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    let compressed_bytes = resp.bytes().await?;
+    assert!(compressed_bytes.starts_with(&[0x1f, 0x8b]));
+
+    let decoded = server.get_snapshot(room_id, "dev:lin:Lin").await?;
+    assert_eq!(decoded.room.id, room_id);
+    assert_eq!(decoded.room.title, "Compression Check");
+
+    let _ws = connect_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        DeviceId::new(),
+        room_id,
+        vec![ClientCapability::Client],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn get_snapshot_query(
+    server: &TestServer,
+    room_id: RoomId,
+    token: &str,
+    query: &str,
+) -> Result<RoomSnapshotPayload> {
+    let url = server.http_url(&format!("/api/v1/rooms/{room_id}?{query}"));
+    let snap = server
+        .client
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(snap)
+}
+
+async fn seed_paginated_room(
+    server: &TestServer,
+) -> Result<(RoomId, WsStream, veon_protocol::MessageAttachment)> {
+    let created: RoomSnapshotPayload = server
+        .post_json(
+            "/api/v1/rooms",
+            "dev:lin:Lin",
+            &json!({ "title": "Paginated Room" }),
+        )
+        .await?;
+    let room_id = created.room.id;
+    let mut ws = connect_ws(
+        &server.ws_url(),
+        "dev:lin:Lin",
+        DeviceId::new(),
+        room_id,
+        vec![ClientCapability::Client],
+    )
+    .await?;
+    let attachment = veon_protocol::MessageAttachment {
+        file_name: "shot.png".to_owned(),
+        mime_type: "image/png".to_owned(),
+        data_base64: "AQIDBA==".to_owned(),
+        size_bytes: 4,
+        width: Some(10),
+        height: Some(10),
+    };
+    for idx in 1..=5 {
+        send_ws(
+            &mut ws,
+            WsEvent::MessageSend(MessageSendPayload {
+                room_id,
+                content: format!("msg-{idx}"),
+                mentions: Vec::new(),
+                attachments: if idx == 5 {
+                    vec![attachment.clone()]
+                } else {
+                    Vec::new()
+                },
+            }),
+        )
+        .await?;
+        wait_for_event(&mut ws, |ev| match ev {
+            WsEvent::MessageCreated(m) if m.content == format!("msg-{idx}") => Some(()),
+            _ => None,
+        })
+        .await?;
+    }
+    Ok((room_id, ws, attachment))
+}
+
+#[tokio::test]
+async fn room_snapshot_supports_pagination_incremental_sync_and_metadata_subscribe() -> Result<()> {
+    let server = TestServer::start().await?;
+    let (room_id, mut ws, attachment) = seed_paginated_room(&server).await?;
+
+    let tail = get_snapshot_query(
+        &server,
+        room_id,
+        "dev:lin:Lin",
+        "limit=2&omit_attachment_data=true",
+    )
+    .await?;
+    assert_eq!(
+        tail.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![4, 5]
+    );
+    assert!(tail.has_more_messages);
+    assert_eq!(tail.earliest_seq, Some(1));
+    assert_eq!(tail.latest_seq, Some(5));
+    assert_eq!(tail.messages[1].attachments.len(), 1);
+    assert_eq!(tail.messages[1].attachments[0].data_base64, "");
+    assert_eq!(
+        tail.messages[1].attachments[0].file_name,
+        attachment.file_name
+    );
+
+    let older = get_snapshot_query(&server, room_id, "dev:lin:Lin", "before_seq=4&limit=2").await?;
+    assert_eq!(
+        older.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+    assert!(older.has_more_messages);
+
+    let oldest =
+        get_snapshot_query(&server, room_id, "dev:lin:Lin", "before_seq=2&limit=2").await?;
+    assert_eq!(
+        oldest.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![1]
+    );
+    assert!(!oldest.has_more_messages);
+
+    let inc = get_snapshot_query(&server, room_id, "dev:lin:Lin", "after_seq=3").await?;
+    assert_eq!(
+        inc.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![4, 5]
+    );
+    assert_eq!(
+        inc.messages[1].attachments[0].data_base64,
+        attachment.data_base64
+    );
+
+    send_ws(
+        &mut ws,
+        WsEvent::RoomSubscribe(RoomSubscribePayload {
+            room_id,
+            last_seq: None,
+            message_limit: Some(0),
+        }),
+    )
+    .await?;
+    let meta_snap = wait_for_event(&mut ws, |ev| match ev {
+        WsEvent::RoomSnapshot(snap) if snap.room.id == room_id => Some(snap),
+        _ => None,
+    })
+    .await?;
+    assert_eq!(meta_snap.messages.len(), 0);
+    assert!(meta_snap.has_more_messages);
+    assert_eq!(meta_snap.earliest_seq, Some(1));
+    assert_eq!(meta_snap.latest_seq, Some(5));
+    Ok(())
+}
+
+#[tokio::test]
+async fn message_attachment_endpoint_serves_cacheable_binary_and_enforces_access() -> Result<()> {
+    let server = TestServer::start().await?;
+    let (room_id, _ws, _att) = seed_paginated_room(&server).await?;
+    let tail = get_snapshot_query(&server, room_id, "dev:lin:Lin", "limit=1").await?;
+    let msg_id = tail.messages[0].id;
+    let url = server.http_url(&format!(
+        "/api/v1/rooms/{room_id}/messages/{msg_id}/attachments/0"
+    ));
+
+    // Member receives decoded binary image with immutable cache headers and ETag.
+    let resp = server
+        .client
+        .get(&url)
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/png")
+    );
+    assert_eq!(
+        resp.headers()
+            .get(reqwest::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, max-age=31536000, immutable")
+    );
+    let etag = resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(ToOwned::to_owned)
+        .context("missing ETag header")?;
+    assert_eq!(resp.bytes().await?.as_ref(), &[1u8, 2, 3, 4]);
+
+    // Conditional request with matching ETag returns 304 Not Modified.
+    let cached = server
+        .client
+        .get(&url)
+        .bearer_auth("dev:lin:Lin")
+        .header(reqwest::header::IF_NONE_MATCH, &etag)
+        .send()
+        .await?;
+    assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+
+    // Non-member receives 403 Forbidden; out-of-range attachment index returns 404.
+    let forbidden = server
+        .client
+        .get(&url)
+        .bearer_auth("dev:zhou:Zhou")
+        .send()
+        .await?;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+
+    let missing = server
+        .client
+        .get(server.http_url(&format!(
+            "/api/v1/rooms/{room_id}/messages/{msg_id}/attachments/9"
+        )))
+        .bearer_auth("dev:lin:Lin")
+        .send()
+        .await?;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     Ok(())
 }

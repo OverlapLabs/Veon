@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { RoomSnapshotPayload } from '../types/protocol';
 import type { discussionUpdates } from '../utils/round';
-import { attachmentDataUrl } from '../utils/imageAttachment';
+import { AttachmentImage } from './AttachmentImage';
 import { MarkdownMessage } from './MarkdownMessage';
 
 interface DraftUpdatesProps {
@@ -43,7 +43,14 @@ export function DraftUpdates({ updates, snapshot, disabled, confirmLabel = 'å·²æ
                 </strong>
                 <MarkdownMessage text={m.content} participantNames={names} />
                 {m.attachments.map((a, i) => (
-                  <img key={i} loading="lazy" alt={a.file_name} src={attachmentDataUrl(a)} />
+                  <AttachmentImage
+                    key={i}
+                    roomId={snapshot.room.id}
+                    messageId={m.id}
+                    index={i}
+                    attachment={a}
+                    eager
+                  />
                 ))}
               </article>
             ))}

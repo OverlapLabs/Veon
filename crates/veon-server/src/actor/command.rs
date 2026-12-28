@@ -13,10 +13,59 @@ use crate::error::ServerError;
 
 pub type Reply<T> = oneshot::Sender<Result<T, ServerError>>;
 
+pub struct RoomAccessMeta {
+    pub room: RoomSummary,
+    pub participants: Vec<ParticipantSummary>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SnapshotQuery {
+    pub after_seq: Option<i64>,
+    pub before_seq: Option<i64>,
+    pub limit: Option<usize>,
+    pub omit_attachment_data: bool,
+}
+
+impl SnapshotQuery {
+    pub(crate) fn metadata_only() -> Self {
+        Self {
+            limit: Some(0),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn select_messages(self, all: &[RoomMessage]) -> Vec<RoomMessage> {
+        if self.limit == Some(0) {
+            return Vec::new();
+        }
+        let iter = all.iter().filter(|m| {
+            self.after_seq.is_none_or(|after| m.seq > after)
+                && self.before_seq.is_none_or(|before| m.seq < before)
+        });
+        match (self.after_seq, self.limit) {
+            (_, None) => iter.cloned().collect(),
+            (Some(_), Some(limit)) => iter.take(limit).cloned().collect(),
+            (None, Some(limit)) => {
+                let mut matched: Vec<_> = iter.rev().take(limit).cloned().collect();
+                matched.reverse();
+                matched
+            }
+        }
+    }
+}
+
 pub enum RoomCommand {
+    AccessMeta {
+        reply: Reply<RoomAccessMeta>,
+    },
     Snapshot {
-        last_seq: Option<i64>,
+        query: SnapshotQuery,
         reply: Reply<RoomSnapshotPayload>,
+    },
+    MessageAttachment {
+        message_id: MessageId,
+        index: usize,
+        reply: Reply<Option<MessageAttachment>>,
     },
     UpsertParticipant {
         participant: ParticipantSummary,

@@ -156,6 +156,7 @@ async fn subscribe_ws(ws: &mut WsStream, room_id: RoomId) -> Result<()> {
         WsEvent::RoomSubscribe(RoomSubscribePayload {
             room_id,
             last_seq: None,
+            message_limit: None,
         }),
     )
     .await?;

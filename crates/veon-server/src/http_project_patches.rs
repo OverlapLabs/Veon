@@ -166,7 +166,7 @@ pub(crate) async fn rollback_roadmap_patch(
     save_updated_snapshot(&state, &mut snapshot).await?;
     for (item_id, room_id) in links {
         if let Some(handle) = state.rooms.get_room(room_id).await? {
-            let room = handle.snapshot(None).await?.room;
+            let room = handle.access_meta().await?.room;
             if room.project_id == Some(project_id) && room.work_item_id == Some(item_id) {
                 handle.link_project(Some(project_id), None).await?;
             }

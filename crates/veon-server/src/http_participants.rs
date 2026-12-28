@@ -20,12 +20,12 @@ pub(crate) async fn upsert_participant(
 ) -> Result<Json<ParticipantSummary>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
     let participant = match req.participant_id {
         Some(existing_id) => {
-            merge_existing_agent(&snapshot.participants, existing_id, user.user_id, req)?
+            merge_existing_agent(&meta.participants, existing_id, user.user_id, req)?
         }
         None => build_new_agent(room_id, user.user_id, req)?,
     };
@@ -41,10 +41,10 @@ pub(crate) async fn detach_participant(
 ) -> Result<Json<ParticipantSummary>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
-    let mut existing = snapshot
+    let mut existing = meta
         .participants
         .iter()
         .find(|p| p.id == participant_id)

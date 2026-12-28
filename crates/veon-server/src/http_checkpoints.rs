@@ -28,8 +28,8 @@ pub(crate) async fn create_checkpoint(
 ) -> Result<Json<Checkpoint>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
     let checkpoint = handle.create_checkpoint(req).await?;
     Ok(Json(checkpoint))
@@ -42,8 +42,8 @@ pub(crate) async fn resolve_checkpoint(
 ) -> Result<Json<Checkpoint>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
-    let snapshot = handle.snapshot(None).await?;
-    require_human_member(&snapshot.participants, user.user_id)?;
+    let meta = handle.access_meta().await?;
+    require_human_member(&meta.participants, user.user_id)?;
 
     let checkpoint = handle.resolve_checkpoint(checkpoint_id).await?;
     Ok(Json(checkpoint))
