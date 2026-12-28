@@ -291,6 +291,7 @@ impl RoomActor {
             round_summary: self.latest_reset_checkpoint().map(|cp| cp.summary.clone()),
             pinned_checkpoints: self.active_pinned_checkpoints(cursor.round_id),
             code_contexts,
+            quoted_messages: super::replies::sources(&self.messages, &discussion_messages),
             discussion_messages,
             participant_names,
             context_cursor: Some(cursor),

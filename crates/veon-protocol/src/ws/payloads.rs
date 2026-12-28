@@ -56,6 +56,8 @@ pub struct RoomReplyInbox {
     #[ts(type = "number")]
     pub through_seq: i64,
     pub pending: Vec<RoomMessage>,
+    #[serde(default)]
+    pub quoted: Vec<RoomMessage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -205,6 +207,9 @@ pub struct TurnStartPayload {
     pub code_contexts: Vec<ContextPacket>,
     #[serde(default)]
     pub discussion_messages: Vec<RoomMessage>,
+    // Text-only sources explicitly quoted by a human, outside the unread delta.
+    #[serde(default)]
+    pub quoted_messages: Vec<RoomMessage>,
     #[serde(default)]
     pub participant_names: Vec<TurnParticipantLabel>,
     #[serde(default)]

@@ -2,4 +2,4 @@
 import type { ParticipantId } from "./ParticipantId";
 import type { RoomMessage } from "./RoomMessage";
 
-export type RoomReplyInbox = { participant_id: ParticipantId, through_seq: number, pending: Array<RoomMessage>, };
+export type RoomReplyInbox = { participant_id: ParticipantId, through_seq: number, pending: Array<RoomMessage>, quoted: Array<RoomMessage>, };

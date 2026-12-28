@@ -72,6 +72,7 @@ fn render_turn_prompt(req: &TurnStartPayload, image_paths: &[PathBuf]) -> String
     }
     render_pinned_checkpoints(&mut out, req);
     render_code_state(&mut out, req);
+    render_quoted_sources(&mut out, req);
     render_discussion_delta(&mut out, req, image_paths);
 
     out.push_str("Respond concisely for the group room.");
@@ -214,6 +215,39 @@ fn render_context_entry(
     if !ctx.files.is_empty() {
         let _ = writeln!(out, "  Files: {}", ctx.files.join(", "));
     }
+}
+
+fn render_quoted_sources(out: &mut String, req: &TurnStartPayload) {
+    if req.quoted_messages.is_empty() {
+        return;
+    }
+    let labels = participant_label_map(req);
+    out.push_str("## Earlier messages quoted by people (reference only)\n");
+    out.push_str(
+        "Match each ↪ #number to its source. A short answer applies to that question only.\n",
+    );
+    for msg in &req.quoted_messages {
+        if msg.room_id != req.room_id
+            || msg.kind != veon_protocol::MessageKind::Chat
+            || msg.is_interrupted
+        {
+            continue;
+        }
+        let author = msg
+            .sender_participant_id
+            .and_then(|id| labels.get(&id))
+            .map_or_else(String::new, |label| format!(" @{}", label.display_name));
+        let reply = msg
+            .reply_to_seq
+            .map_or_else(String::new, |seq| format!(" ↪ #{seq}"));
+        let _ = writeln!(
+            out,
+            "> [#{}{author}{reply}] {}",
+            msg.seq,
+            msg.content.trim().replace('\n', "\n> ")
+        );
+    }
+    out.push('\n');
 }
 
 fn render_discussion_delta(out: &mut String, req: &TurnStartPayload, image_paths: &[PathBuf]) {
@@ -423,6 +457,21 @@ mod tests {
         assert!(prompt.contains("api/auth-rate-limit.ts"));
         assert!(prompt.contains("Client backs off after 429"));
         assert!(prompt.contains("Can both agents compare reconnect handling?"));
+
+        let mut reply = req.clone();
+        reply.quoted_messages = req.discussion_messages;
+        reply.discussion_messages[0].seq = 2;
+        reply.discussion_messages[0].content = "Yes.".into();
+        reply.discussion_messages[0].reply_to_seq = Some(1);
+        let prompt = build_turn_prompt(&reply);
+        let (before, delta) = prompt
+            .split_once("## Recent Room Messages")
+            .unwrap_or_default();
+        assert!(before.contains("> [#1] Can both agents compare reconnect handling?"));
+        assert!(delta.contains("[#2 ↪ #1] Yes."));
+        assert!(!delta.contains("reconnect handling?"));
+        reply.quoted_messages[0].room_id = RoomId::new();
+        assert!(!build_turn_prompt(&reply).contains("reconnect handling?"));
     }
 
     #[test]
