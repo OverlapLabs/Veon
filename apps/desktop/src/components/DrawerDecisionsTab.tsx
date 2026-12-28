@@ -14,18 +14,23 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { decisionAgentName, decisionSource } from '../utils/decisionAgent';
+import { computeDecisionRevisionDiff } from '../utils/decisionDiff';
 import { latestRevision } from '../utils/decisionMessage';
 import { draftSignatures } from '../utils/decisionReviewers';
 import { pendingAmendment } from '../utils/draftReview';
 import { DecisionVerification } from './DecisionVerification';
 import { HandoffReceipts } from './HandoffReceipts';
+import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import { handoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
+import { WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   DecisionRecord,
   RoomSnapshotPayload,
+  WorkItem,
 } from '../types/protocol';
-import { DecisionProgress } from './DecisionProgress';
+import { assignmentState, canReview } from '../utils/assignmentState';
+import { DecisionProgress, handoffReceipt } from './DecisionProgress';
 import { EvidenceList } from './EvidenceList';
 import { formatShortTime } from './Avatar';
 
@@ -34,7 +39,9 @@ interface DrawerDecisionsTabProps {
   focus: { id: string } | null;
   onFocusDecision: (id: string) => void;
   currentUserId: string;
+  projectWorkItems?: WorkItem[];
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
+  onOpenFeedback?: (seed: ExecutionFeedbackSeed) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
@@ -47,7 +54,9 @@ export function DrawerDecisionsTab({
   focus,
   onFocusDecision,
   currentUserId,
+  projectWorkItems,
   onTakeDecision,
+  onOpenFeedback,
   onOpenDraftModal,
   onDecisionSaved,
   onRefresh,
@@ -167,6 +176,13 @@ export function DrawerDecisionsTab({
           const mine = isArchived ? [] : personalHandoffs(d, participants, currentUserId, signoffs);
           const expanded = expandedId === d.id;
           const successor = expanded && latestRevision(d, decisions);
+          const previousVersion = d.supersedes_decision_id
+            ? decisions.find((item) => item.id === d.supersedes_decision_id)
+            : undefined;
+          const revisionDiff =
+            expanded && previousVersion ? computeDecisionRevisionDiff(previousVersion, d) : null;
+          const reviewer = canReview(room, d, currentUserId);
+          const waiting = reviewer && d.agent_actions.some((a) => assignmentState(d, a).pending);
           const verifying = verifyingIds.includes(d.id);
           const signatures = draftSignatures(snapshot, d, currentUserId);
           const { assigned } = signoffs;
@@ -225,8 +241,47 @@ export function DrawerDecisionsTab({
               <div className="decision-body" hidden={!expanded}>
                 <p>{d.content}</p>
 
+                {revisionDiff && revisionDiff.hasChanges && (
+                  <details className="decision-subblock decision-revision-diff">
+                    <summary>较 v{revisionDiff.previousVersion} 的修订差异</summary>
+                    <ul>
+                      {revisionDiff.titleChanged && (
+                        <li>
+                          标题变更：{revisionDiff.titleChanged.from || '（空）'} → {revisionDiff.titleChanged.to || '（空）'}
+                        </li>
+                      )}
+                      {revisionDiff.contentChanged && <li>核心结论内容已修订</li>}
+                      {revisionDiff.addedActions.map((act, idx) => (
+                        <li key={`add-${act.id ?? idx}`}>
+                          <span className="workflow-pill green">新增分工</span> {act.title || act.expected_output}
+                        </li>
+                      ))}
+                      {revisionDiff.changedActions.map((entry, idx) => (
+                        <li key={`chg-${entry.current.id ?? idx}`}>
+                          <span className="workflow-pill blue">调整分工</span> {entry.current.title || entry.current.expected_output}（{entry.changedFields.join('、')}）
+                        </li>
+                      ))}
+                      {revisionDiff.removedActions.map((act, idx) => (
+                        <li key={`rem-${act.id ?? idx}`}>
+                          <span className="workflow-pill amber">移除分工</span> {act.title || act.expected_output}
+                        </li>
+                      ))}
+                      {revisionDiff.addedRejected.length > 0 && (
+                        <li>新增否决方案 {revisionDiff.addedRejected.length} 项</li>
+                      )}
+                      {revisionDiff.addedFiles.length > 0 && (
+                        <li>新增关联文件：{revisionDiff.addedFiles.join('、')}</li>
+                      )}
+                      {revisionDiff.removedFiles.length > 0 && (
+                        <li>移除关联文件：{revisionDiff.removedFiles.join('、')}</li>
+                      )}
+                    </ul>
+                  </details>
+                )}
+
                 <HandoffReceipts decision={d} mine={mine} snapshot={snapshot} signoffs={signoffs} currentUserId={currentUserId}
                   busyKey={busyKey} setBusyKey={setBusyKey} onTakeDecision={onTakeDecision}
+                  onOpenFeedback={onOpenFeedback}
                   onDecisionSaved={onDecisionSaved} onRefresh={onRefresh} onToast={onToast} />
 
                 {d.rejected_options.length > 0 && (
@@ -242,18 +297,40 @@ export function DrawerDecisionsTab({
                   </details>
                 )}
 
-                {d.agent_actions.length > 0 && !(mine.length === 1 && mine[0].actions.length === d.agent_actions.length) && (
+                {d.agent_actions.length > 0 && !(mine.length === 1 && mine[0].actions.length === d.agent_actions.length && !projectWorkItems?.length && !d.evidences.some((e) => e.assignment_id)) && (
                   <details className="decision-subblock">
                     <summary>全部分工 ({d.agent_actions.length})</summary>
                     <ul>
-                      {d.agent_actions.map((act, idx) => (
-                        <li key={idx}>
-                          <b>{assigneeName(act.participant_id, act.owner_user_id)} · {act.title || act.expected_output}</b>
-                          {act.target_modules.length > 0 && <div>{act.target_modules.join('、')}</div>}
-                          {act.title && act.expected_output && <div>交付 · {act.expected_output}</div>}
-                          {act.boundary && <div>边界 · {act.boundary}</div>}
-                        </li>
-                      ))}
+                      {d.agent_actions.map((act, idx) => {
+                        const ack = act.participant_id
+                          ? d.acks.find((a) => a.participant_id === act.participant_id)
+                          : undefined;
+                        const ackInfo = ack ? handoffReceipt(ack) : null;
+                        const linkedWorkItem = act.id
+                          ? projectWorkItems?.find(
+                              (w) =>
+                                w.status !== 'cancelled' &&
+                                w.source_assignment_id === act.id &&
+                                w.linked_decision_ids.includes(d.id),
+                            )
+                          : undefined;
+                        const state = assignmentState(d, act, snapshot.checkpoints);
+                        const tracking = linkedWorkItem
+                          ? '工单 · ' + linkedWorkItem.title + ' · ' + WORK_ITEM_STATUS_LABEL[linkedWorkItem.status]
+                          : act.track_in_roadmap === false ? '不建工单' : room.project_id ? '未建工单' : null;
+                        return (
+                          <li key={act.id ?? idx}>
+                            <b>{assigneeName(act.participant_id, act.owner_user_id)} · {act.title || act.expected_output}</b>
+                            <div className="handoff-owner">
+                              {[isEffective && state.label, ackInfo?.label, tracking].filter(Boolean).join(' · ')}
+                            </div>
+                            {state.blocker && <div className="handoff-attention">{state.blocker.title}</div>}
+                            {act.target_modules.length > 0 && <div>{act.target_modules.join('、')}</div>}
+                            {act.title && act.expected_output && <div>交付 · {act.expected_output}</div>}
+                            {act.boundary && <div>边界 · {act.boundary}</div>}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </details>
                 )}
@@ -261,7 +338,7 @@ export function DrawerDecisionsTab({
                 {d.evidences.length > 0 && (
                   <details className="decision-subblock">
                     <summary>验收证据 ({d.evidences.length})</summary>
-                    <EvidenceList records={d.evidences} people={participants} />
+                    <EvidenceList records={d.evidences} people={participants} assignments={d.agent_actions} />
                   </details>
                 )}
 
@@ -278,6 +355,12 @@ export function DrawerDecisionsTab({
                     >
                       <FilePenLine size={12} />
                       <span>审阅草案</span>
+                    </button>
+                  )}
+                  {waiting && isEffective && !isArchived && !verifying && (
+                    <button type="button" className="btn btn-primary btn-sm" disabled={!!busyKey}
+                      onClick={() => setVerifyingIds((ids) => [...ids, d.id])}>
+                      <ShieldCheck size={12} />验收分工
                     </button>
                   )}
                   {isEffective && !isArchived && !verifying && (
@@ -299,7 +382,7 @@ export function DrawerDecisionsTab({
                       <GitBranchPlus size={12} />
                       <span>{amendment ? '继续修订' : '修订'}</span>
                     </button>
-                    <button
+                    {!waiting && <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={Boolean(busyKey)}
@@ -309,8 +392,8 @@ export function DrawerDecisionsTab({
                       }}
                     >
                       <ShieldCheck size={12} />
-                      <span>{d.evidences.length ? '复验' : '验收'}</span>
-                    </button>
+                      <span>{!reviewer ? '报告问题' : d.verification_status === 'verified' ? '复验' : '验收'}</span>
+                    </button>}
                     {room.project_id && onGenerateRoadmapPatch && (
                       <button
                         type="button"

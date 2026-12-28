@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type { DecisionRecord, RoomSnapshotPayload } from '../types/protocol';
 import { decisionVerification } from '../utils/decisionVerification';
+import { canReview, reviewChoices } from '../utils/assignmentState';
 import { EvidenceList } from './EvidenceList';
 
 interface DecisionVerificationProps {
@@ -21,13 +22,21 @@ export function DecisionVerification({
 }: DecisionVerificationProps) {
   const { room, participants } = snapshot;
   const [kind, setKind] = useState('human_signoff');
-  const [passed, setPassed] = useState(true);
+  const reviewer = canReview(room, decision, currentUserId);
+  const [passed, setPassed] = useState(reviewer);
+  const choices = reviewChoices(decision, snapshot.checkpoints);
+  const [assignmentId, setAssignmentId] = useState(choices[0]?.task.id ?? '');
+  const selection = choices.find((choice) => choice.task.id === assignmentId);
+  const blocked = passed && reviewer && selection?.blocker;
   const [reference, setReference] = useState('');
   const [summary, setSummary] = useState('');
   const [reviewedCount, setReviewedCount] = useState(decision.evidences.length);
   const [error, setError] = useState('');
   const { readOnly, updates, incomplete, request } = decisionVerification(
-    decision, room.state === 'archived', currentUserId, { reviewedCount, kind, passed, reference, summary },
+    decision,
+    room.state === 'archived',
+    currentUserId,
+    { reviewedCount, kind, passed: passed && reviewer, reference, summary, assignmentId: assignmentId || undefined },
   );
   const saving = busyKey === `verify:${decision.id}`;
   const refreshing = busyKey === `refresh:${decision.id}`;
@@ -48,13 +57,15 @@ export function DecisionVerification({
   }
 
   async function verify() {
-    if (locked || error || !request) return;
+    if (locked || error || blocked || !request) return;
     setBusyKey(`verify:${decision.id}`);
     try {
       const updated = await veonClient.verifyDecision(room.id, decision.id, request);
       onDecisionSaved(updated);
       onClose();
-      onToast(passed ? 'success' : 'info', passed ? '已记录决策验收通过' : '已保存未通过原因');
+      onToast(passed && reviewer ? 'success' : 'info', passed && reviewer
+        ? updated.verification_status === 'verified' ? '已通过全部验收' : '已验收此分工'
+        : '已记录问题');
     } catch {
       setError('未确认提交结果，请先刷新核对，避免重复记录。');
     } finally {
@@ -64,6 +75,16 @@ export function DecisionVerification({
 
   return (
     <section className="inline-verify-box" aria-label="决策验收">
+      {choices.length > 0 && (
+        <select className="select" aria-label="验收分工范围" value={assignmentId} disabled={locked}
+          onChange={(e) => { setAssignmentId(e.target.value); setSummary(''); setReference(''); }}>
+          {choices.map(({ task, label }) => (
+            <option key={task.id} value={task.id}>{task.title || task.expected_output} · {label}</option>
+          ))}
+        </select>
+      )}
+      {selection?.evidence && <EvidenceList records={[selection.evidence]} people={participants} />}
+      {blocked && <span role="alert">请先解除阻塞 · {blocked.title}</span>}
       <div className="verify-controls">
         <select className="select" aria-label="验收方式" value={kind} disabled={locked}
           onChange={(e) => setKind(e.target.value)}>
@@ -73,10 +94,10 @@ export function DecisionVerification({
           <option value="pr">合并请求</option>
           <option value="artifact">交付物</option>
         </select>
-        <select className="select" aria-label="验收结果" value={passed ? 'verified' : 'failed'} disabled={locked}
+        <select className="select" aria-label="验收结果" value={passed && reviewer ? 'verified' : 'failed'} disabled={locked || !reviewer}
           onChange={(e) => setPassed(e.target.value === 'verified')}>
-          <option value="verified">验收通过</option>
-          <option value="failed">验收失败</option>
+          {reviewer && <option value="verified">验收通过</option>}
+          <option value="failed">{reviewer ? '验收失败' : '报告问题'}</option>
         </select>
       </div>
       {kind !== 'human_signoff' && (
@@ -109,9 +130,9 @@ export function DecisionVerification({
           {readOnly ? '关闭' : summary.trim() || reference.trim() ? '放弃填写' : '取消'}
         </button>
         {!readOnly && (
-          <button type="button" className="btn btn-primary btn-sm" disabled={locked || !!error || !request}
+          <button type="button" className="btn btn-primary btn-sm" disabled={locked || !!error || !!blocked || !request}
             onClick={() => void verify()}>
-            {saving ? '提交中…' : reviewedCount ? '记录复验结果' : '记录验收结果'}
+            {saving ? '提交中…' : !reviewer ? '报告问题' : selection ? selection.verified ? '记录复验结果' : '记录验收结果' : reviewedCount ? '记录复验结果' : '记录验收结果'}
           </button>
         )}
       </div>

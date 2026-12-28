@@ -6,7 +6,7 @@ type Person = Pick<ProjectMember, 'user_id' | 'display_name'> |
 const kinds = new Map([
   ['test', '测试记录'], ['test_pass', '测试记录'],
   ['build', '构建记录'], ['build_pass', '构建记录'],
-  ['pr', '合并请求'], ['pr_merged', '合并请求'],
+  ['commit', '代码提交'], ['pr', '合并请求'], ['pr_merged', '合并请求'],
   ['artifact', '交付物'], ['prod_verified', '线上验证'],
 ]);
 

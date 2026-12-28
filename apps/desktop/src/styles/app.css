@@ -7377,3 +7377,66 @@ ul.evidence-list {
   font-size: 12.5px;
   line-height: 1.5;
 }
+
+.feedback-dialog .modal-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; }
+.feedback-dialog .modal-body > .btn { justify-self: start; white-space: normal; }
+.feedback-dialog .textarea { resize: vertical; }
+.feedback-dialog .room-entry-tabs { flex-wrap: wrap; }
+.feedback-evidence { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(0, 2fr); gap: 8px; }
+.feedback-preview { color: var(--text-secondary); font-size: 12px; }
+.feedback-preview summary { cursor: pointer; }
+.feedback-preview pre { max-height: 22vh; overflow: auto; white-space: pre-wrap; }
+
+/* Per-Assignment Tracking, Revision Diffs & Roadmap Contract Note */
+.draft-assignment-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.draft-assignment-footer .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.assignment-track-pill {
+  flex-shrink: 0;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  border: 1px solid var(--border-subtle);
+  background: var(--fill-0);
+  color: var(--text-secondary);
+  transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+}
+
+.assignment-track-pill.active {
+  background: var(--accent-primary-soft);
+  border-color: var(--border-accent-subtle);
+  color: var(--accent-primary);
+}
+
+.assignment-track-pill.muted {
+  color: var(--text-muted);
+}
+
+.decision-revision-diff ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.roadmap-contract-note {
+  padding: 8px 11px;
+  border-radius: var(--radius-xs);
+  background: var(--status-amber-bg);
+  border: 1px solid var(--status-amber-border);
+  color: var(--status-amber-text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}

@@ -145,10 +145,14 @@ test('a lost publication response, personal adoption and verification never dupl
   await author.getByLabel('选择我的分工').selectOption(agents[0].id);
   assert.equal(await button(work(author), '采纳').count(), 0);
 
-  await button(card(author), '更多').click();
-  await button(card(author), '验收').click();
-  await card(author).getByLabel('验收说明').fill('双方确认接口一致。');
-  await button(card(author), '记录验收结果').click();
+  for (const task of decisions[0].agent_actions) {
+    await button(card(author), '更多').click();
+    await button(card(author), '验收').click();
+    await card(author).getByLabel('验收分工范围').selectOption(task.id);
+    await card(author).getByLabel('验收说明').fill('双方确认接口一致。');
+    await button(card(author), '记录验收结果').click();
+    await card(author).getByLabel('验收说明').waitFor({ state: 'hidden' });
+  }
   for (const p of [author, peer]) {
     await card(p).getByText('验收通过', { exact: true }).first().waitFor();
     await work(p).waitFor({ state: 'hidden' });
@@ -202,4 +206,66 @@ test('a reviewer can recover a lost signature without saving over the author', a
   const confirmed = (await snapshot()).decisions[0];
   assert.equal(confirmed.status, 'confirmed');
   assert.ok(confirmed.approved_by_user_ids.includes(decision.required_approver_user_ids[0]));
+});
+
+test('a scoped blocker and two reviews stay attached to the selected human tasks', async (t) => {
+  const { login, snapshot } = await workspace(t);
+  const [a, p] = await Promise.all([login('lin'), login('zhou')]);
+  const d = await startDraft(a);
+  for (const [i, title] of ['后端分页', '前端验证'].entries()) {
+    await button(d, '添加分工').click();
+    await d.getByLabel('分工 ' + (i + 1) + ' 负责人').selectOption({ label: '周明' });
+    await d.getByLabel('分工 ' + (i + 1) + ' 任务').fill(title);
+  }
+  await button(d, '确认结论').click();
+  await d.waitFor({state:'hidden'});
+  const record = (await snapshot()).decisions[0];
+  const [api, web] = record.agent_actions;
+  const work = p.getByRole('region', { name: '我的分工' });
+  await button(p.locator('.feishu-decision-card'), '详情').click();
+  const dialog = p.getByRole('dialog', { name: '更新分工' });
+  await button(work, '更新分工').click();
+  await dialog.getByLabel('分享进展说明').fill('确认末页');
+  await dialog.getByLabel('选择要更新的分工').selectOption(web.id);
+  assert.equal(await dialog.getByLabel('分享进展说明').inputValue(), '');
+  await button(dialog, '报告阻塞').click();
+  await dialog.getByLabel('阻塞标题').fill('等待环境 DEMO_PASSWORD="examplevalue"');
+  await dialog.getByLabel('报告阻塞说明').fill('暂时无法联调');
+  await button(dialog, '置顶阻塞').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const pin = (await snapshot()).checkpoints.find((cp) => cp.kind === 'blocked');
+  assert.equal(pin.assignment.assignment_id, web.id);
+  assert.doesNotMatch(pin.title, /examplevalue/);
+  await button(work, '更新分工').click();
+  await button(dialog, '提交结果').click();
+  await dialog.getByLabel('提交结果说明').fill('接口通过回归测试');
+  await dialog.getByLabel('验证引用').fill('cargo test');
+  await button(dialog, '提交并请验收').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const decision = async () => (await snapshot()).decisions[0];
+  assert.equal((await decision()).evidences[0].assignment_id, api.id);
+  assert.equal((await decision()).verification_status, 'pending');
+  await button(a.locator('.feishu-decision-card'), '详情').click();
+  await button(a, '验收分工').click();
+  const scope = a.getByLabel('验收分工范围');
+  assert.equal(await scope.inputValue(), api.id);
+  await scope.selectOption(web.id);
+  await a.getByLabel('验收说明').fill('还有阻塞');
+  assert.ok(await button(a, '记录验收结果').isDisabled());
+  await scope.selectOption(api.id);
+  await a.getByLabel('验收说明').fill('接口正常');
+  await button(a, '记录验收结果').click();
+  await scope.waitFor({state:'hidden'});
+  assert.equal((await decision()).verification_status, 'pending');
+  await a.locator('.pinned-signals-toggle').click();
+  await button(a, '标记已解除').click();
+  await a.locator('.pinned-signals-toggle').waitFor({state:'hidden'});
+  const card = a.locator('#decision-' + record.id);
+  await button(card, '更多').click();
+  await button(card, '验收').click();
+  assert.equal(await scope.inputValue(), web.id);
+  await a.getByLabel('验收说明').fill('前端也完成');
+  await button(a, '记录验收结果').click();
+  await work.waitFor({state:'hidden'});
+  assert.equal((await decision()).verification_status, 'verified');
 });

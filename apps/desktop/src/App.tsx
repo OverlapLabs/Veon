@@ -8,6 +8,10 @@ import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import type { DecisionDraftModalSeed } from './components/DecisionDraftModal';
 import type { SummarySeed } from './components/DiscussionSummaryDialog';
+import {
+  ExecutionFeedbackDialog,
+  type ExecutionFeedbackSeed,
+} from './components/ExecutionFeedbackDialog';
 import { LeftRail } from './components/LeftRail';
 import { MessageFeed } from './components/MessageFeed';
 import { RoomHeader } from './components/RoomHeader';
@@ -93,6 +97,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     context?: ContextPacket;
   } | null>(null);
   const [summary, setSummary] = useState<SummarySeed | null>(null);
+  const [executionFeedback, setExecutionFeedback] = useState<ExecutionFeedbackSeed | null>(null);
   const [takeaway, setTakeaway] = useState<TakeawaySeed | null>(null);
   const [draftModalSeed, setDraftModalSeed] = useState<DecisionDraftModalSeed | null>(null);
   const [roomPatchReview, setRoomPatchReview] = useState<{
@@ -132,6 +137,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setPendingMention(null);
     setDraftModalSeed(null);
     setTakeaway(null);
+    setExecutionFeedback(null);
     setSummary(null);
     setDecisionFocus(null);
     setRoomInvite(null);
@@ -162,6 +168,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   );
   const managedProjects = currentUser ? store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage) : [];
   const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
+
+  const activeProjectWorkItems = activeSnapshot?.room.project_id
+    ? store.projectSnapshots[activeSnapshot.room.project_id]?.work_items
+    : undefined;
 
   const openDecisions = (id?: string) => {
     setDecisionFocus(id ? { id } : null);
@@ -547,6 +557,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   decision, assignedId,
                   roomId: activeSnapshot.room.id, sources: [decisionSourceText(decision)],
                 })}
+                onOpenFeedback={setExecutionFeedback}
+                projectWorkItems={activeProjectWorkItems}
                 onOpenDraftModal={(decision?: DecisionRecord) => {
                   if (decision) {
                     setDraftModalSeed({ roomId: decision.room_id, existingDecision: decision });
@@ -778,6 +790,19 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             decisions={activeSnapshot.decisions} participants={activeSnapshot.participants} userId={currentUser?.user_id ?? ''}
             deviceId={store.connection?.device_id ?? ''} sessions={store.localSessions} onToast={store.showToast}
             onClose={() => setTakeaway(null)} />
+        )}
+
+        {executionFeedback && activeSnapshot && currentUser && executionFeedback.decision.room_id === activeSnapshot.room.id && (
+          <ExecutionFeedbackDialog
+            suspended={suspended}
+            snapshot={activeSnapshot}
+            seed={executionFeedback}
+            currentUserId={currentUser.user_id}
+            onDecisionSaved={store.upsertDecisionInRoom}
+            onCheckpointSaved={store.upsertCheckpointInRoom}
+            onToast={store.showToast}
+            onClose={() => setExecutionFeedback(null)}
+          />
         )}
 
         {draftModalSeed && activeSnapshot && decisionAgent && draftModalSeed.roomId === activeSnapshot.room.id && (

@@ -1,6 +1,7 @@
 import type {
   DecisionAck, DecisionRecord, ParticipantSummary, ReportHandoffAckRequest, RoomSnapshotPayload,
 } from '../types/protocol';
+import { assignmentState } from './assignmentState.ts';
 import { assignmentChoices } from './takeaway.ts';
 import { deliveryOf, handoffTargets, showHandoffProgress } from './handoff.ts';
 
@@ -95,12 +96,17 @@ export function personalHandoffs(
   if (decision.verification_status === 'verified') return [];
   const waiting = new Set(signoffs.choices.map((p) => p.id));
   return assignmentChoices(decision, participants, userId).flatMap((choice) => {
+    const actions = choice.actions.filter((task) => !assignmentState(decision, task).verified);
+    if (!actions.length) return [];
     const receipts = decision.acks.filter((a) => a.participant_id === choice.targetId);
     const ack = receipts[0];
     if (receipts.length > 1 || ack?.status === 'rejected') return [];
     const delivery = ack && deliveryOf(ack);
     const needsHelp = Boolean(delivery && (delivery.status === 'failed' ||
       !['veon:original', 'veon:runtime', 'veon:new'].includes(delivery.detail ?? '')));
-    return [{ ...choice, ack, canSign: waiting.has(choice.id), delivery, needsHelp }];
+    return [{
+      ...choice, actions, label: choice.recipient + ' · ' + actions.length + ' 项分工',
+      ack, canSign: waiting.has(choice.id), delivery, needsHelp,
+    }];
   }).sort((a, b) => Number(b.canSign) - Number(a.canSign) || Number(b.needsHelp) - Number(a.needsHelp));
 }

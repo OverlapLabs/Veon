@@ -1,11 +1,19 @@
 import { useState } from 'react';
-import { ArrowUpRight, MoreHorizontal, Copy } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Copy,
+  ExternalLink,
+  MessageSquareShare,
+  MoreHorizontal,
+} from 'lucide-react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { DecisionAck, DecisionRecord, HandoffStrategy, RoomSnapshotPayload } from '../types/protocol';
 import { decisionAgentName } from '../utils/decisionAgent';
 import { deliveryOf, handoffInstruction } from '../utils/handoff';
 import type { HandoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
+import { assignmentState } from '../utils/assignmentState';
 import { HandoffChip, handoffReceipt } from './DecisionProgress';
+import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import { useHandoffAnswer } from './useHandoffAnswer';
 
 type Signoff = HandoffStrategy | 'ack_only';
@@ -19,6 +27,7 @@ interface Props {
   busyKey: string | null;
   setBusyKey: (key: string | null) => void;
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
+  onOpenFeedback?: (seed: ExecutionFeedbackSeed) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
@@ -26,7 +35,7 @@ interface Props {
 
 export function HandoffReceipts(props: Props) {
   const {
-    snapshot, decision: d, signoffs, mine, currentUserId, busyKey, setBusyKey, onTakeDecision, onToast,
+    snapshot, decision: d, signoffs, mine, currentUserId, busyKey, setBusyKey, onTakeDecision, onOpenFeedback, onToast,
   } = props;
   const answer = useHandoffAnswer(props);
   const { room, participants } = snapshot;
@@ -160,6 +169,40 @@ export function HandoffReceipts(props: Props) {
     setRejectReason('');
   };
 
+  const selectedAgent = selected?.targetId ? participantById.get(selected.targetId) : undefined;
+  const [resume, setResume] = useState<{ key: string; command: string }>();
+  const openOriginalSession = async () => {
+    if (!selected || !selectedAgent || busy) return;
+    if (!desktop) {
+      onTakeDecision(d, selected.id);
+      return;
+    }
+    setBusyKey(`open:${key}`);
+    try {
+      const res = await veonClient.openLocalSession(
+        room.id,
+        selectedAgent.id,
+        selectedAgent.local_session_ref,
+      );
+      setResume(res.resume_command ? { key, command: res.resume_command } : undefined);
+      onToast(res.opened ? 'success' : 'info', res.detail);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const openFeedback = (mode: ExecutionFeedbackSeed['mode']) => {
+    if (!selected || !onOpenFeedback) return;
+    onOpenFeedback({
+      mode,
+      decision: d,
+      participant: selectedAgent,
+      assignmentId: selected.actions[0]?.id,
+    });
+  };
+
   return (
     <>
       {selected && (
@@ -189,6 +232,7 @@ export function HandoffReceipts(props: Props) {
           {selected.actions.map((task, i) => (
             <div key={i} className="handoff-task">
               <b>{task.title || task.expected_output}</b>
+              {task.id && <span className="handoff-owner"> · {assignmentState(d, task, snapshot.checkpoints).label}</span>}
               {!!task.target_modules.length && <div>{task.target_modules.join('、')}</div>}
               {task.title && task.expected_output && <div>交付 · {task.expected_output}</div>}
               {task.boundary && <div>边界 · {task.boundary}</div>}
@@ -231,6 +275,12 @@ export function HandoffReceipts(props: Props) {
                 onClick={() => void handleAdoptHandoff(d, ack)}>
                 {busyKey === 'adopt:' + key ? '签收中…' : strategy === 'ack_only' ? '采纳'
                   : strategy === 'gui_handoff_only' ? '采纳并复制' : '采纳并写入'}
+              </button>
+            )}
+            {!canSign && onOpenFeedback && selected.actions.some((a) => a.id) && (
+              <button type="button" className="btn btn-primary btn-sm" disabled={busy}
+                onClick={() => openFeedback('progress')}>
+                <MessageSquareShare size={13} />更新分工
               </button>
             )}
             <button type="button" className="btn btn-secondary btn-sm"
@@ -286,6 +336,21 @@ export function HandoffReceipts(props: Props) {
           {manualCopy?.key === key && (
             <textarea className="input handoff-instruction" readOnly aria-label="完整交接指令"
               value={manualCopy.text} onFocus={(e) => e.currentTarget.select()} />
+          )}
+          {!canSign && !pending && desktop && selectedAgent && (
+            <div className="handoff-actions">
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+                onClick={() => void openOriginalSession()}>
+                <ExternalLink size={13} />打开工作区
+              </button>
+              {resume?.key === key && (
+                <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+                  onClick={async () => {
+                    const ok = await copyInstruction(key, resume.command);
+                    onToast(ok ? 'success' : 'info', ok ? '已复制恢复命令' : '请手动复制上方命令');
+                  }}>复制恢复命令</button>
+              )}
+            </div>
           )}
         </section>
       )}

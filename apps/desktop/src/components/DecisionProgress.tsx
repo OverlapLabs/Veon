@@ -1,4 +1,5 @@
 import { CheckCircle2, Clock, FileCheck2, MessageSquare, XCircle } from 'lucide-react';
+import { assignmentState } from '../utils/assignmentState';
 import type { HandoffSignoffs } from '../utils/handoffSignoffs';
 import type { DecisionAck, DecisionDelivery, DecisionRecord } from '../types/protocol';
 
@@ -46,6 +47,8 @@ function needsAttention(ack: DecisionAck) {
 // The shared project ledger contains no room membership or private receipts.
 export function DecisionProgress({ decision, signoffs }: { decision: DecisionRecord; signoffs?: HandoffSignoffs }) {
   const { status, version, verification_status: result } = decision;
+  const tasks = decision.agent_actions?.filter((task) => task.id) ?? [];
+  const passed = tasks.filter((task) => assignmentState(decision, task).verified).length;
   const progress = signoffs?.open && signoffs.total ? signoffs : undefined;
   const attention = progress ? [...progress.unsigned.values()].filter((acks) => acks.some(needsAttention)).length : 0;
   return (
@@ -57,7 +60,7 @@ export function DecisionProgress({ decision, signoffs }: { decision: DecisionRec
         <>
           {progress && <span>{progress.signed.size}/{progress.total} 人已签收</span>}
           {attention > 0 && <span className="handoff-attention">{attention} 人需关注</span>}
-          {result !== 'unknown' && <span className={`verification-result ${result}`}>{verification[result]}</span>}
+          {result !== 'unknown' && <span className={`verification-result ${result}`}>{passed > 0 && passed < tasks.length ? passed + '/' + tasks.length + ' 已验收' + (result === 'failed' ? ' · 需修改' : '') : verification[result]}</span>}
         </>
       )}
     </span>

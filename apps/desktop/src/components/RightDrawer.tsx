@@ -25,7 +25,9 @@ import type {
   ParticipantSummary,
   RoomSnapshotPayload,
   RoomSummary,
+  WorkItem,
 } from '../types/protocol';
+import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import {
   Avatar,
   adapterLabel,
@@ -68,6 +70,8 @@ interface RightDrawerProps {
   onResetAgentSession: (agent: ParticipantSummary) => Promise<void>;
   onDetachAgent: (agent: ParticipantSummary) => void;
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
+  onOpenFeedback?: (seed: ExecutionFeedbackSeed) => void;
+  projectWorkItems?: WorkItem[];
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
@@ -102,6 +106,8 @@ export function RightDrawer({
   onResetAgentSession,
   onDetachAgent,
   onTakeDecision,
+  onOpenFeedback,
+  projectWorkItems,
   onOpenDraftModal,
   onDecisionSaved,
   onRefresh,
@@ -548,7 +554,9 @@ export function RightDrawer({
             onFocusDecision={onFocusDecision}
             snapshot={snapshot}
             currentUserId={currentUserId}
+            projectWorkItems={projectWorkItems}
             onTakeDecision={onTakeDecision}
+            onOpenFeedback={onOpenFeedback}
             onOpenDraftModal={onOpenDraftModal}
             onDecisionSaved={onDecisionSaved}
             onRefresh={onRefresh}
