@@ -4,6 +4,7 @@ pub mod error;
 pub mod extractor;
 mod extractor_parse;
 pub mod git_state;
+pub mod l0_scrub;
 pub mod registry;
 pub mod runners;
 pub mod sandbox;
@@ -25,6 +26,9 @@ pub use error::BridgeError;
 pub use extractor::{
     ContextPacketDraft, ContextStalenessReport, GitCodeState, capture_workspace_git_state,
     draft_from_discovered_session, extract_antigravity_l0, inspect_context_staleness,
+};
+pub use l0_scrub::{
+    filter_safe_outbound_paths, scrub_context_packet_draft, scrub_publish_context_request,
 };
 pub use registry::AdapterRegistry;
 pub use runners::{

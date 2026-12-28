@@ -29,6 +29,7 @@ import {
   extractProjectName,
   formatRelativeTime,
   groupSessionsByAgentAndProject,
+  safeSessionGoalFallback,
   sessionDisplayTitle,
   sessionKey,
   shortenWorkspacePath,
@@ -56,7 +57,8 @@ interface SelectedInviteItem {
   allFiles: string[];
   selectedFiles: string[];
   redactions: ContextPacketDraft['redactions'];
-  extracting: boolean;
+  extractStatus: 'loading' | 'ready' | 'error';
+  extractError: string | null;
   expanded: boolean;
 }
 
@@ -179,6 +181,70 @@ export function InviteAgentModal({
     [relevantCliStatuses],
   );
 
+  const loadSessionDraft = (key: string, session: DiscoveredSession) => {
+    setSelected((prev) =>
+      prev.map((item) =>
+        item.key === key
+          ? { ...item, extractStatus: 'loading', extractError: null }
+          : item,
+      ),
+    );
+    void veonClient
+      .extractL0Draft(session.adapter_kind, session.session_id)
+      .then((draft) => {
+        const safeFallback = safeSessionGoalFallback(session);
+        const resolvedGoal = (draft.goal ?? '').trim() || safeFallback;
+        const resolvedSummary = (draft.summary ?? '').trim() || resolvedGoal;
+        setSelected((prev) =>
+          prev.map((item) =>
+            item.key === key
+              ? {
+                  ...item,
+                  goal: resolvedGoal,
+                  summary: resolvedSummary,
+                  findingsText: (draft.findings ?? []).join('\n'),
+                  contracts: draft.contracts ?? [],
+                  assumptions: draft.assumptions ?? [],
+                  branchName: draft.branch_name ?? item.branchName,
+                  repoIdentifier: draft.repo_identifier ?? null,
+                  headCommit: draft.head_commit ?? null,
+                  dirtyFiles: draft.dirty_files ?? [],
+                  allFiles: draft.files ?? [],
+                  selectedFiles: draft.files ?? [],
+                  redactions: draft.redactions ?? [],
+                  extractStatus: 'ready',
+                  extractError: null,
+                  expanded: (draft.redactions?.length ?? 0) > 0 ? true : item.expanded,
+                }
+              : item,
+          ),
+        );
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        setSelected((prev) =>
+          prev.map((item) =>
+            item.key === key
+              ? {
+                  ...item,
+                  goal: '',
+                  summary: '',
+                  findingsText: '',
+                  contracts: [],
+                  assumptions: [],
+                  allFiles: [],
+                  selectedFiles: [],
+                  redactions: [],
+                  extractStatus: 'error',
+                  extractError: message || 'L0 提取失败',
+                  expanded: false,
+                }
+              : item,
+          ),
+        );
+      });
+  };
+
   const addSessionToSelection = (session: DiscoveredSession) => {
     const key = sessionKey(session);
     if (selected.some((item) => item.key === key)) return;
@@ -192,8 +258,8 @@ export function InviteAgentModal({
       attachMode: session.recommended_attach_mode ?? defaultAttachMode,
       workspaceRoot: session.workspace_path ?? '',
       roleTag: projectName !== '未绑定工作区' ? projectName : '',
-      goal: sessionDisplayTitle(session),
-      summary: session.preview.trim() || sessionDisplayTitle(session),
+      goal: '',
+      summary: '',
       findingsText: '',
       contracts: [],
       assumptions: [],
@@ -204,44 +270,13 @@ export function InviteAgentModal({
       allFiles: [],
       selectedFiles: [],
       redactions: [],
-      extracting: true,
+      extractStatus: 'loading',
+      extractError: null,
       expanded: false,
     };
 
     setSelected((prev) => [...prev, initialItem]);
-
-    void veonClient
-      .extractL0Draft(session.adapter_kind, session.session_id)
-      .then((draft) => {
-        setSelected((prev) =>
-          prev.map((item) =>
-            item.key === key
-              ? {
-                  ...item,
-                  goal: draft.goal || item.goal,
-                  summary: draft.summary || item.summary,
-                  findingsText: draft.findings.join('\n'),
-                  contracts: draft.contracts,
-                  assumptions: draft.assumptions,
-                  branchName: draft.branch_name ?? item.branchName,
-                  repoIdentifier: draft.repo_identifier ?? null,
-                  headCommit: draft.head_commit ?? null,
-                  dirtyFiles: draft.dirty_files ?? [],
-                  allFiles: draft.files,
-                  selectedFiles: draft.files,
-                  redactions: draft.redactions,
-                  extracting: false,
-                  expanded: draft.redactions.length > 0 ? true : item.expanded,
-                }
-              : item,
-          ),
-        );
-      })
-      .catch(() => {
-        setSelected((prev) =>
-          prev.map((item) => (item.key === key ? { ...item, extracting: false } : item)),
-        );
-      });
+    loadSessionDraft(key, session);
   };
 
   const preselectedKey = useRef<string | null>(null);
@@ -350,6 +385,18 @@ export function InviteAgentModal({
       setError('请填写群内 @ 名称');
       return;
     }
+    if (selected.some((item) => item.extractStatus === 'loading')) {
+      setError('正在提取并脱敏 L0 上下文，请稍候完成后再邀请');
+      return;
+    }
+    if (selected.some((item) => item.extractStatus === 'error')) {
+      setError('部分会话 L0 提取失败，请重试、改为手动填写或移除后再邀请');
+      return;
+    }
+    if (selected.some((item) => !item.goal.trim() || !item.summary.trim())) {
+      setError('请为每个已选会话填写目标与分享摘要后再邀请');
+      return;
+    }
     if (selected.some((item) => !item.workspaceRoot.trim())) {
       setError('所选会话没有可识别的原项目目录，无法接入');
       return;
@@ -372,8 +419,8 @@ export function InviteAgentModal({
         local_session_ref: item.session.session_id,
         workspace_root: item.workspaceRoot.trim(),
         role_tag: item.roleTag.trim() || null,
-        summary: item.summary.trim() || item.goal.trim(),
-        goal: item.goal.trim() || sessionDisplayTitle(item.session),
+        summary: item.summary.trim(),
+        goal: item.goal.trim(),
         findings: item.findingsText
           .split('\n')
           .map((l) => l.trim())
@@ -821,6 +868,7 @@ export function InviteAgentModal({
                           type="button"
                           className="btn btn-ghost btn-sm selected-l0-toggle"
                           aria-expanded={item.expanded}
+                          disabled={item.extractStatus !== 'ready'}
                           onClick={() => updateSelected(item.key, { expanded: !item.expanded })}
                         >
                           <SlidersHorizontal size={12} />
@@ -828,8 +876,39 @@ export function InviteAgentModal({
                         </button>
                       </div>
 
-                      {item.extracting ? (
-                        <div className="l0-mini-status">提取中...</div>
+                      {item.extractStatus === 'loading' ? (
+                        <div className="l0-mini-status">正在提取并脱敏 L0 上下文...</div>
+                      ) : item.extractStatus === 'error' ? (
+                        <div className="l0-mini-error">
+                          <div className="l0-mini-error-msg">
+                            <AlertTriangle size={12} />
+                            <span>提取失败：{item.extractError}</span>
+                          </div>
+                          <div className="l0-mini-error-actions">
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => loadSessionDraft(item.key, item.session)}
+                            >
+                              重试提取
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() =>
+                                updateSelected(item.key, {
+                                  extractStatus: 'ready',
+                                  extractError: null,
+                                  goal: safeSessionGoalFallback(item.session),
+                                  summary: '',
+                                  expanded: true,
+                                })
+                              }
+                            >
+                              手动填写摘要
+                            </button>
+                          </div>
+                        </div>
                       ) : (
                         <>
                           {item.redactions.length > 0 && (
@@ -923,7 +1002,14 @@ export function InviteAgentModal({
               disabled={
                 submitting ||
                 missingRequiredClis.length > 0 ||
-                (!manualMode && selected.length === 0)
+                (!manualMode &&
+                  (selected.length === 0 ||
+                    selected.some(
+                      (item) =>
+                        item.extractStatus !== 'ready' ||
+                        !item.goal.trim() ||
+                        !item.summary.trim(),
+                    )))
               }
             >
               {submitting ? '邀请中...' : manualMode ? '邀请' : `邀请 (${selected.length})`}

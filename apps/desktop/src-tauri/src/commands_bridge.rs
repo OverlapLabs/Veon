@@ -8,6 +8,7 @@ use tracing::warn;
 use veon_bridge::{
     AdapterCliStatus, BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus,
     ContextPacketDraft, DiscoveredSession, LocalParticipantBinding, capture_workspace_git_state,
+    scrub_publish_context_request,
 };
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, ClientCapability, ContextPacket, ParticipantId,
@@ -268,7 +269,8 @@ pub async fn mount_local_session(
     )
     .await?;
 
-    let ctx_req = build_mount_context(participant.id, &workspace_path, args);
+    let mut ctx_req = build_mount_context(participant.id, &workspace_path, args);
+    let _ = scrub_publish_context_request(&mut ctx_req, Some(&workspace_path));
     let context: ContextPacket = post_json(
         &state,
         &format!("/api/v1/rooms/{}/context", participant.room_id),

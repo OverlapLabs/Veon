@@ -100,6 +100,19 @@ export function sessionDisplayTitle(session: DiscoveredSession): string {
     Array.from(readableLabel(session, session.preview)).slice(0, 42).join('') || unnamedSession(session);
 }
 
+/** Safe outbound title fallback that never leaks raw private session preview text. */
+export function safeSessionGoalFallback(session: DiscoveredSession): string {
+  const name = readableLabel(session, session.name);
+  if (name) return name;
+  const title = readableLabel(session, session.title);
+  const preview = readableLabel(session, session.preview);
+  const isPreviewExcerpt = Boolean(
+    title && preview && preview.startsWith(title.replace(/(?:\.\.\.|…)$/, '')),
+  );
+  if (title && !isPreviewExcerpt) return title;
+  return unnamedSession(session);
+}
+
 /** A fallback prompt may help identify the session locally. Never publish it as an alias. */
 export function suggestAgentMentionName(session: DiscoveredSession, existingNames: Set<string>): string {
   const name = readableLabel(session, session.name);

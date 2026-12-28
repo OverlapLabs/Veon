@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   groupSessionsByAgentAndProject, isInternalVeonSession, localSessionBindings,
-  sessionDisplayTitle, sessionKey, suggestAgentMentionName,
+  safeSessionGoalFallback, sessionDisplayTitle, sessionKey, suggestAgentMentionName,
 } from '../src/utils/sessionTree.ts';
 
 const session = {
@@ -48,4 +48,16 @@ test('a matching label or bare ID on another device, owner or adapter does not s
     { ...p, id: 'p6', display_name: session.name, local_session_ref: 'other' }];
   const bindings = localSessionBindings(participants, [session], 'me', 'local');
   assert.deepEqual([...bindings.entries()], [['p1', session]]);
+});
+
+test('safeSessionGoalFallback never leaks raw private preview text', () => {
+  const withSecretPreview = {
+    ...session,
+    name: null,
+    title: 'Private...',
+    preview: 'Private prompt containing sk-proj-secret12345678901234567890',
+  };
+  assert.equal(safeSessionGoalFallback(withSecretPreview), 'Codex·Veon');
+  assert.equal(safeSessionGoalFallback({ ...withSecretPreview, title: '' }), 'Codex·Veon');
+  assert.equal(safeSessionGoalFallback(session), '优化分页接口');
 });
