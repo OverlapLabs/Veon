@@ -265,13 +265,15 @@ async fn subscribe_room(
 ) -> Result<(), ServerError> {
     let room_id = sub.room_id;
     let room = require_room(state, room_id).await?;
-    resolve_human_participant(&room.access_meta().await?.participants, ctx.user.user_id)?;
+    let member =
+        resolve_human_participant(&room.access_meta().await?.participants, ctx.user.user_id)?;
     if ctx.capabilities.contains(&ClientCapability::Bridge) {
         room.device_connected(ctx.user.user_id, ctx.device_id).await;
     }
     let mut rx = room.subscribe();
     let snapshot = room
         .snapshot_query(SnapshotQuery {
+            inbox_for: Some(member),
             after_seq: sub.last_seq,
             limit: sub.message_limit.map(|n| n as usize),
             ..Default::default()

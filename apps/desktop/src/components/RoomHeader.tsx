@@ -8,7 +8,6 @@ import {
   Bot,
   ChevronDown,
   FolderKanban,
-  Link2,
   LoaderCircle,
   MoreHorizontal,
   PanelRight,
@@ -148,7 +147,7 @@ function RoomHeaderContent({
     ? projects.find((project) => project.id === room.project_id) ?? null
     : null;
 
-  const canRelink = !room.project_id || projectAccess(linkedProject ?? undefined, currentUserId).manage;
+  const canRelink = !!linkedProject && projectAccess(linkedProject, currentUserId).manage;
   const choices = canRelink ? projects.filter((p) => p.id !== room.project_id && projectAccess(p, currentUserId).manage) : [];
 
   const changeProject = async (projectId: string | null) => {
@@ -188,67 +187,36 @@ function RoomHeaderContent({
               <FolderKanban size={12} /><span>已关联项目</span>
             </span>
           )}
-          {(linkedProject || canRelink) && <div className="room-project-picker" {...projectMenu.root}>
+          {linkedProject && <div className="room-project-picker" {...projectMenu.root}>
             <button
               type="button"
-              className={`room-project-trigger${linkedProject ? ' linked' : ''}`}
+              className="room-project-trigger linked"
               {...projectMenu.trigger}
               disabled={linkingProject}
-              aria-label={linkedProject ? `项目：${linkedProject.name}` : '关联项目'}
-              title={
-                linkedProject
-                  ? `已关联项目「${linkedProject.name}」，点击切换或进入项目`
-                  : '将当前群聊关联到已有项目'
-              }
+              aria-label={`项目：${linkedProject.name}，正式结论会共享`}
+              title={`已关联「${linkedProject.name}」。项目成员可查看正式结论，聊天内容仍限群内。`}
             >
-              {linkedProject ? <FolderKanban size={12} /> : <Link2 size={12} />}
-              <span>{linkedProject ? linkedProject.name : '关联项目'}</span>
+              <FolderKanban size={12} />
+              <span>{linkedProject.name}</span>
               <ChevronDown size={11} />
             </button>
             {projectMenu.open && (
               <div className="feishu-dropdown room-project-menu" id={projectMenu.id} role="menu" aria-label="关联项目">
-                {linkedProject && (
-                  <>
-                    <button
-                      type="button"
-                      className="feishu-dropdown-item"
-                      role="menuitem" tabIndex={-1}
-                      onClick={() => projectMenu.run(() => onOpenProject(linkedProject.id))}
-                      title={`前往项目「${linkedProject.name}」`}
-                    >
-                      <ArrowUpRight size={14} />
-                      <span className="dropdown-item-text">前往项目「{linkedProject.name}」</span>
-                    </button>
-                  </>
-                )}
+                <button type="button" className="feishu-dropdown-item" role="menuitem" tabIndex={-1}
+                  onClick={() => projectMenu.run(() => onOpenProject(linkedProject.id))}
+                  title={`前往项目「${linkedProject.name}」`}>
+                  <ArrowUpRight size={14} />
+                  <span className="dropdown-item-text">前往项目「{linkedProject.name}」</span>
+                </button>
                 {!!choices.length && <div className="dropdown-section-label">关联已有项目</div>}
-                {!choices.length && !linkedProject ? (
-                  <button
-                    type="button"
-                    className="feishu-dropdown-item"
-                    role="menuitem" tabIndex={-1}
-                    onClick={() => projectMenu.run(() => onOpenProject(null))}
-                  >
+                {choices.map((project) => (
+                  <button key={project.id} type="button" className="feishu-dropdown-item"
+                    role="menuitem" tabIndex={-1} title={project.name}
+                    onClick={() => void changeProject(project.id)}>
                     <FolderKanban size={14} />
-                    <span>前往项目工作区</span>
+                    <span className="dropdown-item-text">{project.name}</span>
                   </button>
-                ) : (
-                  choices.map((project) => {
-                    return (
-                      <button
-                        key={project.id}
-                        type="button"
-                        className="feishu-dropdown-item"
-                        role="menuitem" tabIndex={-1}
-                        title={project.name}
-                        onClick={() => void changeProject(project.id)}
-                      >
-                        <FolderKanban size={14} />
-                        <span className="dropdown-item-text">{project.name}</span>
-                      </button>
-                    );
-                  })
-                )}
+                ))}
                 {room.project_id && canRelink && (
                   <>
                     <div className="dropdown-divider" role="separator" />

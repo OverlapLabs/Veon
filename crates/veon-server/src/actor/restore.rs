@@ -30,6 +30,7 @@ impl RoomActor {
                 participants: Vec::new(),
                 contexts: Vec::new(),
                 messages: Vec::new(),
+                reply_inbox: None,
                 has_more_messages: false,
                 earliest_seq: None,
                 latest_seq: None,
@@ -80,6 +81,9 @@ impl RoomActor {
             participants: self.participants.clone(),
             contexts,
             messages,
+            reply_inbox: query
+                .inbox_for
+                .map(|id| super::replies::inbox(&self.messages, id)),
             has_more_messages,
             earliest_seq,
             latest_seq,

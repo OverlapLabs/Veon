@@ -37,7 +37,7 @@ export function AttentionList({ attention, close }: { attention: RoomAttention; 
       <ul className="activity-inbox-list">
         {items.map((item) => {
           const reply = item.kind === 'awaiting_reply';
-          const others = teammates.filter((t) => t.id !== item.sender?.id);
+          const others = teammates.filter((t) => t.id !== item.sender?.id && t.id !== item.message?.sender_participant_id);
           const recipient = transfer?.key === item.key ? others.find((t) => t.id === transfer.to) : undefined;
           return (
             <li key={item.key}>

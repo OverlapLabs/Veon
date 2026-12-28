@@ -2,7 +2,7 @@ import { decisionAgentFor } from './utils/decisionAgent';
 import { projectAccess } from './utils/projectAccess';
 import { groupedRoomTitle } from './utils/roomList';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, CircleCheck, Info, LoaderCircle, MessageSquarePlus, RefreshCw } from 'lucide-react';
+import { ArrowLeft, CircleAlert, CircleCheck, Info, LoaderCircle, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { isTauriRuntime, veonClient } from './api/veonClient';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
@@ -12,7 +12,7 @@ import {
   ExecutionFeedbackDialog,
   type ExecutionFeedbackSeed,
 } from './components/ExecutionFeedbackDialog';
-import { LeftRail } from './components/LeftRail';
+import { RoomAccount } from './components/RoomAccount';
 import { MessageFeed } from './components/MessageFeed';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
@@ -25,7 +25,8 @@ import {
   saveDismissedAttentionKeys,
   type AttentionItem,
 } from './utils/attention';
-import { beginReply } from './utils/reply';
+import { beginReply, shortAnswer, singleQuestion } from './utils/reply';
+import { originalQuestion } from './utils/replyInbox';
 import { decisionSourceText, messageSources } from './utils/takeaway';
 import { localSessionBindings, sessionKey } from './utils/sessionTree';
 import { useVeonStore } from './store/useVeonStore';
@@ -203,6 +204,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     [activeSnapshot?.participants, currentUser?.user_id],
   );
 
+  const answerCandidate = activeSnapshot && !store.activeStreaming
+    ? singleQuestion(activeSnapshot, activeAttentionItems, selectedAgentId) : undefined;
+
   const dismissAttention = useCallback((key: string) => {
     setDismissedAttentionKeys((prev) => {
       if (prev.has(key)) return prev;
@@ -253,7 +257,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       }
       return;
     }
-    store.updateRoomDraft(activeSnapshot.room.id, (current) => beginReply(current, msg, sender));
+    const question = originalQuestion(activeSnapshot, msg);
+    const author = activeSnapshot.participants.find((p) => p.id === question.sender_participant_id);
+    store.updateRoomDraft(activeSnapshot.room.id, (current) => beginReply(current, msg, author, question));
   };
 
   const transferQuestion = async (item: AttentionItem, teammate: ParticipantSummary) => {
@@ -381,27 +387,32 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   };
 
   const screen = !store.connection?.connected || !currentUser ? <ConnectScreen onConnect={store.connect} /> : (
-    <div className="workspace-shell">
+    <div className={`workspace-shell${section === 'chats' ? '' : ' secondary-screen'}${isTauriRuntime() && navigator.platform.startsWith('Mac') ? ' mac-overlay' : ''}`}>
       <div className="window-drag-strip" data-tauri-drag-region />
 
-      <LeftRail
-        displayName={currentUser.display_name}
-        connectionStatus={store.connection.status}
-        section={section}
-        totalUnread={navigationUnread}
-        theme={store.theme}
-        onSelectSection={(next) => {
-          setSection(next);
-          setRoomInvite(null);
-          if (next === 'chats') setDrawerOpen(false);
-          if (next === 'settings') void store.refreshLocalSessions();
-        }}
-        onToggleTheme={() => store.setTheme(store.theme === 'light' ? 'dark' : 'light')}
-      />
+      {section !== 'chats' && (
+        <div className="return-bar" data-tauri-drag-region>
+          <button type="button" className="btn btn-sm btn-ghost" aria-label="返回群聊" onClick={() => setSection('chats')}>
+            <ArrowLeft size={16} /> 返回群聊
+            {navigationUnread > 0 && <span className="unread-pill">{navigationUnread > 99 ? '99+' : navigationUnread}</span>}
+          </button>
+        </div>
+      )}
 
       {section === 'chats' && (
         <>
           <RoomListPane
+            account={<RoomAccount
+              displayName={currentUser.display_name}
+              connectionStatus={store.connection.status}
+              theme={store.theme}
+              onOpenSettings={() => {
+                setSection('settings');
+                setRoomInvite(null);
+                void store.refreshLocalSessions();
+              }}
+              onToggleTheme={() => store.setTheme(store.theme === 'light' ? 'dark' : 'light')}
+            />}
             rooms={store.rooms}
             listState={store.roomListState}
             onReload={reloadRooms}
@@ -504,7 +515,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onOpenFeedback={setExecutionFeedback}
                   attention={{
                     items: activeAttentionItems,
-                    editingReplyId: store.activeDraft.replyTarget?.messageId,
+                    editingReplyId: store.activeDraft.replyTarget?.messageId
+                      ?? shortAnswer(store.activeDraft, answerCandidate)?.message.id,
                     teammates: roomTeammates,
                     onDismiss: dismissAttention,
                     onTransfer: transferQuestion,
@@ -532,6 +544,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
 
                 <Composer
                   snapshot={activeSnapshot}
+                  answerCandidate={answerCandidate}
                   mountedSessionKeys={mountedSessionKeys}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
@@ -688,6 +701,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           }
         >
           <SettingsView
+            onOpenProjects={store.projects.length || !store.projectsLoaded ? () => setSection('projects') : undefined}
             connection={store.connection}
             localSessions={store.localSessions}
             cliStatuses={store.cliStatuses}
@@ -849,7 +863,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
         {roomModal && (
           <CreateJoinRoomModal
             initialTab={roomModal} suspended={suspended}
-            projects={managedProjects}
             onReload={reloadRooms}
             onCreate={async (request, retry) => {
               const pending = await store.createRoom(request, retry);

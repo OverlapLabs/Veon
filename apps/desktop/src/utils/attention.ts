@@ -7,7 +7,7 @@ import type {
 import { assignmentState, canReview } from './assignmentState.ts';
 import { draftSignatures } from './decisionReviewers.ts';
 import { handoffSignoffs, personalHandoffs } from './handoffSignoffs.ts';
-import { latestBoundary } from './round.ts';
+import { originalQuestion, pendingQuestions } from './replyInbox.ts';
 
 export type AttentionKind =
   | 'handoff_issue'
@@ -25,6 +25,7 @@ export interface AttentionItem {
   roomId: string;
   overdue?: boolean;
   message?: RoomMessage;
+  question?: RoomMessage;
   sender?: ParticipantSummary;
   decision?: DecisionRecord;
   participantId?: string;
@@ -91,7 +92,7 @@ export function computeRoomAttention(
     return [];
   }
 
-  const { room, participants, messages, decisions, checkpoints } = snapshot;
+  const { room, participants, decisions, checkpoints } = snapshot;
   const participantById = new Map(participants.map((p) => [p.id, p]));
   const me = participants.find(
     (p) =>
@@ -100,28 +101,22 @@ export function computeRoomAttention(
       p.owner_user_id === currentUserId &&
       p.status !== 'detached',
   );
-  const boundarySeq = latestBoundary(checkpoints)?.boundary_seq ?? 0;
   const items: AttentionItem[] = [];
   const scopedKey = (key: string) => [currentUserId, room.id, key].join(':');
 
   // Each quote resolves one question. Unrelated messages never clear the queue.
   if (me) {
-    const answered = new Set<number>();
-    for (const message of [...messages].reverse()) {
-      if (message.seq <= boundarySeq || message.kind !== 'chat' || message.is_interrupted) continue;
-      if (message.sender_participant_id === me.id) {
-        if (message.reply_to_seq != null && message.reply_to_seq < message.seq) answered.add(message.reply_to_seq);
-        continue;
-      }
-      if (!message.mentions.includes(me.id) || answered.has(message.seq)) continue;
+    for (const message of pendingQuestions(snapshot, me.id)) {
       const key = scopedKey('reply:' + message.id);
       if (dismissedKeys?.has(key)) continue;
-      const sender = participantById.get(message.sender_participant_id ?? '');
+      const question = originalQuestion(snapshot, message);
+      const sender = participantById.get(question.sender_participant_id ?? '');
+      const via = question !== message && participantById.get(message.sender_participant_id ?? '');
       items.push({
         key, kind: 'awaiting_reply', dismissible: true,
-        badge: /[?？]|请确认|请补充|请协助|请回复/.test(message.content) ? '等你回答' : '提到我',
-        title: (sender?.display_name ?? '成员') + ' · #' + message.seq,
-        detail: excerptLine(message.content), roomId: room.id, message, sender,
+        badge: '等你回答',
+        title: (sender?.display_name ?? '成员') + ' · #' + question.seq + (via ? ' · ' + via.display_name + ' 转交' : ''),
+        detail: excerptLine(question.content), roomId: room.id, message, question, sender,
       });
     }
   }

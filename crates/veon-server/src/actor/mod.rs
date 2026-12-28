@@ -10,6 +10,7 @@ mod handle;
 mod handoffs;
 mod mentions;
 mod registry;
+mod replies;
 mod restore;
 mod runtime;
 mod turn_context;
@@ -1197,6 +1198,60 @@ mod tests {
                 trigger_seq: Some(intro.seq),
             }]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn personal_inbox_ignores_paging_and_strips_attachments() -> Result<(), ServerError> {
+        let owner = UserId::new();
+        let room = RoomRegistry::new()
+            .create_room(
+                "Chat".into(),
+                RoomMode::Standalone,
+                DEFAULT_TURN_LIMIT,
+                owner,
+            )
+            .await?;
+        let lin = make_human(room.room_id(), owner, "Lin");
+        let zhou = make_human(room.room_id(), UserId::new(), "Zhou");
+        room.upsert_participant(lin.clone()).await?;
+        room.upsert_participant(zhou.clone()).await?;
+        let attachment = MessageAttachment {
+            file_name: "ui.png".into(),
+            mime_type: "image/png".into(),
+            data_base64: "AAAA".into(),
+            size_bytes: 3,
+            width: Some(5),
+            height: Some(5),
+        };
+        let first = room
+            .send_human_message(lin.id, "How?".into(), vec![zhou.id], vec![attachment])
+            .await?;
+        let second = room
+            .send_human_message(lin.id, "Why?".into(), vec![zhou.id], vec![])
+            .await?;
+        let query = SnapshotQuery {
+            inbox_for: Some(zhou.id),
+            ..SnapshotQuery::metadata_only()
+        };
+        let snapshot = room.snapshot_query(query).await?;
+        assert_eq!(snapshot.messages.len(), 0);
+        let view = snapshot
+            .reply_inbox
+            .ok_or_else(|| ServerError::NotFound("missing inbox".into()))?;
+        assert_eq!(view.pending.len(), 2);
+        assert!(view.pending.iter().all(|q| q.attachments.is_empty()));
+        let answer = room
+            .send_human_message_with_reply(zhou.id, "Done".into(), vec![], vec![], Some(first.seq))
+            .await?;
+        let view = room
+            .snapshot_query(query)
+            .await?
+            .reply_inbox
+            .ok_or_else(|| ServerError::NotFound("missing inbox".into()))?;
+        assert_eq!(view.through_seq, answer.seq);
+        assert_eq!(view.pending, vec![second]);
+        assert!(room.snapshot(None).await?.reply_inbox.is_none());
         Ok(())
     }
 

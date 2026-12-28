@@ -21,6 +21,7 @@ pub struct RoomAccessMeta {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SnapshotQuery {
+    pub inbox_for: Option<ParticipantId>,
     pub after_seq: Option<i64>,
     pub before_seq: Option<i64>,
     pub limit: Option<usize>,

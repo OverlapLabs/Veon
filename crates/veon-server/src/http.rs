@@ -325,9 +325,10 @@ async fn get_room_snapshot(
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
     let meta = handle.access_meta().await?;
-    require_human_member(&meta.participants, user.user_id)?;
+    let member = require_human_member(&meta.participants, user.user_id)?;
     let snapshot = handle
         .snapshot_query(SnapshotQuery {
+            inbox_for: Some(member),
             after_seq: query.after_seq,
             before_seq: query.before_seq,
             limit: query.limit,

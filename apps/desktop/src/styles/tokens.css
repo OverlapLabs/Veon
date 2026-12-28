@@ -7,7 +7,6 @@
   color-scheme: light;
 
   /* Surfaces (Restrained Feishu neutral layering) */
-  --bg-rail: #f2f4f7;
   --bg-sidebar: #f7f8fa;
   --bg-canvas: #ffffff;
   --bg-drawer: #f7f8fa;
@@ -88,7 +87,6 @@
     'Noto Sans SC', sans-serif;
   --font-mono: 'SFMono-Regular', ui-monospace, Consolas, 'Liberation Mono', monospace;
 
-  --rail-w: 78px;
   --list-w: 280px;
   --drawer-w: 356px;
   --header-h: 60px;
@@ -108,7 +106,6 @@
   color-scheme: dark;
 
   /* Cool Neutral Dark Layering */
-  --bg-rail: #14161a;
   --bg-sidebar: #181b20;
   --bg-canvas: #1e2127;
   --bg-drawer: #181b20;

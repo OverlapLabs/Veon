@@ -38,4 +38,4 @@ read_only: boolean,
 /**
  * Five-segment context assembly for the turn.
  */
-baseline_decisions: Array<DecisionRecord>, upstream_evidences: Array<EvidenceRecord>, round_summary: string | null, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, participant_names: Array<TurnParticipantLabel>, context_cursor: RoundContextCursor | null, state_version?: number, };
+baseline_decisions: Array<DecisionRecord>, upstream_evidences: Array<EvidenceRecord>, round_summary: string | null, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, quoted_messages: Array<RoomMessage>, participant_names: Array<TurnParticipantLabel>, context_cursor: RoundContextCursor | null, state_version?: number, };

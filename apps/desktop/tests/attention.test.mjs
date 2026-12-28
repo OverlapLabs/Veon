@@ -2,6 +2,32 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { computeRoomAttention } from '../src/utils/attention.ts';
+import { latestInbox, requestsReply } from '../src/utils/replyInbox.ts';
+
+test('a new round, a partial page or a delayed response cannot lose or revive questions', () => {
+  const q = {room_id:'room-1', kind:'chat', sender_participant_id:'a1', mentions:['h1'], content:'请确认', seq:2, id:'q'};
+  const view = {participant_id:'h1', through_seq:90, pending:[q]};
+  const snap = baseSnapshot({reply_inbox:view, checkpoints:[{boundary_seq:85, kind:'round_boundary'}]});
+  const items = (s) => computeRoomAttention(s,'u1').map(i=>i.message?.id);
+  assert.deepEqual(items(snap), ['q']);
+  assert.deepEqual(items({...snap, messages:[q]}), ['q']);
+  assert.deepEqual(items({...snap, reply_inbox:undefined, messages:[q]}), ['q']);
+  assert.deepEqual(items({...snap, messages:[{...q, seq:91, id:'n'}]}), ['n','q']);
+  assert.deepEqual(items({...snap, messages:[{...q, sender_participant_id:'h1', seq:92, reply_to_seq:2}]}), []);
+  const resolved = {...view, through_seq:92, pending:[]};
+  assert.deepEqual(items({...snap, messages:[q], reply_inbox:latestInbox(resolved, view)}), []);
+  assert.deepEqual(items({...snap, messages:[q], reply_inbox:latestInbox(view, resolved)}), []);
+  assert.deepEqual(computeRoomAttention(snap,'u2'), []);
+});
+
+test('ordinary mentions, code and quotations stay out of the persistent inbox', () => {
+  for (const text of ['@林夕 已收到。','@林夕 https://example.org/?q=42','@林夕 看 `x ? a : b`','> 请确认？\n@林夕 已解决']) {
+    assert.equal(requestsReply(text), false);
+  }
+  for (const text of ['@林夕 请协助确认消息 #4 中的问题。','@林夕 可以吗','@Lin please confirm','@林夕 末页怎么判断？']) {
+    assert.equal(requestsReply(text), true);
+  }
+});
 
 function baseSnapshot(overrides = {}) {
   return {
