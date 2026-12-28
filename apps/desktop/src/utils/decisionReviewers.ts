@@ -46,7 +46,15 @@ export function draftSignatures(
   }
   const confirmer = viewer === policy.delegate_user_id ? viewer : room.dri_user_id ?? room.created_by;
   const pending = required.filter((id) => id !== confirmer && !draft.approved_by_user_ids.includes(id));
-  if (!pending.length) return;
+  if (!pending.length) {
+    // Routine saved drafts never become personal reminders. Only an actual
+    // co-signature on this revision hands a decision back to an eligible confirmer.
+    if (viewer === confirmer && people.some((p) => p.owner_user_id === viewer)
+      && required.some((id) => id !== viewer && draft.approved_by_user_ids.includes(id))) {
+      return { label: '待我确认', overdue: false };
+    }
+    return;
+  }
   const limit = policy.escalation_timeout_minutes;
   const overdue = !!limit && now - Date.parse(draft.created_at) >= limit * 60_000;
   return { label: pending.includes(viewer) ? '待我会签' : `待 ${pending.length} 人会签`, overdue };

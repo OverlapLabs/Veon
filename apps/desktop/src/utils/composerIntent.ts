@@ -3,7 +3,7 @@ import type {
   RoomSnapshotPayload,
   StreamingTurnState,
 } from '../types/protocol';
-import { mentionPattern, type MentionDraft } from './draftMentions.ts';
+import { mentionPattern, unquotedMentionText, type MentionDraft } from './draftMentions.ts';
 import { canResumeDiscussion } from './round.ts';
 
 export type ComposerPrimaryAction =
@@ -48,7 +48,7 @@ export function resolveOrderedMentions(
 
   const seen = new Set<string>();
   const ordered: ParticipantSummary[] = [];
-  for (const match of draft.text.matchAll(pattern)) {
+  for (const match of unquotedMentionText(draft.text).matchAll(pattern)) {
     const start = match.index ?? -1;
     const explicit = explicitByStart.get(start);
     let person: ParticipantSummary | undefined;

@@ -28,7 +28,7 @@ import { RoundTools } from './RoundTools';
 import { ReplyPreview } from './ReplyPreview';
 import { cancelReply, replyOptions, shortAnswer, type singleQuestion } from '../utils/reply';
 import { computeComposerIntent } from '../utils/composerIntent';
-import { editMentionDraft, selectedMentionIds } from '../utils/draftMentions';
+import { editMentionDraft, selectedMentionIds, unquotedMentionText } from '../utils/draftMentions';
 import type { RoomDraft } from '../store/useVeonStore';
 import type {
   DiscoveredSession,
@@ -112,6 +112,7 @@ function parseActiveMentionTrigger(value: string, caretPos: number): MentionTrig
   while (i >= 0) {
     const ch = value[i];
     if (ch === '@') {
+      if (unquotedMentionText(value)[i] !== '@') return null;
       if (i > 0 && /[A-Za-z0-9_]/.test(value[i - 1])) {
         return null;
       }

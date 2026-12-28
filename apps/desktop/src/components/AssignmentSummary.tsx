@@ -1,5 +1,5 @@
 import type { DecisionRecord, RoomSnapshotPayload } from '../types/protocol';
-import { assignmentState, canReview } from '../utils/assignmentState';
+import { assignmentState, canReview, nextAssignment, nextRecipient, type InspectDecision } from '../utils/assignmentState';
 import { handoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
 import { handoffReceipt } from './DecisionProgress';
 import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
@@ -8,7 +8,7 @@ interface Props {
   snapshot: RoomSnapshotPayload;
   decision: DecisionRecord;
   currentUserId: string;
-  onInspect: (id: string, review?: boolean, participantId?: string) => void;
+  onInspect: InspectDecision;
   onFeedback: (seed: ExecutionFeedbackSeed) => void;
 }
 
@@ -19,8 +19,8 @@ export function AssignmentSummary({ snapshot, decision: d, currentUserId, onInsp
     return state.pending && !state.blocker;
   });
   const mine = personalHandoffs(d, participants, currentUserId, handoffSignoffs(d, participants));
-  const choice = mine[0];
-  const task = waiting || choice?.actions[0];
+  const choice = nextRecipient(d, mine, checkpoints);
+  const task = waiting || (choice && nextAssignment(d, choice.actions, checkpoints));
   if (!task) return null;
   const state = assignmentState(d, task, checkpoints);
   const count = mine.reduce((n, c) => n + c.actions.length, 0);
@@ -44,7 +44,7 @@ export function AssignmentSummary({ snapshot, decision: d, currentUserId, onInsp
         if (update) onFeedback({
           mode: 'progress', decision: d, participant: agent || undefined, assignmentId: task.id,
         });
-        else onInspect(d.id, !!waiting, waiting ? undefined : choice.id);
+        else onInspect(d.id, { review: !!waiting, participantId: waiting ? undefined : choice.id, assignmentId: task.id });
       }}>{label}</button>
     </div>
   );

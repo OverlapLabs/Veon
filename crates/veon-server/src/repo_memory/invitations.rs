@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use veon_protocol::{
-    OrchestratorError, ParticipantKind, RoomInvitation, RoomInvitationId, RoomState, UserId,
+    OrchestratorError, ParticipantKind, RoomId, RoomInvitation, RoomInvitationId, RoomState, UserId,
 };
 
 use super::InMemoryRoomRepository;
@@ -52,6 +52,33 @@ impl InvitationRepository for InMemoryRoomRepository {
                     })
             })
             .cloned()
+            .collect())
+    }
+
+    async fn invitation_audience(
+        &self,
+        room: RoomId,
+        recipient: Option<UserId>,
+    ) -> Result<std::collections::HashSet<UserId>, ServerError> {
+        let rooms = self.rooms.read().await;
+        let Some(snapshot) = rooms.get(&room) else {
+            return Ok(std::collections::HashSet::new());
+        };
+        let now = Utc::now();
+        Ok(self
+            .invitations
+            .read()
+            .await
+            .iter()
+            .filter(|i| {
+                i.room_id == room
+                    && i.expires_at > now
+                    && recipient.is_none_or(|id| id == i.recipient_id)
+                    && !snapshot.participants.iter().any(|p| {
+                        p.kind == ParticipantKind::Human && p.owner_user_id == i.recipient_id
+                    })
+            })
+            .flat_map(|i| [i.sender_id, i.recipient_id])
             .collect())
     }
 

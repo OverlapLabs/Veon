@@ -1,14 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { veonClient } from '../api/veonClient';
 import type { DecisionRecord, RoomSnapshotPayload } from '../types/protocol';
 import { decisionAgentName } from '../utils/decisionAgent';
 import { decisionVerification } from '../utils/decisionVerification';
-import { canReview, reviewChoices } from '../utils/assignmentState';
+import { canReview, reviewChoices, type DecisionFocus } from '../utils/assignmentState';
 import { EvidenceList } from './EvidenceList';
 
 interface DecisionVerificationProps {
   snapshot: RoomSnapshotPayload;
   decision: DecisionRecord;
+  focus: DecisionFocus | null;
   currentUserId: string;
   busyKey: string | null;
   setBusyKey: (key: string | null) => void;
@@ -19,14 +20,21 @@ interface DecisionVerificationProps {
 }
 
 export function DecisionVerification({
-  snapshot, decision, currentUserId, busyKey, setBusyKey, onClose, onRefresh, onDecisionSaved, onToast,
+  snapshot, decision, currentUserId, focus, busyKey, setBusyKey, onClose, onRefresh, onDecisionSaved, onToast,
 }: DecisionVerificationProps) {
   const { room, participants } = snapshot;
-  const [kind, setKind] = useState('human_signoff');
   const reviewer = canReview(room, decision, currentUserId);
-  const [passed, setPassed] = useState(reviewer);
   const choices = reviewChoices(decision, snapshot.checkpoints);
-  const [assignmentId, setAssignmentId] = useState(choices[0]?.task.id ?? '');
+  const [assignmentId, setAssignmentId] = useState(focus?.assignmentId ?? choices[0]?.task.id ?? '');
+  useEffect(() => {
+    if (focus?.assignmentId) setAssignmentId(focus.assignmentId);
+  }, [focus]);
+  const empty = {kind:'human_signoff', passed:reviewer, reference:'', summary:''};
+  const [drafts, setDrafts] = useState<Record<string, typeof empty>>({});
+  const {kind, passed, reference, summary} = drafts[assignmentId] ?? empty;
+  const update = (change: Partial<typeof empty>) => setDrafts((old) => ({
+    ...old, [assignmentId]: {...(old[assignmentId] ?? empty), ...change},
+  }));
   const selection = choices.find((choice) => choice.task.id === assignmentId);
   const blocked = passed && reviewer && selection?.blocker;
   function assignee({ task }: typeof choices[number]) {
@@ -35,8 +43,6 @@ export function DecisionVerification({
     const owner = participants.find((p) => p.kind === 'human' && p.owner_user_id === task.owner_user_id);
     return owner?.display_name ?? (task.owner_user_id ? '原成员' : '待分配');
   }
-  const [reference, setReference] = useState('');
-  const [summary, setSummary] = useState('');
   const [reviewedCount, setReviewedCount] = useState(decision.evidences.length);
   const [error, setError] = useState('');
   const { readOnly, updates, incomplete, request } = decisionVerification(
@@ -86,7 +92,7 @@ export function DecisionVerification({
       {choices.length > 1 && (
         <select className="select" aria-label="验收分工范围" value={assignmentId} disabled={locked}
           title={selection?.task.title || selection?.task.expected_output}
-          onChange={(e) => { setAssignmentId(e.target.value); setSummary(''); setReference(''); }}>
+          onChange={(e) => setAssignmentId(e.target.value)}>
           {choices.map((item) => (
             <option key={item.task.id} value={item.task.id}>
               {item.label} · {item.task.title || item.task.expected_output}
@@ -103,7 +109,7 @@ export function DecisionVerification({
       {blocked && <span role="alert">请先解除阻塞 · {blocked.title}</span>}
       <div className="verify-controls">
         <select className="select" aria-label="验收方式" value={kind} disabled={locked}
-          onChange={(e) => setKind(e.target.value)}>
+          onChange={(e) => update({kind:e.target.value})}>
           <option value="human_signoff">人工验收</option>
           <option value="test">测试记录</option>
           <option value="build">构建记录</option>
@@ -111,16 +117,16 @@ export function DecisionVerification({
           <option value="artifact">交付物</option>
         </select>
         <select className="select" aria-label="验收结果" value={passed && reviewer ? 'verified' : 'failed'} disabled={locked || !reviewer}
-          onChange={(e) => setPassed(e.target.value === 'verified')}>
+          onChange={(e) => update({passed:e.target.value === 'verified'})}>
           {reviewer && <option value="verified">验收通过</option>}
           <option value="failed">{reviewer ? '验收失败' : '报告问题'}</option>
         </select>
       </div>
       {kind !== 'human_signoff' && (
-        <input className="input" value={reference} readOnly={locked} onChange={(e) => setReference(e.target.value)}
+        <input className="input" value={reference} readOnly={locked} onChange={(e) => update({reference:e.target.value})}
           placeholder="链接、命令或提交号" aria-label="证据引用" />
       )}
-      <textarea className="textarea" rows={2} readOnly={locked} value={summary} onChange={(e) => setSummary(e.target.value)}
+      <textarea className="textarea" rows={2} readOnly={locked} value={summary} onChange={(e) => update({summary:e.target.value})}
         aria-label="验收说明" placeholder={passed && reviewer ? '说明通过了哪些验收标准' : '记录未通过的原因'} />
       {readOnly ? <span role="status">{readOnly}</span> : error || incomplete ? (
         <div role="alert">
@@ -143,7 +149,7 @@ export function DecisionVerification({
       ) : room.work_item_id && <span>这里只记录决策结果，工单需单独验收。</span>}
       <div className="decision-action-row">
         <button type="button" className="btn btn-ghost btn-sm" disabled={!!busyKey} onClick={onClose}>
-          {readOnly ? '关闭' : summary.trim() || reference.trim() ? '放弃填写' : '取消'}
+          {readOnly ? '关闭' : Object.values(drafts).some((d) => d.summary.trim() || d.reference.trim()) ? '放弃填写' : '取消'}
         </button>
         {!readOnly && (
           <button type="button" className="btn btn-primary btn-sm" disabled={locked || !!error || !!blocked || !request}

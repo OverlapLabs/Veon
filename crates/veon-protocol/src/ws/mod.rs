@@ -1,6 +1,8 @@
 mod payloads;
+mod rooms;
 
 pub use payloads::*;
+pub use rooms::*;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

@@ -217,6 +217,45 @@ test('a reply or a skip affects only that message and that account', () => {
   assert.deepEqual(computeRoomAttention({...snap,room:{...snap.room,state:'archived'}},'u1'),[]);
 });
 
+test('the last required signature returns the current draft only to eligible confirmers', () => {
+  const draft = {id:'draft',room_id:'room-1',draft_revision:1,status:'draft',title:'分页',version:1,
+    content:'末页 null',required_approver_user_ids:['u2'],approved_by_user_ids:['u1'],referenced_files:[]};
+  const snap = baseSnapshot({decisions:[draft]});
+  snap.participants.push({...snap.participants[0], id:'h3', owner_user_id:'u3'});
+  const kinds = (user) => computeRoomAttention(snap,user).map((i) => i.kind);
+  assert.deepEqual(kinds('u1'),[]);
+  assert.deepEqual(kinds('u2'),['awaiting_cosign']);
+  draft.approved_by_user_ids.push('u2');
+  assert.deepEqual(kinds('u1'),['awaiting_confirmation']);
+  assert.deepEqual(kinds('u2'),[]);
+  assert.deepEqual(kinds('u3'),[]);
+  snap.room.governance_policy.delegate_user_id = 'u3';
+  assert.deepEqual(kinds('u3'),['awaiting_confirmation']);
+  snap.room.governance_policy.required_reviewer_user_ids = ['u1'];
+  assert.deepEqual(kinds('u1'),[]);
+  snap.room.governance_policy.required_reviewer_user_ids = [];
+  draft.draft_revision++;
+  draft.approved_by_user_ids = ['u1'];
+  assert.deepEqual(kinds('u1'),[]);
+  draft.required_approver_user_ids = ['u1'];
+  assert.deepEqual(kinds('u1'),[]);
+  draft.required_approver_user_ids = [];
+  assert.deepEqual(kinds('u1'),[]);
+  assert.deepEqual(kinds('u3'),[]);
+});
+
+test('attention retains different task ids for a reviewer and the person continuing work', () => {
+  const tasks = ['api','web','test'].map((id) => ({id,title:id,expected_output:'',target_modules:[],owner_user_id:'u2',participant_id:'a1'}));
+  const d = {id:'d',room_id:'room-1',status:'confirmed',title:'分页',version:1,acks:[],agent_actions:tasks,
+    evidences:[{assignment_id:'api',verification_status:'pending'}]};
+  const snap = baseSnapshot({decisions:[d], checkpoints:[{assignment:{decision_id:'d',assignment_id:'web'}}]});
+  const [mine] = computeRoomAttention(snap,'u2');
+  assert.equal(mine.assignmentId,'test');
+  assert.equal(mine.title,'test');
+  const [review] = computeRoomAttention(snap,'u1');
+  assert.equal(review.assignmentId,'api');
+});
+
 test('an uninvited assignment surfaces for its owner then moves to the reviewer', () => {
   const task = {id:'a',title:'接口',expected_output:'',target_modules:[],owner_user_id:'u2',participant_id:'a1'};
   const d = {id:'d',room_id:'room-1',status:'confirmed',title:'分页',version:1,acks:[],agent_actions:[task],evidences:[]};

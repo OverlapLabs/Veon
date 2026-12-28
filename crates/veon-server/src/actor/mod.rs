@@ -13,6 +13,7 @@ mod registry;
 mod replies;
 mod restore;
 mod runtime;
+mod snapshot;
 mod turn_context;
 mod turns;
 mod upstream;

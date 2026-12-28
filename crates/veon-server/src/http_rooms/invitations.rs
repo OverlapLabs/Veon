@@ -76,7 +76,7 @@ async fn offer(
             expires_at: Utc::now() + Duration::days(1),
         })
         .await?;
-    notify(&state, &invite);
+    notify(&state, [invite.sender_id, invite.recipient_id]);
     Ok(Json(invite))
 }
 
@@ -95,8 +95,8 @@ async fn find(
         .ok_or_else(|| ServerError::NotFound("invitation not available".into()))
 }
 
-fn notify(state: &AppState, invite: &RoomInvitation) {
-    for user in [invite.sender_id, invite.recipient_id] {
+pub(super) fn notify(state: &AppState, users: impl IntoIterator<Item = UserId>) {
+    for user in users {
         let _ = state.rooms.invitation_changes.send(user);
     }
 }
@@ -119,10 +119,8 @@ async fn accept(
         .access_meta()
         .await?;
     member(&meta.participants, invite.sender_id)?;
-    let result = admit(&state, user, invite.room_id, None).await?;
-    // Membership itself consumes the invitation, even on a lost HTTP response.
-    notify(&state, &invite);
-    Ok(result)
+    // Admission consumes all outstanding invitations for this recipient, regardless of sender.
+    admit(&state, user, invite.room_id, None).await
 }
 
 async fn dismiss(
@@ -138,6 +136,6 @@ async fn dismiss(
         .repository()
         .dismiss_invitation(id, user.user_id)
         .await?;
-    notify(&state, &invite);
+    notify(&state, [invite.sender_id, invite.recipient_id]);
     Ok(Json(()))
 }

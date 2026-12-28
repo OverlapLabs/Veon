@@ -13,6 +13,7 @@ export type AttentionKind =
   | 'handoff_issue'
   | 'awaiting_reply'
   | 'awaiting_cosign'
+  | 'awaiting_confirmation'
   | 'awaiting_review'
   | 'assigned_task';
 
@@ -29,6 +30,7 @@ export interface AttentionItem {
   sender?: ParticipantSummary;
   decision?: DecisionRecord;
   participantId?: string;
+  assignmentId?: string;
   dismissible?: boolean;
 }
 
@@ -124,15 +126,16 @@ export function computeRoomAttention(
   for (const draft of [...decisions].reverse()) {
     if (draft.room_id !== room.id || draft.status !== 'draft') continue;
     const sig = draftSignatures(snapshot, draft, currentUserId, now);
-    if (!sig || sig.label !== '待我会签') continue;
-    const key = `cosign:${draft.id}:${draft.draft_revision}`;
+    if (!sig || (sig.label !== '待我会签' && sig.label !== '待我确认')) continue;
+    const ready = sig.label === '待我确认';
+    const key = `${ready ? 'confirm' : 'cosign'}:${draft.id}:${draft.draft_revision}`;
     const title = draft.title.trim() || excerptLine(draft.content, 40) || '未命名决策';
     items.push({
       key: scopedKey(key),
-      kind: 'awaiting_cosign',
-      badge: '等你会签',
+      kind: ready ? 'awaiting_confirmation' : 'awaiting_cosign',
+      badge: ready ? '等你确认' : '等你会签',
       title: `${title} v${Math.max(1, draft.version)}`,
-      detail: sig.overdue ? '已超时 · ' + excerptLine(draft.content) : excerptLine(draft.content),
+      detail: (ready ? '会签已齐 · ' : sig.overdue ? '已超时 · ' : '') + excerptLine(draft.content),
       roomId: room.id,
       overdue: sig.overdue,
       decision: draft,
@@ -159,7 +162,7 @@ export function computeRoomAttention(
       if (waiting.length) items.push({
         key: scopedKey('review:' + decision.id), kind: 'awaiting_review', badge: '待验收',
         title: decLabel, detail: waiting.map((task) => task.title || task.expected_output).join('、'),
-        roomId: room.id, decision,
+        roomId: room.id, decision, assignmentId: waiting[0].id,
       });
     }
     // Multiple invitations to one person share a single signature and one drawer.
@@ -171,12 +174,13 @@ export function computeRoomAttention(
       });
       if (!open.length) return [];
       const title = open.map((a) => a.title || a.expected_output).join('、');
-      if (!choice.needsHelp || !choice.delivery) return [{ choice, title }];
+      const assignmentId = open[0].id;
+      if (!choice.needsHelp || !choice.delivery) return [{ choice, title, assignmentId }];
       items.push({
         key: scopedKey('delivery:' + decision.id + ':' + choice.id), kind: 'handoff_issue',
         badge: '交接待处理',
         title: deliveryIssueSummary(choice.delivery.detail),
-        detail: title + ' · ' + choice.recipient, roomId: room.id, decision, participantId: choice.id,
+        detail: title + ' · ' + choice.recipient, roomId: room.id, decision, participantId: choice.id, assignmentId,
       });
       return [];
     });
@@ -194,10 +198,11 @@ export function computeRoomAttention(
         roomId: room.id, decision,
         dismissible: !signing,
         participantId: actionable[0].choice.id,
+        assignmentId: actionable[0].assignmentId,
       });
     }
   }
-  const order: AttentionKind[] = ['handoff_issue', 'awaiting_reply', 'awaiting_cosign', 'awaiting_review', 'assigned_task'];
+  const order: AttentionKind[] = ['handoff_issue', 'awaiting_reply', 'awaiting_cosign', 'awaiting_confirmation', 'awaiting_review', 'assigned_task'];
   return items.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
 }
 

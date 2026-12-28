@@ -117,5 +117,5 @@ export async function workspace(t) {
   const path = '/rooms/' + room.id;
   const { invite_token } = await api('lin', path + '/invites', {});
   await api('zhou', '/rooms/join', { invite_token });
-  return { api, apiUrl, login: (user) => login(user, room), reconnect, path, snapshot: () => api('lin', path) };
+  return { api, apiUrl, login: (user, target = room) => login(user, target), reconnect, path, snapshot: () => api('lin', path) };
 }

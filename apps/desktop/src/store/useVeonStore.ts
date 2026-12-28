@@ -1007,6 +1007,8 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
       switch (env.type) {
         case 'room_invitations_changed':
           void refreshInvitations();
+          // Another device may have accepted or redeemed the invitation.
+          void refreshRooms().catch(() => {});
           break;
         case 'room_snapshot': {
           const room = storeRoomSnapshot(env.payload);
@@ -1460,6 +1462,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
       preserveStreamingTurn,
       reconcileActiveTurns,
       refreshInvitations,
+      refreshRooms,
       refreshRoomStaleness,
       scheduleCacheSave,
       setRooms,

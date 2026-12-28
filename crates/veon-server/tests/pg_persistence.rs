@@ -645,3 +645,6 @@ mod discussions;
 
 #[path = "pg_persistence/teammates.rs"]
 mod teammates;
+
+#[path = "pg_persistence/search.rs"]
+mod search;

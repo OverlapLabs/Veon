@@ -60,6 +60,36 @@ test('recent teammates can receive, decline and accept a separate invitation wit
   assert.equal(codeRequests, 2);
 });
 
+test('archiving or joining with a code clears personal invitations on another device', async (t) => {
+  const { login, path, api, snapshot } = await workspace(t);
+  const page = await login('zhou');
+  const input = page.getByLabel('群聊消息', {exact:true});
+  await input.fill('当前问题还没打完');
+  const source = await snapshot();
+  const recipient_id = source.participants.find((p) => p.display_name === '周明').owner_user_id;
+  const shared_room_id = path.split('/').at(-1);
+  const {room} = await api('lin','/rooms',{title:'另一个问题'});
+  const dest = '/rooms/' + room.id;
+  const notify = () => api('lin',dest + '/invitations',{shared_room_id,recipient_id});
+  const badge = page.getByRole('button', {name:/群聊邀请/});
+  await notify();
+  await badge.waitFor();
+  await api('lin',dest + '/archive',{});
+  await badge.waitFor({state:'detached'});
+  await api('lin',dest + '/unarchive',{});
+  await notify();
+  await badge.click();
+  const dialog = page.getByRole('dialog',{name:'群聊邀请'});
+  await dialog.waitFor();
+  const {invite_token} = await api('lin',dest + '/invites',{});
+  await api('zhou','/rooms/join',{invite_token});
+  await dialog.waitFor({state:'detached'});
+  await badge.waitFor({state:'detached'});
+  await page.locator('#room-item-' + room.id).waitFor();
+  await page.locator('.room-header h2').filter({hasText:'分页讨论'}).waitFor();
+  assert.equal(await input.inputValue(), '当前问题还没打完');
+});
+
 test('archiving and opening a new issue preserves the old scope without inheriting it', async (t) => {
   const { login, snapshot, path, api } = await workspace(t);
   const page = await login('lin');

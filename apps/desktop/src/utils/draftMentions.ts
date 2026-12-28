@@ -44,6 +44,11 @@ export function mentionPattern(participantNames: string[]) {
   return new RegExp(`(?<![A-Za-z0-9_])(@(?:${names.join('|')}))(?=$|[^A-Za-z0-9_-])`, 'gi');
 }
 
+// Preserve the original UTF-16 offsets used by explicit selections.
+export function unquotedMentionText(text: string) {
+  return text.replace(/^[^\S\r\n]*>[^\r\n]*/gm, (quote) => ' '.repeat(quote.length));
+}
+
 export function selectedMentionIds(draft: MentionDraft, participants: ParticipantSummary[], roomId: string) {
   if (!draft.explicitMentions.length) return [];
   const active = participants.filter((p) => p.room_id === roomId && p.status !== 'detached');
@@ -54,7 +59,7 @@ export function selectedMentionIds(draft: MentionDraft, participants: Participan
   ]);
   if (!pattern) return [];
   const ids = new Set<string>();
-  for (const match of draft.text.matchAll(pattern)) {
+  for (const match of unquotedMentionText(draft.text).matchAll(pattern)) {
     const tag = tags.get(match.index);
     if (!tag || tag.label !== match[0]) continue;
     if (!active.some((p) => p.id === tag.id && '@' + p.display_name === tag.label)) {

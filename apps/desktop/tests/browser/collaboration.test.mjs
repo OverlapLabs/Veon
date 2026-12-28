@@ -202,7 +202,8 @@ test('a reviewer can recover a lost signature without saving over the author', a
   await editing.waitFor({ state: 'hidden' });
 
   const decision = (await snapshot()).decisions[0];
-  const card = (p) => p.locator('#decision-' + decision.id);
+  assert.equal(await author.getByTitle('展开我的待办').count(), 0);
+  await button(author, '收起群信息').click();
   await peer.getByTitle('展开我的待办').click();
   await peer.locator('.activity-inbox-main').filter({ hasText: '等你会签' }).click();
   const review = peer.getByRole('dialog');
@@ -222,16 +223,19 @@ test('a reviewer can recover a lost signature without saving over the author', a
   await review.getByText('已核对，会签已记录。').waitFor();
   assert.equal(await button(review, '保存草案').count(), 0);
   await button(review, '完成').click();
-  await button(card(author), '审阅草案').click();
+  await author.getByTitle('展开我的待办').click();
+  await author.locator('.activity-inbox-main').filter({hasText:'会签已齐'}).click();
+  assert.equal((await snapshot()).decisions[0].status, 'draft');
   await button(editing, '确认结论').click();
   await editing.waitFor({ state: 'hidden' });
+  await author.getByTitle('展开我的待办').waitFor({state:'detached'});
   assert.deepEqual(writes, ['approve', 'confirm']);
   const confirmed = (await snapshot()).decisions[0];
   assert.equal(confirmed.status, 'confirmed');
   assert.ok(confirmed.approved_by_user_ids.includes(decision.required_approver_user_ids[0]));
 });
 
-test('a scoped blocker and two reviews stay attached to the selected human tasks', async (t) => {
+async function assignedPair(t) {
   const { login, snapshot } = await workspace(t);
   const [a, p] = await Promise.all([login('lin'), login('zhou')]);
   const d = await startDraft(a);
@@ -246,6 +250,43 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
   const record = (await snapshot()).decisions[0];
   const [api, web] = record.agent_actions;
   const work = p.getByRole('region', { name: '我的分工' });
+  return {a, p, api, web, record, work, snapshot};
+}
+
+test('the feed, personal reminder and drawer all lead to the outstanding second task', async (t) => {
+  const {a, p, api, web, work, snapshot} = await assignedPair(t);
+  const summary = p.locator('.assignment-summary');
+  const dialog = p.getByRole('dialog', {name:'更新分工'});
+  const choice = dialog.getByLabel('选择要更新的分工');
+  await button(summary, '更新分工').click();
+  assert.equal(await choice.inputValue(), api.id);
+  await button(dialog, '提交结果').click();
+  await dialog.getByLabel('提交结果说明').fill('接口完成');
+  await dialog.getByLabel('验证引用').fill('test-api');
+  await button(dialog, '提交并请验收').click();
+  await dialog.waitFor({state:'hidden'});
+  await summary.getByText(/前端验证/).waitFor();
+  await button(summary, '更新分工').click();
+  assert.equal(await choice.inputValue(), web.id);
+  await button(dialog, '取消').click();
+  await p.getByTitle('展开我的待办').click();
+  await p.locator('.activity-inbox-main').filter({hasText:'前端验证'}).click();
+  await button(work, '更新分工').click();
+  assert.equal(await choice.inputValue(), web.id);
+  await button(dialog,'提交结果').click();
+  await dialog.getByLabel('提交结果说明').fill('客户端通过');
+  await dialog.getByLabel('验证引用').fill('test-web');
+  await button(dialog, '提交并请验收').click();
+  await dialog.waitFor({state:'hidden'});
+  const evidence = (await snapshot()).decisions[0].evidences;
+  assert.deepEqual(evidence.map((e) => [e.assignment_id,e.summary]), [[api.id,'接口完成'],[web.id,'客户端通过']]);
+  await a.getByTitle('展开我的待办').click();
+  await a.locator('.activity-inbox-main').filter({hasText:'待验收'}).click();
+  assert.equal(await a.getByLabel('验收分工范围').inputValue(),api.id);
+});
+
+test('a scoped blocker and two reviews stay attached to the selected human tasks', async (t) => {
+  const {a, p, api, web, record, work, snapshot} = await assignedPair(t);
   await button(p.locator('.feishu-decision-card'), '详情').click();
   const dialog = p.getByRole('dialog', { name: '更新分工' });
   await button(work, '更新分工').click();
@@ -266,6 +307,7 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
   assert.equal(pin.assignment.assignment_id, web.id);
   assert.doesNotMatch(pin.title, /examplevalue/);
   await button(work, '更新分工').click();
+  assert.equal(await dialog.getByLabel('选择要更新的分工').inputValue(), api.id);
   await button(dialog, '提交结果').click();
   await dialog.getByLabel('提交结果说明').fill('接口通过回归测试');
   await dialog.getByLabel('验证引用').fill('cargo test');
@@ -287,7 +329,12 @@ test('a scoped blocker and two reviews stay attached to the selected human tasks
   await a.getByLabel('验收说明').fill('还有阻塞');
   assert.ok(await button(a, '记录验收结果').isDisabled());
   await scope.selectOption(api.id);
+  assert.equal(await a.getByLabel('验收说明').inputValue(), '');
   await a.getByLabel('验收说明').fill('接口正常');
+  await scope.selectOption(web.id);
+  assert.equal(await a.getByLabel('验收说明').inputValue(), '还有阻塞');
+  await scope.selectOption(api.id);
+  assert.equal(await a.getByLabel('验收说明').inputValue(), '接口正常');
   await button(a, '记录验收结果').click();
   await scope.waitFor({state:'hidden'});
   assert.equal((await decision()).verification_status, 'pending');

@@ -47,6 +47,21 @@ async function discussion(t, withPeer = false) {
   return { page, input, ask, snapshot, login, api, path, send, room_id, turns };
 }
 
+test('quoted names stay inert until the sender mentions someone outside the quote', async (t) => {
+  const { page, input, turns, snapshot } = await discussion(t, true);
+  const quote = '> 上一组的约定\n> @林夕 末页为 null\n> @前端';
+  await input.fill(quote);
+  await button(page, '发送消息').click();
+  await page.getByRole('log').getByText(/上一组的约定/).waitFor();
+  assert.deepEqual((await snapshot()).messages.at(-1).mentions, []);
+  assert.equal(turns.length, 0);
+  await input.fill(quote + '\n@前端 请检查客户端兼容性。');
+  await input.press('Control+Enter');
+  for (let i = 0; i < 100 && !turns.length; i++) await wait(40);
+  assert.equal(turns.length, 1);
+  assert.deepEqual((await snapshot()).messages.at(-1).mentions, [turns[0].participant_id]);
+});
+
 test('only a fresh short answer to the sole latest question targets that agent', async (t) => {
   const { page, ask, input, turns, snapshot } = await discussion(t, true);
   const finish = await ask();

@@ -1,6 +1,7 @@
 mod candidates;
 mod invitations;
 mod room_writes;
+mod search;
 
 use std::collections::HashMap;
 use std::sync::Arc;
