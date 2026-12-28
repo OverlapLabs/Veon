@@ -111,12 +111,17 @@ impl RoomActor {
                 mentions: Vec::new(),
                 turn_run_id: None,
                 reply_to_seq: None,
+                turn_input_seq: None,
+                decision_id: None,
             })
             .await
         {
             warn!(error = %err, "failed to append unarchive system message");
         }
 
+        if let Err(err) = self.refresh_upstream().await {
+            warn!(error = %err, "failed to refresh upstream after unarchive");
+        }
         Ok(self.summary.clone())
     }
 
@@ -218,7 +223,11 @@ impl RoomActor {
                 if recovered_speaking && let Err(err) = actor.repo.save_room(&actor.summary).await {
                     warn!(error = %err, "failed to persist recovered room state");
                 }
-                if actor.summary.work_item_id.is_some()
+                if (actor.summary.work_item_id.is_some()
+                    || actor
+                        .checkpoints
+                        .iter()
+                        .any(|cp| cp.upstream_review_for.is_some()))
                     && let Err(err) = actor.refresh_upstream().await
                 {
                     warn!(error = %err, "failed to restore upstream contracts");
@@ -283,17 +292,19 @@ fn build_context_cursors(
     for msg in &snapshot.messages {
         if let Some(sender) = msg.sender_participant_id
             && agent_ids.contains(&sender)
+            && msg.turn_run_id.is_some()
             && !msg.is_interrupted
         {
+            let consumed = super::turns::consumed_sequence(msg);
             cursors
                 .entry(sender)
                 .and_modify(|cursor: &mut veon_protocol::RoundContextCursor| {
-                    cursor.last_seen_seq = cursor.last_seen_seq.max(msg.seq);
+                    cursor.last_seen_seq = cursor.last_seen_seq.max(consumed);
                 })
                 .or_insert(veon_protocol::RoundContextCursor {
                     checkpoint_id,
                     round_id,
-                    last_seen_seq: checkpoint_seq.max(msg.seq),
+                    last_seen_seq: checkpoint_seq.max(consumed),
                 });
         }
     }

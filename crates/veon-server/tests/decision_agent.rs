@@ -185,6 +185,103 @@ async fn decision_agent_changes_require_room_authority_and_are_atomic() -> Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn concurrent_editors_preserve_agent_selection_and_reviewed_governance() -> Result<()> {
+    let api = Server::start(Arc::new(InMemoryRoomRepository::new())).await?;
+    let room: RoomSnapshotPayload = api.post("", OWNER, json!({"title":"Planning"})).await?;
+    let id = room.room.id;
+    let invite: RoomInvite = api
+        .post(&format!("/{id}/invites"), OWNER, json!({}))
+        .await?;
+    let joined: RoomSnapshotPayload = api
+        .post("/join", MEMBER, json!({"invite_token":invite.invite_token}))
+        .await?;
+    let guest = joined
+        .participants
+        .iter()
+        .find(|p| p.display_name == "Zhou")
+        .context("guest did not join")?
+        .owner_user_id;
+    let first = api.agent(id, OWNER, "First", "offline").await?;
+    let second = api.agent(id, OWNER, "Second", "offline").await?;
+    let original = api.update(id, OWNER, json!({"dri_user_id": guest})).await?;
+    let pick =
+        |agent| json!({"decision_agent":{"participant":agent},"expected_decision_agent":"auto"});
+    api.update(id, MEMBER, pick(first)).await?;
+    let edit = |minutes| {
+        json!({
+            "expected_dri_user_id": guest, "expected_governance_policy": original.governance_policy,
+            "governance_policy":{"escalation_timeout_minutes": minutes},
+        })
+    };
+    let updated = api.update(id, OWNER, edit(30)).await?;
+    assert_eq!(updated.governance_policy.decision_agent_id, Some(first));
+    assert_eq!(
+        api.patch(id, MEMBER, edit(45)).await?.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        api.patch(id, OWNER, pick(second)).await?.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(api.snapshot(id, OWNER).await?.room, updated);
+
+    let restore = json!({
+        "decision_agent":"auto", "expected_decision_agent":{"participant":first}
+    });
+    let restored = api.update(id, MEMBER, restore).await?;
+    assert_eq!(restored.governance_policy.decision_agent_id, None);
+    assert_eq!(
+        restored.governance_policy.escalation_timeout_minutes,
+        Some(30)
+    );
+    let change = json!({"dri_user_id":original.created_by,"expected_dri_user_id":guest});
+    api.update(id, OWNER, change.clone()).await?;
+    assert_eq!(
+        api.patch(id, OWNER, change).await?.status(),
+        StatusCode::CONFLICT
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_policies_and_unknown_signers_never_enter_a_room() -> Result<()> {
+    let api = Server::start(Arc::new(InMemoryRoomRepository::new())).await?;
+    let initial: RoomSnapshotPayload = api.post("", OWNER, json!({"title":"API"})).await?;
+    let id = initial.room.id;
+    let owner = initial.room.created_by;
+    let outsider = UserId::new();
+    for policy in [
+        json!({"required_reviewer_user_ids":[owner, outsider]}),
+        json!({"delegate_user_id":outsider}),
+        json!({"emergency_override_user_ids":[outsider]}),
+        json!({"decision_type_rules":[{"decision_kind":"implementation","required_approver_user_ids":[outsider]}]}),
+        json!({"codeowner_rules":[{"path_prefix":"app/","required_reviewer_user_ids":[outsider]}]}),
+        json!({"codeowner_rules":[{"path_prefix":"./","required_reviewer_user_ids":[owner]}]}),
+        json!({"codeowner_rules":[{"path_prefix":"app/","required_reviewer_user_ids":[]}]}),
+        json!({"escalation_timeout_minutes":0}),
+    ] {
+        let body = json!({"governance_policy":policy,"dri_user_id":owner});
+        assert_eq!(
+            api.patch(id, OWNER, body).await?.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let invalid = json!({"content":"Cursor","required_approver_user_ids":[outsider]});
+    let response = api
+        .client
+        .post(format!("{}/{id}/decisions/draft", api.rooms))
+        .bearer_auth(OWNER)
+        .json(&invalid)
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let after = api.snapshot(id, OWNER).await?;
+    assert_eq!(after.decisions, initial.decisions);
+    assert_eq!(after.room, initial.room);
+    Ok(())
+}
+
 async fn round_trip(repo: Arc<dyn RoomRepository>, token: &str) -> Result<RoomId> {
     let api = Server::start(Arc::clone(&repo)).await?;
     let room: RoomSnapshotPayload = api.post("", token, json!({"title":"Recovery"})).await?;

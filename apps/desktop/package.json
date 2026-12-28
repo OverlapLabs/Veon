@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test:browser": "cargo build -p veon-server && npm run build && node --test tests/browser/*.test.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri"
@@ -23,6 +24,7 @@
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
+    "playwright-core": "1.66.1",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
   }

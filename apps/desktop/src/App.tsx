@@ -1,7 +1,9 @@
+import { decisionAgentFor } from './utils/decisionAgent';
 import { projectAccess } from './utils/projectAccess';
+import { groupedRoomTitle } from './utils/roomList';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquarePlus } from 'lucide-react';
-import { veonClient } from './api/veonClient';
+import { CircleAlert, CircleCheck, Info, LoaderCircle, MessageSquarePlus, RefreshCw } from 'lucide-react';
+import { isTauriRuntime, veonClient } from './api/veonClient';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import { CreateJoinRoomModal } from './components/CreateJoinRoomModal';
@@ -9,6 +11,7 @@ import {
   DecisionDraftModal,
   type DecisionDraftModalSeed,
 } from './components/DecisionDraftModal';
+import { DiscussionSummaryDialog, type SummarySeed } from './components/DiscussionSummaryDialog';
 import { EditContextModal } from './components/EditContextModal';
 import { InviteAgentModal } from './components/InviteAgentModal';
 import { LeftRail } from './components/LeftRail';
@@ -16,10 +19,17 @@ import { MessageFeed } from './components/MessageFeed';
 import { ProjectsView } from './components/ProjectsView';
 import { RightDrawer } from './components/RightDrawer';
 import { RoadmapPatchModal } from './components/RoadmapPatchModal';
+import { RoomInviteDialog } from './components/RoomInviteDialog';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
+import { WorkItemEdits } from './components/WorkItemEdits';
+import { RoomRuleEdits } from './components/RoomRuleEdits';
+import { TakeawayDialog, type TakeawaySeed } from './components/TakeawayDialog';
+import { decisionSourceText, messageSources } from './utils/takeaway';
+import { localSessionBindings, sessionKey } from './utils/sessionTree';
 import { SettingsView } from './components/SettingsView';
 import { useVeonStore } from './store/useVeonStore';
+import { useWorkspaceConnection, type WorkspaceConnection } from './store/useWorkspaceConnection';
 import type {
   ContextPacket,
   DecisionRecord,
@@ -32,7 +42,14 @@ import type {
 } from './types/protocol';
 
 export function App() {
-  const store = useVeonStore();
+  const session = useWorkspaceConnection();
+  return <RoomRuleEdits key={session.scope}>
+    <WorkItemEdits><Workspace session={session} /></WorkItemEdits>
+  </RoomRuleEdits>;
+}
+
+function Workspace({ session }: { session: WorkspaceConnection }) {
+  const store = useVeonStore(session);
   const [section, setSection] = useState<NavSection>('chats');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   // The room feed is the primary work surface. Context stays closed until the user asks for it.
@@ -41,6 +58,7 @@ export function App() {
   const [decisionFocus, setDecisionFocus] = useState<{ id: string } | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
+  const [roomInvite, setRoomInvite] = useState<{ id: string; quick: boolean } | null>(null);
   const [inviteModal, setInviteModal] = useState<{
     open: boolean;
     fromMention: boolean;
@@ -50,6 +68,8 @@ export function App() {
     participant: ParticipantSummary;
     context?: ContextPacket;
   } | null>(null);
+  const [summary, setSummary] = useState<SummarySeed | null>(null);
+  const [takeaway, setTakeaway] = useState<TakeawaySeed | null>(null);
   const [draftModalSeed, setDraftModalSeed] = useState<DecisionDraftModalSeed | null>(null);
   const [roomPatchReview, setRoomPatchReview] = useState<{
     decision: DecisionRecord;
@@ -61,9 +81,10 @@ export function App() {
   } | null>(null);
   const mentionSeqRef = useRef(0);
 
-  const totalUnread = useMemo(
-    () => Object.values(store.unreadByRoom).reduce((sum, n) => sum + n, 0),
-    [store.unreadByRoom],
+  const navigationUnread = useMemo(
+    () => Object.entries(store.unreadByRoom).reduce((sum, [id, messages]) =>
+      section === 'chats' && store.activeSnapshot?.room.id === id ? sum : sum + messages.size, 0),
+    [store.unreadByRoom, section, store.activeSnapshot?.room.id],
   );
 
   const projectNameById = useMemo(() => {
@@ -75,12 +96,21 @@ export function App() {
   }, [store.projects]);
 
   const activeParticipants = store.activeSnapshot?.participants;
+  const localBindings = useMemo(() => localSessionBindings(
+    activeParticipants ?? [], store.localSessions, store.currentUser?.user_id, store.connection?.device_id,
+  ), [activeParticipants, store.localSessions, store.currentUser?.user_id, store.connection?.device_id]);
+  const mountedSessionKeys = useMemo(
+    () => new Set(Array.from(localBindings.values(), sessionKey)), [localBindings],
+  );
 
   useEffect(() => {
     setSelectedAgentId(null);
     setPendingMention(null);
     setDraftModalSeed(null);
+    setTakeaway(null);
+    setSummary(null);
     setDecisionFocus(null);
+    setRoomInvite(null);
   }, [store.activeRoomId]);
 
   useEffect(() => {
@@ -97,34 +127,22 @@ export function App() {
     setPendingMention(null);
   }, []);
 
-  if (!store.connection || !store.connection.connected || !store.currentUser) {
-    return <ConnectScreen onConnect={store.connect} />;
-  }
-
   const currentUser = store.currentUser;
+  const suspended = !store.connection?.connected || !currentUser;
+  const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
   const activeSnapshot = store.activeSnapshot;
-  const managedProjects = store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage);
+  const displayTitle = activeSnapshot
+    ? groupedRoomTitle(activeSnapshot.room, projectNameById[activeSnapshot.room.project_id ?? '']) : '';
+  const decisionAgent = activeSnapshot && decisionAgentFor(
+    activeSnapshot, currentUser?.user_id ?? '', isTauriRuntime() ? store.connection?.device_id ?? null : null,
+  );
+  const managedProjects = currentUser ? store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage) : [];
   const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
 
-  const handleInviteTeammate = async () => {
-    if (!activeSnapshot) return;
-    try {
-      const invite = await veonClient.createInvite(activeSnapshot.room.id);
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(invite.invite_token);
-        store.showToast(
-          'success',
-          `邀请码已复制，发给队友在「邀请码加入」中输入即可进群：${invite.invite_token}`,
-        );
-      } else {
-        store.showToast(
-          'info',
-          `房间邀请码（发给队友在「邀请码加入」中输入）：${invite.invite_token}`,
-        );
-      }
-    } catch (err) {
-      store.showToast('error', `生成邀请码失败：${String(err)}`);
-    }
+  const openDecisions = (id?: string) => {
+    setDecisionFocus(id ? { id } : null);
+    setDrawerTab('decisions');
+    setDrawerOpen(true);
   };
 
   const openInviteAgentModal = (options?: {
@@ -152,16 +170,18 @@ export function App() {
 
   const updateAgentSettings = async (
     agent: ParticipantSummary,
+    displayName: string,
     model: string,
     reasoningEffort: string,
   ) => {
     if (!activeSnapshot) return;
     await veonClient.upsertParticipant(activeSnapshot.room.id, {
       participant_id: agent.id,
-      model,
-      reasoning_effort: reasoningEffort,
+      display_name: displayName !== agent.display_name ? displayName : undefined,
+      model: model !== (agent.model ?? '') ? model : undefined,
+      reasoning_effort: reasoningEffort !== (agent.reasoning_effort ?? '') ? reasoningEffort : undefined,
     });
-    store.showToast('success', `${agent.display_name} 的模型和思考强度已更新，下一回合生效`);
+    store.showToast('success', `已更新「${displayName}」的群内配置`);
   };
 
   const toggleAgentDormant = async (agent: ParticipantSummary) => {
@@ -197,12 +217,24 @@ export function App() {
     if (activeSnapshot) setDraftModalSeed({ roomId: activeSnapshot.room.id, autoSynthesize, text });
   };
 
-  const selectDecisionSource = (message: RoomMessage) => {
+  const openSummary = (messages: RoomMessage[], onDone?: () => void) => {
+    if (activeSnapshot && messages.length) {
+      setSummary({ roomId: activeSnapshot.room.id, messages, participants: activeSnapshot.participants, onDone });
+    }
+  };
+
+  const closeSummary = () => {
+    summary?.onDone?.();
+    setSummary(null);
+  };
+
+  const selectDecisionSource = (messages: RoomMessage[]) => {
     if (!activeSnapshot) return;
-    setDraftModalSeed({ roomId: message.room_id, anchorMessage: message });
+    setDraftModalSeed({ roomId: activeSnapshot.room.id, anchors: messages, autoSynthesize: true });
   };
 
   const openRoadmapPatchFromRoom = async (decision: DecisionRecord) => {
+    if (!currentUser) return;
     const projectId = activeSnapshot?.room.project_id;
     if (!projectId) {
       store.showToast('info', '当前群聊尚未关联项目，请先在顶部关联项目后再生成路线图补丁');
@@ -221,7 +253,7 @@ export function App() {
     }
   };
 
-  return (
+  const screen = !store.connection?.connected || !currentUser ? <ConnectScreen onConnect={store.connect} /> : (
     <div className="workspace-shell">
       <div className="window-drag-strip" data-tauri-drag-region />
 
@@ -229,10 +261,11 @@ export function App() {
         displayName={currentUser.display_name}
         connectionStatus={store.connection.status}
         section={section}
-        totalUnread={totalUnread}
+        totalUnread={navigationUnread}
         theme={store.theme}
         onSelectSection={(next) => {
           setSection(next);
+          setRoomInvite(null);
           if (next === 'chats') setDrawerOpen(false);
           if (next === 'settings') void store.refreshLocalSessions();
         }}
@@ -243,6 +276,8 @@ export function App() {
         <>
           <RoomListPane
             rooms={store.rooms}
+            listState={store.roomListState}
+            onReload={reloadRooms}
             snapshots={store.snapshots}
             projectNameById={projectNameById}
             activeRoomId={store.activeRoomId}
@@ -259,10 +294,13 @@ export function App() {
           />
 
           <main className="chat-main">
-            {activeSnapshot ? (
+            {activeSnapshot && decisionAgent ? (
               <>
                 <RoomHeader
                   snapshot={activeSnapshot}
+                  displayTitle={displayTitle}
+                  openState={store.roomOpenState}
+                  onRetry={() => void store.openRoom(activeSnapshot.room.id)}
                   projects={store.projects}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
@@ -272,28 +310,28 @@ export function App() {
                     setDrawerTab('members');
                     setDrawerOpen(true);
                   }}
-                  onLinkProject={async (projectId) => {
+                  onLinkProject={async (projectId, expected) => {
                     try {
-                      await store.linkRoomToProject(projectId, activeSnapshot.room.id);
+                      await store.linkRoomToProject(projectId, activeSnapshot.room.id, expected);
                       const name = projectNameById[projectId] ?? '项目';
-                      store.showToast('success', `已将当前群聊关联到「${name}」`);
+                      store.showToast('success', `「${activeSnapshot.room.title}」已关联到「${name}」`);
                     } catch (err) {
-                      store.showToast('error', `关联项目失败：${String(err)}`);
+                      store.showToast('error', `关联项目失败：${err instanceof Error ? err.message : String(err)}`);
                     }
                   }}
-                  onUnlinkProject={async (projectId) => {
+                  onUnlinkProject={async (projectId, expected) => {
                     try {
-                      await store.unlinkRoomFromProject(projectId, activeSnapshot.room.id);
-                      store.showToast('info', '已取消当前群聊的项目关联');
+                      await store.unlinkRoomFromProject(projectId, activeSnapshot.room.id, expected);
+                      store.showToast('info', `已取消「${activeSnapshot.room.title}」的项目关联`);
                     } catch (err) {
-                      store.showToast('error', `取消项目关联失败：${String(err)}`);
+                      store.showToast('error', `取消项目关联失败：${err instanceof Error ? err.message : String(err)}`);
                     }
                   }}
                   onOpenProject={(projectId) => {
                     setSelectedProjectId(projectId);
                     setSection('projects');
                   }}
-                  onInviteTeammate={() => void handleInviteTeammate()}
+                  onInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: true })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
                   onUnarchive={() => void store.unarchiveRoom(activeSnapshot.room.id)}
@@ -301,6 +339,9 @@ export function App() {
 
                 <MessageFeed
                   snapshot={activeSnapshot}
+                  displayTitle={displayTitle}
+                  unread={store.unreadByRoom[activeSnapshot.room.id]}
+                  onRead={store.markRead}
                   streamingTurns={store.activeStreamingTurns}
                   preservedTurns={store.activePreservedTurns}
                   currentUserId={currentUser.user_id}
@@ -310,23 +351,24 @@ export function App() {
                     setDrawerTab('context');
                     setDrawerOpen(true);
                   }}
-                  onInspectDecisions={(id) => {
-                    setDecisionFocus(id ? { id } : null);
-                    setDrawerTab('decisions');
-                    setDrawerOpen(true);
-                  }}
-                  onOpenInviteTeammate={() => void handleInviteTeammate()}
+                  onInspectDecisions={openDecisions}
+                  onOpenInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={(agent) => triggerMentionInsert([agent])}
+                  onSummary={openSummary}
+                  onTake={(messages, onDone) => {
+                    const roomId = activeSnapshot.room.id;
+                    setTakeaway({ roomId, sources: messageSources(messages, activeSnapshot.participants, roomId), onDone });
+                  }}
                   onSelectDecisionSource={selectDecisionSource}
-                  onResolveCheckpoint={(checkpointId) => {
-                    void veonClient
-                      .resolveCheckpoint(activeSnapshot.room.id, checkpointId)
-                      .then((cp) => {
-                        store.upsertCheckpointInRoom(cp);
-                        store.showToast('success', '已解除置顶信号');
-                      })
-                      .catch((err) => store.showToast('error', `解除失败：${String(err)}`));
+                  onResolveCheckpoint={async (checkpointId) => {
+                    try {
+                      const cp = await veonClient.resolveCheckpoint(activeSnapshot.room.id, checkpointId);
+                      store.upsertCheckpointInRoom(cp);
+                      store.showToast('success', cp.kind === 'blocked' ? '已解除阻塞' : '已取消工件置顶');
+                    } catch (err) {
+                      store.showToast('error', `解除失败：${String(err)}`);
+                    }
                   }}
                   onStopTurn={async (target?: { participantId?: string; turnRunId?: string }) => {
                     try {
@@ -350,9 +392,11 @@ export function App() {
 
                 <Composer
                   snapshot={activeSnapshot}
+                  mountedSessionKeys={mountedSessionKeys}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
                   localSessions={store.localSessions}
+                  decisionTarget={decisionAgent.target}
                   draft={store.activeDraft}
                   pendingMention={pendingMention}
                   onUpdateDraft={store.updateRoomDraft}
@@ -367,18 +411,39 @@ export function App() {
                     veonClient.continueAlignment(activeSnapshot.room.id, extra)
                   }
                   onOpenInviteModal={openInviteAgentModal}
+                  onSummary={openSummary}
                   onOpenStructuredDraft={openStructuredDraftFromRound}
-                  onOpenDecisions={() => {
-                    setDecisionFocus(null);
-                    setDrawerTab('decisions');
-                    setDrawerOpen(true);
-                  }}
+                  onOpenDecisions={() => openDecisions()}
                   onOpenCheckpoints={() => {
                     setDrawerTab('context');
                     setDrawerOpen(true);
                   }}
                 />
               </>
+            ) : store.activeRoomId ? (
+              <div className="empty-state">
+                {store.roomOpenState === 'unavailable' ? (
+                  <>
+                    <h3 role="alert">暂时无法打开群聊</h3>
+                    <button type="button" className="btn btn-secondary"
+                      onClick={() => void store.openRoom(store.activeRoomId!)}>
+                      重新加载
+                    </button>
+                  </>
+                ) : <span role="status">正在打开群聊…</span>}
+              </div>
+            ) : store.roomListState === 'loading' ? (
+              <div className="empty-state" role="status">
+                <LoaderCircle size={20} className="spin" aria-hidden />
+                <span>正在加载群聊…</span>
+              </div>
+            ) : store.roomListState === 'error' ? (
+              <div className="empty-state">
+                <h3 role="alert">群聊列表加载失败</h3>
+                <button type="button" className="btn btn-secondary" onClick={reloadRooms}>
+                  <RefreshCw size={15} aria-hidden /> 重试加载群聊
+                </button>
+              </div>
             ) : (
               <div className="empty-state">
                 <div className="empty-icon-circle">
@@ -405,18 +470,21 @@ export function App() {
             )}
           </main>
 
-          {drawerOpen && activeSnapshot && (
+          {drawerOpen && activeSnapshot && decisionAgent && (
             <RightDrawer
               key={activeSnapshot.room.id}
               snapshot={activeSnapshot}
+              localBindings={localBindings}
               currentUserId={currentUser.user_id}
+              decisionAgent={decisionAgent}
               tab={drawerTab}
               decisionFocus={decisionFocus}
+              onFocusDecision={(id) => setDecisionFocus({ id })}
               selectedAgentId={selectedAgentId}
               stalenessByParticipant={store.activeStaleness}
               onSelectTab={setDrawerTab}
               onSelectAgent={setSelectedAgentId}
-              onInviteTeammate={() => void handleInviteTeammate()}
+              onInviteTeammate={() => setRoomInvite({ id: activeSnapshot.room.id, quick: false })}
               onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
               onMentionAgent={(agent) => triggerMentionInsert([agent])}
               onUpdateAgentContext={openUpdateContext}
@@ -429,6 +497,10 @@ export function App() {
                 }
                 void store.unmountSession(activeSnapshot.room.id, agent.id);
               }}
+              onTakeDecision={(decision, assignedId) => setTakeaway({
+                decision, assignedId,
+                roomId: activeSnapshot.room.id, sources: [decisionSourceText(decision)],
+              })}
               onOpenDraftModal={(decision?: DecisionRecord) => {
                 if (decision) {
                   setDraftModalSeed({ roomId: decision.room_id, existingDecision: decision });
@@ -437,6 +509,7 @@ export function App() {
                 }
               }}
               onDecisionSaved={store.upsertDecisionInRoom}
+              onRefresh={store.applyRoomSnapshot}
               onCheckpointSaved={store.upsertCheckpointInRoom}
               onRoomGovernanceUpdated={store.applyRoomSummaryUpdate}
               onRefreshStaleness={() => void store.refreshRoomStaleness(activeSnapshot.room.id)}
@@ -459,7 +532,8 @@ export function App() {
           onConfigureCliPath={store.configureAdapterCliPath}
           onChangeTheme={store.setTheme}
           onChangeAttachMode={store.setDefaultAttachMode}
-          onDisconnect={() => void store.disconnect()}
+          onDisconnect={() => void store.disconnect().catch(() =>
+            store.showToast('error', '切换账号失败，请重试。'))}
         />
       )}
 
@@ -479,34 +553,22 @@ export function App() {
           onLinkProjectRoom={store.linkRoomToProject}
           onUnlinkProjectRoom={store.unlinkRoomFromProject}
           onToast={store.showToast}
-          onOpenRoom={(roomId) => {
+          onOpenRoom={(roomId, initial) => {
             setSection('chats');
-            void store.openRoom(roomId);
+            void store.openRoom(roomId, initial);
           }}
         />
       )}
 
-      {roomModal && (
-        <CreateJoinRoomModal
-          initialTab={roomModal}
-          projects={managedProjects}
-          onCreate={async (title, mode, limit, projectId) => {
-            await store.createRoom(title, mode, limit, projectId);
-            setSelectedAgentId(null);
-            setSection('chats');
-          }}
-          onJoin={async (token, name) => {
-            await store.joinRoomByInvite(token, name);
-            setSelectedAgentId(null);
-            setSection('chats');
-          }}
-          onClose={() => setRoomModal(null)}
-        />
+      {roomInvite && activeSnapshot?.room.id === roomInvite.id && (
+        <RoomInviteDialog room={activeSnapshot.room} quick={roomInvite.quick}
+          onClose={() => setRoomInvite(null)} onToast={store.showToast} />
       )}
 
       {inviteModal.open && activeSnapshot && (
         <InviteAgentModal
           roomId={activeSnapshot.room.id}
+          mountedSessionKeys={mountedSessionKeys}
           roomTitle={activeSnapshot.room.title}
           participants={activeSnapshot.participants}
           localSessions={store.localSessions}
@@ -554,18 +616,6 @@ export function App() {
         />
       )}
 
-      {draftModalSeed && activeSnapshot && draftModalSeed.roomId === activeSnapshot.room.id && (
-        <DecisionDraftModal
-          key={draftModalSeed.roomId}
-          snapshot={activeSnapshot}
-          currentUserId={currentUser.user_id}
-          seed={draftModalSeed}
-          onDecisionSaved={store.upsertDecisionInRoom}
-          onToast={store.showToast}
-          onClose={() => setDraftModalSeed(null)}
-        />
-      )}
-
       {roomPatchReview && activeSnapshot && (
         <RoadmapPatchModal
           decision={roomPatchReview.decision}
@@ -587,7 +637,85 @@ export function App() {
         />
       )}
 
-      {store.toast && <div className={`toast ${store.toast.kind}`}>{store.toast.message}</div>}
+      {store.toast && (
+        <div className={`toast ${store.toast.kind}`} role={store.toast.kind === 'error' ? 'alert' : 'status'}>
+          {store.toast.kind === 'error' ? <CircleAlert size={16} aria-hidden />
+            : store.toast.kind === 'success' ? <CircleCheck size={16} aria-hidden /> : <Info size={16} aria-hidden />}
+          <span>{store.toast.message}</span>
+        </div>
+      )}
     </div>
+  );
+
+  // Editors stay in this identity-keyed workspace. During reconnect they keep
+  // their form state but return no DOM, so the login screen has no private fields.
+  return (
+    <>
+      {screen}
+      {roomModal && (
+        <CreateJoinRoomModal
+          initialTab={roomModal} suspended={suspended}
+          projects={managedProjects}
+          onReload={reloadRooms}
+          onCreate={async (request, retry) => {
+            const pending = await store.createRoom(request, retry);
+            if (pending) return pending;
+            setDrawerOpen(false);
+            setSelectedAgentId(null);
+            setSection('chats');
+            return null;
+          }}
+          onJoin={async (token) => {
+            await store.joinRoomByInvite(token);
+            setDrawerOpen(false);
+            setSelectedAgentId(null);
+            setSection('chats');
+          }}
+          onClose={() => setRoomModal(null)}
+        />
+      )}
+
+      {summary && activeSnapshot && summary.roomId === activeSnapshot.room.id && (
+        <DiscussionSummaryDialog seed={summary} suspended={suspended} archived={activeSnapshot.room.state === 'archived'}
+          onClose={() => setSummary(null)}
+          onShared={() => {
+            closeSummary();
+            store.showToast('success', '小结已发到本群');
+          }}
+          onTake={(content) => setTakeaway({
+            roomId: summary.roomId, sources: [{ id: 'summary', label: '讨论小结 · 未定案', content }],
+            onDone: closeSummary,
+          })} />
+      )}
+
+      {takeaway && activeSnapshot && takeaway.roomId === activeSnapshot.room.id && (
+        <TakeawayDialog seed={takeaway} suspended={suspended}
+          decisions={activeSnapshot.decisions} participants={activeSnapshot.participants} userId={currentUser?.user_id ?? ''}
+          deviceId={store.connection?.device_id ?? ''} sessions={store.localSessions} onToast={store.showToast}
+          onClose={() => setTakeaway(null)} />
+      )}
+
+      {draftModalSeed && activeSnapshot && decisionAgent && draftModalSeed.roomId === activeSnapshot.room.id && (
+        <DecisionDraftModal
+          key={draftModalSeed.roomId}
+          snapshot={activeSnapshot}
+          currentUserId={currentUser?.user_id ?? ''}
+          suspended={suspended}
+          decisionAgent={decisionAgent}
+          seed={draftModalSeed}
+          onRefresh={store.applyRoomSnapshot}
+          onDecisionSaved={store.upsertDecisionInRoom}
+          onInspect={(id) => {
+            setDraftModalSeed(null);
+            openDecisions(id);
+          }}
+          onToast={store.showToast}
+          onClose={(savedId) => {
+            setDraftModalSeed(null);
+            if (savedId && drawerOpen && drawerTab === 'decisions') setDecisionFocus({ id: savedId });
+          }}
+        />
+      )}
+    </>
   );
 }

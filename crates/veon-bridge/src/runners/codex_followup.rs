@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use veon_protocol::{DecisionSyncPayload, SessionAttachMode, TurnRunId, TurnStartPayload};
 
+use crate::adapter::LocalHandoffStatus;
 use crate::error::BridgeError;
 use crate::runners::codex_app_server::{
     CodexTurnInput, ThreadAttachStrategy, is_codex_writer_lock_error, run_codex_app_server_once,
@@ -15,6 +16,42 @@ use crate::runners::process::DECISION_FOLLOWUP_TIMEOUT;
 pub(crate) enum CodexFollowupOutcome {
     DeliveredToThread(String),
     DeferredActiveWriter(String),
+}
+
+pub(super) async fn send_local_handoff(
+    binary: &Path,
+    workspace_root: &Path,
+    session_id: &str,
+    text: &str,
+) -> LocalHandoffStatus {
+    let request = TurnStartPayload {
+        local_session_ref: Some(session_id.to_owned()),
+        attach_mode: SessionAttachMode::ContinueInPlace,
+        read_only: true,
+        ..Default::default()
+    };
+    // No event relay: the answer stays in the selected private thread.
+    let (tx, rx) = mpsc::channel(1);
+    drop(rx);
+    let result = run_codex_app_server_once(
+        binary,
+        &request,
+        CodexTurnInput {
+            workspace_root,
+            prompt: text,
+            image_paths: &[],
+        },
+        ThreadAttachStrategy::ResumeExact,
+        &tx,
+        &CancellationToken::new(),
+    )
+    .await;
+    match result {
+        Ok(()) => LocalHandoffStatus::Delivered,
+        Err(BridgeError::ActiveWriterConflict(_)) => LocalHandoffStatus::Busy,
+        Err(BridgeError::SessionNotFound(_)) => LocalHandoffStatus::Manual,
+        Err(_) => LocalHandoffStatus::Unconfirmed,
+    }
 }
 
 pub(crate) async fn run_codex_decision_followup(

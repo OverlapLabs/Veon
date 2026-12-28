@@ -1,4 +1,5 @@
 mod commands_bridge;
+mod commands_handoff;
 mod commands_local_ops;
 mod commands_projects;
 mod commands_rooms;
@@ -38,9 +39,12 @@ pub fn run() {
             commands_bridge::extract_l0_draft,
             commands_bridge::mount_local_session,
             commands_bridge::unmount_local_session,
+            commands_handoff::local_handoff_receipt,
+            commands_handoff::send_local_handoff,
             commands_rooms::check_health,
             commands_rooms::list_rooms,
             commands_rooms::create_room,
+            commands_rooms::get_created_room,
             commands_rooms::get_room_snapshot,
             commands_rooms::archive_room,
             commands_rooms::unarchive_room,
@@ -73,6 +77,7 @@ pub fn run() {
             commands_projects::add_work_item_evidence,
             commands_projects::rollback_roadmap_patch,
             commands_workflow::create_checkpoint,
+            commands_workflow::publish_summary,
             commands_workflow::resolve_checkpoint,
             commands_workflow::upsert_decision_draft,
             commands_workflow::approve_decision_draft,

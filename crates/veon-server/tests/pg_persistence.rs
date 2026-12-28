@@ -14,10 +14,10 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, ClientCapability, ContextPacket, ContextPacketId,
-    DEFAULT_TURN_LIMIT, DecisionAckPayload, DecisionAckStatus, DecisionCreatePayload, DeviceId,
-    HelloPayload, MessageSendPayload, ParticipantId, ParticipantKind, ParticipantStatus,
-    ParticipantSummary, RoomId, RoomMode, RoomSnapshotPayload, RoomState, RoomSubscribePayload,
-    SessionAttachMode, TurnDonePayload, UserId, WsEnvelope, WsEvent,
+    DEFAULT_TURN_LIMIT, DecisionAckPayload, DecisionAckStatus, DecisionRecord, DeviceId,
+    HelloPayload, MessageKind, MessageSendPayload, ParticipantId, ParticipantKind,
+    ParticipantStatus, ParticipantSummary, RoomId, RoomMode, RoomSnapshotPayload, RoomState,
+    RoomSubscribePayload, SessionAttachMode, TurnDonePayload, UserId, WsEnvelope, WsEvent,
 };
 use veon_server::actor::{RoomInvite, RoomRegistry};
 use veon_server::auth::DevTokenAuthProvider;
@@ -34,13 +34,14 @@ struct ManagedServer {
     addr: SocketAddr,
     client: Client,
     task: JoinHandle<()>,
+    repo: Arc<dyn RoomRepository>,
 }
 
 impl ManagedServer {
     async fn start(repo: Arc<dyn RoomRepository>, db: Option<PgPool>) -> Result<Self> {
         let state = Arc::new(AppState {
             auth: Arc::new(DevTokenAuthProvider),
-            rooms: RoomRegistry::with_repository(repo),
+            rooms: RoomRegistry::with_repository(Arc::clone(&repo)),
             db,
         });
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -52,6 +53,7 @@ impl ManagedServer {
         Ok(Self {
             addr,
             client: Client::new(),
+            repo,
             task,
         })
     }
@@ -280,8 +282,9 @@ async fn run_ws_turn_and_decision(
     server: &ManagedServer,
     room_id: RoomId,
     dev_a: DeviceId,
-    agent_id: ParticipantId,
+    agent: &ParticipantSummary,
 ) -> Result<i64> {
+    let agent_id = agent.id;
     let mut ws = connect_ws(&server.ws_url(), "dev:pg_lin:PG Lin", dev_a, room_id).await?;
     send_ws(
         &mut ws,
@@ -316,15 +319,39 @@ async fn run_ws_turn_and_decision(
     })
     .await?;
 
-    send_ws(
-        &mut ws,
-        WsEvent::DecisionCreate(DecisionCreatePayload {
-            room_id,
-            content: "Ship PgRoomRepository with restart recovery.".to_owned(),
-            source_message_ids: Vec::new(),
-        }),
-    )
-    .await?;
+    let decisions = format!("/api/v1/rooms/{room_id}/decisions");
+    let draft: DecisionRecord = server
+        .post_json(
+            &format!("{decisions}/draft"),
+            "dev:pg_lin:PG Lin",
+            &json!({
+                "content": "Ship PgRoomRepository with restart recovery.",
+                "agent_actions": [{
+                    "participant_id": agent.id, "owner_user_id": agent.owner_user_id,
+                    "title": "Update repository", "expected_output": "Restart recovery"
+                }]
+            }),
+        )
+        .await?;
+    let saved = server
+        .repo
+        .load_room(room_id)
+        .await?
+        .context("missing room")?;
+    assert!(draft.discussion_review.is_some());
+    assert_eq!(
+        saved.decisions[0].discussion_review,
+        draft.discussion_review
+    );
+    let confirmed: DecisionRecord = server
+        .post_json(
+            &format!("{decisions}/{}/confirm", draft.id),
+            "dev:pg_lin:PG Lin",
+            &json!({"handoff_participant_ids": [agent.id]}),
+        )
+        .await?;
+    assert_eq!(confirmed.acks.len(), 1);
+    assert!(confirmed.discussion_review.is_none());
     let sync = wait_for_event(&mut ws, |ev| match ev {
         WsEvent::DecisionSync(s) => Some(s),
         _ => None,
@@ -337,7 +364,7 @@ async fn run_ws_turn_and_decision(
             room_id,
             participant_id: agent_id,
             status: DecisionAckStatus::Delivered,
-            detail: Some(".veon/rooms/decision.md".to_owned()),
+            detail: Some("veon:busy".to_owned()),
         }),
     )
     .await?;
@@ -347,7 +374,9 @@ async fn run_ws_turn_and_decision(
     })
     .await?;
 
+    confirm_same_text_revision(server, &confirmed).await?;
     let snap = server.get_snapshot(room_id, "dev:pg_lin:PG Lin").await?;
+    assert_revision_links(&snap);
     let max_seq = snap
         .messages
         .iter()
@@ -355,6 +384,44 @@ async fn run_ws_turn_and_decision(
         .max()
         .unwrap_or(agent_msg.seq);
     Ok(max_seq)
+}
+
+async fn confirm_same_text_revision(server: &ManagedServer, first: &DecisionRecord) -> Result<()> {
+    let path = format!("/api/v1/rooms/{}/decisions", first.room_id);
+    let token = "dev:pg_lin:PG Lin";
+    let adopted: DecisionRecord = server
+        .post_json(&format!("{path}/{}/handoff-ack", first.id), token,
+            &json!({"participant_id":first.acks[0].participant_id, "status":"adopted", "detail":"reviewed"}))
+        .await?;
+    assert_eq!(adopted.acks[0].status, DecisionAckStatus::Adopted);
+    let next: DecisionRecord = server
+        .post_json(&format!("{path}/{}/amend", first.id), token, &json!({}))
+        .await?;
+    let confirmed: DecisionRecord = server
+        .post_json(&format!("{path}/{}/confirm", next.id), token, &json!({}))
+        .await?;
+    assert_eq!(confirmed.content, first.content);
+    assert_eq!(confirmed.supersedes_decision_id, Some(first.id));
+    Ok(())
+}
+
+fn assert_revision_links(snapshot: &RoomSnapshotPayload) {
+    assert_eq!(snapshot.decisions.len(), 2);
+    let cards: Vec<_> = snapshot
+        .messages
+        .iter()
+        .filter(|message| message.kind == MessageKind::Decision)
+        .collect();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0].content, cards[1].content);
+    assert_eq!(cards[0].decision_id, Some(snapshot.decisions[0].id));
+    assert_eq!(cards[1].decision_id, Some(snapshot.decisions[1].id));
+    assert!(
+        snapshot
+            .messages
+            .iter()
+            .all(|message| message.kind == MessageKind::Decision || message.decision_id.is_none())
+    );
 }
 
 async fn run_phase_before_restart(
@@ -410,7 +477,7 @@ async fn run_phase_before_restart(
         .await?;
     assert_eq!(ctx.version, 1);
 
-    let max_seq = run_ws_turn_and_decision(server, room_id, dev_a, agent.id).await?;
+    let max_seq = run_ws_turn_and_decision(server, room_id, dev_a, &agent).await?;
     Ok((room_id, invite.invite_token, agent, max_seq))
 }
 
@@ -467,6 +534,13 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
 
     // Server instance #2 (cold start, zero in-memory room state)
     let repo_2: Arc<dyn RoomRepository> = Arc::new(PgRoomRepository::new(pool.clone()));
+    let stored = repo_2.load_room(room_id).await?.context("missing room")?;
+    let reply = stored
+        .messages
+        .iter()
+        .find(|message| message.turn_run_id.is_some() && !message.is_interrupted)
+        .context("missing completed turn")?;
+    assert_eq!(reply.turn_input_seq, Some(reply.seq - 1));
     let server_2 = ManagedServer::start(repo_2, Some(pool.clone())).await?;
 
     // Invite survives restart and allows a new human to join the restored room.
@@ -481,12 +555,16 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
     assert_eq!(joined.room.title, "PG Restart E2E");
     assert_eq!(joined.room.state, RoomState::AwaitingHuman);
     assert_eq!(joined.contexts.len(), 1);
-    assert_eq!(joined.decisions.len(), 1);
+    assert_revision_links(&joined);
+    assert!(joined.decisions.iter().all(|d| d.draft_revision == 1));
     assert!(
         joined.decisions[0]
             .acks
             .iter()
-            .any(|a| { a.participant_id == agent.id && a.status == DecisionAckStatus::Delivered })
+            .any(|a| a.participant_id == agent.id
+                && a.status == DecisionAckStatus::Adopted
+                && a.detail.as_deref() == Some("reviewed")
+                && a.delivery.as_ref().and_then(|d| d.detail.as_deref()) == Some("veon:busy"))
     );
     assert!(joined.participants.iter().any(|p| {
         p.id == agent.id
@@ -494,6 +572,7 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
             && p.has_approved_context
     }));
     assert_eq!(joined.messages.len(), usize::try_from(max_seq_before)?);
+    assert!(joined.messages.iter().all(|m| m.turn_input_seq.is_none()));
 
     // Context republish increments version to 2 without colliding on UNIQUE (participant_id, version).
     let ctx_v2: ContextPacket = server_2
@@ -543,5 +622,23 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
     Ok(())
 }
 
+#[path = "pg_persistence/confirmation.rs"]
+mod confirmation;
+
+#[path = "pg_persistence/drafts.rs"]
+mod drafts;
+
 #[path = "pg_persistence/project_lifecycle.rs"]
 mod project_lifecycle;
+
+#[path = "pg_persistence/upstream_reviews.rs"]
+mod upstream_reviews;
+
+#[path = "pg_persistence/invites.rs"]
+mod invites;
+
+#[path = "pg_persistence/task_rooms.rs"]
+mod task_rooms;
+
+#[path = "pg_persistence/discussions.rs"]
+mod discussions;

@@ -20,6 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import { RoundTools } from './RoundTools';
+import { editMentionDraft, selectedMentionIds } from '../utils/draftMentions';
+import { canResumeDiscussion } from '../utils/round';
 import type { RoomDraft } from '../store/useVeonStore';
 import type {
   DiscoveredSession,
@@ -39,6 +41,7 @@ import {
   extractProjectName,
   isInternalVeonSession,
   sessionDisplayTitle,
+  sessionKey,
 } from '../utils/sessionTree';
 import { Avatar, adapterLabel, ownerNameForParticipant } from './Avatar';
 
@@ -51,7 +54,9 @@ interface ComposerProps {
   snapshot: RoomSnapshotPayload;
   streaming: StreamingTurnState | null;
   currentUserId: string;
+  decisionTarget: string;
   localSessions: DiscoveredSession[];
+  mountedSessionKeys: ReadonlySet<string>;
   draft: RoomDraft;
   pendingMention: PendingMention | null;
   onUpdateDraft: (
@@ -72,6 +77,7 @@ interface ComposerProps {
     fromMention?: boolean;
     preselected?: DiscoveredSession;
   }) => void;
+  onSummary: (messages: import('../types/protocol').RoomMessage[]) => void;
   onOpenStructuredDraft: (autoSynthesize: boolean, text?: string) => void;
   onOpenDecisions: () => void;
   onOpenCheckpoints: () => void;
@@ -128,7 +134,7 @@ function computeMentionInsertion(
   prev: string,
   curPos: number,
   tags: string,
-): { nextText: string; nextCaret: number } {
+): { nextText: string; nextCaret: number; tagStart: number } {
   const safePos = Math.max(0, Math.min(curPos, prev.length));
   const trigger = parseActiveMentionTrigger(prev, safePos);
   if (trigger) {
@@ -136,6 +142,7 @@ function computeMentionInsertion(
     const trailingSpace = after.startsWith(' ') ? '' : ' ';
     const insert = `${tags}${trailingSpace}`;
     return {
+      tagStart: trigger.start,
       nextText: `${prev.slice(0, trigger.start)}${insert}${after}`,
       nextCaret: trigger.start + insert.length + (after.startsWith(' ') ? 1 : 0),
     };
@@ -146,6 +153,7 @@ function computeMentionInsertion(
   const trailingSpace = after.startsWith(' ') ? '' : ' ';
   const insert = `${leadingSpace}${tags}${trailingSpace}`;
   return {
+    tagStart: safePos + leadingSpace.length,
     nextText: `${before}${insert}${after}`,
     nextCaret: safePos + insert.length + (after.startsWith(' ') ? 1 : 0),
   };
@@ -155,7 +163,9 @@ export function Composer({
   snapshot,
   streaming,
   currentUserId,
+  decisionTarget,
   localSessions,
+  mountedSessionKeys,
   draft,
   pendingMention,
   onUpdateDraft,
@@ -166,6 +176,7 @@ export function Composer({
   onStartAlignment,
   onContinueAlignment,
   onOpenInviteModal,
+  onSummary,
   onOpenStructuredDraft,
   onOpenDecisions,
   onOpenCheckpoints,
@@ -212,16 +223,6 @@ export function Composer({
     (a) => a.status === 'live' && a.capability_mode === 'active',
   );
 
-  const mountedSessionRefs = useMemo(
-    () =>
-      new Set(
-        roomAgents
-          .map((a) => a.local_session_ref)
-          .filter((ref): ref is string => Boolean(ref)),
-      ),
-    [roomAgents],
-  );
-
   const activeTrigger = useMemo(
     () => parseActiveMentionTrigger(text, caretPos),
     [text, caretPos],
@@ -247,20 +248,20 @@ export function Composer({
 
   const matchingLocalToInvite = useMemo(() => {
     const clean = localSessions.filter(
-      (s) => !isInternalVeonSession(s) && !mountedSessionRefs.has(s.session_id),
+      (s) => !isInternalVeonSession(s) && !mountedSessionKeys.has(sessionKey(s)),
     );
     const filtered = filterQuery
       ? clean.filter((s) => {
           const project = extractProjectName(s.workspace_path).toLowerCase();
           return (
-            s.title.toLowerCase().includes(filterQuery) ||
+            sessionDisplayTitle(s).toLowerCase().includes(filterQuery) ||
             project.includes(filterQuery) ||
             adapterLabel(s.adapter_kind).toLowerCase().includes(filterQuery)
           );
         })
       : clean;
     return filtered.slice(0, 4);
-  }, [localSessions, mountedSessionRefs, filterQuery]);
+  }, [localSessions, mountedSessionKeys, filterQuery]);
 
   const options = useMemo<MentionOption[]>(() => {
     return [
@@ -370,6 +371,12 @@ export function Composer({
     return () => document.removeEventListener('mousedown', handleOutsideMouseDown);
   }, [popoverOpen]);
 
+  const updateText = useCallback((value: string, caret: number, inserted?: { start: number; people: ParticipantSummary[] }) => {
+    const next = editMentionDraft(draftRef.current, value, caret, inserted);
+    draftRef.current = { ...draftRef.current, ...next };
+    onUpdateDraft(room.id, (cur) => ({ ...cur, ...next }));
+  }, [onUpdateDraft, room.id]);
+
   // Insert newly invited or drawer-triggered @mentions cleanly into the active room's draft.
   useEffect(() => {
     if (!pendingMention || pendingMention.seq === lastSeqRef.current) return;
@@ -387,55 +394,21 @@ export function Composer({
     const el = textareaRef.current;
     const curPos =
       el && document.activeElement === el ? (el.selectionStart ?? prev.length) : prev.length;
-    const { nextText, nextCaret } = computeMentionInsertion(prev, curPos, tags);
-    const addedMentions: Record<string, string> = {};
-    for (const p of validParticipants) {
-      addedMentions[p.display_name] = p.id;
-    }
-    draftRef.current = {
-      ...draftRef.current,
-      text: nextText,
-      explicitMentions: {
-        ...draftRef.current.explicitMentions,
-        ...addedMentions,
-      },
-    };
-    onUpdateDraft(room.id, (cur) => ({
-      ...cur,
-      text: nextText,
-      explicitMentions: {
-        ...cur.explicitMentions,
-        ...addedMentions,
-      },
-    }));
+    const { nextText, nextCaret, tagStart } = computeMentionInsertion(prev, curPos, tags);
+    updateText(nextText, nextCaret, { start: tagStart, people: validParticipants });
     setPopoverOpen(false);
     setHasNavigatedPopover(false);
     focusAndPlaceCaret(nextCaret);
     onConsumePendingMention();
-  }, [focusAndPlaceCaret, onConsumePendingMention, onUpdateDraft, pendingMention, room.id]);
+  }, [focusAndPlaceCaret, onConsumePendingMention, updateText, pendingMention, room.id]);
 
   const insertMentionParticipant = (participant: ParticipantSummary) => {
     const tag = `@${participant.display_name}`;
     const prev = draftRef.current.text;
     const el = textareaRef.current;
     const curPos = el?.selectionStart ?? caretPos;
-    const { nextText, nextCaret } = computeMentionInsertion(prev, curPos, tag);
-    draftRef.current = {
-      ...draftRef.current,
-      text: nextText,
-      explicitMentions: {
-        ...draftRef.current.explicitMentions,
-        [participant.display_name]: participant.id,
-      },
-    };
-    onUpdateDraft(room.id, (cur) => ({
-      ...cur,
-      text: nextText,
-      explicitMentions: {
-        ...cur.explicitMentions,
-        [participant.display_name]: participant.id,
-      },
-    }));
+    const { nextText, nextCaret, tagStart } = computeMentionInsertion(prev, curPos, tag);
+    updateText(nextText, nextCaret, { start: tagStart, people: [participant] });
     setPopoverOpen(false);
     setHasNavigatedPopover(false);
     focusAndPlaceCaret(nextCaret);
@@ -607,31 +580,7 @@ export function Composer({
 
     setBusy(true);
     try {
-      // Filter/validate mentions strictly against the current room's active participants
-      // so stale cross-room or detached participant IDs can never be submitted.
-      const activeParticipantById = new Map(
-        participants
-          .filter((p) => p.room_id === targetRoomId && p.status !== 'detached')
-          .map((p) => [p.id, p]),
-      );
-      const lowerText = trimmed.toLowerCase();
-      const resolvedIds: string[] = [];
-      const candidates = Object.entries(curDraft.explicitMentions)
-        .map(([name, id]) => {
-          const participant = activeParticipantById.get(id);
-          if (!participant) return null;
-          const lowerName = name.toLowerCase();
-          if (participant.display_name.toLowerCase() !== lowerName) return null;
-          const idx = lowerText.indexOf(`@${lowerName}`);
-          if (idx === -1) return null;
-          return { id, idx };
-        })
-        .filter((entry): entry is { id: string; idx: number } => entry !== null)
-        .sort((a, b) => a.idx - b.idx);
-      for (const c of candidates) {
-        if (!resolvedIds.includes(c.id)) resolvedIds.push(c.id);
-      }
-
+      const resolvedIds = selectedMentionIds(curDraft, participants, targetRoomId);
       await onSendMessage(trimmed, resolvedIds, curDraft.attachments);
       onClearDraft(targetRoomId, curDraft);
       if (roomIdRef.current === targetRoomId && draftRef.current === curDraft) {
@@ -736,8 +685,7 @@ export function Composer({
   };
 
   const handleChange = (val: string, selectionStart: number) => {
-    draftRef.current = { ...draftRef.current, text: val };
-    onUpdateDraft(room.id, (cur) => ({ ...cur, text: val }));
+    updateText(val, selectionStart);
     setCaretPos(selectionStart);
     const trigger = parseActiveMentionTrigger(val, selectionStart);
     setPopoverOpen(Boolean(trigger));
@@ -753,8 +701,7 @@ export function Composer({
       // Closing via toolbar button: clean up a bare empty '@' at caret so nothing gets stuck.
       if (currentTrigger && currentTrigger.query === '') {
         const nextText = `${text.slice(0, currentTrigger.start)}${text.slice(currentTrigger.end)}`;
-        draftRef.current = { ...draftRef.current, text: nextText };
-        onUpdateDraft(room.id, (cur) => ({ ...cur, text: nextText }));
+        updateText(nextText, currentTrigger.start);
         setPopoverOpen(false);
         setHasNavigatedPopover(false);
         focusAndPlaceCaret(currentTrigger.start);
@@ -779,8 +726,7 @@ export function Composer({
     const insert = `${needsLeadingSpace ? ' ' : ''}@`;
     const nextText = `${before}${insert}${after}`;
     const nextPos = safePos + insert.length;
-    draftRef.current = { ...draftRef.current, text: nextText };
-    onUpdateDraft(room.id, (cur) => ({ ...cur, text: nextText }));
+    updateText(nextText, nextPos);
     setPopoverOpen(true);
     setHasNavigatedPopover(false);
     focusAndPlaceCaret(nextPos);
@@ -796,7 +742,8 @@ export function Composer({
 
   const trimmedText = text.trim();
   const canSubmit = attachments.length > 0 || (trimmedText.length > 0 && trimmedText !== '@');
-  const continuing = room.state === 'awaiting_human';
+  const continuing = canResumeDiscussion(snapshot);
+  const alignLabel = aligning ? '启动中…' : continuing ? '继续讨论' : '发起讨论';
   const align = async () => {
     if (aligning) return;
     setAligning(true);
@@ -918,7 +865,7 @@ export function Composer({
                   const isHighlighted = willEnterSelectMention && highlightIdx === idx;
                   return (
                     <button
-                      key={`${session.adapter_kind}:${session.session_id}`}
+                      key={sessionKey(session)}
                       type="button"
                       className={`mention-option${isHighlighted ? ' highlighted' : ''}`}
                       onMouseDown={(e) => e.preventDefault()}
@@ -935,7 +882,7 @@ export function Composer({
                         round
                       />
                       <span className="mention-opt-main">
-                        <span className="mention-opt-name">{sessionDisplayTitle(session)}</span>
+                        <span className="mention-opt-name" title={sessionDisplayTitle(session)}>{sessionDisplayTitle(session)}</span>
                         <span className="mention-opt-sub">
                           {adapterLabel(session.adapter_kind)} ›{' '}
                           {extractProjectName(session.workspace_path)}
@@ -1064,6 +1011,8 @@ export function Composer({
               snapshot={snapshot}
               text={text}
               onOpen={() => setPopoverOpen(false)}
+              decisionTarget={decisionTarget}
+              onSummary={onSummary}
               onDraft={onOpenStructuredDraft}
               onDecisions={onOpenDecisions}
               onCheckpoints={onOpenCheckpoints}
@@ -1074,12 +1023,13 @@ export function Composer({
               <button
                 type="button"
                 className="tool-btn align-action"
+                aria-label={alignLabel}
                 disabled={aligning}
                 onClick={() => void align()}
                 title={`${continuing ? '继续' : '发起'} Agent 只读对齐，最多 ${room.default_turn_limit} 轮`}
               >
                 {continuing ? <FastForward size={14} /> : <Play size={13} />}
-                <span>{aligning ? '启动中…' : continuing ? `继续 ${room.default_turn_limit} 轮` : '对齐'}</span>
+                <span>{alignLabel}</span>
               </button>
             )}
             <button

@@ -13,6 +13,7 @@ use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
 use crate::http_projects::save_updated_snapshot;
 use crate::http_rooms::{require_human_member, require_room, validate_agent_owner};
+use crate::work_item_verification::HUMAN_SIGNOFF;
 
 pub(crate) async fn upsert_decision_draft(
     State(state): State<Arc<AppState>>,
@@ -33,14 +34,22 @@ pub(crate) async fn approve_decision_draft(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
+    body: axum::body::Bytes,
 ) -> Result<Json<DecisionRecord>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
     let snapshot = handle.snapshot(None).await?;
     require_human_member(&snapshot.participants, user.user_id)?;
 
+    let request = if body.is_empty() {
+        veon_protocol::ApproveDecisionDraftRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|err| {
+            ServerError::InvalidPayload(format!("invalid approval request: {err}"))
+        })?
+    };
     let updated = handle
-        .approve_decision_draft(user.user_id, decision_id)
+        .approve_decision_draft(user.user_id, decision_id, request)
         .await?;
     Ok(Json(updated))
 }
@@ -98,17 +107,25 @@ pub(crate) async fn verify_decision(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((room_id, decision_id)): Path<(RoomId, DecisionId)>,
-    Json(req): Json<VerifyDecisionRequest>,
+    Json(mut req): Json<VerifyDecisionRequest>,
 ) -> Result<Json<DecisionRecord>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let handle = require_room(&state, room_id).await?;
     let snapshot = handle.snapshot(None).await?;
     require_human_member(&snapshot.participants, user.user_id)?;
 
+    // Older clients send a user reference. Only the authenticated reviewer can sign.
+    for ev in &mut req.evidences {
+        if ev.kind.trim().eq_ignore_ascii_case(HUMAN_SIGNOFF) {
+            HUMAN_SIGNOFF.clone_into(&mut ev.kind);
+            ev.reference = user.signoff_reference();
+        }
+    }
     let submitted = req.evidences.len();
     let verified = handle.verify_decision(decision_id, req).await?;
 
-    // Sync verification evidences onto the linked work item when this room belongs to one.
+    // A room may assess new terms before its project owner adopts them. Do not
+    // change the work item's contract or evidence until the patch is reviewed.
     if let (Some(project_id), Some(work_item_id)) =
         (snapshot.room.project_id, snapshot.room.work_item_id)
         && let Some(mut project) = state
@@ -121,6 +138,9 @@ pub(crate) async fn verify_decision(
             .work_items
             .iter_mut()
             .find(|w| w.id == work_item_id && w.task_room_id == Some(room_id))
+        && item.status != veon_protocol::WorkItemStatus::Cancelled
+        && (verified.supersedes_decision_id.is_none()
+            || item.linked_decision_ids.contains(&verified.id))
     {
         // Earlier assessments may predate the current work item's scope or room link.
         for ev in verified.evidences.iter().rev().take(submitted).rev() {
@@ -182,13 +202,16 @@ pub(crate) async fn report_handoff_ack(
     };
 
     let updated = handle
-        .report_decision_ack(DecisionAckPayload {
-            decision_id,
-            room_id,
-            participant_id: req.participant_id,
-            status: req.status,
-            detail,
-        })
+        .report_handoff_result(
+            DecisionAckPayload {
+                decision_id,
+                room_id,
+                participant_id: req.participant_id,
+                status: req.status,
+                detail,
+            },
+            req.file_written == Some(true),
+        )
         .await?;
     Ok(Json(updated))
 }

@@ -18,6 +18,7 @@ import type {
   Checkpoint,
   ContextStalenessReport,
   DecisionRecord,
+  DiscoveredSession,
   DrawerTab,
   ParticipantSummary,
   RoomSnapshotPayload,
@@ -29,15 +30,21 @@ import {
   ownerNameForParticipant,
   stableOwnerTone,
 } from './Avatar';
+import type { DecisionAgent } from '../utils/decisionAgent';
+import { suggestAgentMentionName } from '../utils/sessionTree';
+import { DecisionAgentSetting } from './DecisionAgentSetting';
 import { DrawerContextTab } from './DrawerContextTab';
 import { DrawerDecisionsTab } from './DrawerDecisionsTab';
 import { DrawerGovernancePanel } from './DrawerGovernancePanel';
 
 interface RightDrawerProps {
   snapshot: RoomSnapshotPayload;
+  localBindings: ReadonlyMap<string, DiscoveredSession>;
   currentUserId: string;
+  decisionAgent: DecisionAgent;
   tab: DrawerTab;
   decisionFocus: { id: string } | null;
+  onFocusDecision: (id: string) => void;
   selectedAgentId: string | null;
   stalenessByParticipant: Record<string, ContextStalenessReport>;
   onSelectTab: (tab: DrawerTab) => void;
@@ -48,16 +55,19 @@ interface RightDrawerProps {
   onUpdateAgentContext: (agent: ParticipantSummary) => void;
   onUpdateAgentSettings: (
     agent: ParticipantSummary,
+    displayName: string,
     model: string,
     reasoningEffort: string,
   ) => Promise<void>;
   onToggleAgentDormant: (agent: ParticipantSummary) => Promise<void>;
   onResetAgentSession: (agent: ParticipantSummary) => Promise<void>;
   onDetachAgent: (agent: ParticipantSummary) => void;
+  onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
+  onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
-  onRoomGovernanceUpdated: (room: RoomSummary) => void;
+  onRoomGovernanceUpdated: (room: RoomSummary) => RoomSummary | void;
   onRefreshStaleness: () => void;
   onGenerateRoadmapPatch?: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
@@ -65,9 +75,12 @@ interface RightDrawerProps {
 
 export function RightDrawer({
   snapshot,
+  localBindings,
   currentUserId,
+  decisionAgent,
   tab,
   decisionFocus,
+  onFocusDecision,
   selectedAgentId,
   stalenessByParticipant,
   onSelectTab,
@@ -80,8 +93,10 @@ export function RightDrawer({
   onToggleAgentDormant,
   onResetAgentSession,
   onDetachAgent,
+  onTakeDecision,
   onOpenDraftModal,
   onDecisionSaved,
+  onRefresh,
   onCheckpointSaved,
   onRoomGovernanceUpdated,
   onRefreshStaleness,
@@ -90,7 +105,7 @@ export function RightDrawer({
 }: RightDrawerProps) {
   const { room, participants, contexts, decisions, checkpoints } = snapshot;
   const humans = participants.filter((p) => p.kind === 'human');
-  const agents = participants.filter((p) => p.kind === 'agent' && p.status !== 'detached');
+  const { agents } = decisionAgent;
   const isArchived = room.state === 'archived';
   const driUserId = room.dri_user_id ?? room.created_by;
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -98,6 +113,7 @@ export function RightDrawer({
   const activeDrawerKeyRef = useRef(`${room.id}::${tab}`);
   const restoringScrollRef = useRef(false);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState('');
   const [draftEffort, setDraftEffort] = useState('');
   const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
@@ -123,8 +139,10 @@ export function RightDrawer({
       const currentEl = contentRef.current;
       if (currentEl) {
         const card = targetId && document.getElementById(`decision-${targetId}`);
-        if (card) card.scrollIntoView({ block: 'start' });
-        else currentEl.scrollTop = targetTop;
+        if (card) {
+          card.querySelector<HTMLButtonElement>('.decision-disclosure')?.focus({ preventScroll: true });
+          card.scrollIntoView({ block: 'start' });
+        } else currentEl.scrollTop = targetTop;
       }
       restoringScrollRef.current = false;
     });
@@ -150,6 +168,7 @@ export function RightDrawer({
       return;
     }
     setExpandedAgentId(agent.id);
+    setDraftName(null);
     setDraftModel(agent.model ?? '');
     setDraftEffort(agent.reasoning_effort ?? '');
     setSettingsError(null);
@@ -159,7 +178,7 @@ export function RightDrawer({
     setSavingAgentId(agent.id);
     setSettingsError(null);
     try {
-      await onUpdateAgentSettings(agent, draftModel.trim(), draftEffort);
+      await onUpdateAgentSettings(agent, draftName?.trim() ?? agent.display_name, draftModel.trim(), draftEffort);
       setExpandedAgentId(null);
     } catch (err) {
       setSettingsError(err instanceof Error ? err.message : String(err));
@@ -189,7 +208,7 @@ export function RightDrawer({
           title="上下文与检查点"
           onClick={() => onSelectTab('context')}
         >
-          上下文 ({contexts.length + checkpoints.length})
+          上下文 ({contexts.length + checkpoints.length + snapshot.inherited_decisions.length + snapshot.upstream_evidences.length})
           {staleCount > 0 && <span className="tab-stale-dot" title="检测到 L0 代码状态变更" />}
         </button>
         <button
@@ -267,12 +286,15 @@ export function RightDrawer({
                   </button>
                 )}
               </div>
-              {agents.length === 0 ? (
-                <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                  <p style={{ margin: 0 }}>暂无 Agent 会话</p>
-                </div>
-              ) : (
-                agents.map((a) => {
+              <DecisionAgentSetting
+                snapshot={snapshot}
+                choice={decisionAgent}
+                currentUserId={currentUserId}
+                onRoomUpdated={onRoomGovernanceUpdated}
+                onToast={onToast}
+              />
+              {agents.map(
+                (a) => {
                   const isMine = a.owner_user_id === currentUserId;
                   const isDormant = a.status === 'dormant';
                   const canConfigure = isMine && !isArchived;
@@ -280,10 +302,17 @@ export function RightDrawer({
                   const ownerName = ownerNameForParticipant(a, participants);
                   const tone = stableOwnerTone(a.owner_user_id, currentUserId);
                   const isExpanded = expandedAgentId === a.id;
+                  const local = isExpanded ? localBindings.get(a.id) : undefined;
+                  const originalName = local?.name ? suggestAgentMentionName(local, new Set(
+                    participants.filter((p) => p.id !== a.id && p.status !== 'detached')
+                      .map((p) => p.display_name.trim().toLowerCase()),
+                  )) : null;
+                  const displayName = draftName ?? a.display_name;
                   const stale = stalenessByParticipant[a.id]?.is_stale;
                   const memberSubText = [adapterLabel(a.adapter_kind) !== a.display_name && adapterLabel(a.adapter_kind), a.role_tag,
                     a.attach_mode === 'fork_new_session' ? '分叉会话' : '沿用会话'].filter(Boolean).join(' · ');
                   const isDirty =
+                    displayName.trim() !== a.display_name ||
                     draftModel.trim() !== (a.model ?? '').trim() ||
                     draftEffort !== (a.reasoning_effort ?? '');
                   return (
@@ -393,7 +422,22 @@ export function RightDrawer({
                                 <Trash2 size={13} /> 移出
                               </button>
                             </div>
-                            <div className="agent-runtime-settings-title">运行配置</div>
+                            <div className="agent-runtime-settings-title">
+                              会话配置
+                              {originalName && originalName !== displayName.trim() && (
+                                <button type="button" className="btn btn-ghost btn-sm"
+                                  title={`使用原会话名称「${originalName}」`}
+                                  onClick={() => setDraftName(originalName)}>
+                                  使用原名
+                                </button>
+                              )}
+                            </div>
+                            <label className="agent-runtime-field">
+                              <span>群内名称</span>
+                              <input className="input" value={displayName}
+                                aria-label={`${a.display_name} 群内名称`}
+                                onChange={(event) => setDraftName(event.target.value)} />
+                            </label>
                             <label className="agent-runtime-field">
                               <span>模型</span>
                               <input
@@ -424,21 +468,21 @@ export function RightDrawer({
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"
-                              disabled={!isDirty || savingAgentId === a.id}
+                              disabled={!isDirty || !displayName.trim() || savingAgentId === a.id}
                               onClick={() => void saveAgentSettings(a)}
                             >
                               <Save size={12} />
                               <span>{savingAgentId === a.id ? '保存中...' : '保存配置'}</span>
                             </button>
                             <div className="agent-runtime-settings-hint">
-                              留空表示使用原会话和官方默认值，下一回合生效。
+                              改名仅对本群生效。模型和思考强度留空则沿用默认值。
                             </div>
                           </div>
                         )}
                       </div>
                     </div>
                   );
-                })
+                },
               )}
             </div>
             <DrawerGovernancePanel key={room.id}
@@ -458,6 +502,7 @@ export function RightDrawer({
             currentUserId={currentUserId}
             stalenessByParticipant={stalenessByParticipant}
             onUpdateAgentContext={onUpdateAgentContext}
+            onRefresh={onRefresh}
             onCheckpointSaved={onCheckpointSaved}
             onRefreshStaleness={onRefreshStaleness}
             onToast={onToast}
@@ -467,10 +512,13 @@ export function RightDrawer({
         {tab === 'decisions' && (
           <DrawerDecisionsTab key={room.id}
             focus={decisionFocus}
+            onFocusDecision={onFocusDecision}
             snapshot={snapshot}
             currentUserId={currentUserId}
+            onTakeDecision={onTakeDecision}
             onOpenDraftModal={onOpenDraftModal}
             onDecisionSaved={onDecisionSaved}
+            onRefresh={onRefresh}
             onGenerateRoadmapPatch={onGenerateRoadmapPatch}
             onToast={onToast}
           />

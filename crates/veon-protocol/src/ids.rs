@@ -65,6 +65,7 @@ macro_rules! define_id {
 define_id!(UserId);
 define_id!(DeviceId);
 define_id!(RoomId);
+define_id!(RoomCreationId);
 define_id!(ParticipantId);
 define_id!(ContextPacketId);
 define_id!(MessageId);

@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use reqwest::Client;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -311,6 +311,132 @@ async fn project_links_and_unlinks_existing_rooms() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_stale_room_link_cannot_replace_a_task_or_expand_the_shared_contract() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let first: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"A"}))
+        .await?;
+    let second: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"B"}))
+        .await?;
+    let source = first.snapshot.project.id;
+    let target = second.snapshot.project.id;
+    let contract = create_confirmed_upstream_decision(&server, owner, source).await?;
+    let room = contract.room_id;
+    let project_url = format!("/api/v1/projects/{target}");
+    let tasks: ProjectResponse = server
+        .post(
+            &format!("{project_url}/work-items"),
+            owner,
+            json!({"title":"Cursor", "target_outcome":"Pages"}),
+        )
+        .await?;
+    let id = tasks.snapshot.work_items[0].id;
+    let task_url = format!("{project_url}/work-items/{id}/room");
+    let existing: RoomSnapshotPayload = server.post(&task_url, owner, json!({})).await?;
+    let old = existing.room.id;
+    let post_link = |path: &str, review: Value| {
+        server
+            .client
+            .post(server.url(path))
+            .bearer_auth(owner)
+            .json(&json!({"room_id": room, "expected_link": review}))
+            .send()
+    };
+    let project_link = format!("{project_url}/rooms");
+    let task_link = format!("{task_url}/link");
+    let conflict = reqwest::StatusCode::CONFLICT;
+    for (endpoint, review) in [
+        (
+            &project_link,
+            json!({"project_id":source,"published_decision_ids":[]}),
+        ),
+        (
+            &project_link,
+            json!({"project_id":null,"published_decision_ids":[contract.id]}),
+        ),
+        (
+            &task_link,
+            json!({"project_id":source,"target_room_id":old,"published_decision_ids":[]}),
+        ),
+        (
+            &task_link,
+            json!({"project_id":source,"target_room_id":null,"published_decision_ids":[contract.id]}),
+        ),
+    ] {
+        assert_eq!(post_link(endpoint, review).await?.status(), conflict);
+    }
+    let untouched: RoomSnapshotPayload =
+        server.get(&format!("/api/v1/rooms/{room}"), owner).await?;
+    assert_eq!(untouched.room.project_id, Some(source));
+    let review =
+        json!({"project_id":source,"target_room_id":old,"published_decision_ids":[contract.id]});
+    let linked: RoomSnapshotPayload = post_link(&task_link, review)
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(linked.room.work_item_id, Some(id));
+    for path in [
+        format!("{task_url}?expected_room_id={old}&expected_work_item_id={id}"),
+        format!("{project_link}/{room}?expected_room_id={room}"),
+    ] {
+        let stale = server
+            .client
+            .delete(server.url(&path))
+            .bearer_auth(owner)
+            .send()
+            .await?;
+        assert_eq!(stale.status(), conflict);
+    }
+    let current: ProjectResponse = server.get(&project_url, owner).await?;
+    assert_eq!(current.snapshot.work_items[0].task_room_id, Some(room));
+    let unbound: ProjectResponse = server
+        .delete(
+            &format!("{task_url}?expected_room_id={room}&expected_work_item_id={id}"),
+            owner,
+        )
+        .await?;
+    assert_eq!(unbound.snapshot.work_items[0].task_room_id, None);
+    let independent: RoomSnapshotPayload = server
+        .delete(
+            &format!("{project_link}/{room}?expected_room_id={room}"),
+            owner,
+        )
+        .await?;
+    assert_eq!(independent.room.project_id, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_one_concurrent_move_can_claim_the_reviewed_room() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let room: RoomSnapshotPayload = server
+        .post("/api/v1/rooms", owner, json!({"title":"Quick"}))
+        .await?;
+    let mut destinations = Vec::new();
+    for title in ["A", "B"] {
+        let project: ProjectResponse = server
+            .post("/api/v1/projects", owner, json!({"name":title}))
+            .await?;
+        destinations.push(project.snapshot.project.id);
+    }
+    let link = |project| {
+        server.client.post(server.url(&format!("/api/v1/projects/{project}/rooms")))
+        .bearer_auth(owner)
+        .json(&json!({"room_id":room.room.id,"expected_link":{"project_id":null, "published_decision_ids":[]}}))
+        .send()
+    };
+    let (a, b) = tokio::try_join!(link(destinations[0]), link(destinations[1]))?;
+    let mut statuses = [a.status().as_u16(), b.status().as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn work_item_update_edits_fields_status_and_milestone() -> Result<()> {
     let server = TestServer::start().await?;
     let owner = "dev:lin:Lin";
@@ -609,7 +735,8 @@ async fn room_contracts_hide_private_fields_and_require_review_after_replacement
         .iter()
         .find(|cp| cp.kind == veon_protocol::CheckpointKind::Blocked)
         .ok_or_else(|| anyhow::anyhow!("missing review after upstream replacement"))?;
-    assert!(review.summary.contains(&source.id.to_string()));
+    assert_eq!(review.upstream_review_for, Some(source.id));
+    assert!(!review.summary.contains(&source.id.to_string()));
     let reopened: RoomSnapshotPayload = server.post(&room_path, owner, json!({})).await?;
     assert_eq!(reopened.checkpoints, updated.checkpoints);
     assert_eq!(reopened.inherited_decisions.len(), 0);
@@ -626,6 +753,22 @@ async fn assert_linked_revision(
 ) -> Result<()> {
     let owner = "dev:lin:Lin";
     let guest = "dev:chen:Chen";
+    let before: RoomSnapshotPayload = server.get(target_path, guest).await?;
+    let automatic = before
+        .checkpoints
+        .iter()
+        .find(|cp| cp.upstream_review_for.is_some())
+        .context("missing upstream review")?;
+    // Even copying a system-generated title and summary must produce an independent manual pin.
+    let manual: veon_protocol::Checkpoint = server
+        .post(
+            &format!("{target_path}/checkpoints"),
+            guest,
+            json!({"kind":"blocked", "title":automatic.title, "summary":automatic.summary,
+               "upstream_review_for":automatic.upstream_review_for}),
+        )
+        .await?;
+    assert!(manual.upstream_review_for.is_none());
     // v2 was confirmed but never applied to the v1 work item. Applying
     // v3 must replace v1 without creating a duplicate or inheriting v2.
     let decisions = format!("/api/v1/rooms/{}/decisions", amendment.room_id);
@@ -664,6 +807,46 @@ async fn assert_linked_revision(
     let live: RoomSnapshotPayload = server.get(target_path, guest).await?;
     assert_eq!(live.inherited_decisions.len(), 1);
     assert_eq!(live.inherited_decisions[0].id, amendment.id);
+    let closed = live
+        .checkpoints
+        .iter()
+        .find(|cp| cp.id == automatic.id)
+        .context("missing history")?;
+    assert!(closed.resolved_at.is_some());
+    assert_eq!(
+        live.checkpoints
+            .iter()
+            .filter(
+                |cp| cp.kind == veon_protocol::CheckpointKind::Blocked && cp.resolved_at.is_none()
+            )
+            .collect::<Vec<_>>(),
+        [&manual]
+    );
+
+    let patch_id = revised
+        .snapshot
+        .patches
+        .last()
+        .context("missing revision")?
+        .id;
+    let _: ProjectResponse = server
+        .post(
+            &format!("/api/v1/projects/{project_id}/patches/{patch_id}/rollback"),
+            owner,
+            json!({}),
+        )
+        .await?;
+    let rolled_back: RoomSnapshotPayload = server.get(target_path, guest).await?;
+    assert_eq!(rolled_back.inherited_decisions.len(), 0);
+    let active: Vec<_> = rolled_back
+        .checkpoints
+        .iter()
+        .filter(|cp| cp.upstream_review_for.is_some())
+        .collect();
+    assert_eq!(active.len(), 1);
+    assert_ne!(active[0].id, automatic.id);
+    assert!(active[0].resolved_at.is_none());
+    assert_eq!(active[0].upstream_review_for, automatic.upstream_review_for);
     Ok(())
 }
 
@@ -863,7 +1046,7 @@ async fn roadmap_patch_rollback_cycle_guard_and_upstream_inheritance() -> Result
     assert_eq!(downstream_room.upstream_evidences[0].reference, "");
     assert!(!serde_json::to_string(&downstream_room)?.contains("Backend cursor API merged"));
     assert_eq!(downstream_room.messages.len(), 0);
-    assert_eq!(downstream_room.checkpoints.len(), 1);
+    assert_eq!(downstream_room.checkpoints.len(), 0);
 
     let response = server
         .client
@@ -1338,5 +1521,130 @@ async fn open_rooms_drop_withdrawn_dependencies_and_unlinked_contracts() -> Resu
         .await?;
     let unlinked: RoomSnapshotPayload = server.get(&path, owner).await?;
     assert_eq!(unlinked.inherited_decisions.len(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_work_keeps_existing_rooms_but_rejects_both_create_paths() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let project: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Closed tasks"}))
+        .await?;
+    let id = project.snapshot.project.id;
+    let items = format!("/api/v1/projects/{id}/work-items");
+    let created: ProjectResponse = server
+        .post(
+            &items,
+            owner,
+            json!({"title":"Search","target_outcome":"Find messages"}),
+        )
+        .await?;
+    let item = created.snapshot.work_items[0].id;
+    let path = format!("{items}/{item}");
+    let room = format!("{path}/room");
+    let cancel = json!({"status":"cancelled"});
+    let _: ProjectResponse = server.patch(&path, owner, cancel.clone()).await?;
+    let body = json!({"title":"Search discussion","project_id":id,"work_item_id":item});
+    for (url, payload) in [(room.as_str(), json!({})), ("/api/v1/rooms", body.clone())] {
+        let response = server
+            .client
+            .post(server.url(url))
+            .bearer_auth(owner)
+            .json(&payload)
+            .send()
+            .await?;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+        assert!(response.text().await?.contains("工单已取消"));
+    }
+    let rooms: RoomListResponse = server.get("/api/v1/rooms", owner).await?;
+    assert_eq!(rooms.rooms.len(), 0);
+    let reopened: ProjectResponse = server
+        .patch(&path, owner, json!({"status":"backlog"}))
+        .await?;
+    assert_eq!(reopened.snapshot.work_items[0].task_room_id, None);
+    let initial: RoomSnapshotPayload = server.post(&room, owner, json!({})).await?;
+    let _: ProjectResponse = server.patch(&path, owner, cancel).await?;
+    let existing: RoomSnapshotPayload = server.post(&room, owner, json!({})).await?;
+    let other: RoomSnapshotPayload = server.post("/api/v1/rooms", owner, body).await?;
+    assert_eq!(existing.room, initial.room);
+    assert_eq!(other.room, initial.room);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_items_keep_history_but_need_reopening_before_review() -> Result<()> {
+    let server = TestServer::start().await?;
+    let owner = "dev:lin:Lin";
+    let created: ProjectResponse = server
+        .post("/api/v1/projects", owner, json!({"name":"Backlog"}))
+        .await?;
+    let id = created.snapshot.project.id;
+    let decision = create_confirmed_upstream_decision(&server, owner, id).await?;
+    let project = format!("/api/v1/projects/{id}");
+    let items = format!("{project}/work-items");
+    let initial: ProjectResponse = server
+        .post(
+            &items,
+            owner,
+            json!({"title":"Search", "target_outcome":"Filter room messages"}),
+        )
+        .await?;
+    let item = initial.snapshot.work_items[0].id;
+    let path = format!("{items}/{item}");
+    let note = json!({"status":"verified", "manual_signoff":"Filter verified"});
+    let _: ProjectResponse = server.patch(&path, owner, note.clone()).await?;
+    let previous: ProjectResponse = server
+        .patch(&path, owner, json!({"status":"cancelled"}))
+        .await?;
+    let close =
+        json!({"CloseOrCancelWorkItem":{"work_item_id":item, "cancelled":false, "reason":"Done"}});
+    let block = json!({"MarkBlocked":{"work_item_id":item, "reason":"Need sign-off"}});
+    let evidence = format!("{path}/evidences");
+    let patches = format!("{project}/patches");
+    let base = json!({"kind":"test_pass","summary":"Search", "reference":"test"});
+    let mut failed = base.clone();
+    failed["verification_status"] = json!("failed");
+    for (request, body) in [
+        (server.client.patch(server.url(&path)), note),
+        (
+            server.client.patch(server.url(&path)),
+            json!({"status":"verified"}),
+        ),
+        (server.client.post(server.url(&evidence)), base),
+        (server.client.post(server.url(&evidence)), failed),
+        (
+            server.client.post(server.url(&patches)),
+            json!({"source_decision_id":decision.id,"operations":[close]}),
+        ),
+        (
+            server.client.post(server.url(&patches)),
+            json!({"source_decision_id":decision.id,"operations":[block,close]}),
+        ),
+    ] {
+        let response = request.bearer_auth(owner).json(&body).send().await?;
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::BAD_REQUEST,
+            "unexpected result for {body}"
+        );
+    }
+    let current: ProjectResponse = server.get(&project, owner).await?;
+    assert_eq!(current.snapshot.work_items, previous.snapshot.work_items);
+    assert_eq!(current.snapshot.patches, previous.snapshot.patches);
+    let _: ProjectResponse = server
+        .patch(&path, owner, json!({"status":"in_review"}))
+        .await?;
+    let restored: ProjectResponse = server
+        .patch(&path, owner, json!({"status":"verified"}))
+        .await?;
+    assert_eq!(
+        restored.snapshot.work_items[0].status,
+        WorkItemStatus::Verified
+    );
+    assert_eq!(
+        restored.snapshot.work_items[0].verification_evidences.len(),
+        1
+    );
     Ok(())
 }

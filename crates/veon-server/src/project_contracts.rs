@@ -27,6 +27,8 @@ fn published_contract(source: &DecisionRecord) -> DecisionRecord {
         agent_conclusions: Vec::new(),
         referenced_files: Vec::new(),
         version: source.version,
+        discussion_review: None,
+        draft_revision: 0,
         status: source.status,
         rejected_options: source.rejected_options.clone(),
         agent_actions: Vec::new(),
@@ -67,6 +69,11 @@ pub(crate) fn project_provenance(provenance: &mut AiProvenance) {
     provenance.evidence_refs.clear();
 }
 
+pub(crate) fn is_published(d: &DecisionRecord) -> bool {
+    d.status.is_effective_baseline()
+        || (d.status == DecisionStatus::Superseded && d.confirmed_at.is_some())
+}
+
 pub(crate) async fn publish_ledger(
     repo: &dyn RoomRepository,
     project: &mut ProjectSnapshot,
@@ -104,10 +111,7 @@ pub(crate) async fn publish_ledger(
         .decisions
         .iter()
         .filter(|d| allowed.contains(&d.room_id))
-        .filter(|d| {
-            d.status.is_effective_baseline()
-                || (d.status == DecisionStatus::Superseded && d.confirmed_at.is_some())
-        })
+        .filter(|d| is_published(d))
         .map(published_contract)
         .collect();
     Ok(())
@@ -182,6 +186,16 @@ pub(crate) fn upstream_context(
         }
     }
 
+    // A task room implicitly publishes the first version to direct dependents.
+    // Once a linked revision replaces it, the old implicit link must not keep
+    // producing reviews. Skipped intermediate versions were never a baseline.
+    let replaced: HashSet<_> = project
+        .decisions
+        .iter()
+        .filter(|d| linked.contains(&d.id) && d.supersedes_decision_id.is_some())
+        .flat_map(|d| project.predecessors(d))
+        .collect();
+
     // Never resolve a client-supplied ID via a global decision or room lookup.
     // Revisions require an explicit link before entering an existing baseline.
     for decision in &project.decisions {
@@ -190,10 +204,25 @@ pub(crate) fn upstream_context(
             continue;
         }
         if decision.status == DecisionStatus::Superseded {
-            result.withdrawn.push(decision.clone());
+            if direct
+                || (decision.supersedes_decision_id.is_none() && !replaced.contains(&decision.id))
+            {
+                result.withdrawn.push(decision.clone());
+            }
         } else if decision.status.is_effective_baseline()
             && (direct || decision.supersedes_decision_id.is_none())
         {
+            // A prerequisite adopting a revision cannot also adopt it for the
+            // target's own work item when that item still explicitly uses v1.
+            if !item.linked_decision_ids.contains(&decision.id)
+                && decision.supersedes_decision_id.is_some()
+                && project
+                    .predecessors(decision)
+                    .iter()
+                    .any(|id| item.linked_decision_ids.contains(id))
+            {
+                continue;
+            }
             result.decisions.push(decision.clone());
         }
     }

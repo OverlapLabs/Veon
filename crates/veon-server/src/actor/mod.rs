@@ -3,9 +3,11 @@ mod command;
 mod decision_context;
 mod decision_lifecycle;
 mod decisions;
+mod drafts;
 mod effects;
 mod governance;
 mod handle;
+mod handoffs;
 mod mentions;
 mod registry;
 mod restore;
@@ -21,11 +23,12 @@ pub use registry::{RoomInvite, RoomRegistry};
 mod tests {
     use chrono::Utc;
     use veon_protocol::{
-        AdapterCapabilityMode, AdapterKind, ContextPacket, ContextPacketId, DEFAULT_TURN_LIMIT,
-        DecisionAckPayload, DecisionAckStatus, DeviceId, MessageAttachment, MessageKind,
-        OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary,
-        RoomId, RoomMessage, RoomMode, RoomState, SessionAttachMode, TurnAbortReason,
-        TurnDonePayload, TurnStatusPayload, UserId, WsEvent,
+        AdapterCapabilityMode, AdapterKind, AgentActionItem, ConfirmDecisionRequest, ContextPacket,
+        ContextPacketId, DEFAULT_TURN_LIMIT, DecisionAckPayload, DecisionAckStatus, DeviceId,
+        MessageAttachment, MessageKind, OrchestratorError, ParticipantId, ParticipantKind,
+        ParticipantStatus, ParticipantSummary, RoomId, RoomMessage, RoomMode, RoomState,
+        SessionAttachMode, TurnAbortReason, TurnDonePayload, TurnStatusPayload,
+        UpsertDecisionDraftRequest, UserId, WsEvent,
     };
 
     use super::*;
@@ -314,6 +317,24 @@ mod tests {
         Ok(())
     }
 
+    fn assignment(agent: &ParticipantSummary) -> AgentActionItem {
+        AgentActionItem {
+            participant_id: Some(agent.id),
+            owner_user_id: Some(agent.owner_user_id),
+            title: format!("{} integration", agent.display_name),
+            target_modules: vec![format!("{}/feed", agent.display_name)],
+            expected_output: "Cursor pagination".into(),
+            boundary: None,
+        }
+    }
+
+    fn invite(ids: &[ParticipantId]) -> ConfirmDecisionRequest {
+        ConfirmDecisionRequest {
+            handoff_participant_ids: Some(ids.to_vec()),
+            ..Default::default()
+        }
+    }
+
     #[tokio::test]
     async fn room_actor_syncs_decision_and_updates_acks() -> Result<(), ServerError> {
         let registry = RoomRegistry::new();
@@ -339,21 +360,64 @@ mod tests {
         handle.upsert_participant(agent_a.clone()).await?;
         handle.upsert_participant(agent_b.clone()).await?;
 
-        let decision = handle
-            .create_decision(
+        let mut unassigned = assignment(&agent_a);
+        unassigned.participant_id = None;
+        unassigned.owner_user_id = None;
+        let draft = handle
+            .upsert_decision_draft(
                 lin,
-                "Keep total on page 1, use next_cursor afterwards.".to_owned(),
-                Vec::new(),
+                UpsertDecisionDraftRequest {
+                    content: "Keep total on page 1, use next_cursor afterwards.".into(),
+                    agent_actions: vec![
+                        assignment(&agent_a),
+                        assignment(&agent_a),
+                        assignment(&agent_b),
+                        unassigned,
+                    ],
+                    ..Default::default()
+                },
             )
             .await?;
-        assert_eq!(decision.acks.len(), 2);
-        assert!(
-            decision
-                .acks
-                .iter()
-                .all(|a| a.status == DecisionAckStatus::Pending)
-        );
-
+        let mut events = handle.subscribe();
+        let decision = handle
+            .confirm_decision(lin, draft.id, invite(&[agent_a.id, agent_a.id]))
+            .await?;
+        assert_eq!(decision.acks.len(), 1);
+        assert_eq!(decision.acks[0].participant_id, agent_a.id);
+        assert_eq!(decision.acks[0].status, DecisionAckStatus::Pending);
+        let mut created = Vec::new();
+        let mut synced = Vec::new();
+        while let Ok(message) = events.try_recv() {
+            match message.event {
+                WsEvent::HandoffCreated(h) => created.push(h.participant_id),
+                WsEvent::DecisionSync(s) => {
+                    synced.push(s.participant_id);
+                    assert_eq!(s.agent_actions.len(), 3);
+                    assert_eq!(s.agent_actions[0], assignment(&agent_a));
+                    assert_eq!(s.agent_actions[1], assignment(&agent_a));
+                    assert_eq!(s.agent_actions[2].participant_id, Some(agent_b.id));
+                    assert_eq!(
+                        s.agent_actions[2].target_modules,
+                        assignment(&agent_b).target_modules
+                    );
+                    assert_eq!(s.agent_actions[2].expected_output, "");
+                    assert_eq!(s.active_decisions[0], decision);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(created, [agent_a.id]);
+        assert_eq!(synced, [agent_a.id]);
+        let uninvited = handle
+            .report_decision_ack(DecisionAckPayload {
+                decision_id: decision.id,
+                room_id,
+                participant_id: agent_b.id,
+                status: DecisionAckStatus::Adopted,
+                detail: None,
+            })
+            .await;
+        assert!(matches!(uninvited, Err(ServerError::InvalidPayload(_))));
         let updated = handle
             .report_decision_ack(DecisionAckPayload {
                 decision_id: decision.id,
@@ -366,6 +430,92 @@ mod tests {
         assert!(updated.acks.iter().any(|a| {
             a.participant_id == agent_a.id && a.status == DecisionAckStatus::Delivered
         }));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn handoffs_require_matching_assignments_before_confirmation() -> Result<(), ServerError>
+    {
+        let owner = UserId::new();
+        let handle = RoomRegistry::new()
+            .create_room(
+                "Explicit handoffs".into(),
+                RoomMode::Standalone,
+                DEFAULT_TURN_LIMIT,
+                owner,
+            )
+            .await?;
+        let room = handle.room_id();
+        let mut agent = make_agent(room, owner, DeviceId::new(), "Codex", AdapterKind::Codex);
+        let human = make_human(room, owner, "Lin");
+        handle.upsert_participant(human.clone()).await?;
+        handle.upsert_participant(agent.clone()).await?;
+        let mut events = handle.subscribe();
+        let v1 = handle
+            .create_decision(owner, "Current".into(), vec![])
+            .await?;
+        assert_eq!(v1.acks.len(), 0);
+        while let Ok(message) = events.try_recv() {
+            assert!(!matches!(
+                message.event,
+                WsEvent::HandoffCreated(_) | WsEvent::DecisionSync(_)
+            ));
+        }
+        let mut request = UpsertDecisionDraftRequest {
+            content: "Revision".into(),
+            supersedes_decision_id: Some(v1.id),
+            agent_actions: vec![assignment(&human)],
+            ..Default::default()
+        };
+        let draft = handle.upsert_decision_draft(owner, request.clone()).await?;
+        request.decision_id = Some(draft.id);
+        let confirm = |id| handle.confirm_decision(owner, draft.id, invite(&[id]));
+        assert!(matches!(
+            confirm(agent.id).await,
+            Err(ServerError::InvalidPayload(_))
+        ));
+        assert!(matches!(
+            confirm(human.id).await,
+            Err(ServerError::InvalidPayload(_))
+        ));
+        for wrong_owner in [None, Some(UserId::new())] {
+            let mut task = assignment(&agent);
+            task.owner_user_id = wrong_owner;
+            request.agent_actions = vec![assignment(&agent), task];
+            handle.upsert_decision_draft(owner, request.clone()).await?;
+            assert!(matches!(
+                confirm(agent.id).await,
+                Err(ServerError::InvalidPayload(_))
+            ));
+        }
+        request.agent_actions = vec![assignment(&agent)];
+        handle.upsert_decision_draft(owner, request).await?;
+        let mixed = handle
+            .confirm_decision(owner, draft.id, invite(&[agent.id, ParticipantId::new()]))
+            .await;
+        assert!(matches!(mixed, Err(ServerError::InvalidPayload(_))));
+        for unavailable in [ParticipantStatus::Dormant, ParticipantStatus::Detached] {
+            agent.status = unavailable;
+            handle.upsert_participant(agent.clone()).await?;
+            assert!(matches!(
+                confirm(agent.id).await,
+                Err(ServerError::InvalidPayload(_))
+            ));
+        }
+        let unchanged = handle.snapshot(None).await?;
+        assert_eq!(unchanged.checkpoints.len(), 1);
+        assert!(unchanged.decisions.contains(&v1));
+        assert!(
+            unchanged
+                .decisions
+                .iter()
+                .any(|d| d.id == draft.id && d.status == veon_protocol::DecisionStatus::Draft)
+        );
+        agent.status = ParticipantStatus::Offline;
+        handle.upsert_participant(agent.clone()).await?;
+        let accepted = confirm(agent.id).await?;
+        assert_eq!(accepted.acks.len(), 1);
+        assert_eq!(accepted.acks[0].participant_id, agent.id);
         Ok(())
     }
 
@@ -406,8 +556,19 @@ mod tests {
         let agent_message = complete_first_agent_turn(&handle, room_id, &agent).await?;
         let mut events = handle.subscribe();
 
+        let draft = handle
+            .upsert_decision_draft(
+                owner,
+                UpsertDecisionDraftRequest {
+                    content: "就按这个方案".into(),
+                    source_message_ids: vec![agent_message.id],
+                    agent_actions: vec![assignment(&agent)],
+                    ..Default::default()
+                },
+            )
+            .await?;
         let decision = handle
-            .create_decision(owner, "就按这个方案".to_owned(), vec![agent_message.id])
+            .confirm_decision(owner, draft.id, invite(&[agent.id]))
             .await?;
         assert_eq!(decision.source_message_ids, vec![agent_message.id]);
         assert_eq!(
@@ -688,9 +849,12 @@ mod tests {
         assert!(saw_message_created);
         assert!(saw_turn_start);
 
-        let decision = handle
-            .create_decision(lin, "Fix the layout bug".to_owned(), vec![created.id])
-            .await?;
+        let confirm =
+            || handle.create_decision(lin, "Fix the layout bug".to_owned(), vec![created.id]);
+        assert!(matches!(confirm().await, Err(ServerError::Conflict(_))));
+        assert_eq!(handle.snapshot(None).await?.decisions.len(), 0);
+        handle.manual_stop().await?;
+        let decision = confirm().await?;
         assert_eq!(
             decision.selected_proposals,
             vec!["[附带 1 张图片]".to_owned()]
@@ -772,6 +936,82 @@ mod tests {
                 trigger_seq: Some(msg2.seq),
             }])
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_a_successful_seal_retires_deferred_turns_and_their_anchors()
+    -> Result<(), ServerError> {
+        use veon_protocol::{CheckpointKind, CreateCheckpointRequest};
+
+        let owner = UserId::new();
+        let handle = RoomRegistry::new()
+            .create_room("Seal".into(), RoomMode::Standalone, 1, owner)
+            .await?;
+        let id = handle.room_id();
+        let human = make_human(id, owner, "Lin");
+        let first = make_agent(id, owner, DeviceId::new(), "Codex", AdapterKind::Codex);
+        let second = make_agent(
+            id,
+            owner,
+            DeviceId::new(),
+            "Claude",
+            AdapterKind::ClaudeCode,
+        );
+        handle.upsert_participant(human.clone()).await?;
+        handle.upsert_participant(first.clone()).await?;
+        handle.upsert_participant(second.clone()).await?;
+        handle
+            .send_human_message(human.id, "Choose a cursor".into(), vec![], vec![])
+            .await?;
+        complete_first_agent_turn(&handle, id, &first).await?;
+        let pending = handle.snapshot(None).await?.queued_turns;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].participant_id, second.id);
+        let checkpoint = |kind| CreateCheckpointRequest {
+            kind,
+            title: "Progress".into(),
+            summary: "Use a cursor".into(),
+            source_message_ids: vec![],
+            discussion_review: None,
+            ai_provenance: None,
+        };
+        handle
+            .create_checkpoint(checkpoint(CheckpointKind::Artifact))
+            .await?;
+        assert_eq!(handle.snapshot(None).await?.queued_turns, pending);
+        let mut invalid = checkpoint(CheckpointKind::ManualCheckpoint);
+        invalid.title.clear();
+        assert!(handle.create_checkpoint(invalid).await.is_err());
+        assert_eq!(handle.snapshot(None).await?.queued_turns, pending);
+
+        let mut events = handle.subscribe();
+        handle
+            .create_checkpoint(checkpoint(CheckpointKind::ManualCheckpoint))
+            .await?;
+        assert_eq!(handle.snapshot(None).await?.queued_turns.len(), 0);
+        let mut cleared = false;
+        while let Ok(env) = events.try_recv() {
+            if let WsEvent::RoomQueueUpdated(q) = env.event {
+                cleared = q.queued_turns.is_empty() && q.active_turns.is_empty();
+            }
+        }
+        assert!(cleared);
+
+        // Even an older client issuing "continue" cannot target the sealed queue.
+        handle.continue_alignment(Some(1)).await?;
+        let fresh = handle.snapshot(None).await?;
+        assert_eq!(fresh.active_turns[0].turn.participant_id, first.id);
+        assert_eq!(fresh.active_turns[0].trigger_seq, None);
+        handle.manual_stop().await?;
+        complete_first_agent_turn(&handle, id, &first).await?;
+        let queued = handle.snapshot(None).await?.queued_turns;
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].trigger_seq, None);
+        handle
+            .create_decision(owner, "Use next_cursor".into(), vec![])
+            .await?;
+        assert_eq!(handle.snapshot(None).await?.queued_turns.len(), 0);
         Ok(())
     }
 

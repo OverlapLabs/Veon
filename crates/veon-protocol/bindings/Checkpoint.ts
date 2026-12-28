@@ -2,6 +2,7 @@
 import type { AiProvenance } from "./AiProvenance";
 import type { CheckpointId } from "./CheckpointId";
 import type { CheckpointKind } from "./CheckpointKind";
+import type { DecisionId } from "./DecisionId";
 import type { MessageId } from "./MessageId";
 import type { RoomId } from "./RoomId";
 
@@ -9,4 +10,4 @@ export type Checkpoint = { id: CheckpointId, room_id: RoomId, round_id: number, 
 /**
  * Authoritative room message sequence boundary anchored when this checkpoint was created.
  */
-boundary_seq: number, resets_context: boolean, ai_provenance: AiProvenance | null, resolved_at: string | null, created_at: string, };
+boundary_seq: number, resets_context: boolean, ai_provenance: AiProvenance | null, resolved_at: string | null, upstream_review_for?: DecisionId, created_at: string, };

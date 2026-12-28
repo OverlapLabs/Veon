@@ -1,15 +1,15 @@
 use chrono::Utc;
 use veon_protocol::{
-    AmendDecisionRequest, CheckpointKind, DecisionAck, DecisionAckPayload, DecisionAckStatus,
-    DecisionId, DecisionKind, DecisionRecord, DecisionStatusPayload, DecisionSyncPayload,
-    EvidenceId, EvidenceRecord, HandoffStatusUpdatedPayload, MessageKind, OrchestratorError,
-    RoomState, UpsertDecisionDraftRequest, UserId, VerificationStatus, VerifyDecisionRequest,
-    WsEvent,
+    AmendDecisionRequest, DecisionId, DecisionKind, DecisionRecord, DecisionStatusPayload,
+    DecisionSyncPayload, EvidenceId, EvidenceRecord, OrchestratorError, ParticipantKind,
+    ParticipantStatus::{Live, Offline},
+    ParticipantSummary, RoomState, UpsertDecisionDraftRequest, UserId, VerificationStatus,
+    VerifyDecisionRequest, WsEvent,
 };
 
-use crate::actor::command::AppendMessageInput;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
+use crate::repo::Assessment;
 
 impl RoomActor {
     pub(super) async fn on_amend_decision(
@@ -35,37 +35,19 @@ impl RoomActor {
             ));
         }
 
-        let anchor_title = req
+        // The legacy amend endpoint saves a draft. Only confirmation seals the round.
+        let title = req
             .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(
-                || format!("修订决策 v{}: {}", old.version.max(1), old.title),
-                ToOwned::to_owned,
-            );
-        let anchor_summary = req
-            .summary
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(
-                || format!("基于决策 {} 发起新一轮修订讨论。", old.id),
-                ToOwned::to_owned,
-            );
-        self.create_checkpoint(
-            CheckpointKind::ScopeChange,
-            anchor_title,
-            anchor_summary,
-            old.source_message_ids.clone(),
-        )
-        .await?;
-
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(old.title);
         self.on_upsert_decision_draft(
             author_user_id,
             UpsertDecisionDraftRequest {
+                creation_id: None,
+                expected_revision: None,
+                discussion_review: None,
                 decision_id: None,
-                title: old.title,
+                title,
                 content: old.content,
                 decision_kind: Some(old.decision_kind),
                 source_message_ids: old.source_message_ids,
@@ -104,6 +86,12 @@ impl RoomActor {
                 "only confirmed decisions can be verified".to_owned(),
             ));
         }
+        if req
+            .expected_evidence_count
+            .is_some_and(|count| usize::try_from(count).ok() != Some(updated.evidences.len()))
+        {
+            return Err(Assessment::conflict());
+        }
         let mut created_evidences = Vec::new();
         for ev in req.evidences {
             if ev.kind.trim().is_empty()
@@ -128,7 +116,7 @@ impl RoomActor {
         }
 
         // Each submission is a new assessment. A past success cannot mask a regression.
-        updated.verification_status = if created_evidences
+        let status = if created_evidences
             .iter()
             .any(|ev| ev.verification_status == VerificationStatus::Failed)
         {
@@ -141,12 +129,13 @@ impl RoomActor {
         } else {
             VerificationStatus::Pending
         };
-        for ev in created_evidences {
-            self.repo.save_evidence(&ev).await?;
-            updated.evidence_refs.push(ev.id);
-            updated.evidences.push(ev);
-        }
-        self.repo.save_decision(&updated).await?;
+        let change = Assessment {
+            previous: &self.decisions[index],
+            evidence: &created_evidences,
+            status,
+        };
+        self.repo.assess_decision(change).await?;
+        change.append_to(&mut updated);
         self.decisions[index] = updated.clone();
         if updated.verification_status == VerificationStatus::Verified {
             self.emit(WsEvent::DecisionVerified(DecisionStatusPayload {
@@ -155,95 +144,6 @@ impl RoomActor {
             }));
         }
         self.emit(WsEvent::DecisionUpdated(updated.clone()));
-        Ok(updated)
-    }
-
-    pub(super) async fn on_report_decision_ack(
-        &mut self,
-        payload: DecisionAckPayload,
-    ) -> Result<DecisionRecord, ServerError> {
-        let now = Utc::now();
-        let ack = DecisionAck {
-            participant_id: payload.participant_id,
-            status: payload.status,
-            detail: payload.detail.clone(),
-            updated_at: now,
-        };
-        let Some(record) = self
-            .decisions
-            .iter_mut()
-            .find(|d| d.id == payload.decision_id)
-        else {
-            return Err(ServerError::NotFound(format!(
-                "decision {} not found",
-                payload.decision_id
-            )));
-        };
-        if !record.status.is_effective_baseline() {
-            return Err(ServerError::InvalidPayload(
-                "handoff is no longer active".to_owned(),
-            ));
-        }
-        let existing = record
-            .acks
-            .iter_mut()
-            .find(|a| a.participant_id == ack.participant_id)
-            .ok_or_else(|| ServerError::InvalidPayload("not a handoff recipient".to_owned()))?;
-        // Late delivery receipts must not erase a participant's explicit response.
-        if matches!(
-            existing.status,
-            DecisionAckStatus::Adopted | DecisionAckStatus::Rejected
-        ) && !matches!(
-            ack.status,
-            DecisionAckStatus::Adopted | DecisionAckStatus::Rejected
-        ) {
-            return Ok(record.clone());
-        }
-        self.repo
-            .update_decision_ack(self.summary.id, payload.decision_id, &ack)
-            .await?;
-        *existing = ack;
-        let updated = record.clone();
-        self.emit(WsEvent::HandoffStatusUpdated(HandoffStatusUpdatedPayload {
-            decision_id: payload.decision_id,
-            participant_id: payload.participant_id,
-            status: payload.status,
-            detail: payload.detail.clone(),
-        }));
-        self.emit(WsEvent::DecisionUpdated(updated.clone()));
-
-        if payload.status == DecisionAckStatus::Adopted
-            && let Some(ctx) = self.contexts.get_mut(&payload.participant_id)
-        {
-            ctx.last_handoff_at = Some(now);
-            let ctx_clone = ctx.clone();
-            let _ = self.repo.save_context_packet(&ctx_clone).await;
-            self.emit(WsEvent::ContextPublished(ctx_clone));
-        }
-        if payload.status == DecisionAckStatus::Rejected {
-            let agent_name = self
-                .participants
-                .iter()
-                .find(|p| p.id == payload.participant_id)
-                .map_or("Agent", |p| p.display_name.as_str());
-            let reason = payload
-                .detail
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("未填写原因");
-            let _ = self
-                .append_message(AppendMessageInput {
-                    sender_participant_id: None,
-                    kind: MessageKind::System,
-                    content: format!("[交接拒绝告警] {agent_name} 拒绝了决策交接：{reason}"),
-                    attachments: Vec::new(),
-                    referenced_files: Vec::new(),
-                    mentions: Vec::new(),
-                    turn_run_id: None,
-                    reply_to_seq: None,
-                })
-                .await;
-        }
         Ok(updated)
     }
 
@@ -277,6 +177,11 @@ impl RoomActor {
             .iter()
             .find(|d| d.id == old_id)
             .ok_or_else(|| ServerError::NotFound(format!("decision {old_id} not found")))?;
+        if !old.status.is_effective_baseline() {
+            return Err(ServerError::InvalidPayload(
+                "amend the latest confirmed version of the decision".to_owned(),
+            ));
+        }
         Ok(old.version.max(1).saturating_add(1))
     }
 }
@@ -291,9 +196,22 @@ pub(super) fn default_decision_title(content: &str) -> String {
     }
 }
 
+pub(super) fn matches_assignment(draft: &DecisionRecord, agent: &ParticipantSummary) -> bool {
+    let mut tasks = draft
+        .agent_actions
+        .iter()
+        .filter(|a| a.participant_id == Some(agent.id))
+        .peekable();
+    agent.room_id == draft.room_id
+        && agent.kind == ParticipantKind::Agent
+        && matches!(agent.status, Live | Offline)
+        && tasks.peek().is_some()
+        && tasks.all(|a| a.owner_user_id == Some(agent.owner_user_id))
+}
+
 pub(super) fn decision_sync_payload(
     record: &DecisionRecord,
-    agent: &veon_protocol::ParticipantSummary,
+    agent: &ParticipantSummary,
     active_decisions: &[DecisionRecord],
 ) -> DecisionSyncPayload {
     DecisionSyncPayload {
@@ -314,7 +232,26 @@ pub(super) fn decision_sync_payload(
         version: record.version,
         status: record.status,
         rejected_options: record.rejected_options.clone(),
-        agent_actions: record.agent_actions.clone(),
+        // Legacy bridges treat unassigned items as a broadcast. Include only
+        // the recipient's work and module boundaries for other assignees.
+        agent_actions: record
+            .agent_actions
+            .iter()
+            .filter_map(|action| {
+                if action.participant_id == Some(agent.id) {
+                    return Some(action.clone());
+                }
+                if (action.participant_id.is_none() && action.owner_user_id.is_none())
+                    || action.target_modules.is_empty()
+                {
+                    return None;
+                }
+                let mut boundary = action.clone();
+                boundary.title.clear();
+                boundary.expected_output.clear();
+                Some(boundary)
+            })
+            .collect(),
         source_checkpoint_id: record.source_checkpoint_id,
         active_decisions: active_decisions.to_vec(),
     }

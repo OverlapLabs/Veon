@@ -108,7 +108,27 @@ impl Eq for AiProvenance {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct DecisionDelivery {
+    pub status: DeliveryStatus,
+    pub detail: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DeliveryStatus {
+    Delivered,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct DecisionAck {
+    // The latest actual delivery survives an independent adoption or rejection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delivery: Option<DecisionDelivery>,
     pub participant_id: ParticipantId,
     pub status: DecisionAckStatus,
     pub detail: Option<String>,
@@ -124,6 +144,14 @@ pub struct EvidenceRecord {
     pub summary: String,
     pub verification_status: VerificationStatus,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DiscussionReview {
+    pub round_id: u32,
+    #[ts(type = "number")]
+    pub through_seq: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -154,6 +182,13 @@ pub struct DecisionRecord {
     pub referenced_files: Vec<String>,
     #[serde(default)]
     pub version: u32,
+    // Increments on changes to reviewable terms, independently of the published version.
+    #[serde(default)]
+    pub draft_revision: u32,
+    // Group-local message range last reviewed with this draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub discussion_review: Option<DiscussionReview>,
     #[serde(default)]
     pub status: DecisionStatus,
     #[serde(default)]

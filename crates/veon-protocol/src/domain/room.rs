@@ -7,8 +7,8 @@ use crate::domain::decision::AiProvenance;
 use crate::domain::governance::RoomGovernancePolicy;
 use crate::domain::turn::TurnAbortReason;
 use crate::ids::{
-    CheckpointId, ContextPacketId, DeviceId, MessageId, ParticipantId, ProjectId, RoomId,
-    TurnRunId, UserId, WorkItemId,
+    CheckpointId, ContextPacketId, DecisionId, DeviceId, MessageId, ParticipantId, ProjectId,
+    RoomId, TurnRunId, UserId, WorkItemId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -240,6 +240,10 @@ pub struct Checkpoint {
     pub ai_provenance: Option<AiProvenance>,
     #[serde(default)]
     pub resolved_at: Option<DateTime<Utc>>,
+    // Server-managed link for the current review cycle. A closed cycle clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub upstream_review_for: Option<DecisionId>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -282,6 +286,14 @@ pub struct RoomMessage {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub reply_to_seq: Option<i64>,
+    /// Server-side cursor recovery only. The triggering message can predate the turn input.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub turn_input_seq: Option<i64>,
+    // The exact confirmed revision. Legacy decision messages have no link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub decision_id: Option<DecisionId>,
     #[serde(default)]
     pub is_interrupted: bool,
     #[serde(default)]

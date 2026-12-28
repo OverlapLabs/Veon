@@ -167,6 +167,8 @@ impl RoomActor {
             mentions: Vec::new(),
             turn_run_id: None,
             reply_to_seq: None,
+            turn_input_seq: None,
+            decision_id: None,
         })
         .await?;
         self.apply_effects(effects).await;
@@ -177,7 +179,12 @@ impl RoomActor {
         &mut self,
         input: AppendMessageInput,
     ) -> Result<RoomMessage, ServerError> {
-        let message = RoomMessage {
+        let message = self.prepare_message(input);
+        self.persist_and_emit_message(message).await
+    }
+
+    pub(super) fn prepare_message(&self, input: AppendMessageInput) -> RoomMessage {
+        RoomMessage {
             id: MessageId::new(),
             room_id: self.summary.id,
             seq: self.next_seq,
@@ -189,11 +196,12 @@ impl RoomActor {
             mentions: input.mentions,
             turn_run_id: input.turn_run_id,
             reply_to_seq: input.reply_to_seq,
+            turn_input_seq: input.turn_input_seq,
+            decision_id: input.decision_id,
             is_interrupted: false,
             abort_reason: None,
             created_at: Utc::now(),
-        };
-        self.persist_and_emit_message(message).await
+        }
     }
 
     pub(super) async fn append_interrupted_draft(
@@ -216,6 +224,8 @@ impl RoomActor {
             mentions: Vec::new(),
             turn_run_id: Some(turn_run_id),
             reply_to_seq,
+            turn_input_seq: None,
+            decision_id: None,
             is_interrupted: true,
             abort_reason: Some(reason),
             created_at: Utc::now(),
@@ -228,11 +238,15 @@ impl RoomActor {
         message: RoomMessage,
     ) -> Result<RoomMessage, ServerError> {
         self.repo.append_message(&message).await?;
+        self.publish_message(&message);
+        Ok(message)
+    }
+
+    pub(super) fn publish_message(&mut self, message: &RoomMessage) {
         self.next_seq = message.seq.saturating_add(1);
         self.messages.push(message.clone());
         self.summary.updated_at = message.created_at;
         self.emit(WsEvent::MessageCreated(message.clone()));
-        Ok(message)
     }
 
     pub(super) async fn on_device_connected(&mut self, user_id: UserId, device_id: DeviceId) {

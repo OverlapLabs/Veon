@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type WheelEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type WheelEvent } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ArrowDown,
+  ArrowDownToLine,
   ArrowLeft,
   AtSign,
   BookmarkCheck,
@@ -15,7 +17,6 @@ import {
   History,
   Layers,
   PauseCircle,
-  Pin,
   Sparkles,
   X,
   ZoomIn,
@@ -24,7 +25,6 @@ import {
 import type {
   Checkpoint,
   ContextPacket,
-  DecisionRecord,
   MessageAttachment,
   ParticipantSummary,
   PreservedTurn,
@@ -35,8 +35,14 @@ import type {
   TurnAbortReason,
 } from '../types/protocol';
 import { attachmentDataUrl, formatBytes } from '../utils/imageAttachment';
-import { draftHistory, latestBoundary, roomHistory } from '../utils/round';
+import { findDecisionForMessage, latestRevision, messageMatchesAgent } from '../utils/decisionMessage';
+import { decisionAgentName } from '../utils/decisionAgent';
+import { pendingHandoffs } from '../utils/pendingHandoffs';
+import { handoffSignoffs } from '../utils/handoffSignoffs';
+import { PinnedSignals } from './PinnedSignals';
+import { activePin, currentQueue, draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
+import { MessageActions, SelectionBar } from './MessageActions';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
   Avatar,
@@ -48,6 +54,8 @@ import {
 import { MarkdownMessage } from './MarkdownMessage';
 import { TurnActivity, turnKey } from './TurnActivity';
 import { QueuedTurnCard, WorkingTurnCard } from './WorkingTurnCard';
+import { feedPosition, followBehavior } from '../utils/feedScroll';
+import { useFeedRead } from './useFeedRead';
 
 export interface StopTurnTarget {
   participantId?: string;
@@ -56,6 +64,9 @@ export interface StopTurnTarget {
 
 interface MessageFeedProps {
   snapshot: RoomSnapshotPayload;
+  displayTitle: string;
+  unread?: ReadonlySet<string>;
+  onRead: (roomId: string, messages: RoomMessage[]) => void;
   streamingTurns: StreamingTurnState[];
   preservedTurns: PreservedTurn[];
   currentUserId: string;
@@ -66,14 +77,15 @@ interface MessageFeedProps {
   onOpenInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary) => void;
-  onSelectDecisionSource: (message: RoomMessage) => void;
-  onResolveCheckpoint?: (checkpointId: string) => void;
+  onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
+  onTake: (messages: RoomMessage[], onDone?: () => void) => void;
+  onSelectDecisionSource: (messages: RoomMessage[]) => void;
+  onResolveCheckpoint?: (checkpointId: string) => Promise<void>;
   onStopTurn: (target?: StopTurnTarget) => Promise<void>;
   onDismissPreservedTurn: (turnRunId: string) => void;
 }
 
-const NEAR_BOTTOM_THRESHOLD_PX = 64;
-const SCROLL_TO_BOTTOM_SHOW_PX = 120;
+const DECISION_BOUNDARY_LABEL = '本轮讨论结束';
 const LIGHTBOX_MIN_ZOOM = 0.5;
 const LIGHTBOX_MAX_ZOOM = 3;
 const LIGHTBOX_ZOOM_STEP = 0.25;
@@ -114,6 +126,10 @@ type TimelineItem =
       isCompact: boolean;
     }
   | {
+      kind: 'decision-boundary';
+      key: string;
+    }
+  | {
       kind: 'checkpoint';
       key: string;
       checkpoint: Checkpoint;
@@ -143,63 +159,12 @@ function hasDecisionProposalHint(content: string): boolean {
   );
 }
 
-function findDecisionForMessage(
-  msg: RoomMessage,
-  decisions: DecisionRecord[],
-  checkpoints: Checkpoint[],
-): DecisionRecord | undefined {
-  // Confirmation seals the previous sequence just before publishing its message.
-  const seal = checkpoints.find((cp) => cp.kind === 'decision' && cp.boundary_seq + 1 === msg.seq);
-  const linked = seal && decisions.find((d) => d.status !== 'draft' && d.source_checkpoint_id === seal.id);
-  if (linked) return linked;
-  const legacy = decisions.filter((d) => d.status !== 'draft' && d.content === msg.content);
-  return legacy.length === 1 ? legacy[0] : undefined;
-}
-
 function findContextForMessage(
   msg: RoomMessage,
   contexts: ContextPacket[],
 ): ContextPacket | undefined {
   if (!msg.sender_participant_id) return undefined;
   return contexts.find((c) => c.participant_id === msg.sender_participant_id);
-}
-
-function textMentionsName(content: string, displayName: string): boolean {
-  const name = displayName.trim();
-  if (!name || !content) return false;
-  const lowerContent = content.toLowerCase();
-  const lowerNeedle = `@${name.toLowerCase()}`;
-  const boundaryRe = /[\s,，。!！?？:：;；()（）「」『』【】[\]]/;
-  let start = 0;
-  while (start < lowerContent.length) {
-    const idx = lowerContent.indexOf(lowerNeedle, start);
-    if (idx === -1) return false;
-    const prevOk = idx === 0 || boundaryRe.test(lowerContent[idx - 1]);
-    const endIdx = idx + lowerNeedle.length;
-    const nextOk = endIdx === lowerContent.length || boundaryRe.test(lowerContent[endIdx]);
-    if (prevOk && nextOk) return true;
-    start = idx + 1;
-  }
-  return false;
-}
-
-function messageMatchesAgent(
-  msg: RoomMessage,
-  agent: ParticipantSummary,
-  decisions: DecisionRecord[],
-  checkpoints: Checkpoint[],
-): boolean {
-  if (msg.kind === 'system') return false;
-  if (msg.sender_participant_id === agent.id) return true;
-  if (msg.mentions.includes(agent.id)) return true;
-  if (textMentionsName(msg.content, agent.display_name)) return true;
-  if (msg.kind === 'decision') {
-    const linked = findDecisionForMessage(msg, decisions, checkpoints);
-    if (linked?.acks.some((ack) => ack.participant_id === agent.id)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function preservedReasonLabel(reason: TurnAbortReason): string {
@@ -221,6 +186,9 @@ function preservedReasonLabel(reason: TurnAbortReason): string {
 
 export function MessageFeed({
   snapshot,
+  displayTitle,
+  unread,
+  onRead,
   streamingTurns,
   preservedTurns,
   currentUserId,
@@ -231,6 +199,8 @@ export function MessageFeed({
   onOpenInviteTeammate,
   onOpenInviteAgent,
   onReplyToAgent,
+  onTake,
+  onSummary,
   onSelectDecisionSource,
   onResolveCheckpoint,
   onStopTurn,
@@ -258,7 +228,7 @@ export function MessageFeed({
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const [stoppingKeys, setStoppingKeys] = useState<Record<string, boolean>>({});
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [position, setPosition] = useState<ReturnType<typeof feedPosition>>('bottom');
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [lightboxZoom, setLightboxZoom] = useState(1);
   const [lightboxDownloaded, setLightboxDownloaded] = useState(false);
@@ -266,12 +236,14 @@ export function MessageFeed({
 
   const { room, messages, participants, contexts, decisions, checkpoints } = snapshot;
   const isArchived = room.state === 'archived';
+  const upstreamSummary = [
+    snapshot.inherited_decisions.length && `${snapshot.inherited_decisions.length} 条上游契约`,
+    snapshot.upstream_evidences.length && `${snapshot.upstream_evidences.length} 条验收回执`,
+  ].filter(Boolean).join(' · ');
 
   const latestSealingCheckpoint = useMemo(() => latestBoundary(checkpoints), [checkpoints]);
   const activePinnedCheckpoints = useMemo(
-    () => checkpoints.filter((cp) =>
-      cp.round_id === (latestSealingCheckpoint?.round_id ?? 0) &&
-      (cp.kind === 'blocked' || cp.kind === 'artifact') && !cp.resolved_at),
+    () => checkpoints.filter((cp) => activePin(cp, latestSealingCheckpoint?.round_id ?? 0)),
     [checkpoints, latestSealingCheckpoint],
   );
 
@@ -368,6 +340,7 @@ export function MessageFeed({
     () => (selectedAgentId ? mountedAgents.find((a) => a.id === selectedAgentId) ?? null : null),
     [mountedAgents, selectedAgentId],
   );
+  const filterLabel = selectedAgent ? decisionAgentName(selectedAgent, participants) : '';
 
   const historyKey = [room.id, selectedAgentId, latestSealingCheckpoint?.id].join('/');
   const showHistoricalRounds = expandedHistory === historyKey;
@@ -380,6 +353,18 @@ export function MessageFeed({
     [scopedMessages, latestSealingCheckpoint]);
   const visibleMessages = showHistoricalRounds ? scopedMessages : history.current;
 
+  const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
+  useEffect(() => setSelectedIds(null), [historyKey]);
+  const selectedMessages = selectedIds ? visibleMessages.filter((m) => selectedIds.has(m.id)) : [];
+  const toggleMessage = (id: string) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const activeStreamingParticipantIds = useMemo(
     () => new Set(streamingTurns.map((t) => t.participant_id)),
     [streamingTurns],
@@ -387,10 +372,10 @@ export function MessageFeed({
 
   const allQueuedTurns = useMemo(
     () =>
-      (snapshot.queued_turns ?? []).filter(
+      currentQueue(snapshot.queued_turns, latestSealingCheckpoint).filter(
         (q) => !activeStreamingParticipantIds.has(q.participant_id),
       ),
-    [snapshot.queued_turns, activeStreamingParticipantIds],
+    [snapshot.queued_turns, latestSealingCheckpoint, activeStreamingParticipantIds],
   );
 
   const visibleStreamingTurns = useMemo(
@@ -424,6 +409,8 @@ export function MessageFeed({
     [scopedDrafts, latestSealingCheckpoint]);
   const visiblePreservedTurns = showHistoricalRounds ? scopedDrafts : foldedDrafts.current;
   const historyCount = history.count + foldedDrafts.count;
+  const canCollapseHistory = showHistoricalRounds && historyCount > 0;
+  const returnLabel = canCollapseHistory ? '收起历史消息并回到底部' : '回到底部';
 
   // Build anchored timeline so replies, preserved turns, working turns, and queued turns
   // stay directly beneath their triggering message across multi-hop causal chains with zero jump.
@@ -537,6 +524,9 @@ export function MessageFeed({
         isAnchored,
         isCompact,
       });
+      if (msg.kind === 'decision') {
+        items.push({ kind: 'decision-boundary', key: `boundary-${msg.id}` });
+      }
 
       if (!isAnchored) {
         prevNonAnchoredMsg = msg;
@@ -673,7 +663,9 @@ export function MessageFeed({
     scrollAnchorRef.current = null;
   };
 
-  const scrollFeedToBottom = (behavior: ScrollBehavior) => {
+  const scrollFeedToBottom = (requested: ScrollBehavior) => {
+    const behavior = followBehavior(requested, performance.now() < autoScrollingUntilRef.current,
+      requested === 'smooth' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     const feed = feedRef.current;
     if (feed) {
       if (behavior === 'auto') {
@@ -691,7 +683,7 @@ export function MessageFeed({
   const jumpToBottom = (behavior: ScrollBehavior) => {
     isNearBottomRef.current = true;
     scrollAnchorRef.current = null;
-    setShowScrollToBottom(false);
+    setPosition('bottom');
     scrollFeedToBottom(behavior);
     const feed = feedRef.current;
     if (feed) {
@@ -716,11 +708,12 @@ export function MessageFeed({
     }
 
     const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-    if (distanceToBottom <= NEAR_BOTTOM_THRESHOLD_PX) {
-      autoScrollingUntilRef.current = 0;
+    const nextPosition = feedPosition(distanceToBottom);
+    if (nextPosition === 'bottom') {
+      if (distanceToBottom <= 1) autoScrollingUntilRef.current = 0;
       isNearBottomRef.current = true;
       scrollAnchorRef.current = null;
-      setShowScrollToBottom(false);
+      setPosition('bottom');
       scrollMemoryRef.current.set(activeContextKeyRef.current, {
         scrollTop: feed.scrollTop,
         isNearBottom: true,
@@ -731,7 +724,7 @@ export function MessageFeed({
       return;
     }
     isNearBottomRef.current = false;
-    setShowScrollToBottom(distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX);
+    setPosition(nextPosition);
     captureScrollAnchor();
     scrollMemoryRef.current.set(activeContextKeyRef.current, {
       scrollTop: feed.scrollTop,
@@ -741,6 +734,21 @@ export function MessageFeed({
 
   const cancelAutoScrollOnUserInput = () => {
     autoScrollingUntilRef.current = 0;
+  };
+
+  const toggleHistory = () => {
+    cancelAutoScrollOnUserInput();
+    // Measure the updated feed even when adding or removing rows fires no scroll event.
+    flushSync(() => {
+      if (showHistoricalRounds) setSelectedIds(null);
+      setExpandedHistory(showHistoricalRounds ? null : historyKey);
+    });
+    if (showHistoricalRounds) {
+      jumpToBottom('auto');
+    } else {
+      if (feedRef.current) feedRef.current.scrollTop = 0;
+      handleFeedScroll();
+    }
   };
 
   // Preserve reading position (or stay glued to bottom) when RightDrawer opens/closes or window resizes.
@@ -775,7 +783,7 @@ export function MessageFeed({
       if (isNearBottomRef.current) {
         autoScrollingUntilRef.current = 0;
         currentFeed.scrollTop = currentFeed.scrollHeight;
-        setShowScrollToBottom(false);
+        setPosition('bottom');
         scrollMemoryRef.current.set(activeContextKeyRef.current, {
           scrollTop: currentFeed.scrollTop,
           isNearBottom: true,
@@ -800,9 +808,7 @@ export function MessageFeed({
 
       const distanceToBottom =
         currentFeed.scrollHeight - currentFeed.scrollTop - currentFeed.clientHeight;
-      setShowScrollToBottom(
-        !isNearBottomRef.current && distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX,
-      );
+      setPosition(feedPosition(distanceToBottom));
       scrollMemoryRef.current.set(activeContextKeyRef.current, {
         scrollTop: currentFeed.scrollTop,
         isNearBottom: isNearBottomRef.current,
@@ -813,7 +819,13 @@ export function MessageFeed({
     return () => observer.disconnect();
   }, []);
 
-  const hasWorkingFloat = streamingTurns.length > 0 || allQueuedTurns.length > 0;
+  const handoffs = useMemo(
+    () => pendingHandoffs(room, decisions, participants, currentUserId),
+    [room, decisions, participants, currentUserId],
+  );
+  const hasWorkingFloat = !selectedIds && (
+    streamingTurns.length > 0 || allQueuedTurns.length > 0 || handoffs.length > 0
+  );
   // Revealing a sealed round is a reading action, not a new incoming message.
   const lastVisibleMessage = history.current.at(-1);
   const lastVisibleMessageId = lastVisibleMessage?.id ?? null;
@@ -834,8 +846,8 @@ export function MessageFeed({
     [visibleStreamingTurns],
   );
 
-  // Restore saved scroll position or jump to bottom on room/view switch; follow new messages while pinned near bottom.
-  useEffect(() => {
+  // Decide before the previous animation's scroll event sees the newly appended rows.
+  useLayoutEffect(() => {
     const viewKey = selectedAgentId ?? '__all__';
     const nextContextKey = `${room.id}::${viewKey}`;
     const prev = scrollTrackRef.current;
@@ -850,6 +862,7 @@ export function MessageFeed({
     };
 
     if (switchedContext) {
+      autoScrollingUntilRef.current = 0;
       if (restoreRafRef.current !== null) {
         window.cancelAnimationFrame(restoreRafRef.current);
         restoreRafRef.current = null;
@@ -868,9 +881,7 @@ export function MessageFeed({
             feed.scrollTop = Math.min(saved.scrollTop, maxScrollTop);
             isNearBottomRef.current = saved.isNearBottom;
             const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-            setShowScrollToBottom(
-              !isNearBottomRef.current && distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX,
-            );
+            setPosition(feedPosition(distanceToBottom));
             captureScrollAnchor();
             scrollMemoryRef.current.set(nextContextKey, {
               scrollTop: feed.scrollTop,
@@ -897,7 +908,7 @@ export function MessageFeed({
       const feed = feedRef.current;
       if (feed) {
         const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-        setShowScrollToBottom(distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX);
+        setPosition(feedPosition(distanceToBottom));
       }
     }
   }, [room.id, selectedAgentId, lastVisibleMessageId, lastVisibleMessageIsMine]);
@@ -909,7 +920,7 @@ export function MessageFeed({
       const feed = feedRef.current;
       if (feed) {
         const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-        setShowScrollToBottom(distanceToBottom > SCROLL_TO_BOTTOM_SHOW_PX);
+        setPosition(feedPosition(distanceToBottom));
       }
       return;
     }
@@ -920,6 +931,10 @@ export function MessageFeed({
     allQueuedTurns.length,
     scopedDrafts.length,
   ]);
+
+  const { inFeed, hidden } = useFeedRead(feedRef, room.id, scopedMessages, unread, onRead);
+  const showReturnButton = canCollapseHistory || position === 'away' || (inFeed > 0 && position === 'near');
+  const returnTitle = inFeed ? `${inFeed} 条新消息，${returnLabel}` : returnLabel;
 
   const toggleCard = (id: string) => {
     setExpandedCards((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -1066,6 +1081,8 @@ export function MessageFeed({
     const linkedDecision =
       msg.kind === 'decision' ? findDecisionForMessage(msg, decisions, checkpoints) : undefined;
 
+    const successor = linkedDecision && latestRevision(linkedDecision, decisions);
+
     if (msg.kind === 'context_card') {
       const isExpanded = Boolean(expandedCards[msg.id]);
       return (
@@ -1147,15 +1164,27 @@ export function MessageFeed({
     const attachments = msg.attachments ?? [];
     const hasAttachments = attachments.length > 0;
     const showReplyAgentBtn = Boolean(mentionsCurrentUser && isAgent && sender);
+    const selectable = msg.kind === 'chat' && hasText && !msg.is_interrupted;
+    const choosing = selectable && selectedIds !== null;
     const useAgentReplyCard = isAgent && msg.kind === 'chat' && !msg.is_interrupted && hasText;
 
     return (
       <article
         key={timelineKey}
         data-timeline-key={timelineKey}
-        className={`msg-row${isAnchored ? ' anchored-reply-row' : ''}${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
+        onClick={choosing ? (event) => {
+          if (!(event.target as Element).closest('button, a, input, summary, label') && !window.getSelection()?.toString()) {
+            toggleMessage(msg.id);
+          }
+        } : undefined}
+        className={`msg-row${choosing ? ' choosing' : ''}${selectedIds?.has(msg.id) ? ' chosen' : ''}${isAnchored ? ' anchored-reply-row' : ''}${msg.is_interrupted ? ' preserved-turn-row' : ''}${isCompactFollowUp ? ' compact' : ''}${mentionsCurrentUser ? ' mentions-current-user' : ''}`}
       >
-        {isCompactFollowUp ? (
+        {choosing ? (
+          <label className="message-check">
+            <input type="checkbox" checked={selectedIds.has(msg.id)} aria-label={`选择消息 #${msg.seq}`}
+              onChange={() => toggleMessage(msg.id)} />
+          </label>
+        ) : isCompactFollowUp ? (
           <span className="msg-avatar-spacer" />
         ) : (
           <Avatar
@@ -1184,20 +1213,33 @@ export function MessageFeed({
           {msg.kind === 'decision' ? (
             <div className={`feishu-decision-card ${linkedDecision?.status ?? ''}`}>
               <div className="feishu-decision-head">
-                {linkedDecision ? <DecisionProgress decision={linkedDecision} /> : (
+                {linkedDecision ? (
+                  <DecisionProgress decision={linkedDecision} signoffs={handoffSignoffs(linkedDecision, participants, isArchived)} />
+                ) : (
                   <span className="decision-badge"><CheckCircle2 size={14} />群决策</span>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => onInspectDecisions(linkedDecision?.id)}
-                >
-                  详情
+                {successor && (
+                  <button type="button" className="btn btn-ghost btn-sm"
+                    onClick={() => onInspectDecisions(successor.id)}>
+                    查看 v{successor.version}
+                  </button>
+                )}
+                <button type="button" className="btn btn-ghost btn-sm"
+                  disabled={!linkedDecision && Boolean(msg.decision_id)}
+                  onClick={() => onInspectDecisions(linkedDecision?.id)}>
+                  {linkedDecision ? '详情' : msg.decision_id ? '同步中' : '决策列表'}
                 </button>
               </div>
-              <div className="msg-text" style={{ fontWeight: 500 }}>
-                <MarkdownMessage text={msg.content} participantNames={participantNames} />
-              </div>
+              {linkedDecision?.status === 'superseded' ? (
+                <details>
+                  <summary>{linkedDecision.title || '查看旧版结论'}</summary>
+                  <div className="msg-text"><MarkdownMessage text={msg.content} participantNames={participantNames} /></div>
+                </details>
+              ) : (
+                <div className="msg-text" style={{ fontWeight: 500 }}>
+                  <MarkdownMessage text={msg.content} participantNames={participantNames} />
+                </div>
+              )}
             </div>
           ) : useAgentReplyCard ? (
             <>
@@ -1207,17 +1249,15 @@ export function MessageFeed({
                 expanded={Boolean(expandedCards[msg.id])}
                 forceExpanded={Boolean(selectedAgent)}
                 onToggleExpand={() => toggleCard(msg.id)}
-                onSelectDecisionSource={isArchived ? undefined : () => onSelectDecisionSource(msg)}
-                onReplyToAgent={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
               />
-              {!isArchived && hasDecisionProposalHint(msg.content) && (
+              {!isArchived && !selectedIds && hasDecisionProposalHint(msg.content) && (
                 <div className="agent-propose-decision-cta">
                   <Sparkles size={13} />
                   <span>Agent 建议收敛定案</span>
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={() => onSelectDecisionSource(msg)}
+                    onClick={() => onSelectDecisionSource([msg])}
                   >
                     进入结构化草案审阅
                   </button>
@@ -1262,31 +1302,12 @@ export function MessageFeed({
                 </div>
               )}
 
-              {!isArchived && (hasText || showReplyAgentBtn) && (
-                <div className="mention-actions">
-                  {hasText && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => onSelectDecisionSource(msg)}
-                      title="把这条人类或 Agent 消息带入决策预览"
-                    >
-                      <CheckCircle2 size={12} />
-                      <span>设为方案</span>
-                    </button>
-                  )}
-                  {showReplyAgentBtn && sender && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => onReplyToAgent(sender)}
-                    >
-                      回复 Agent
-                    </button>
-                  )}
-                </div>
-              )}
             </>
+          )}
+          {selectable && !selectedIds && (
+            <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
+              onReply={!isArchived && showReplyAgentBtn && sender ? () => onReplyToAgent(sender) : undefined}
+              onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
           )}
         </div>
       </article>
@@ -1330,7 +1351,7 @@ export function MessageFeed({
         <div
           className="agent-filter-strip"
           role="region"
-          aria-label={`正在只看 ${selectedAgent.display_name}`}
+          aria-label={`正在只看 ${filterLabel}`}
         >
           <div className="agent-filter-strip-main">
             <span className="agent-filter-strip-label">正在只看</span>
@@ -1341,7 +1362,7 @@ export function MessageFeed({
               size={22}
               round
             />
-            <strong title={selectedAgent.display_name}>{selectedAgent.display_name}</strong>
+            <strong title={filterLabel}>{filterLabel}</strong>
             <span className="agent-filter-strip-status">
               <i className={`status-dot${selectedAgent.status === 'live' ? '' : ' offline'}`} />
               <span>{selectedAgent.status === 'live' ? '在线' : '离线'}</span>
@@ -1365,44 +1386,34 @@ export function MessageFeed({
             >
               <ArrowLeft size={12} />
               <span>返回全部群聊</span>
+              {hidden > 0 && <span className="unread-pill" title={`${hidden} 条其他消息`}>{hidden > 99 ? '99+' : hidden}</span>}
             </button>
           </div>
         </div>
+      )}
+
+      {!selectedAgent && activePinnedCheckpoints.length > 0 && (
+        <PinnedSignals key={room.id} pins={activePinnedCheckpoints}
+          onResolve={isArchived ? undefined : onResolveCheckpoint} />
       )}
 
       <div
         ref={feedRef}
         className={`message-feed${hasWorkingFloat ? ' has-working-float' : ''}`}
         role="log"
-        aria-label={selectedAgent ? `${selectedAgent.display_name} 独立消息流` : '群聊消息流'}
+        aria-label={selectedAgent ? `${filterLabel} 独立消息流` : '群聊消息流'}
         onScroll={handleFeedScroll}
         onWheel={(e) => {
           if (e.deltaY < 0) cancelAutoScrollOnUserInput();
         }}
+        onKeyDown={(e) => {
+          if (['PageUp', 'Home', 'ArrowUp'].includes(e.key) || (e.shiftKey && e.key === ' ')) {
+            cancelAutoScrollOnUserInput();
+          }
+        }}
         onTouchStart={cancelAutoScrollOnUserInput}
         onPointerDown={cancelAutoScrollOnUserInput}
       >
-        {activePinnedCheckpoints.length > 0 && !selectedAgent && (
-          <div className="pinned-signals-strip" aria-label="置顶阻塞与关键工件">
-            {activePinnedCheckpoints.map((cp) => (
-              <div key={cp.id} className={`pinned-signal-chip ${cp.kind}`}>
-                <Pin size={12} />
-                <strong>{cp.kind === 'blocked' ? '阻塞' : '工件'}</strong>
-                <span title={cp.summary}>{cp.title}</span>
-                {!isArchived && onResolveCheckpoint && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => onResolveCheckpoint(cp.id)}
-                  >
-                    标记已解除
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
         {historyCount > 0 && (
           <div className="round-history">
             <button
@@ -1410,7 +1421,7 @@ export function MessageFeed({
               className="round-history-pill"
               aria-expanded={showHistoricalRounds}
               aria-label={showHistoricalRounds ? '收起历史消息' : '展开 ' + historyCount + ' 条历史消息'}
-              onClick={() => setExpandedHistory(showHistoricalRounds ? null : historyKey)}
+              onClick={toggleHistory}
             >
               <History size={14} />
               {showHistoricalRounds ? '收起历史消息' : '历史消息'}
@@ -1431,7 +1442,7 @@ export function MessageFeed({
                   size={44}
                 />
               </div>
-              <h3>{selectedAgent.display_name} 尚未发言</h3>
+              <h3>{filterLabel} 暂无相关消息</h3>
               <p>
                 在输入框中 @{selectedAgent.display_name} 即可发起对话，与该 Agent 相关的回复、上下文与决策将汇聚在此视图中。
               </p>
@@ -1456,7 +1467,12 @@ export function MessageFeed({
             </div>
           ) : (
             <div className="room-welcome-card">
-              <h3>{room.title}</h3>
+              <h3 title={room.title}>{displayTitle}</h3>
+              {upstreamSummary && (
+                <button type="button" className="btn btn-ghost btn-sm upstream-shortcut" onClick={onInspectContext}>
+                  {upstreamSummary}<ChevronRight size={13} />
+                </button>
+              )}
               {!isArchived && (
                 <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
                   <button
@@ -1483,6 +1499,18 @@ export function MessageFeed({
           switch (item.kind) {
             case 'message':
               return renderMessage(item.msg, item.isAnchored, item.isCompact, item.key);
+            case 'decision-boundary':
+              return (
+                <div
+                  key={item.key}
+                  data-timeline-key={item.key}
+                  className="system-divider decision-boundary"
+                  role="separator"
+                  aria-label={DECISION_BOUNDARY_LABEL}
+                >
+                  {DECISION_BOUNDARY_LABEL}
+                </div>
+              );
             case 'checkpoint':
               return (
                 <div
@@ -1495,7 +1523,8 @@ export function MessageFeed({
                     <strong>{item.checkpoint.title}</strong>
                     <span className="workflow-pill neutral">
                       R{item.checkpoint.round_id}
-                      {item.checkpoint.resets_context ? ' · 封口' : ' · 钉选'}
+                      {item.checkpoint.resets_context ? ' · 封口' : item.checkpoint.resolved_at ? ' · 已解除'
+                        : activePin(item.checkpoint, latestSealingCheckpoint?.round_id ?? 0) ? ' · 置顶' : ' · 已结束'}
                     </span>
                     <span className="msg-time">{formatShortTime(item.checkpoint.created_at)}</span>
                   </div>
@@ -1539,13 +1568,15 @@ export function MessageFeed({
         <div ref={bottomRef} className="feed-bottom-anchor" />
       </div>
 
-      {(hasWorkingFloat || showScrollToBottom) && (
+      {(hasWorkingFloat || showReturnButton) && (
         <div className="feed-floating-controls">
           {hasWorkingFloat && (
             <TurnActivity
               key={room.id}
               streaming={streamingTurns}
               queued={allQueuedTurns}
+              handoffs={handoffs}
+              onInspectDecision={onInspectDecisions}
               participants={participants}
               selectedAgentId={selectedAgentId}
               stoppingKeys={stoppingKeys}
@@ -1553,18 +1584,24 @@ export function MessageFeed({
               onStop={stopTurn}
             />
           )}
-          {showScrollToBottom && (
+          {showReturnButton && (
             <button
               type="button"
               className="feed-scroll-bottom-btn"
-              onClick={() => jumpToBottom('smooth')}
-              title="回到底部查看最新消息"
-              aria-label="回到底部"
+              onClick={canCollapseHistory ? toggleHistory : () => jumpToBottom('smooth')}
+              title={returnTitle}
+              aria-label={returnTitle}
             >
-              <ArrowDown size={16} />
+              {canCollapseHistory ? <ArrowDownToLine size={16} /> : <ArrowDown size={16} />}
+              {inFeed > 0 && <span className="unread-pill" aria-hidden="true">{inFeed > 99 ? '99+' : inFeed}</span>}
             </button>
           )}
         </div>
+      )}
+
+      {selectedIds && (
+        <SelectionBar messages={selectedMessages} onTake={onTake} onCancel={() => setSelectedIds(null)}
+          onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
       )}
 
       {lightbox && activeLightboxAttachment && (

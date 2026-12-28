@@ -46,3 +46,33 @@ test('a later revision still alerts work linked to a much older version', () => 
   item.linked_decision_ids.push('3');
   assert.equal(projectQueue(project)[0].revision, false);
 });
+
+test('a revision review follows each linked contract to the right room and deduplicates old links', () => {
+  const first = { id: '1', room_id: 'r', version: 1, title: 'API', status: 'superseded' };
+  const second = { ...first, id: '2', supersedes_decision_id: '1', version: 2 };
+  const latest = { ...second, id: '3', supersedes_decision_id: '2', version: 3, status: 'confirmed' };
+  const other = { ...latest, id: 'other', room_id: 'z' };
+  const draft = { ...latest, id: 'draft', status: 'draft' };
+  const item = { ...task('A', 'verified'), linked_decision_ids: ['2', '1', 'unresolved'] };
+  const retired = { ...first, id: 'unresolved' };
+  const project = { decisions: [first, other, draft, latest, second, retired], work_items: [item] };
+  assert.deepEqual(projectQueue(project)[0].revisions, [
+    { linkedId: '2', linked: second, latest },
+    { linkedId: 'unresolved', linked: retired, latest: undefined },
+  ]);
+  project.decisions.push({ ...latest, id: 'ambiguous' });
+  assert.equal(projectQueue(project)[0].revisions[0].latest, undefined);
+  item.status = 'cancelled';
+  assert.equal(projectQueue(project)[0].revision, false);
+});
+
+test('a missing old record never exposes a draft or guesses between conflicting replacements', () => {
+  const item = { ...task('A', 'ready'), linked_decision_ids: ['old'] };
+  const next = { id: 'next', status: 'confirmed', supersedes_decision_id: 'old' };
+  const project = { decisions: [{ ...next, status: 'draft' }], work_items: [item] };
+  assert.equal(projectQueue(project)[0].revision, false);
+  project.decisions.push(next);
+  assert.equal(projectQueue(project)[0].revisions[0].latest, next);
+  project.decisions.push({ ...next, id: 'other' });
+  assert.equal(projectQueue(project)[0].revisions[0].latest, undefined);
+});

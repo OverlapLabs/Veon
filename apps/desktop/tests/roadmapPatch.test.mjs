@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browserRoadmapPatch, selectionIssue } from '../src/utils/roadmapPatch.ts';
+import { browserRoadmapPatch, reviewOperations, selectionIssue, submittedOperation } from '../src/utils/roadmapPatch.ts';
 
 const decision = {
   id: 'v1', content: 'Return cursor',
@@ -30,8 +30,8 @@ test('partial revision updates keep individual goals and skip already updated or
 
 test('partial changes need the selected milestone, target and prerequisite items', () => {
   const project = { milestones: [], work_items: [] };
-  const create = { CreateWorkItem: { id: 'w', title: '接口', milestone_id: 'm', depends_on_work_item_ids: ['dep'] } };
-  const milestone = { CreateMilestone: { id: 'm' } };
+  const create = { CreateWorkItem: { id: 'w', title: '接口', target_outcome: '分页', milestone_id: 'm', depends_on_work_item_ids: ['dep'] } };
+  const milestone = { CreateMilestone: { id: 'm', title: 'API', target_outcome: '分页' } };
   const update = { MarkBlocked: { work_item_id: 'w' } };
   assert.match(selectionIssue(project, [create]), /里程碑/);
   assert.match(selectionIssue(project, [milestone, create]), /前置/);
@@ -50,4 +50,38 @@ test('skipping a confirmed revision updates the original task instead of creatin
   } });
   assert.equal(operations.length, 1);
   assert.equal(operations[0].UpdateWorkItemScope.work_item_id, item.id);
+});
+
+test('a focused review selects only the requested scope and cannot substitute unrelated changes', () => {
+  const scope = (work_item_id) => ({ UpdateWorkItemScope: { work_item_id } });
+  const operations = [scope('api'), scope('ui')];
+  const entries = reviewOperations(operations, 'ui');
+  assert.deepEqual(entries.map((entry) => entry.included), [true, false]);
+  assert.equal(entries[0].op, operations[1]);
+  assert.deepEqual(reviewOperations(operations).map((e) => e.op), operations);
+  assert.ok(reviewOperations(operations).every((e) => e.included));
+  assert.deepEqual(reviewOperations(operations, 'missing'), []);
+  assert.deepEqual(reviewOperations([...operations, scope('ui')], 'ui'), []);
+  assert.deepEqual(reviewOperations([{ MarkBlocked: { work_item_id: 'ui' } }], 'ui'), []);
+});
+
+test('submitting trims only the reviewed copy without eating spaces or blank lines while typing', () => {
+  for (const kind of ['CreateWorkItem', 'UpdateWorkItemScope']) {
+    const raw = { [kind]: { title: ' API ', target_outcome: ' 分页 ', acceptance_criteria: ['  a b ', '', '  ', ' 测试 ', ''] } };
+    const copy = structuredClone(raw);
+    const submitted = submittedOperation(raw);
+    assert.deepEqual(submitted[kind].acceptance_criteria, ['a b', '测试']);
+    assert.equal(submitted[kind].target_outcome, '分页');
+    assert.deepEqual(raw, copy);
+  }
+});
+
+test('blank titles and outcomes block application only on selected operations', () => {
+  const project = { work_items: [{ id: 'w' }], milestones: [] };
+  const check = (op) => selectionIssue(project, [op]);
+  assert.match(check({ UpdateWorkItemScope: { work_item_id: 'w', target_outcome: '  ' } }), /可验收目标/);
+  assert.match(check({ CreateWorkItem: { title: ' ' } }), /工单标题/);
+  assert.match(check({ CreateMilestone: { title: 'API', target_outcome: '' } }), /里程碑目标/);
+  assert.match(check({ CreateMilestone: { title: '' } }), /里程碑标题/);
+  assert.equal(selectionIssue(project, []), null);
 });

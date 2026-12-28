@@ -59,6 +59,11 @@ pub enum RoomCommand {
     RefreshUpstream {
         reply: Reply<()>,
     },
+    PublishSummary {
+        author: UserId,
+        request: veon_protocol::PublishSummaryRequest,
+        reply: Reply<RoomMessage>,
+    },
     CreateCheckpoint {
         request: CreateCheckpointRequest,
         reply: Reply<Checkpoint>,
@@ -96,6 +101,7 @@ pub enum RoomCommand {
     },
     ApproveDecisionDraft {
         approver_user_id: UserId,
+        request: veon_protocol::ApproveDecisionDraftRequest,
         decision_id: DecisionId,
         reply: Reply<DecisionRecord>,
     },
@@ -122,6 +128,7 @@ pub enum RoomCommand {
         reply: Reply<RoomSummary>,
     },
     ReportDecisionAck {
+        file_written: bool,
         payload: DecisionAckPayload,
         reply: Reply<DecisionRecord>,
     },
@@ -143,6 +150,8 @@ pub(super) struct AppendMessageInput {
     pub mentions: Vec<ParticipantId>,
     pub turn_run_id: Option<TurnRunId>,
     pub reply_to_seq: Option<i64>,
+    pub turn_input_seq: Option<i64>,
+    pub decision_id: Option<DecisionId>,
 }
 
 const MAX_ACTIVITY_LOG_ENTRIES: usize = 24;

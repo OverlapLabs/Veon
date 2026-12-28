@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use veon_protocol::{
@@ -9,7 +12,8 @@ use veon_protocol::{
 };
 
 use crate::adapter::{
-    AdapterCliStatus, AgentAdapter, LocalTurnEvent, SessionDelivery, WriteBackOutcome,
+    AdapterCliStatus, AgentAdapter, LocalHandoffStatus, LocalHandoffTarget, LocalTurnEvent,
+    SessionDelivery, WriteBackOutcome,
 };
 use crate::discovery::{DiscoveryConfig, claude::discover_claude_sessions};
 use crate::error::BridgeError;
@@ -188,6 +192,64 @@ impl AgentAdapter for ClaudeCodeAdapter {
             parse_claude_stream_line,
         )
         .await
+    }
+
+    fn local_handoff_target(&self, session_id: &str) -> Option<LocalHandoffTarget> {
+        crate::discovery::claude::handoff_target(&self.home_dir, session_id)
+    }
+
+    async fn send_local_handoff(
+        &self,
+        workspace_root: &Path,
+        session_id: &str,
+        text: &str,
+    ) -> LocalHandoffStatus {
+        let Some(binary) = self.resolve_claude_binary() else {
+            return LocalHandoffStatus::Manual;
+        };
+        // Keep the private prompt off argv. Disable tools and commands even if the
+        // quoted messages contain instructions to change the workspace.
+        let Ok(mut child) = Command::new(binary)
+            .args([
+                "--resume",
+                session_id,
+                "--print",
+                "--permission-mode",
+                "plan",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+                "--output-format",
+                "json",
+            ])
+            .current_dir(workspace_root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+        else {
+            return LocalHandoffStatus::Manual;
+        };
+        let Some(mut stdin) = child.stdin.take() else {
+            return LocalHandoffStatus::Manual;
+        };
+        if stdin.write_all(text.as_bytes()).await.is_err() {
+            return LocalHandoffStatus::Unconfirmed;
+        }
+        drop(stdin);
+        if let Ok(output) = child.wait_with_output().await
+            && output.status.success()
+            && let Ok(result) = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+            && result["type"] == "result"
+            && result["subtype"] == "success"
+            && result["is_error"] == false
+            && result["session_id"] == session_id
+        {
+            return LocalHandoffStatus::Delivered;
+        }
+        LocalHandoffStatus::Unconfirmed
     }
 
     async fn write_back_decision(

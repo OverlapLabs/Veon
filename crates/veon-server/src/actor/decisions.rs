@@ -1,168 +1,29 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use veon_protocol::{
     CheckpointKind, ConfirmDecisionRequest, DecisionAck, DecisionAckStatus, DecisionId,
-    DecisionRecord, DecisionStatus, DecisionStatusPayload, HandoffCreatedPayload, MessageId,
-    MessageKind, OrchestratorError, ParticipantKind, ParticipantStatus, RoomState,
-    UpsertDecisionDraftRequest, UserId, VerificationStatus, WsEvent,
+    DecisionRecord, DecisionStatus, DecisionStatusPayload, HandoffCreatedPayload, MessageKind,
+    OrchestratorError, ParticipantId, ParticipantKind, ParticipantSummary, RoomMessage, RoomState,
+    UserId, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
-use crate::actor::decision_lifecycle::{decision_sync_payload, default_decision_title};
+use crate::actor::decision_lifecycle::{decision_sync_payload, matches_assignment};
 use crate::actor::governance::check_confirm_authorization;
 use crate::actor::runtime::RoomActor;
 use crate::error::ServerError;
+use crate::repo::DecisionConfirmation;
 
 impl RoomActor {
-    pub(super) async fn on_create_decision(
-        &mut self,
-        author_user_id: UserId,
-        content: &str,
-        source_message_ids: &[MessageId],
-    ) -> Result<DecisionRecord, ServerError> {
-        let draft = self
-            .on_upsert_decision_draft(
-                author_user_id,
-                UpsertDecisionDraftRequest {
-                    title: default_decision_title(content),
-                    content: content.to_owned(),
-                    source_message_ids: source_message_ids.to_vec(),
-                    ..Default::default()
-                },
-            )
-            .await?;
-        self.on_confirm_decision(author_user_id, draft.id, ConfirmDecisionRequest::default())
-            .await
-    }
-
-    pub(super) async fn on_upsert_decision_draft(
-        &mut self,
-        author_user_id: UserId,
-        req: UpsertDecisionDraftRequest,
-    ) -> Result<DecisionRecord, ServerError> {
-        if self.engine.state() == RoomState::Archived {
-            return Err(OrchestratorError::RoomArchived.into());
-        }
-        if req.content.trim().is_empty() {
-            return Err(ServerError::InvalidPayload(
-                "decision content cannot be empty".to_owned(),
+    pub(super) fn require_finished_turns(&self) -> Result<(), ServerError> {
+        if !self.active_turns.is_empty() || self.engine.active_turn().is_some() {
+            return Err(ServerError::Conflict(
+                "Agent 仍在回答，请等发言结束或先保存草案。".to_owned(),
             ));
         }
 
-        let handoff = self.build_decision_handoff_context(&req.source_message_ids)?;
-        let decision_kind = req.decision_kind.unwrap_or_default();
-        let referenced_files = req.referenced_files.unwrap_or(handoff.referenced_files);
-        let required_approvers = self.merge_required_approvers(
-            decision_kind,
-            &referenced_files,
-            &req.required_approver_user_ids,
-        );
-        let version = self.resolve_decision_version(req.supersedes_decision_id)?;
-        let title = if req.title.trim().is_empty() {
-            default_decision_title(&req.content)
-        } else {
-            req.title.trim().to_owned()
-        };
-
-        let record = if let Some(existing_id) = req.decision_id {
-            let existing = self
-                .decisions
-                .iter_mut()
-                .find(|d| d.id == existing_id)
-                .ok_or_else(|| {
-                    ServerError::NotFound(format!("decision {existing_id} not found"))
-                })?;
-            if existing.status != DecisionStatus::Draft {
-                return Err(ServerError::InvalidPayload(
-                    "only draft decisions can be edited in place; start an amendment instead"
-                        .to_owned(),
-                ));
-            }
-            let mut next = existing.clone();
-            next.title = title;
-            next.content = req.content;
-            next.decision_kind = decision_kind;
-            next.source_message_ids = handoff.source_message_ids;
-            next.selected_proposals = handoff.selected_proposals;
-            next.discussion_summary = handoff.discussion_summary;
-            next.agent_conclusions = handoff.agent_conclusions;
-            next.referenced_files = referenced_files;
-            next.rejected_options = req.rejected_options;
-            next.agent_actions = req.agent_actions;
-            next.required_approver_user_ids = required_approvers;
-            next.ai_provenance = req.ai_provenance;
-            next.supersedes_decision_id = req.supersedes_decision_id;
-            next.version = version.max(next.version);
-            if !super::governance::same_review_terms(existing, &next) {
-                next.approved_by_user_ids.clear();
-            }
-            existing.clone_from(&next);
-            next
-        } else {
-            let created = DecisionRecord {
-                id: DecisionId::new(),
-                room_id: self.summary.id,
-                author_user_id,
-                title,
-                content: req.content,
-                decision_kind,
-                source_message_ids: handoff.source_message_ids,
-                selected_proposals: handoff.selected_proposals,
-                discussion_summary: handoff.discussion_summary,
-                agent_conclusions: handoff.agent_conclusions,
-                referenced_files,
-                version,
-                status: DecisionStatus::Draft,
-                rejected_options: req.rejected_options,
-                agent_actions: req.agent_actions,
-                source_checkpoint_id: self.latest_reset_checkpoint().map(|cp| cp.id),
-                evidence_refs: Vec::new(),
-                evidences: Vec::new(),
-                ai_provenance: req.ai_provenance,
-                supersedes_decision_id: req.supersedes_decision_id,
-                required_approver_user_ids: required_approvers,
-                approved_by_user_ids: vec![author_user_id],
-                confirmed_by_user_id: None,
-                confirmed_at: None,
-                emergency_override: false,
-                emergency_reason: None,
-                verification_status: VerificationStatus::Unknown,
-                created_at: Utc::now(),
-                acks: Vec::new(),
-            };
-            self.decisions.push(created.clone());
-            created
-        };
-
-        self.repo.save_decision(&record).await?;
-        self.emit(WsEvent::DecisionDraftUpdated(record.clone()));
-        Ok(record)
-    }
-
-    pub(super) async fn on_approve_decision_draft(
-        &mut self,
-        approver_user_id: UserId,
-        decision_id: DecisionId,
-    ) -> Result<DecisionRecord, ServerError> {
-        if self.engine.state() == RoomState::Archived {
-            return Err(OrchestratorError::RoomArchived.into());
-        }
-        let record = self
-            .decisions
-            .iter_mut()
-            .find(|d| d.id == decision_id)
-            .ok_or_else(|| ServerError::NotFound(format!("decision {decision_id} not found")))?;
-        if record.status != DecisionStatus::Draft {
-            return Err(ServerError::InvalidPayload(
-                "only draft decisions accept co-sign approvals".to_owned(),
-            ));
-        }
-        if !record.approved_by_user_ids.contains(&approver_user_id) {
-            record.approved_by_user_ids.push(approver_user_id);
-        }
-        let updated = record.clone();
-        self.repo.save_decision(&updated).await?;
-        self.emit(WsEvent::DecisionDraftUpdated(updated.clone()));
-        Ok(updated)
+        Ok(())
     }
 
     pub(super) async fn on_confirm_decision(
@@ -174,59 +35,49 @@ impl RoomActor {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
-        let existing = self
-            .decisions
-            .iter()
-            .find(|d| d.id == decision_id)
-            .cloned()
-            .ok_or_else(|| ServerError::NotFound(format!("decision {decision_id} not found")))?;
-        if existing.status != DecisionStatus::Draft {
-            return Err(ServerError::InvalidPayload(
-                "decision has already been confirmed or superseded".to_owned(),
-            ));
-        }
+        let mut confirmed = self
+            .reviewed_draft(decision_id, req.expected_revision)?
+            .clone();
         check_confirm_authorization(
             &self.summary,
             &self.participants,
-            &existing,
+            &confirmed,
             actor_user_id,
             &req,
         )?;
 
-        if let Some(old_id) = existing.supersedes_decision_id {
-            self.mark_decision_superseded(old_id).await?;
-        }
+        self.check_discussion_review(
+            req.discussion_review
+                .as_ref()
+                .or(confirmed.discussion_review.as_ref()),
+        )?;
+        self.require_finished_turns()?;
 
-        let cp_title = if existing.title.trim().is_empty() {
-            "Decision confirmed".to_owned()
+        // Reject the entire request before changing a baseline or sealing a round.
+        let requested = req.handoff_participant_ids.as_deref().unwrap_or_default();
+        let target_agents = self.handoff_targets(&confirmed, requested)?;
+        let previous = confirmed
+            .supersedes_decision_id
+            .map(|id| self.superseded_index(id))
+            .transpose()?;
+        let cp_title = if confirmed.title.trim().is_empty() {
+            "Decision confirmed"
         } else {
-            existing.title.clone()
+            &confirmed.title
         };
-        let checkpoint = self
-            .create_checkpoint(
-                CheckpointKind::Decision,
-                cp_title,
-                existing.content.trim().to_owned(),
-                existing.source_message_ids.clone(),
-            )
-            .await?;
+        let checkpoint = self.prepare_checkpoint(
+            CheckpointKind::Decision,
+            cp_title,
+            &confirmed.content,
+            confirmed.source_message_ids.clone(),
+            None,
+        )?;
 
         let now = Utc::now();
-        let target_agents: Vec<_> = self
-            .participants
-            .iter()
-            .filter(|p| {
-                p.kind == ParticipantKind::Agent
-                    && matches!(
-                        p.status,
-                        ParticipantStatus::Live | ParticipantStatus::Offline
-                    )
-            })
-            .cloned()
-            .collect();
-        let acks: Vec<_> = target_agents
+        confirmed.acks = target_agents
             .iter()
             .map(|agent| DecisionAck {
+                delivery: None,
                 participant_id: agent.id,
                 status: DecisionAckStatus::Pending,
                 detail: None,
@@ -234,60 +85,83 @@ impl RoomActor {
             })
             .collect();
 
-        let confirmed = {
-            let slot = self
-                .decisions
-                .iter_mut()
-                .find(|d| d.id == decision_id)
-                .ok_or_else(|| {
-                    ServerError::NotFound(format!("decision {decision_id} not found"))
-                })?;
-            slot.status = DecisionStatus::Confirmed;
-            slot.source_checkpoint_id = Some(checkpoint.id);
-            slot.confirmed_by_user_id = Some(actor_user_id);
-            slot.confirmed_at = Some(now);
-            slot.emergency_override = req.emergency_override;
-            slot.emergency_reason = req.emergency_reason.map(|s| s.trim().to_owned());
-            if !slot.approved_by_user_ids.contains(&actor_user_id) {
-                slot.approved_by_user_ids.push(actor_user_id);
-            }
-            slot.acks = acks;
-            slot.clone()
-        };
-        self.repo.save_decision(&confirmed).await?;
-        self.broadcast_confirmed_decision(actor_user_id, &confirmed, &target_agents)
+        confirmed.status = DecisionStatus::Confirmed;
+        confirmed.discussion_review = None;
+        confirmed.source_checkpoint_id = Some(checkpoint.id);
+        confirmed.confirmed_by_user_id = Some(actor_user_id);
+        confirmed.confirmed_at = Some(now);
+        confirmed.emergency_override = req.emergency_override;
+        confirmed.emergency_reason = req.emergency_reason.map(|s| s.trim().to_owned());
+        if !confirmed.approved_by_user_ids.contains(&actor_user_id) {
+            confirmed.approved_by_user_ids.push(actor_user_id);
+        }
+        let message = self.confirmation_message(actor_user_id, &confirmed);
+        self.repo
+            .confirm_decision(DecisionConfirmation {
+                decision: &confirmed,
+                checkpoint: &checkpoint,
+                message: &message,
+            })
             .await?;
+
+        if let Some(index) = previous {
+            self.decisions[index].status = DecisionStatus::Superseded;
+            self.emit(WsEvent::DecisionSuperseded(DecisionStatusPayload {
+                decision_id: self.decisions[index].id,
+                status: DecisionStatus::Superseded,
+            }));
+            self.emit(WsEvent::DecisionUpdated(self.decisions[index].clone()));
+        }
+        if let Some(draft) = self.decisions.iter_mut().find(|d| d.id == decision_id) {
+            draft.clone_from(&confirmed);
+        }
+        self.publish_checkpoint(&checkpoint);
+        self.publish_message(&message);
+        self.broadcast_confirmed_decision(&confirmed, &target_agents);
         Ok(confirmed)
     }
 
-    async fn mark_decision_superseded(&mut self, old_id: DecisionId) -> Result<(), ServerError> {
-        let Some(old) = self.decisions.iter_mut().find(|d| d.id == old_id) else {
+    fn handoff_targets(
+        &self,
+        draft: &DecisionRecord,
+        requested: &[ParticipantId],
+    ) -> Result<Vec<ParticipantSummary>, ServerError> {
+        let mut seen = HashSet::new();
+        let mut targets = Vec::new();
+        for &id in requested.iter().filter(|&&id| seen.insert(id)) {
+            let Some(agent) = self
+                .participants
+                .iter()
+                .find(|p| p.id == id && matches_assignment(draft, p))
+            else {
+                return Err(ServerError::InvalidPayload(format!(
+                    "handoff target {id} requires a matching room agent and assignment owner"
+                )));
+            };
+            targets.push(agent.clone());
+        }
+        Ok(targets)
+    }
+
+    fn superseded_index(&self, old_id: DecisionId) -> Result<usize, ServerError> {
+        let Some(index) = self.decisions.iter().position(|d| d.id == old_id) else {
             return Err(ServerError::NotFound(format!(
                 "superseded decision {old_id} not found"
             )));
         };
-        if !old.status.is_effective_baseline() {
+        if !self.decisions[index].status.is_effective_baseline() {
             return Err(ServerError::InvalidPayload(
                 "amend the latest confirmed version of the decision".to_owned(),
             ));
         }
-        old.status = DecisionStatus::Superseded;
-        let snapshot = old.clone();
-        self.repo.save_decision(&snapshot).await?;
-        self.emit(WsEvent::DecisionSuperseded(DecisionStatusPayload {
-            decision_id: snapshot.id,
-            status: DecisionStatus::Superseded,
-        }));
-        self.emit(WsEvent::DecisionUpdated(snapshot));
-        Ok(())
+        Ok(index)
     }
 
-    async fn broadcast_confirmed_decision(
-        &mut self,
+    fn confirmation_message(
+        &self,
         actor_user_id: UserId,
         confirmed: &DecisionRecord,
-        target_agents: &[veon_protocol::ParticipantSummary],
-    ) -> Result<(), ServerError> {
+    ) -> RoomMessage {
         let author_participant = self
             .participants
             .iter()
@@ -302,7 +176,7 @@ impl RoomActor {
         } else {
             confirmed.content.clone()
         };
-        self.append_message(AppendMessageInput {
+        self.prepare_message(AppendMessageInput {
             sender_participant_id: author_participant,
             kind: MessageKind::Decision,
             content: message_content,
@@ -311,14 +185,25 @@ impl RoomActor {
             mentions: Vec::new(),
             turn_run_id: None,
             reply_to_seq: None,
+            turn_input_seq: None,
+            decision_id: Some(confirmed.id),
         })
-        .await?;
+    }
+
+    fn broadcast_confirmed_decision(
+        &self,
+        confirmed: &DecisionRecord,
+        target_agents: &[ParticipantSummary],
+    ) {
         self.emit(WsEvent::DecisionConfirmed(DecisionStatusPayload {
             decision_id: confirmed.id,
             status: confirmed.status,
         }));
         self.emit(WsEvent::DecisionUpdated(confirmed.clone()));
 
+        if target_agents.is_empty() {
+            return;
+        }
         let active_decisions = self.active_decision_baseline();
         for agent in target_agents {
             self.emit(WsEvent::HandoffCreated(HandoffCreatedPayload {
@@ -331,6 +216,5 @@ impl RoomActor {
                 &active_decisions,
             )));
         }
-        Ok(())
     }
 }

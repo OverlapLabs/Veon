@@ -1,250 +1,158 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { X } from 'lucide-react';
-import type { Project, RoomMode } from '../types/protocol';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import type { CreateRoomRequest, Project } from '../types/protocol';
+import { roomEntryError, type CreationRetry } from '../utils/roomEntry';
+import { useEditorDialog } from './useEditorDialog';
 
 interface CreateJoinRoomModalProps {
+  suspended: boolean;
   initialTab: 'create' | 'join';
   projects?: Project[];
-  onCreate: (
-    title: string,
-    mode: RoomMode,
-    defaultTurnLimit: number,
-    projectId?: string | null,
-  ) => Promise<void>;
-  onJoin: (inviteToken: string, displayName?: string) => Promise<void>;
+  onCreate: (request: CreateRoomRequest, retry?: CreationRetry) => Promise<CreationRetry | null>;
+  onReload: () => void;
+  onJoin: (inviteToken: string) => Promise<void>;
   onClose: () => void;
 }
 
-const DEFAULT_TURN_LIMIT = 2;
-const MIN_TURN_LIMIT = 1;
-const MAX_TURN_LIMIT = 10;
-
-function clampTurnLimit(raw: string): number {
-  const parsed = Number.parseInt(raw.trim(), 10);
-  if (Number.isNaN(parsed)) return DEFAULT_TURN_LIMIT;
-  return Math.max(MIN_TURN_LIMIT, Math.min(MAX_TURN_LIMIT, parsed));
-}
-
 export function CreateJoinRoomModal({
-  initialTab,
-  projects = [],
-  onCreate,
-  onJoin,
-  onClose,
+  initialTab, projects = [], onCreate, onJoin, onReload, onClose, suspended,
 }: CreateJoinRoomModalProps) {
-  const [tab, setTab] = useState<'create' | 'join'>(initialTab);
+  const dialog = useEditorDialog(suspended);
+  const entry = useRef<HTMLInputElement>(null);
+  const [tab, setTab] = useState(initialTab);
   const [title, setTitle] = useState('');
-  const [mode, setMode] = useState<RoomMode>('standalone');
   const [projectId, setProjectId] = useState('');
-  const [turnLimitInput, setTurnLimitInput] = useState(String(DEFAULT_TURN_LIMIT));
+  const [limit, setLimit] = useState(2);
+  const [options, setOptions] = useState(false);
   const [inviteToken, setInviteToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [retries, setRetries] = useState<Record<string, CreationRetry>>({});
+  const creating = tab === 'create';
+  const formKey = JSON.stringify([title.trim(), projectId, limit]);
+  const retry = creating ? retries[formKey] : undefined;
+  const checking = retry?.status === 'unknown';
+  const project = projects.find((p) => p.id === projectId);
+  const missing = creating && !!projectId && !project;
+  const canSubmit = !submitting && (!missing || checking) && !!(creating ? title : inviteToken).trim();
+  const action = !creating ? '加入' : checking ? '核对创建结果' : retry ? '重试创建' : '创建';
 
-  const handleTurnLimitChange = (raw: string) => {
-    if (raw === '') {
-      setTurnLimitInput('');
-      return;
-    }
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isNaN(parsed)) return;
-    if (parsed > MAX_TURN_LIMIT) {
-      setTurnLimitInput(String(MAX_TURN_LIMIT));
-      return;
-    }
-    if (parsed < 0) {
-      setTurnLimitInput(String(MIN_TURN_LIMIT));
-      return;
-    }
-    setTurnLimitInput(String(parsed));
-  };
+  function cancel() {
+    if (submitting) return;
+    if (Object.keys(retries).length) onReload();
+    onClose();
+  }
 
-  const handleTurnLimitBlur = () => {
-    setTurnLimitInput(String(clampTurnLimit(turnLimitInput)));
-  };
+  useEffect(() => { entry.current?.focus(); }, [tab, suspended]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing) {
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
-  const handleSubmit = async (e: FormEvent) => {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!canSubmit) return;
     setSubmitting(true);
-    setError(null);
+    setError('');
     try {
-      if (tab === 'create') {
-        if (!title.trim()) {
-          setError('请输入群聊名称');
+      if (creating) {
+        const next = await onCreate({
+          title: title.trim(), mode: 'standalone', default_turn_limit: limit, project_id: projectId || undefined,
+        }, retry);
+        if (next) {
+          setRetries((prev) => ({ ...prev, [formKey]: next }));
+          setSubmitting(false);
           return;
         }
-        const resolvedTurnLimit = clampTurnLimit(turnLimitInput);
-        setTurnLimitInput(String(resolvedTurnLimit));
-        await onCreate(title.trim(), mode, resolvedTurnLimit, projectId || null);
       } else {
-        if (!inviteToken.trim()) {
-          setError('请粘贴队友分享的邀请码');
-          return;
-        }
         await onJoin(inviteToken.trim());
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
+      setError(roomEntryError(tab, err));
       setSubmitting(false);
     }
-  };
+  }
 
+  if (suspended) return null;
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <form
-        className="modal-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label={tab === 'create' ? '新建群聊' : '邀请码加入'}
-        noValidate
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={handleSubmit}
-      >
+    <dialog ref={dialog} className="discussion-dialog room-entry-dialog" aria-label={creating ? '新建群聊' : '邀请码加入'}
+      onCancel={(e) => { e.preventDefault(); cancel(); }}>
+      <form className="modal-card" onSubmit={handleSubmit} aria-busy={submitting}>
         <div className="modal-head">
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button
-              type="button"
-              className={`tab-pill${tab === 'create' ? ' active' : ''}`}
-              onClick={() => {
-                setTab('create');
-                setError(null);
-              }}
-            >
-              新建群聊
-            </button>
-            <button
-              type="button"
-              className={`tab-pill${tab === 'join' ? ' active' : ''}`}
-              onClick={() => {
-                setTab('join');
-                setError(null);
-              }}
-            >
-              邀请码加入
-            </button>
+          <div className="room-entry-tabs">
+            {(['create', 'join'] as const).map((value) => (
+              <button key={value} type="button" className={`tab-pill${tab === value ? ' active' : ''}`}
+                aria-pressed={tab === value} disabled={submitting}
+                onClick={() => { setTab(value); setError(''); }}>
+                {value === 'create' ? '新建群聊' : '邀请码加入'}
+              </button>
+            ))}
           </div>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onClose}
-            aria-label="关闭"
-            title="关闭 (Esc)"
-          >
+          <button type="button" className="icon-btn" onClick={cancel} disabled={submitting}
+            aria-label="关闭" title="关闭 (Esc)">
             <X size={18} />
           </button>
         </div>
 
         <div className="modal-body">
-          {tab === 'create' ? (
+          {creating ? (
             <>
               <div className="field">
                 <label htmlFor="roomTitle">群名称</label>
-                <input
-                  id="roomTitle"
-                  className="input"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="输入群名称"
-                  autoFocus
-                  required
-                />
+                <input ref={entry} id="roomTitle" className="input" value={title} disabled={submitting}
+                  onChange={(e) => { setTitle(e.target.value); setError(''); }} placeholder="例如，分页接口讨论" required />
               </div>
-              <div className="field-row">
+              <button type="button" className="room-options-toggle" aria-expanded={options}
+                aria-controls="room-options" disabled={submitting} onClick={() => setOptions(!options)}>
+                {options ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                更多设置
+                <span title={project?.name}>{missing ? '项目不可用' : project?.name ?? '独立快速群'} · {limit} 轮</span>
+              </button>
+              <div id="room-options" hidden={!options}>
+                {(projects.length > 0 || missing) && (
+                  <div className="field">
+                    <label htmlFor="roomProject">关联项目（可选）</label>
+                    <select id="roomProject" className="select" value={projectId} disabled={submitting}
+                      onChange={(e) => { setProjectId(e.target.value); setError(''); }}>
+                      <option value="">暂不关联</option>
+                      {missing && <option value={projectId} disabled>项目不可用</option>}
+                      {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                    <span className="field-hint">
+                      {project ? '项目成员可见已确认的结论和否决理由，原讨论保留在群内。'
+                        : '可稍后关联项目。需要任务群时，在工单内创建或关联。'}
+                    </span>
+                  </div>
+                )}
                 <div className="field">
-                  <label htmlFor="roomMode">类型</label>
-                  <select
-                    id="roomMode"
-                    className="select"
-                    value={mode}
-                    onChange={(e) => setMode(e.target.value as RoomMode)}
-                  >
-                    <option value="standalone">快速任务群</option>
-                    <option value="work_item">工单任务群</option>
+                  <label htmlFor="turnLimit">Agent 连续发言上限</label>
+                  <select id="turnLimit" className="select" value={limit} disabled={submitting}
+                    onChange={(e) => setLimit(Number(e.target.value))}>
+                    {Array.from({ length: 10 }, (_, i) => <option value={i + 1} key={i}>{i + 1} 轮</option>)}
                   </select>
-                  <span className="field-hint">
-                    默认创建独立快速任务群，聊出决策后可随时关联到项目与工单
-                  </span>
-                </div>
-                <div className="field">
-                  <label htmlFor="turnLimit">连续发言上限</label>
-                  <input
-                    id="turnLimit"
-                    type="number"
-                    min={MIN_TURN_LIMIT}
-                    max={MAX_TURN_LIMIT}
-                    className="input"
-                    value={turnLimitInput}
-                    onChange={(e) => handleTurnLimitChange(e.target.value)}
-                    onBlur={handleTurnLimitBlur}
-                  />
-                  <span className="field-hint">
-                    1–10 轮，控制 Agent 连续自动对话轮数，避免无限循环
-                  </span>
                 </div>
               </div>
-              {projects.length > 0 && (
-                <div className="field">
-                  <label htmlFor="roomProject">关联项目（可选）</label>
-                  <select
-                    id="roomProject"
-                    className="select"
-                    value={projectId}
-                    onChange={(e) => setProjectId(e.target.value)}
-                  >
-                    <option value="">暂不关联项目（独立快速群）</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="field-hint">
-                    保持自底向上：默认直接开始讨论，也可立即归属到现有项目下
-                  </span>
-                </div>
-              )}
             </>
           ) : (
-            <>
-              <div className="field">
-                <label htmlFor="inviteToken">邀请码</label>
-                <input
-                  id="inviteToken"
-                  className="input"
-                  value={inviteToken}
-                  onChange={(e) => setInviteToken(e.target.value)}
-                  placeholder="inv_..."
-                  autoFocus
-                  required
-                />
-              </div>
-            </>
+            <div className="field">
+              <label htmlFor="inviteToken">邀请码</label>
+              <input ref={entry} id="inviteToken" className="input" value={inviteToken} disabled={submitting}
+                autoComplete="off" spellCheck={false} required placeholder="粘贴队友分享的邀请码"
+                onChange={(e) => { setInviteToken(e.target.value); setError(''); }} />
+            </div>
           )}
-
-          {error && <div className="connect-error">{error}</div>}
+          {checking ? <div role="alert">暂时无法确认创建结果。可再次核对，或返回群聊列表查看。</div>
+            : missing ? <div role="alert">项目已不可用，请在更多设置中重新选择。</div>
+            : error ? <div role="alert">{error}</div>
+            : retry && <div role="status">还没查到这个群。重试不会重复建群。</div>}
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            取消
+          <button type="button" className="btn btn-ghost" onClick={cancel} disabled={submitting}>
+            {checking ? '查看群聊列表' : '取消'}
           </button>
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? '处理中...' : tab === 'create' ? '创建' : '加入'}
+          <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
+            {submitting ? (checking ? '核对中…' : '处理中…') : action}
           </button>
         </div>
       </form>
-    </div>
+    </dialog>
   );
 }

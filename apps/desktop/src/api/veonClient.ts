@@ -1,11 +1,15 @@
+import { browserDecisionDraft } from '../utils/browserDecisionDraft';
+import { httpErrorMessage } from './httpErrorMessage';
+import { discussionSummary } from '../utils/discussionSummary';
 import { browserRoadmapPatch } from '../utils/roadmapPatch';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AdapterCliStatus,
   AdapterKind,
-  AddEvidenceRequest,
+  AddWorkItemEvidenceRequest,
   AmendDecisionRequest,
+  ApproveDecisionDraftRequest,
   ApplyRoadmapPatchRequest,
   BridgeConnectionStatus,
   Checkpoint,
@@ -16,6 +20,7 @@ import type {
   ContextPacketDraft,
   ContextStalenessReport,
   CreateCheckpointRequest,
+  CreateInviteRequest,
   CreateMilestoneRequest,
   CreateProjectRequest,
   CreateRoomRequest,
@@ -37,12 +42,16 @@ import type {
   ProjectListResponse,
   ProjectResponse,
   PublishContextRequest,
+  PublishSummaryRequest,
+  RoomMessage,
   ReportHandoffAckRequest,
   RoadmapSynthesisInput,
+  RoomCreationId,
   RoomInvite,
   RoomListResponse,
   RoomSnapshotPayload,
   RoomSummary,
+  RoomUnlinkReview,
   SynthesizedCheckpoint,
   SynthesizedDecisionDraft,
   SynthesizedRoadmapPatch,
@@ -56,6 +65,13 @@ import type {
   WsEnvelope,
   WsEvent,
 } from '../types/protocol';
+
+function unlinkQuery(review?: RoomUnlinkReview) {
+  if (!review?.expected_room_id) return '';
+  const query = new URLSearchParams({ expected_room_id: review.expected_room_id });
+  if (review.expected_work_item_id) query.set('expected_work_item_id', review.expected_work_item_id);
+  return '?' + query;
+}
 
 declare global {
   interface Window {
@@ -117,14 +133,7 @@ async function browserFetch<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const text = await res.text();
-  if (!res.ok) {
-    try {
-      const parsed = JSON.parse(text) as { message?: string };
-      throw new Error(parsed.message ?? `HTTP ${res.status}`);
-    } catch {
-      throw new Error(text || `HTTP ${res.status}`);
-    }
-  }
+  if (!res.ok) throw Object.assign(new Error(httpErrorMessage(res.status, text)), { status: res.status });
   return JSON.parse(text) as T;
 }
 
@@ -160,6 +169,7 @@ export const veonClient = {
       let settled = false;
 
       ws.onopen = () => {
+        if (browserState.ws !== ws) return;
         sendBrowserEvent({
           type: 'hello',
           payload: {
@@ -173,6 +183,7 @@ export const veonClient = {
       };
 
       ws.onmessage = (ev) => {
+        if (browserState.ws !== ws) return;
         try {
           const envelope = JSON.parse(String(ev.data)) as WsEnvelope;
           if (envelope.type === 'hello_ack') {
@@ -201,12 +212,16 @@ export const veonClient = {
       ws.onerror = () => {
         if (!settled) {
           settled = true;
-          emitBrowserStatus({ state: 'disconnected' });
+          if (browserState.ws === ws) emitBrowserStatus({ state: 'disconnected' });
           reject(new Error('无法连接到 Veon Server WebSocket'));
         }
       };
 
       ws.onclose = () => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('连接已中断，请重新连接'));
+        }
         if (browserState.ws === ws) {
           emitBrowserStatus({ state: 'disconnected' });
         }
@@ -222,6 +237,8 @@ export const veonClient = {
       browserState.ws.close();
       browserState.ws = null;
     }
+    browserState.token = '';
+    browserState.serverUrl = '';
     emitBrowserStatus({ state: 'disconnected' });
   },
 
@@ -276,6 +293,13 @@ export const veonClient = {
     });
   },
 
+  async getCreatedRoom(creationId: RoomCreationId): Promise<RoomSnapshotPayload | null> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSnapshotPayload | null>('get_created_room', { creationId });
+    }
+    return browserFetch<RoomSnapshotPayload | null>(`/api/v1/rooms/creations/${creationId}`, { cache: 'no-store' });
+  },
+
   async getRoomSnapshot(roomId: string): Promise<RoomSnapshotPayload> {
     if (isTauriRuntime()) {
       return invoke<RoomSnapshotPayload>('get_room_snapshot', { roomId });
@@ -297,13 +321,15 @@ export const veonClient = {
     return browserFetch<RoomSummary>(`/api/v1/rooms/${roomId}/unarchive`, { method: 'POST' });
   },
 
-  async createInvite(roomId: string, ttlSeconds?: number): Promise<RoomInvite> {
+  async createInvite(roomId: string, request: CreateInviteRequest): Promise<RoomInvite> {
     if (isTauriRuntime()) {
-      return invoke<RoomInvite>('create_invite', { roomId, ttlSeconds: ttlSeconds ?? null });
+      return invoke<RoomInvite>('create_invite', {
+        roomId, ttlSeconds: request.ttl_seconds ?? null, reuseActive: request.reuse_active ?? false,
+      });
     }
     return browserFetch<RoomInvite>(`/api/v1/rooms/${roomId}/invites`, {
       method: 'POST',
-      body: JSON.stringify({ ttl_seconds: ttlSeconds ?? null }),
+      body: JSON.stringify(request),
     });
   },
 
@@ -447,11 +473,11 @@ export const veonClient = {
     });
   },
 
-  async unlinkProjectRoom(projectId: string, roomId: string): Promise<RoomSnapshotPayload> {
+  async unlinkProjectRoom(projectId: string, roomId: string, review?: RoomUnlinkReview): Promise<RoomSnapshotPayload> {
     if (isTauriRuntime()) {
-      return invoke<RoomSnapshotPayload>('unlink_project_room', { projectId, roomId });
+      return invoke<RoomSnapshotPayload>('unlink_project_room', { projectId, roomId, review });
     }
-    return browserFetch<RoomSnapshotPayload>(`/api/v1/projects/${projectId}/rooms/${roomId}`, {
+    return browserFetch<RoomSnapshotPayload>(`/api/v1/projects/${projectId}/rooms/${roomId}${unlinkQuery(review)}`, {
       method: 'DELETE',
     });
   },
@@ -477,12 +503,12 @@ export const veonClient = {
     );
   },
 
-  async unlinkWorkItemRoom(projectId: string, workItemId: string): Promise<ProjectResponse> {
+  async unlinkWorkItemRoom(projectId: string, workItemId: string, review?: RoomUnlinkReview): Promise<ProjectResponse> {
     if (isTauriRuntime()) {
-      return invoke<ProjectResponse>('unlink_work_item_room', { projectId, workItemId });
+      return invoke<ProjectResponse>('unlink_work_item_room', { projectId, workItemId, review });
     }
     return browserFetch<ProjectResponse>(
-      `/api/v1/projects/${projectId}/work-items/${workItemId}/room`,
+      `/api/v1/projects/${projectId}/work-items/${workItemId}/room${unlinkQuery(review)}`,
       { method: 'DELETE' },
     );
   },
@@ -500,7 +526,7 @@ export const veonClient = {
   async addWorkItemEvidence(
     projectId: string,
     workItemId: string,
-    request: AddEvidenceRequest,
+    request: AddWorkItemEvidenceRequest,
   ): Promise<ProjectResponse> {
     if (isTauriRuntime()) {
       return invoke<ProjectResponse>('add_work_item_evidence', {
@@ -526,6 +552,13 @@ export const veonClient = {
       `/api/v1/projects/${projectId}/patches/${patchId}/rollback`,
       { method: 'POST' },
     );
+  },
+
+  async publishSummary(roomId: string, request: PublishSummaryRequest): Promise<RoomMessage> {
+    if (isTauriRuntime()) return invoke('publish_summary', { roomId, request });
+    return browserFetch<RoomMessage>(`/api/v1/rooms/${roomId}/summaries`, {
+      method: 'POST', body: JSON.stringify(request),
+    });
   },
 
   async createCheckpoint(roomId: string, request: CreateCheckpointRequest): Promise<Checkpoint> {
@@ -560,12 +593,17 @@ export const veonClient = {
     });
   },
 
-  async approveDecisionDraft(roomId: string, decisionId: string): Promise<DecisionRecord> {
+  async approveDecisionDraft(
+    roomId: string,
+    decisionId: string,
+    request: ApproveDecisionDraftRequest,
+  ): Promise<DecisionRecord> {
     if (isTauriRuntime()) {
-      return invoke<DecisionRecord>('approve_decision_draft', { roomId, decisionId });
+      return invoke<DecisionRecord>('approve_decision_draft', { roomId, decisionId, request });
     }
     return browserFetch<DecisionRecord>(`/api/v1/rooms/${roomId}/decisions/${decisionId}/approve`, {
       method: 'POST',
+      body: JSON.stringify(request),
     });
   },
 
@@ -711,41 +749,7 @@ export const veonClient = {
         input,
       });
     }
-    const relevant =
-      input.anchor_message_ids && input.anchor_message_ids.length > 0
-        ? input.messages.filter((m) => input.anchor_message_ids?.includes(m.id))
-        : input.messages.filter((m) => m.kind === 'chat' && m.content.trim());
-    const last = relevant[relevant.length - 1];
-    const files = Array.from(
-      new Set([
-        ...relevant.flatMap((m) => m.referenced_files ?? []),
-        ...input.contexts.flatMap((c) => c.files ?? []),
-      ]),
-    ).slice(0, 24);
-    const title = (last?.content.split('\n')[0] ?? `${input.room_title} 决策结论`).slice(0, 64);
-    const content =
-      relevant
-        .slice(-3)
-        .map((m) => m.content.trim())
-        .join('\n') || '待补充核心结论';
-    return {
-      title,
-      content,
-      decision_kind: 'implementation',
-      source_message_ids: relevant.map((m) => m.id),
-      referenced_files: files,
-      rejected_options: [],
-      agent_actions: [],
-      ai_provenance: {
-        synthesizer: 'local_runner',
-        source_checkpoint_id: input.source_checkpoint_id,
-        source_message_ids: relevant.map((m) => m.id),
-        evidence_refs: files.slice(0, 8),
-        inferred_fields: ['decision_kind', 'rejected_options'],
-        confidence: 0.72,
-        diff_summary: `从 ${relevant.length} 条消息提炼决策草案`,
-      },
-    };
+    return browserDecisionDraft(input);
   },
 
   async synthesizeCheckpointSummary(
@@ -760,27 +764,7 @@ export const veonClient = {
         input,
       });
     }
-    const chat = input.messages.filter((m) => m.kind === 'chat' && m.content.trim());
-    const summary =
-      chat
-        .slice(-5)
-        .map((m) => `- ${m.content.split('\n')[0].slice(0, 140)}`)
-        .join('\n') || '手动阶段检查点摘要';
-    return {
-      kind: input.kind,
-      title: '阶段讨论摘要检查点',
-      summary,
-      source_message_ids: chat.map((m) => m.id),
-      ai_provenance: {
-        synthesizer: 'local_runner',
-        source_checkpoint_id: input.source_checkpoint_id,
-        source_message_ids: chat.map((m) => m.id),
-        evidence_refs: [],
-        inferred_fields: ['title'],
-        confidence: 0.7,
-        diff_summary: `压缩 ${chat.length} 条消息为阶段摘要`,
-      },
-    };
+    return discussionSummary(input);
   },
 
   async synthesizeRoadmapPatch(
@@ -810,6 +794,24 @@ export const veonClient = {
       return invoke('unsubscribe_room', { roomId });
     }
     sendBrowserEvent({ type: 'room_unsubscribe', payload: { room_id: roomId } });
+  },
+
+  async localHandoffReceipt(
+    preview: import('../utils/takeaway').HandoffPreview,
+  ): Promise<import('../utils/takeaway').LocalReceipt | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke('local_handoff_receipt', { preview });
+  },
+
+  async sendLocalHandoff(
+    preview: import('../utils/takeaway').HandoffPreview,
+    requestId: string,
+    replaces?: import('../utils/takeaway').LocalReceipt,
+    decisionGuard?: import('../utils/takeaway').DecisionGuard,
+  ): Promise<import('../utils/takeaway').LocalDelivery> {
+    // Never route a personal prompt through the browser's HTTP/WebSocket fallback.
+    if (!isTauriRuntime()) return 'manual';
+    return invoke('send_local_handoff', { preview, requestId, replaces, decisionGuard });
   },
 
   async sendMessage(

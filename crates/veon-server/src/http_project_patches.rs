@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use chrono::Utc;
 use veon_protocol::{
-    AddEvidenceRequest, ApplyRoadmapPatchRequest, DecisionId, EvidenceId, EvidenceRecord,
+    AddWorkItemEvidenceRequest, ApplyRoadmapPatchRequest, DecisionId, EvidenceId, EvidenceRecord,
     ProjectId, ProjectResponse, ProjectSnapshot, RoadmapPatch, RoadmapPatchId, RoadmapPatchOp,
     VerificationStatus, WorkItemId, WorkItemStatus,
 };
@@ -26,7 +26,7 @@ pub(crate) async fn add_work_item_evidence(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((project_id, work_item_id)): Path<(ProjectId, WorkItemId)>,
-    Json(req): Json<AddEvidenceRequest>,
+    Json(request): Json<AddWorkItemEvidenceRequest>,
 ) -> Result<Json<ProjectResponse>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let mut snapshot = crate::project_access::load_project(
@@ -36,6 +36,7 @@ pub(crate) async fn add_work_item_evidence(
         crate::project_access::Access::Contribute,
     )
     .await?;
+    let req = request.evidence;
     let kind = req.kind.trim();
     if kind.eq_ignore_ascii_case(HUMAN_SIGNOFF) {
         return Err(invalid_patch(
@@ -59,6 +60,8 @@ pub(crate) async fn add_work_item_evidence(
     };
     let prerequisites = Prerequisites::new(&snapshot.work_items);
     let item = find_work_item(&mut snapshot, work_item_id)?;
+    crate::work_item_verification::check_review(item, request.expected_work_item.as_ref())?;
+    crate::work_item_verification::require_open(item)?;
     if evidence.verification_status == VerificationStatus::Verified {
         prerequisites.require(item)?;
     }
@@ -283,12 +286,7 @@ fn apply_operation(
             reason,
         } => {
             let item = find_work_item(snapshot, *work_item_id)?;
-            crate::project_lifecycle::set_blocked_reason(
-                item,
-                Some(WorkItemStatus::Blocked),
-                Some(reason.clone()),
-            )?;
-            item.status = WorkItemStatus::Blocked;
+            crate::project_lifecycle::mark_blocked_from_patch(item, reason)?;
         }
         RoadmapPatchOp::CloseOrCancelWorkItem {
             work_item_id,

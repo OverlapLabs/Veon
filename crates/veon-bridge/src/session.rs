@@ -34,6 +34,9 @@ pub struct DiscoveredSession {
     pub capability_mode: AdapterCapabilityMode,
     pub surface: SessionSurface,
     pub session_id: String,
+    /// Name shown in the original client, distinct from its initial prompt or preview.
+    #[serde(default)]
+    pub name: Option<String>,
     pub title: String,
     pub preview: String,
     pub workspace_path: Option<PathBuf>,

@@ -1,9 +1,10 @@
 import { ProjectSettings } from './ProjectSettings';
 import { projectAccess, projectRoles, projectStatuses, localDay } from '../utils/projectAccess';
 import { projectQueue } from '../utils/projectQueue';
+import { newestProject } from '../utils/projectList';
 import { NextActions, WorkQueue } from './ProjectQueue';
 import { DecisionProgress } from './DecisionProgress';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -22,21 +23,37 @@ import {
 } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
 import type {
-  AddEvidenceRequest,
   CreateWorkItemRequest,
   DecisionRecord,
   Project,
   ProjectSnapshot,
+  RoomLinkReview,
   RoomSnapshotPayload,
   RoomSummary,
+  RoomUnlinkReview,
   UpdateWorkItemRequest,
 } from '../types/protocol';
 import { progressPercent, workItemProgress, type ProgressCounts } from '../utils/workItemProgress';
 import { RoadmapPatchModal } from './RoadmapPatchModal';
-import { WORK_ITEM_STATUS_LABEL, WorkItemCard } from './WorkItemCard';
+import { WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
+import { WorkItemCard } from './WorkItemCard';
+import { useRoomLinkReview } from './RoomLinkDialog';
+import { roomUnlinkReview } from '../utils/roomLinkReview';
+import { resolveTaskRoom } from '../utils/taskRoom';
+import {
+  hasNewWorkEvidence, type WorkEvidenceDraft, type WorkEvidenceRequest, type WorkEvidenceResult,
+} from '../utils/workItemVerification';
 
 const views = { overview: '概览', roadmap: '路线图', work: '工单', decisions: '决策', rooms: '群聊' };
 type View = keyof typeof views;
+
+function connectionError(error: unknown) {
+  return /failed to fetch|networkerror|load failed|request failed:|failed to read server response|HTTP 5\d\d/i.test(String(error));
+}
+
+function linkError(error: unknown) {
+  return connectionError(error) ? '请检查连接，刷新后重试。' : error instanceof Error ? error.message : String(error);
+}
 
 interface ProjectsViewProps {
   currentUserId: string;
@@ -50,10 +67,10 @@ interface ProjectsViewProps {
   onProjectCreated: (project: Project) => void;
   onRoomSnapshot: (snapshot: RoomSnapshotPayload) => void;
   onRefreshRooms: () => Promise<RoomSummary[]>;
-  onLinkProjectRoom: (projectId: string, roomId: string) => Promise<RoomSnapshotPayload>;
-  onUnlinkProjectRoom: (projectId: string, roomId: string) => Promise<RoomSnapshotPayload>;
+  onLinkProjectRoom: (projectId: string, roomId: string, expected: RoomLinkReview) => Promise<RoomSnapshotPayload>;
+  onUnlinkProjectRoom: (projectId: string, roomId: string, expected: RoomUnlinkReview) => Promise<RoomSnapshotPayload>;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
-  onOpenRoom: (roomId: string) => void;
+  onOpenRoom: (roomId: string, initial?: RoomSnapshotPayload) => void;
 }
 
 export function ProjectsView({
@@ -73,7 +90,8 @@ export function ProjectsView({
   onToast,
   onOpenRoom,
 }: ProjectsViewProps) {
-  const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
+  const [loaded, setSnapshot] = useState<ProjectSnapshot | null>(null);
+  const snapshot = loaded?.project.id === selectedProjectId ? loaded : null;
   const [settings, setSettings] = useState(false);
   const access = projectAccess(snapshot?.project, currentUserId);
   const ownerName = snapshot?.project.members?.find((m) => m.role === 'owner')?.display_name;
@@ -124,10 +142,22 @@ export function ProjectsView({
   }
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [createForm, setCreateForm] = useState<'milestone' | 'work' | null>(null);
-  const latestLoad = useRef(0);
+  // A visit ends even when the next selection eventually comes back to the same project.
+  const visit = useMemo(() => ({ active: false, list: 0, detail: 0, screen: 0 }), [selectedProjectId]);
+  useLayoutEffect(() => {
+    visit.active = true;
+    setSnapshotLoading(false);
+    return () => { visit.active = false; visit.list++; visit.detail++; };
+  }, [visit]);
+  useLayoutEffect(() => { visit.screen++; }, [visit, openedId, settings, editingWorkItemId]);
   const [saving, setSaving] = useState(false);
-  const [roomLoadingId, setRoomLoadingId] = useState<string | null>(null);
-  const [patchModalDecision, setPatchModalDecision] = useState<DecisionRecord | null>(null);
+  const [pendingRooms, setPendingRooms] = useState<string[]>([]);
+  function markRoomPending(id: string, pending: boolean) {
+    setPendingRooms((ids) => pending ? [...ids, id] : ids.filter((item) => item !== id));
+    // The request may have committed after leaving the project. Only reload the current account's list.
+    if (!pending && !visit.active) void onRefreshRooms().catch(() => undefined);
+  }
+  const [patchReview, setPatchReview] = useState<{ decision: DecisionRecord; workItemId?: string } | null>(null);
   const [confirmRollback, setConfirmRollback] = useState<string | null>(null);
   const latestPatch = snapshot?.patches.filter((p) => !p.rolled_back_at).at(-1);
   const [rollingBackPatchId, setRollingBackPatchId] = useState<string | null>(null);
@@ -148,8 +178,20 @@ export function ProjectsView({
     return map;
   }, [projects]);
 
+  function acceptChange(next: ProjectSnapshot) {
+    if (!visit.active || next.project.id !== selectedProjectId) return false;
+    // In-flight GETs may have observed the project before this successful write.
+    visit.detail++;
+    visit.list++;
+    setSnapshotLoading(false);
+    setSnapshot((current) => newestProject(current?.project, next.project) === next.project ? next : current);
+    onProjectCreated(next.project);
+    return true;
+  }
+
   const loadSnapshot = async (projectId: string | null) => {
-    const request = ++latestLoad.current;
+    if (!visit.active || projectId !== selectedProjectId) return;
+    const request = ++visit.detail;
     if (!projectId) {
       setSnapshot(null);
       setSnapshotLoading(false);
@@ -158,22 +200,29 @@ export function ProjectsView({
     setSnapshotLoading(true);
     try {
       const result = await veonClient.getProject(projectId);
-      if (request === latestLoad.current) {
+      if (request === visit.detail && result.snapshot.project.id === projectId) {
         setSnapshot(result.snapshot);
         onProjectCreated(result.snapshot.project);
+        return result.snapshot;
       }
     } catch (err) {
-      if (request !== latestLoad.current) return;
-      setSnapshot(null);
-      onToast('error', `加载项目详情失败：${String(err)}`);
+      if (request !== visit.detail) return;
+      if (snapshot && connectionError(err)) {
+        onToast('error', '刷新失败，已保留当前内容。请检查连接后重试。');
+      } else {
+        setSnapshot(null);
+        onToast('error', `加载项目详情失败：${String(err)}`);
+      }
     } finally {
-      if (request === latestLoad.current) setSnapshotLoading(false);
+      if (request === visit.detail) setSnapshotLoading(false);
     }
   };
 
   const loadProjects = async () => {
+    const request = ++visit.list;
     try {
       const list = await onRefreshProjects();
+      if (request !== visit.list || !visit.active) return;
       const nextId =
         selectedProjectId && list.some((project) => project.id === selectedProjectId)
           ? selectedProjectId
@@ -181,7 +230,7 @@ export function ProjectsView({
       if (selectedProjectId === nextId) await loadSnapshot(nextId);
       else onSelectProjectId(nextId);
     } catch (err) {
-      onToast('error', `加载项目失败：${String(err)}`);
+      if (request === visit.list) onToast('error', `加载项目失败：${String(err)}`);
     }
   };
 
@@ -209,6 +258,7 @@ export function ProjectsView({
 
   useEffect(() => {
     showView('overview');
+    setPatchReview(null);
     setSelectedRoomToLink('');
     setCreateForm(null);
     setMilestoneTitle('');
@@ -224,8 +274,14 @@ export function ProjectsView({
 
   const refreshSnapshot = async (projectId = selectedProjectId) => {
     if (!projectId) return;
-    await loadSnapshot(projectId);
+    return loadSnapshot(projectId);
   };
+
+  function refreshLinks() {
+    void refreshSnapshot();
+    void onRefreshRooms().catch(() => onToast('error', '群聊列表刷新失败，请重试。'));
+  }
+  const link = useRoomLinkReview(selectedProjectId, refreshLinks);
 
   const workItemById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -262,6 +318,7 @@ export function ProjectsView({
         name: projectName.trim(),
         ...(repository.trim() ? { repository: repository.trim() } : {}),
       });
+      if (!visit.active) return;
       setShowProjectForm(false);
       setProjectName('');
       setRepository('');
@@ -299,7 +356,7 @@ export function ProjectsView({
         title: milestoneTitle.trim(),
         target_outcome: milestoneOutcome.trim(),
       });
-      setSnapshot(result.snapshot);
+      if (!acceptChange(result.snapshot)) return;
       setMilestoneTitle('');
       setMilestoneOutcome('');
       setCreateForm(null);
@@ -342,7 +399,7 @@ export function ProjectsView({
     };
     try {
       const result = await veonClient.createWorkItem(selectedProjectId, request);
-      setSnapshot(result.snapshot);
+      if (!acceptChange(result.snapshot)) return;
       setWorkItemTitle('');
       setWorkItemOutcome('');
       setWorkItemMilestoneId('');
@@ -362,32 +419,65 @@ export function ProjectsView({
     setSaving(true);
     try {
       const result = await veonClient.updateWorkItem(selectedProjectId, workItemId, request);
-      setSnapshot(result.snapshot);
-      if (request.manual_signoff) {
-        onToast('success', '已记录人工验收，工单已通过验收');
-      } else if (request.status && !request.title && !request.target_outcome) {
+      if (!acceptChange(result.snapshot)) return;
+      if (request.status && !request.title) {
         onToast('success', `工单状态已更新为「${WORK_ITEM_STATUS_LABEL[request.status]}」`);
       } else {
         onToast('success', '工单已更新');
       }
     } catch (err) {
-      onToast('error', `更新工单失败：${String(err)}`);
+      const latest = request.expected_work_item && visit.active && await refreshSnapshot();
+      const saved = latest && latest.work_items.find((item) => item.id === workItemId);
+      if (saved && request.status && !request.title && !request.manual_signoff && saved.status === request.status &&
+        (request.status !== 'blocked' || saved.blocked_reason === request.blocked_reason)) {
+        onToast('info', `已核对，工单当前为「${WORK_ITEM_STATUS_LABEL[saved.status]}」`);
+        return;
+      }
+      if (latest && String(err).includes('工单已更新')) {
+        onToast('info', '工单已更新，请核对改动。');
+      } else if (visit.active) {
+        onToast('error', `更新工单失败：${err instanceof Error ? err.message : String(err)}`);
+      }
       throw err;
     } finally {
       setSaving(false);
     }
   };
 
-  const handleAddWorkItemEvidence = async (workItemId: string, request: AddEvidenceRequest) => {
-    if (!selectedProjectId) return;
+  const handleWorkEvidence = async (
+    draft: WorkEvidenceDraft, request?: WorkEvidenceRequest,
+  ): Promise<WorkEvidenceResult> => {
+    if (!selectedProjectId || !visit.active) return 'unknown';
+    const workItemId = draft.base.id;
+    let conflict = false;
     setSaving(true);
     try {
-      const result = await veonClient.addWorkItemEvidence(selectedProjectId, workItemId, request);
-      setSnapshot(result.snapshot);
-      onToast('success', access.review ? '已添加验收证据，可以确认验收' : '已添加证据，等待验收人确认');
-    } catch (err) {
-      onToast('error', `添加验收证据失败：${String(err)}`);
-      throw err;
+      if (request) {
+        try {
+          const result = 'signoff' in request
+            ? await veonClient.updateWorkItem(selectedProjectId, workItemId, request.signoff)
+            : await veonClient.addWorkItemEvidence(selectedProjectId, workItemId, request.evidence);
+          if (!acceptChange(result.snapshot)) return 'recorded';
+          const accepted = result.snapshot.work_items.some((w) => w.id === workItemId && w.status === 'verified');
+          onToast('success', 'signoff' in request ? '已记录人工验收，工单已通过验收'
+            : accepted ? '已补充证据，工单已验收'
+            : access.review ? '已添加验收证据，可以确认验收' : '已添加证据，等待验收人确认');
+          return 'recorded';
+        } catch (error) {
+          // A rejected write and a lost response both need a fresh read before another append.
+          if (!visit.active) return 'unknown';
+          conflict = String(error).includes('工单已更新');
+        }
+      }
+      const latest = await refreshSnapshot();
+      const saved = latest?.work_items.find((item) => item.id === workItemId);
+      if (!saved) return 'unknown';
+      if (hasNewWorkEvidence(saved, draft, currentUserId)) {
+        onToast('info', '已核对，已有相同的验收记录，无需重复提交。');
+        return 'recorded';
+      }
+      onToast('info', conflict ? '工单已更新，请核对改动。' : '未查到本次记录，已保留填写内容。');
+      return 'review';
     } finally {
       setSaving(false);
     }
@@ -398,7 +488,7 @@ export function ProjectsView({
     setRollingBackPatchId(patchId);
     try {
       const result = await veonClient.rollbackRoadmapPatch(selectedProjectId, patchId);
-      setSnapshot(result.snapshot);
+      if (!acceptChange(result.snapshot)) return;
       onToast('success', '已回滚路线图变更，关联群聊已保留');
       void onRefreshRooms().catch(() => onToast('error', '群聊列表刷新失败，请重试'));
     } catch (err) {
@@ -410,78 +500,152 @@ export function ProjectsView({
   };
 
   const openWorkItemRoom = async (workItemId: string) => {
-    if (!selectedProjectId || roomLoadingId) return;
-    setRoomLoadingId(workItemId);
+    if (!selectedProjectId || pendingRooms.includes(workItemId)) return;
+    const screen = visit.screen;
+    markRoomPending(workItemId, true);
     try {
-      const room = await veonClient.createWorkItemRoom(selectedProjectId, workItemId);
-      onRoomSnapshot(room);
-      await refreshSnapshot(selectedProjectId);
-      onOpenRoom(room.room.id);
-      onToast('success', '已打开任务群');
-    } catch (err) {
-      onToast('error', `打开任务群失败：${String(err)}`);
+      let failure: unknown;
+      const created = await veonClient.createWorkItemRoom(selectedProjectId, workItemId)
+        .catch((error) => { failure = error; return undefined; });
+      if (!visit.active) return;
+      const latest = await refreshSnapshot();
+      if (!visit.active) return;
+      const current = latest?.work_items.find((w) => w.id === workItemId);
+      const result = await resolveTaskRoom(current, created, (id) => veonClient.getRoomSnapshot(id));
+      if (!visit.active) return;
+      if (!result.snapshot) {
+        if (created || current?.task_room_id) void onRefreshRooms().catch(() => undefined);
+        if (screen === visit.screen) {
+          onToast('error', failure && !connectionError(failure) ? linkError(failure) : result.error);
+        }
+        return;
+      }
+      if (screen !== visit.screen) {
+        onRoomSnapshot(result.snapshot);
+        return;
+      }
+      onOpenRoom(result.snapshot.room.id, result.snapshot);
+      onToast('success', created ? '已打开任务群' : '已核对，已打开任务群');
     } finally {
-      setRoomLoadingId(null);
+      markRoomPending(workItemId, false);
     }
   };
 
   const handleLinkWorkItemRoom = async (workItemId: string, roomId: string) => {
-    if (!selectedProjectId || roomLoadingId) return;
-    setRoomLoadingId(workItemId);
+    const item = snapshot?.work_items.find((w) => w.id === workItemId);
+    const source = rooms.find((r) => r.id === roomId);
+    if (!selectedProjectId || !snapshot || !item || !source || pendingRooms.includes(workItemId) || item.status === 'cancelled') return false;
+    const expected = await link.review({
+      room: source, fromProject: source.project_id ? projectNameById[source.project_id] : undefined,
+      fromTask: source.work_item_id ? workItemById[source.work_item_id] : undefined,
+      toProject: snapshot.project, toTask: item, replacedRoom: rooms.find((r) => r.id === item.task_room_id)?.title,
+    });
+    if (!expected || !visit.active) return false;
+    markRoomPending(workItemId, true);
     try {
       const room = await veonClient.linkWorkItemRoom(selectedProjectId, workItemId, {
-        room_id: roomId,
+        room_id: roomId, expected_link: expected,
       });
+      if (!visit.active) return true;
       onRoomSnapshot(room);
-      await refreshSnapshot(selectedProjectId);
-      onToast('success', `已将群聊「${room.room.title}」关联到工单`);
+      const latest = await refreshSnapshot();
+      if (!visit.active) return true;
+      if (item.task_room_id) void onRefreshRooms().catch(() => onToast('error', '任务群已关联，群聊列表刷新失败。'));
+      if (latest?.work_items.find((w) => w.id === workItemId)?.task_room_id === roomId) {
+        onToast('success', `已将群聊「${room.room.title}」关联到工单`);
+      } else if (latest) {
+        onToast('info', '任务群关联又有变化，请查看最新工单。');
+      }
+      return true;
     } catch (err) {
-      onToast('error', `关联工单群聊失败：${String(err)}`);
+      if (!visit.active) return false;
+      const [latest, current] = await Promise.all([refreshSnapshot(), onRefreshRooms().catch(() => [])]);
+      if (!visit.active) return false;
+      if (latest?.work_items.find((w) => w.id === workItemId)?.task_room_id === roomId &&
+        current.some((r) => r.id === roomId && r.work_item_id === workItemId && r.project_id === selectedProjectId)) {
+        onToast('info', '已核对，任务群已关联。');
+        return true;
+      }
+      onToast('error', `未确认任务群关联：${linkError(err)}`);
+      return false;
     } finally {
-      setRoomLoadingId(null);
+      markRoomPending(workItemId, false);
     }
   };
 
   const handleUnlinkWorkItemRoom = async (workItemId: string) => {
-    if (!selectedProjectId || roomLoadingId) return;
-    setRoomLoadingId(workItemId);
+    const item = snapshot?.work_items.find((w) => w.id === workItemId);
+    if (!selectedProjectId || !snapshot || !item?.task_room_id || pendingRooms.includes(workItemId)) return;
+    const room = {
+      id: item.task_room_id, title: rooms.find((r) => r.id === item.task_room_id)?.title ?? '已关联任务群',
+      project_id: selectedProjectId, work_item_id: workItemId,
+    };
+    const confirmed = await link.review({
+      room, fromTask: item.title, fromProject: snapshot.project.name, toProject: snapshot.project,
+    });
+    if (!confirmed || !visit.active) return;
+    markRoomPending(workItemId, true);
     try {
-      const result = await veonClient.unlinkWorkItemRoom(selectedProjectId, workItemId);
-      setSnapshot(result.snapshot);
-      await onRefreshRooms();
+      const result = await veonClient.unlinkWorkItemRoom(selectedProjectId, workItemId, roomUnlinkReview(room));
+      if (!acceptChange(result.snapshot)) return;
       onToast('info', '已取消工单的任务群关联');
+      void onRefreshRooms().catch(() => onToast('error', '任务群关联已解除，群聊列表刷新失败。'));
     } catch (err) {
-      onToast('error', `取消工单群聊关联失败：${String(err)}`);
+      if (!visit.active) return;
+      const [latest, current] = await Promise.all([refreshSnapshot(), onRefreshRooms().catch(() => null)]);
+      if (!visit.active) return;
+      if (latest?.work_items.find((w) => w.id === workItemId)?.task_room_id === null &&
+        current && !current.some((r) => r.id === room.id && r.work_item_id === workItemId)) {
+        onToast('info', '已核对，当前工单未关联任务群。');
+      } else {
+        onToast('error', `未确认解除任务群关联：${linkError(err)}`);
+      }
     } finally {
-      setRoomLoadingId(null);
+      markRoomPending(workItemId, false);
     }
   };
 
   const handleLinkExistingRoomToProject = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedProjectId || !selectedRoomToLink || linkingRoom) return;
+    const source = linkableRooms.find((r) => r.id === selectedRoomToLink);
+    if (!selectedProjectId || !snapshot || !source || linkingRoom) return;
+    const expected = await link.review({
+      room: source, fromProject: source.project_id ? projectNameById[source.project_id] : undefined,
+      toProject: snapshot.project,
+    });
+    if (!expected || !visit.active) return;
     setLinkingRoom(true);
     try {
-      const room = await onLinkProjectRoom(selectedProjectId, selectedRoomToLink);
+      const room = await onLinkProjectRoom(selectedProjectId, selectedRoomToLink, expected);
+      if (!visit.active) return;
       setSelectedRoomToLink('');
       await refreshSnapshot(selectedProjectId);
       onToast('success', `已将已有群聊「${room.room.title}」关联到当前项目`);
     } catch (err) {
-      onToast('error', `关联群聊失败：${String(err)}`);
+      if (!visit.active) return;
+      refreshLinks();
+      onToast('error', `关联群聊失败：${linkError(err)}`);
     } finally {
       setLinkingRoom(false);
     }
   };
 
-  const handleUnlinkRoomFromProject = async (roomId: string) => {
-    if (!selectedProjectId || linkingRoom) return;
+  const handleUnlinkRoomFromProject = async (room: RoomSummary) => {
+    if (!selectedProjectId || !snapshot || linkingRoom) return;
+    const confirmed = await link.review({
+      room, fromProject: snapshot.project.name, fromTask: room.work_item_id ? workItemById[room.work_item_id] : undefined,
+    });
+    if (!confirmed || !visit.active) return;
     setLinkingRoom(true);
     try {
-      await onUnlinkProjectRoom(selectedProjectId, roomId);
+      await onUnlinkProjectRoom(selectedProjectId, room.id, roomUnlinkReview(room));
+      if (!visit.active) return;
       await refreshSnapshot(selectedProjectId);
       onToast('info', '已取消群聊与当前项目的关联');
     } catch (err) {
-      onToast('error', `取消关联失败：${String(err)}`);
+      if (!visit.active) return;
+      refreshLinks();
+      onToast('error', `取消关联失败：${linkError(err)}`);
     } finally {
       setLinkingRoom(false);
     }
@@ -554,7 +718,7 @@ export function ProjectsView({
                 key={project.id}
                 type="button"
                 className={`project-list-item${project.id === selectedProjectId ? ' active' : ''}`}
-                disabled={saving || linkingRoom || !!roomLoadingId || !!rollingBackPatchId}
+                disabled={saving || linkingRoom || !!rollingBackPatchId}
                 onClick={() => { if (selectedProjectId === project.id) showView('overview'); else onSelectProjectId(project.id); }}
               >
                 <FolderKanban size={16} />
@@ -592,8 +756,7 @@ export function ProjectsView({
             canComplete={progress.total > 0 && progress.verified === progress.total}
             onBusy={setSaving} onClose={() => setSettings(false)}
             onSaved={(next, message) => {
-              setSnapshot(next);
-              onProjectCreated(next.project);
+              if (!acceptChange(next)) return;
               onToast('success', message);
             }} />
         ) : snapshot ? (
@@ -914,19 +1077,18 @@ export function ProjectsView({
                         access={access}
                         entry={opened}
                         members={snapshot.project.members}
-                        onReviewRevision={() => showView('decisions')}
+                        onReviewRevision={(decision) => setPatchReview({ decision, workItemId: opened.item.id })}
                         allWorkItems={snapshot.work_items}
                         milestones={snapshot.milestones}
                         rooms={[...linkedRooms, ...linkableRooms]}
                         projectNameById={projectNameById}
                         isEditing={editingWorkItemId === opened.item.id}
                         saving={saving}
-                        roomBusy={roomLoadingId === opened.item.id}
-                        onToggleEdit={() =>
-                          setEditingWorkItemId((current) => (current === opened.item.id ? null : opened.item.id))
-                        }
+                        roomBusy={pendingRooms.includes(opened.item.id)}
+                        onToggleEdit={(open) => setEditingWorkItemId((current) =>
+                          open ? opened.item.id : current === opened.item.id ? null : current)}
                         onUpdate={handleUpdateWorkItem}
-                        onAddEvidence={handleAddWorkItemEvidence}
+                        onWorkEvidence={handleWorkEvidence}
                         onOpenOrCreateRoom={openWorkItemRoom}
                         onLinkExistingRoom={handleLinkWorkItemRoom}
                         onUnlinkRoom={handleUnlinkWorkItemRoom}
@@ -979,7 +1141,7 @@ export function ProjectsView({
                                 type="button"
                                 className="btn btn-ghost btn-sm"
                                 disabled={linkingRoom}
-                                onClick={() => void handleUnlinkRoomFromProject(room.id)}
+                                onClick={() => void handleUnlinkRoomFromProject(room)}
                                 title="取消此群聊与当前项目的关联"
                               >
                                 <Unlink size={13} />
@@ -1028,7 +1190,7 @@ export function ProjectsView({
                     <button
                       className="btn btn-secondary btn-sm"
                       type="submit"
-                      disabled={!selectedRoomToLink || linkingRoom}
+                      disabled={!linkableRooms.some((r) => r.id === selectedRoomToLink) || linkingRoom}
                     >
                       <Link2 size={14} /> 关联已有群聊
                     </button>
@@ -1094,7 +1256,7 @@ export function ProjectsView({
                                   <button
                                     type="button"
                                     className="btn btn-primary btn-sm"
-                                    onClick={() => setPatchModalDecision(dec)}
+                                    onClick={() => setPatchReview({ decision: dec })}
                                   >
                                     <Sparkles size={12} />
                                     <span>更新路线图</span>
@@ -1194,13 +1356,15 @@ export function ProjectsView({
         )}
       </main>
 
-      {access.manage && patchModalDecision && snapshot && (
+      {link.dialog}
+      {access.manage && patchReview && snapshot && snapshot.project.id === selectedProjectId && (
         <RoadmapPatchModal
-          decision={patchModalDecision}
+          decision={patchReview.decision}
+          workItemId={patchReview.workItemId}
           projectSnapshot={snapshot}
-          onApplied={(nextSnap) => setSnapshot(nextSnap)}
+          onApplied={acceptChange}
           onToast={onToast}
-          onClose={() => setPatchModalDecision(null)}
+          onClose={() => setPatchReview(null)}
         />
       )}
     </div>

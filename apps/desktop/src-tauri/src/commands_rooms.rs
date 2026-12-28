@@ -2,8 +2,9 @@ use tauri::State;
 use veon_protocol::{
     AlignContinuePayload, AlignStartPayload, ContextPacket, CreateInviteRequest, CreateRoomRequest,
     DecisionCreatePayload, HealthResponse, JoinRoomRequest, MessageAttachment, MessageSendPayload,
-    ParticipantId, ParticipantSummary, PublishContextRequest, RoomId, RoomInvite, RoomListResponse,
-    RoomSnapshotPayload, RoomSummary, TurnStopPayload, UpsertParticipantRequest, WsEvent,
+    ParticipantId, ParticipantSummary, PublishContextRequest, RoomCreationId, RoomId, RoomInvite,
+    RoomListResponse, RoomSnapshotPayload, RoomSummary, TurnStopPayload, UpsertParticipantRequest,
+    WsEvent,
 };
 
 use crate::http_proxy::{check_server_health, delete_json, get_json, post_empty, post_json};
@@ -38,6 +39,14 @@ pub async fn create_room(
 }
 
 #[tauri::command]
+pub async fn get_created_room(
+    state: State<'_, DesktopState>,
+    creation_id: RoomCreationId,
+) -> Result<Option<RoomSnapshotPayload>, String> {
+    get_json(&state, &format!("/api/v1/rooms/creations/{creation_id}")).await
+}
+
+#[tauri::command]
 pub async fn get_room_snapshot(
     state: State<'_, DesktopState>,
     room_id: RoomId,
@@ -66,11 +75,15 @@ pub async fn create_invite(
     state: State<'_, DesktopState>,
     room_id: RoomId,
     ttl_seconds: Option<i64>,
+    reuse_active: Option<bool>,
 ) -> Result<RoomInvite, String> {
     post_json(
         &state,
         &format!("/api/v1/rooms/{room_id}/invites"),
-        &CreateInviteRequest { ttl_seconds },
+        &CreateInviteRequest {
+            ttl_seconds,
+            reuse_active,
+        },
     )
     .await
 }

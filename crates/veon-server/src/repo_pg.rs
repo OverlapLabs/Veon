@@ -1,29 +1,30 @@
+mod invites;
+mod rooms;
+
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
     Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, EvidenceRecord,
     ParticipantSummary, Project, ProjectId, ProjectMemberCandidate, ProjectSnapshot,
-    RoadmapPatchId, RoomGovernancePolicy, RoomId, RoomMessage, RoomSnapshotPayload, RoomState,
-    RoomSummary, TurnRun, UserId, WorkItemId,
+    RoadmapPatchId, RoomCreationId, RoomGovernancePolicy, RoomId, RoomMessage, RoomSnapshotPayload,
+    RoomState, RoomSummary, TurnRun, UserId, WorkItemId,
 };
 
 use crate::actor::RoomInvite;
 use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
-use crate::repo::{DeviceRecord, RoadmapPatchBackup, RoomRepository};
-use crate::repo_pg_codec::{
-    auth_mode_str, capability_str, parse_room_mode, parse_room_state, room_mode_str, room_state_str,
+use crate::repo::{
+    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, DraftWrite,
+    RoadmapPatchBackup, RoomRepository, TaskRoomCreation,
 };
-use crate::repo_pg_decisions;
-use crate::repo_pg_projects;
+use crate::repo_pg_codec::{auth_mode_str, capability_str, parse_room_mode, parse_room_state};
 use crate::repo_pg_read::{
     list_rooms_for_user, load_checkpoints, load_contexts, load_messages, load_participants,
 };
-use crate::repo_pg_write;
+use crate::{repo_pg_decisions, repo_pg_projects, repo_pg_write};
 
 #[derive(Clone)]
 pub struct PgRoomRepository {
@@ -88,42 +89,26 @@ impl RoomRepository for PgRoomRepository {
     }
 
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
-        let archived_at = (room.state == RoomState::Archived).then_some(room.updated_at);
-        sqlx::query(
-            "INSERT INTO rooms (
-                 id, title, mode, state, default_turn_limit, created_by,
-                 dri_user_id, governance_policy, project_id, work_item_id,
-                 created_at, updated_at, archived_at
-             )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-             ON CONFLICT (id) DO UPDATE SET
-                 title = EXCLUDED.title,
-                 mode = EXCLUDED.mode,
-                 state = EXCLUDED.state,
-                 default_turn_limit = EXCLUDED.default_turn_limit,
-                 dri_user_id = EXCLUDED.dri_user_id,
-                 governance_policy = EXCLUDED.governance_policy,
-                 project_id = EXCLUDED.project_id,
-                 work_item_id = EXCLUDED.work_item_id,
-                 updated_at = EXCLUDED.updated_at,
-                 archived_at = EXCLUDED.archived_at",
-        )
-        .bind(room.id.as_uuid())
-        .bind(&room.title)
-        .bind(room_mode_str(room.mode))
-        .bind(room_state_str(room.state))
-        .bind(i16::from(room.default_turn_limit.clamp(1, 20)))
-        .bind(room.created_by.as_uuid())
-        .bind(room.dri_user_id.map(UserId::as_uuid))
-        .bind(Json(&room.governance_policy))
-        .bind(room.project_id.map(ProjectId::as_uuid))
-        .bind(room.work_item_id.map(WorkItemId::as_uuid))
-        .bind(room.created_at)
-        .bind(room.updated_at)
-        .bind(archived_at)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        rooms::save_room(&self.pool, room).await
+    }
+
+    async fn create_discussion(
+        &self,
+        change: DiscussionCreation<'_>,
+    ) -> Result<RoomId, ServerError> {
+        rooms::create_discussion(&self.pool, change).await
+    }
+
+    async fn created_room(
+        &self,
+        user_id: UserId,
+        creation_id: RoomCreationId,
+    ) -> Result<Option<RoomId>, ServerError> {
+        rooms::created_room(&self.pool, user_id, creation_id).await
+    }
+
+    async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError> {
+        rooms::create_task_room(&self.pool, change).await
     }
 
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {
@@ -202,45 +187,16 @@ impl RoomRepository for PgRoomRepository {
         list_rooms_for_user(&self.pool, user_id).await
     }
 
-    async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError> {
-        sqlx::query(
-            "UPDATE rooms
-             SET invite_token = $2, invite_expires_at = $3, updated_at = NOW()
-             WHERE id = $1",
-        )
-        .bind(invite.room_id.as_uuid())
-        .bind(&invite.invite_token)
-        .bind(invite.expires_at)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+    async fn issue_invite(
+        &self,
+        invite: &RoomInvite,
+        reuse_active: bool,
+    ) -> Result<RoomInvite, ServerError> {
+        invites::issue_invite(&self.pool, invite, reuse_active).await
     }
 
     async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError> {
-        let row = sqlx::query(
-            "SELECT id, invite_token, invite_expires_at
-             FROM rooms
-             WHERE invite_token = $1",
-        )
-        .bind(invite_token)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let Some(token) = row.try_get::<Option<String>, _>("invite_token")? else {
-            return Ok(None);
-        };
-        let Some(expires_at) = row.try_get::<Option<DateTime<Utc>>, _>("invite_expires_at")? else {
-            return Ok(None);
-        };
-
-        Ok(Some(RoomInvite {
-            room_id: RoomId::from_uuid(row.try_get("id")?),
-            invite_token: token,
-            expires_at,
-        }))
+        invites::find_invite(&self.pool, invite_token).await
     }
 
     async fn upsert_participant(
@@ -263,11 +219,19 @@ impl RoomRepository for PgRoomRepository {
     }
 
     async fn append_message(&self, message: &RoomMessage) -> Result<(), ServerError> {
-        repo_pg_write::append_message(&self.pool, message).await
+        repo_pg_write::append_message(&mut *self.pool.acquire().await?, message).await
     }
 
-    async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError> {
-        repo_pg_decisions::save_decision(&self.pool, decision).await
+    async fn save_draft(&self, change: DraftWrite<'_>) -> Result<(), ServerError> {
+        repo_pg_decisions::save_draft(&self.pool, change).await
+    }
+
+    async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError> {
+        repo_pg_decisions::confirm_decision(&self.pool, change).await
+    }
+
+    async fn assess_decision(&self, change: Assessment<'_>) -> Result<(), ServerError> {
+        repo_pg_decisions::assess_decision(&self.pool, change).await
     }
 
     async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError> {

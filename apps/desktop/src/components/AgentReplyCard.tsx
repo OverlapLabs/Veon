@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, FileCode2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileCode2 } from 'lucide-react';
 import type { RoomMessage } from '../types/protocol';
 import { MarkdownMessage } from './MarkdownMessage';
 
@@ -22,8 +22,6 @@ export interface AgentReplyCardProps {
   expanded: boolean;
   forceExpanded: boolean;
   onToggleExpand: () => void;
-  onSelectDecisionSource?: () => void;
-  onReplyToAgent?: () => void;
 }
 
 function truncateText(text: string, maxChars: number): string {
@@ -97,8 +95,6 @@ export function AgentReplyCard({
   expanded,
   forceExpanded,
   onToggleExpand,
-  onSelectDecisionSource,
-  onReplyToAgent,
 }: AgentReplyCardProps) {
   const shouldCollapseCard = !forceExpanded && isLongAgentReply(message.content);
   const title = useMemo(
@@ -146,27 +142,6 @@ export function AgentReplyCard({
             ))}
           </div>
         </details>
-      )}
-
-      {(onReplyToAgent || onSelectDecisionSource) && (
-        <div className="mention-actions">
-          {onReplyToAgent && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onReplyToAgent}>
-              回复 Agent
-            </button>
-          )}
-          {onSelectDecisionSource && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm agent-proposal"
-              onClick={onSelectDecisionSource}
-              title="用这条回复生成决策预览"
-            >
-              <CheckCircle2 size={12} />
-              <span>设为方案</span>
-            </button>
-          )}
-        </div>
       )}
     </>
   );

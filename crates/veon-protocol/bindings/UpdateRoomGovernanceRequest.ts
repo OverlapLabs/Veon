@@ -3,4 +3,4 @@ import type { DecisionAgentChoice } from "./DecisionAgentChoice";
 import type { RoomGovernancePolicy } from "./RoomGovernancePolicy";
 import type { UserId } from "./UserId";
 
-export type UpdateRoomGovernanceRequest = { decision_agent?: DecisionAgentChoice, dri_user_id?: UserId, governance_policy?: RoomGovernancePolicy, };
+export type UpdateRoomGovernanceRequest = { expected_decision_agent?: DecisionAgentChoice, expected_dri_user_id?: UserId, expected_governance_policy?: RoomGovernancePolicy, decision_agent?: DecisionAgentChoice, dri_user_id?: UserId, governance_policy?: RoomGovernancePolicy, };

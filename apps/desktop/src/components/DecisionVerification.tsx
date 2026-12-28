@@ -1,0 +1,120 @@
+import { useState } from 'react';
+import { veonClient } from '../api/veonClient';
+import type { DecisionRecord, RoomSnapshotPayload } from '../types/protocol';
+import { decisionVerification } from '../utils/decisionVerification';
+import { EvidenceList } from './EvidenceList';
+
+interface DecisionVerificationProps {
+  snapshot: RoomSnapshotPayload;
+  decision: DecisionRecord;
+  currentUserId: string;
+  busyKey: string | null;
+  setBusyKey: (key: string | null) => void;
+  onClose: () => void;
+  onRefresh: (snapshot: RoomSnapshotPayload) => void;
+  onDecisionSaved: (decision: DecisionRecord) => void;
+  onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
+}
+
+export function DecisionVerification({
+  snapshot, decision, currentUserId, busyKey, setBusyKey, onClose, onRefresh, onDecisionSaved, onToast,
+}: DecisionVerificationProps) {
+  const { room, participants } = snapshot;
+  const [kind, setKind] = useState('human_signoff');
+  const [passed, setPassed] = useState(true);
+  const [reference, setReference] = useState('');
+  const [summary, setSummary] = useState('');
+  const [reviewedCount, setReviewedCount] = useState(decision.evidences.length);
+  const [error, setError] = useState('');
+  const { readOnly, updates, incomplete, request } = decisionVerification(
+    decision, room.state === 'archived', currentUserId, { reviewedCount, kind, passed, reference, summary },
+  );
+  const saving = busyKey === `verify:${decision.id}`;
+  const refreshing = busyKey === `refresh:${decision.id}`;
+  const locked = !!busyKey || !!readOnly;
+
+  async function refresh() {
+    if (locked) return;
+    setBusyKey(`refresh:${decision.id}`);
+    try {
+      const latest = await veonClient.getRoomSnapshot(room.id);
+      onRefresh(latest);
+      setError('');
+    } catch {
+      setError('刷新失败，已保留填写内容。请检查连接后重试。');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function verify() {
+    if (locked || error || !request) return;
+    setBusyKey(`verify:${decision.id}`);
+    try {
+      const updated = await veonClient.verifyDecision(room.id, decision.id, request);
+      onDecisionSaved(updated);
+      onClose();
+      onToast(passed ? 'success' : 'info', passed ? '已记录决策验收通过' : '已保存未通过原因');
+    } catch {
+      setError('未确认提交结果，请先刷新核对，避免重复记录。');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  return (
+    <section className="inline-verify-box" aria-label="决策验收">
+      <div className="verify-controls">
+        <select className="select" aria-label="验收方式" value={kind} disabled={locked}
+          onChange={(e) => setKind(e.target.value)}>
+          <option value="human_signoff">人工验收</option>
+          <option value="test">测试记录</option>
+          <option value="build">构建记录</option>
+          <option value="pr">合并请求</option>
+          <option value="artifact">交付物</option>
+        </select>
+        <select className="select" aria-label="验收结果" value={passed ? 'verified' : 'failed'} disabled={locked}
+          onChange={(e) => setPassed(e.target.value === 'verified')}>
+          <option value="verified">验收通过</option>
+          <option value="failed">验收失败</option>
+        </select>
+      </div>
+      {kind !== 'human_signoff' && (
+        <input className="input" value={reference} readOnly={locked} onChange={(e) => setReference(e.target.value)}
+          placeholder="链接、命令或提交号" aria-label="证据引用" />
+      )}
+      <textarea className="textarea" rows={2} readOnly={locked} value={summary} onChange={(e) => setSummary(e.target.value)}
+        aria-label="验收说明" placeholder={passed ? '说明通过了哪些验收标准' : '记录未通过的原因'} />
+      {readOnly ? <span role="status">{readOnly}</span> : error || incomplete ? (
+        <div role="alert">
+          {error || '验收记录不完整，请刷新核对。'}
+          <button type="button" className="btn btn-ghost btn-sm" disabled={locked} onClick={() => void refresh()}>
+            {refreshing ? '刷新中…' : '刷新记录'}
+          </button>
+        </div>
+      ) : !saving && updates.length > 0 ? (
+        <details className="draft-updates" key={updates.length}>
+          <summary><span aria-live="polite">新增 {updates.length} 条验收记录 · 请核对</span></summary>
+          <div className="draft-update-list" tabIndex={0} role="region" aria-label="新增验收记录">
+            <EvidenceList records={updates} people={participants} />
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={locked}
+            onClick={() => setReviewedCount(decision.evidences.length)}>
+            已核对，继续复验
+          </button>
+        </details>
+      ) : room.work_item_id && <span>这里只记录决策结果，工单需单独验收。</span>}
+      <div className="decision-action-row">
+        <button type="button" className="btn btn-ghost btn-sm" disabled={!!busyKey} onClick={onClose}>
+          {readOnly ? '关闭' : summary.trim() || reference.trim() ? '放弃填写' : '取消'}
+        </button>
+        {!readOnly && (
+          <button type="button" className="btn btn-primary btn-sm" disabled={locked || !!error || !request}
+            onClick={() => void verify()}>
+            {saving ? '提交中…' : reviewedCount ? '记录复验结果' : '记录验收结果'}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

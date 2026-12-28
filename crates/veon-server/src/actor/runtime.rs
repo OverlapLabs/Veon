@@ -68,6 +68,13 @@ impl RoomActor {
                     .await;
                 let _ = reply.send(res);
             }
+            RoomCommand::PublishSummary {
+                author,
+                request,
+                reply,
+            } => {
+                let _ = reply.send(self.on_publish_summary(author, request).await);
+            }
             RoomCommand::StartAlignment { reply } => {
                 let _ = reply.send(
                     self.dispatch_alignment_input(EngineInput::StartAlignment)
@@ -112,16 +119,7 @@ impl RoomActor {
                 let _ = reply.send(self.refresh_upstream().await);
             }
             RoomCommand::CreateCheckpoint { request, reply } => {
-                let res = self
-                    .create_checkpoint_with_provenance(
-                        request.kind,
-                        request.title,
-                        request.summary,
-                        request.source_message_ids,
-                        request.ai_provenance,
-                    )
-                    .await;
-                let _ = reply.send(res);
+                let _ = reply.send(self.on_create_checkpoint(request).await);
             }
             RoomCommand::ResolveCheckpoint {
                 checkpoint_id,
@@ -182,11 +180,12 @@ impl RoomActor {
             }
             RoomCommand::ApproveDecisionDraft {
                 approver_user_id,
+                request,
                 decision_id,
                 reply,
             } => {
                 let res = self
-                    .on_approve_decision_draft(approver_user_id, decision_id)
+                    .on_approve_decision_draft(approver_user_id, decision_id, request)
                     .await;
                 let _ = reply.send(res);
             }
@@ -220,8 +219,12 @@ impl RoomActor {
                 let res = self.on_verify_decision(decision_id, request).await;
                 let _ = reply.send(res);
             }
-            RoomCommand::ReportDecisionAck { payload, reply } => {
-                let _ = reply.send(self.on_report_decision_ack(payload).await);
+            RoomCommand::ReportDecisionAck {
+                payload,
+                file_written,
+                reply,
+            } => {
+                let _ = reply.send(self.on_report_decision_ack(payload, file_written).await);
             }
             _ => {}
         }
@@ -250,7 +253,14 @@ impl RoomActor {
     }
 
     async fn dispatch_alignment_input(&mut self, input: EngineInput) -> Result<(), ServerError> {
-        self.last_trigger_seq = self.messages.last().map(|m| m.seq);
+        let boundary = self
+            .latest_reset_checkpoint()
+            .map_or(0, |cp| cp.boundary_seq);
+        self.last_trigger_seq = self
+            .messages
+            .last()
+            .map(|m| m.seq)
+            .filter(|seq| *seq > boundary);
         let prev_queue = self.queued_turn_snapshots();
         let prev_active = self.sorted_active_turn_ids();
         let effects = self.engine.handle(input)?;
@@ -308,6 +318,8 @@ impl RoomActor {
                 mentions: resolved_mentions.clone(),
                 turn_run_id: None,
                 reply_to_seq: None,
+                turn_input_seq: None,
+                decision_id: None,
             })
             .await?;
         let prev_queue = self.queued_turn_snapshots();

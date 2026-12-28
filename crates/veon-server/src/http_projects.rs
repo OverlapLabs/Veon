@@ -159,10 +159,15 @@ pub(crate) async fn update_work_item(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((project_id, work_item_id)): Path<(ProjectId, WorkItemId)>,
-    Json(req): Json<UpdateWorkItemRequest>,
+    Json(mut req): Json<UpdateWorkItemRequest>,
 ) -> Result<Json<ProjectResponse>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     let mut snapshot = load_project(&state, project_id, user.user_id, Access::Contribute).await?;
+    // Validate and consume the read precondition before checking the fields being written.
+    crate::work_item_verification::check_review(
+        find_work_item(&mut snapshot, work_item_id)?,
+        req.expected_work_item.take().as_ref(),
+    )?;
     authorize_update(&snapshot, work_item_id, &user, &req)?;
     if req.clear_milestone != Some(true) {
         validate_milestone(&snapshot, req.milestone_id)?;

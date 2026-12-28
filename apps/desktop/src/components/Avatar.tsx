@@ -12,24 +12,7 @@ const AGENT_ICONS: Partial<Record<AdapterKind, string>> = {
   cursor: cursorIcon,
 };
 
-export function adapterLabel(kind: AdapterKind | null | undefined): string {
-  switch (kind) {
-    case 'antigravity':
-      return 'Antigravity';
-    case 'claude_code':
-      return 'Claude Code';
-    case 'codex':
-      return 'Codex';
-    case 'cursor':
-      return 'Cursor';
-    case 'open_code':
-      return 'OpenCode';
-    case 'custom':
-      return 'Custom';
-    default:
-      return 'Agent';
-  }
-}
+export { adapterLabel } from '../utils/adapterLabel';
 
 export function formatShortTime(iso: string): string {
   const date = new Date(iso);

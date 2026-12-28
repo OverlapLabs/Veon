@@ -10,13 +10,13 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use veon_protocol::{
     CreateRoomRequest, HealthResponse, PROTOCOL_VERSION, ParticipantId, ParticipantKind,
-    ParticipantStatus, ParticipantSummary, RoomId, RoomSnapshotPayload,
+    ParticipantStatus, ParticipantSummary, RoomCreationId, RoomId, RoomMode, RoomSnapshotPayload,
 };
 
 use crate::actor::RoomRegistry;
 use crate::auth::{AuthProvider, AuthenticatedUser};
 use crate::error::ServerError;
-use crate::http_checkpoints::{create_checkpoint, resolve_checkpoint};
+use crate::http_checkpoints::{create_checkpoint, publish_summary, resolve_checkpoint};
 use crate::http_decisions::{
     amend_decision, approve_decision_draft, confirm_decision, report_handoff_ack,
     update_room_governance, upsert_decision_draft, verify_decision,
@@ -50,6 +50,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/rooms", get(list_rooms).post(create_room))
+        .route(
+            "/api/v1/rooms/creations/{creation_id}",
+            get(get_created_room),
+        )
         .route("/api/v1/rooms/join", post(join_room))
         .route("/api/v1/rooms/{room_id}", get(get_room_snapshot))
         .route("/api/v1/rooms/{room_id}/archive", post(archive_room))
@@ -64,6 +68,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(detach_participant),
         )
         .route("/api/v1/rooms/{room_id}/context", post(publish_context))
+        .route("/api/v1/rooms/{room_id}/summaries", post(publish_summary))
         .route(
             "/api/v1/rooms/{room_id}/checkpoints",
             post(create_checkpoint),
@@ -200,44 +205,86 @@ async fn create_room(
         ));
     }
 
-    if let Some(project_id) = req.project_id {
-        let project =
-            crate::http_projects::load_owned_project(&state, project_id, user.user_id).await?;
-        if let Some(item_id) = req.work_item_id
-            && !project.work_items.iter().any(|item| item.id == item_id)
-        {
+    if let Some(item_id) = req.work_item_id {
+        if req.creation_id.is_some() {
             return Err(ServerError::InvalidPayload(
-                "work item does not belong to this project".to_owned(),
+                "task rooms use the work item as their key".into(),
             ));
         }
-    } else if req.work_item_id.is_some() {
-        return Err(ServerError::InvalidPayload(
-            "work item requires a project".to_owned(),
+        let project_id = req.project_id.ok_or_else(|| {
+            ServerError::InvalidPayload("work item requires a project".to_owned())
+        })?;
+        return crate::http_project_rooms::open_task_room(
+            &state,
+            user,
+            project_id,
+            item_id,
+            Some(req.title.trim().to_owned()),
+            req.default_turn_limit,
+        )
+        .await;
+    }
+    if let Some(project_id) = req.project_id {
+        crate::http_projects::load_owned_project(&state, project_id, user.user_id).await?;
+    }
+    let mut room = RoomRegistry::new_summary(
+        req.title.trim().to_owned(),
+        req.mode,
+        req.default_turn_limit,
+        user.user_id,
+    );
+    if req.project_id.is_some() {
+        room.mode = RoomMode::Standalone;
+        room.project_id = req.project_id;
+    }
+    let id = state
+        .rooms
+        .repository()
+        .create_discussion(crate::repo::DiscussionCreation {
+            room: &room,
+            creator: &room_creator(room.id, user),
+            creation_id: req.creation_id,
+        })
+        .await?;
+    let snapshot = require_room(&state, id).await?.snapshot(None).await?;
+    require_human_member(&snapshot.participants, room.created_by)?;
+    if snapshot.room.created_by != room.created_by
+        || snapshot.room.title != room.title
+        || snapshot.room.mode != room.mode
+        || snapshot.room.default_turn_limit != room.default_turn_limit
+        || snapshot.room.project_id != room.project_id
+        || snapshot.room.work_item_id.is_some()
+    {
+        return Err(ServerError::Conflict(
+            "创建请求对应的群聊信息已变化，请核对群聊列表。".into(),
         ));
     }
-    let mode = if req.work_item_id.is_some() {
-        veon_protocol::RoomMode::WorkItem
-    } else {
-        req.mode
-    };
-    let handle = state
-        .rooms
-        .create_room(
-            req.title.trim().to_owned(),
-            mode,
-            req.default_turn_limit,
-            user.user_id,
-        )
-        .await?;
-    if req.project_id.is_some() || req.work_item_id.is_some() {
-        handle
-            .link_project(req.project_id, req.work_item_id)
-            .await?;
-    }
+    Ok(Json(snapshot))
+}
 
-    let creator = ParticipantSummary {
+async fn get_created_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(creation_id): Path<RoomCreationId>,
+) -> Result<Json<Option<RoomSnapshotPayload>>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let Some(id) = state
+        .rooms
+        .repository()
+        .created_room(user.user_id, creation_id)
+        .await?
+    else {
+        return Ok(Json(None));
+    };
+    let snapshot = require_room(&state, id).await?.snapshot(None).await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+    Ok(Json(Some(snapshot)))
+}
+
+pub(crate) fn room_creator(room_id: RoomId, user: AuthenticatedUser) -> ParticipantSummary {
+    ParticipantSummary {
         id: ParticipantId::new(),
-        room_id: handle.room_id(),
+        room_id,
         kind: ParticipantKind::Human,
         display_name: user.display_name,
         owner_user_id: user.user_id,
@@ -251,11 +298,7 @@ async fn create_room(
         reasoning_effort: None,
         status: ParticipantStatus::Live,
         has_approved_context: false,
-    };
-    handle.upsert_participant(creator).await?;
-
-    let snapshot = handle.snapshot(None).await?;
-    Ok(Json(snapshot))
+    }
 }
 
 async fn get_room_snapshot(

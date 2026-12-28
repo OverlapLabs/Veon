@@ -1,5 +1,5 @@
-import type { AdapterKind, DiscoveredSession } from '../types/protocol';
-import { adapterLabel } from '../components/Avatar';
+import type { AdapterKind, DiscoveredSession, ParticipantSummary } from '../types/protocol';
+import { adapterLabel } from './adapterLabel.ts';
 
 export interface ProjectSessionGroup {
   projectKey: string;
@@ -31,7 +31,7 @@ export function isInternalVeonSession(session: DiscoveredSession): boolean {
   if (title.startsWith('/plan [Veon Group Alignment')) return true;
   if (title.startsWith('[Veon Group Alignment')) return true;
   if (title.startsWith('Veon Decision ·')) return true;
-  if (!title && !session.preview.trim()) return true;
+  if (!title && !session.preview.trim() && !session.name?.trim()) return true;
   return false;
 }
 
@@ -62,67 +62,56 @@ export function formatRelativeTime(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
+export function sessionKey(s: DiscoveredSession): string {
+  return `${s.adapter_kind}:${s.session_id}`;
+}
+
+/** A conversation is local to one adapter on one owner's device. Labels can change. */
+export function localSessionBindings(
+  participants: ParticipantSummary[], sessions: DiscoveredSession[], userId?: string, deviceId?: string,
+) {
+  const byKey = new Map(sessions.map((s) => [sessionKey(s), s]));
+  const bindings = new Map<string, DiscoveredSession>();
+  if (!userId || !deviceId) return bindings;
+  for (const p of participants) {
+    if (p.kind !== 'agent' || p.status === 'detached' || p.owner_user_id !== userId ||
+        p.device_id !== deviceId || !p.local_session_ref || !p.adapter_kind) continue;
+    const session = byKey.get(`${p.adapter_kind}:${p.local_session_ref}`);
+    if (session) bindings.set(p.id, session);
+  }
+  return bindings;
+}
+
+function readableLabel(session: DiscoveredSession, value?: string | null): string {
+  const label = value?.replace(/\s+/g, ' ').trim() ?? '';
+  const id = session.session_id.toLowerCase();
+  if (!label || label.toLowerCase() === id ||
+      label.toLowerCase() === `${adapterLabel(session.adapter_kind).toLowerCase()} · ${id}`) return '';
+  return label;
+}
+
+function unnamedSession(session: DiscoveredSession): string {
+  const project = session.workspace_path?.trim() ? extractProjectName(session.workspace_path) : '未命名会话';
+  return `${adapterLabel(session.adapter_kind)}·${project}`;
+}
+
 export function sessionDisplayTitle(session: DiscoveredSession): string {
-  const title = session.title.trim();
-  if (title) return title;
-  const preview = session.preview.trim();
-  if (preview) return preview.slice(0, 42);
-  return `会话 ${session.session_id.slice(0, 8)}`;
+  return readableLabel(session, session.name) || readableLabel(session, session.title) ||
+    Array.from(readableLabel(session, session.preview)).slice(0, 42).join('') || unnamedSession(session);
 }
 
-const MAX_MENTION_TAG_CHARS = 24;
-
-function truncateMentionTag(raw: string, maxChars = MAX_MENTION_TAG_CHARS): string {
-  const normalized = raw.replace(/\s+/g, ' ').trim();
-  const chars = Array.from(normalized);
-  if (chars.length <= maxChars) {
-    return normalized;
+/** A fallback prompt may help identify the session locally. Never publish it as an alias. */
+export function suggestAgentMentionName(session: DiscoveredSession, existingNames: Set<string>): string {
+  const name = readableLabel(session, session.name);
+  const legacyTitle = session.name === undefined ? readableLabel(session, session.title) : '';
+  const preview = readableLabel(session, session.preview);
+  const isExcerpt = preview && preview.startsWith(legacyTitle.replace(/(?:\.\.\.|…)$/, ''));
+  const primary = name || (legacyTitle && !isExcerpt ? legacyTitle : unnamedSession(session));
+  let candidate = primary;
+  for (let n = 2; existingNames.has(candidate.toLowerCase()); n += 1) {
+    candidate = `${primary}#${n}`;
   }
-
-  const limit = Math.max(1, maxChars - 1);
-  let slice = chars.slice(0, limit).join('');
-  const nextChar = chars[limit] ?? '';
-  const lastChar = chars[limit - 1] ?? '';
-
-  // Avoid chopping mid-word on ASCII words when a clean boundary is reasonably close.
-  if (/[A-Za-z0-9_-]/.test(lastChar) && /[A-Za-z0-9_-]/.test(nextChar)) {
-    const minKeep = Math.floor(limit * 0.55);
-    const lastSpace = slice.lastIndexOf(' ');
-    if (lastSpace >= minKeep) {
-      slice = slice.slice(0, lastSpace);
-    }
-  }
-
-  const cleaned = slice.replace(/[\s·,:;、，。/\\-]+$/, '').trim() || slice.trim();
-  return `${cleaned}…`;
-}
-
-/**
- * Generates a concise, human-friendly @mentionable name for a mounted agent conversation,
- * ensuring uniqueness even when multiple sessions from the same adapter join one room.
- */
-export function suggestAgentMentionName(
-  session: DiscoveredSession,
-  existingNames: Set<string>,
-): string {
-  const baseTool = adapterLabel(session.adapter_kind);
-  const rawTitle = session.title.trim();
-  const project = extractProjectName(session.workspace_path);
-  const shortTag = rawTitle
-    ? truncateMentionTag(rawTitle)
-    : project !== '未绑定工作区'
-      ? truncateMentionTag(project)
-      : session.session_id.slice(0, 6);
-
-  const primary = `${baseTool}·${shortTag}`;
-  if (!existingNames.has(primary.toLowerCase())) {
-    return primary;
-  }
-  let suffix = 2;
-  while (existingNames.has(`${primary}#${suffix}`.toLowerCase())) {
-    suffix += 1;
-  }
-  return `${primary}#${suffix}`;
+  return candidate;
 }
 
 /**
@@ -141,6 +130,7 @@ export function groupSessionsByAgentAndProject(
     if (!q) return true;
     const project = extractProjectName(s.workspace_path).toLowerCase();
     return (
+      sessionDisplayTitle(s).toLowerCase().includes(q) ||
       s.title.toLowerCase().includes(q) ||
       s.preview.toLowerCase().includes(q) ||
       project.includes(q) ||

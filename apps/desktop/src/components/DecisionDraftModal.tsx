@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEditorDialog } from './useEditorDialog';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,8 +10,19 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { draftReview } from '../utils/draftReview';
-import { discussionForDraft } from '../utils/round';
+import { decisionSource, type DecisionAgent } from '../utils/decisionAgent';
+import { DecisionAssignments } from './DecisionAssignments';
+import { handoffTargets } from '../utils/handoff';
+import { decisionReviewers } from '../utils/decisionReviewers';
+import { draftReview, draftOrigin } from '../utils/draftReview';
+import { DECISION_KIND_LABELS, draftEditKey, draftInputIssue, draftNotes, unavailableAssignee } from '../utils/draftEdits';
+import { latestRevision } from '../utils/decisionMessage';
+import { DraftConflict } from './DraftConflict';
+import { DiscardChanges, useDiscardChanges } from './DiscardChanges';
+import { useDraftRecovery } from './useDraftRecovery';
+import { newCreationId } from '../utils/writeRecovery';
+import { discussionForDraft, discussionPosition, discussionUpdates } from '../utils/round';
+import { DraftUpdates } from './DraftUpdates';
 import { veonClient } from '../api/veonClient';
 import type {
   AgentActionItem,
@@ -25,54 +37,65 @@ import type {
 
 export interface DecisionDraftModalSeed {
   existingDecision?: DecisionRecord;
-  anchorMessage?: RoomMessage;
+  anchors?: RoomMessage[];
   roomId: string;
   autoSynthesize?: boolean;
   text?: string;
-  supersedesDecisionId?: string;
 }
 
 interface DecisionDraftModalProps {
+  suspended: boolean;
   snapshot: RoomSnapshotPayload;
   currentUserId: string;
+  decisionAgent: DecisionAgent;
   seed: DecisionDraftModalSeed;
+  onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
-  onClose: () => void;
+  onClose: (savedId?: string) => void;
+  onInspect: (id?: string) => void;
 }
 
-const DECISION_KIND_LABELS: Record<DecisionKind, string> = {
-  implementation: '实现方案 (Implementation)',
-  api_contract: '接口契约 (API Contract)',
-  architecture_migration: '架构 / 迁移 (Architecture)',
+const FIELD_LABELS: Record<string, string> = {
+  title: '标题', content: '核心结论', decision_kind: '决策类型',
+  rejected_options: '否决方案', agent_actions: '行动项', referenced_files: '关联文件',
 };
 
 export function DecisionDraftModal({
+  suspended,
   snapshot,
   currentUserId,
+  decisionAgent,
   seed,
+  onRefresh,
   onDecisionSaved,
   onToast,
   onClose,
+  onInspect,
 }: DecisionDraftModalProps) {
   const { room, participants, contexts } = snapshot;
   const humans = useMemo(() => participants.filter((p) => p.kind === 'human'), [participants]);
-  const activeAgents = useMemo(
-    () => participants.filter((p) => p.kind === 'agent' && p.status !== 'detached'),
-    [participants],
-  );
+  const { target, localId, reason } = decisionAgent;
   const discussion = useMemo(
-    () => discussionForDraft(snapshot, seed.anchorMessage),
-    [snapshot.messages, snapshot.checkpoints, seed.anchorMessage],
+    () => discussionForDraft(snapshot, seed.anchors),
+    [snapshot.messages, snapshot.checkpoints, seed.anchors],
   );
   const canSynthesize = discussion.messages.length > 0;
 
+  const { saved, baseId } = draftOrigin(seed.existingDecision);
+  const [reviewed, setReviewed] = useState(() => saved?.discussion_review ?? discussionPosition(snapshot));
+  const updates = useMemo(() => discussionUpdates(snapshot, reviewed),
+    [snapshot.messages, snapshot.checkpoints, reviewed]);
+  const answering = room.state === 'agent_speaking' || snapshot.active_turns.length > 0 || Boolean(snapshot.active_turn);
+  const [replacePrompt, setReplacePrompt] = useState(false);
+  const base = baseId ? snapshot.decisions.find((d) => d.id === baseId) : undefined;
+  const baseChanged = Boolean(baseId && base?.status !== 'confirmed');
   const initialTitle =
     seed.existingDecision?.title ??
-    (seed.anchorMessage ? seed.anchorMessage.content.split('\n')[0].slice(0, 64) : '');
+    (seed.anchors?.[0]?.content.split('\n')[0].slice(0, 64) ?? '');
   const initialContent =
     seed.existingDecision?.content ??
-    seed.anchorMessage?.content ??
+    seed.anchors?.map((message) => message.content).join('\n\n') ??
     seed.text ??
     '';
   const initialKind: DecisionKind =
@@ -80,20 +103,20 @@ export function DecisionDraftModal({
     'implementation';
   const initialSourceIds =
     seed.existingDecision?.source_message_ids ??
-    (seed.anchorMessage ? [seed.anchorMessage.id] : []);
+    (seed.anchors?.map((m) => m.id) ?? []);
   const initialFiles = useMemo(() => {
     const raw =
       seed.existingDecision?.referenced_files ??
       Array.from(
         new Set([
-          ...(seed.anchorMessage?.referenced_files ?? []),
-          ...contexts.flatMap((c) => c.files),
+          ...discussion.messages.flatMap((message) => message.referenced_files),
         ]),
       ).slice(0, 24);
     return Array.from(new Set(raw));
-  }, [contexts, seed.anchorMessage, seed.existingDecision]);
+  }, [discussion.messages, seed.existingDecision]);
 
-  const [savedDraft, setSavedDraft] = useState(seed.existingDecision);
+  const [savedDraft, setSavedDraft] = useState(saved);
+  const [creationId] = useState(newCreationId);
   const decisionId = savedDraft?.id;
   const [title, setTitle] = useState(initialTitle);
   const [content, setContent] = useState(initialContent);
@@ -108,30 +131,35 @@ export function DecisionDraftModal({
   const [agentActions, setAgentActions] = useState<AgentActionItem[]>(
     seed.existingDecision?.agent_actions ?? [],
   );
-  const [requiredApprovers, setRequiredApprovers] = useState<string[]>(
-    seed.existingDecision?.required_approver_user_ids ??
-      room.governance_policy.required_reviewer_user_ids ??
-      [],
+  const [invitations, setInvitations] = useState<string[]>([]);
+  const [inviteReset, setInviteReset] = useState(false);
+  const [chosenReviewers, setChosenReviewers] = useState(seed.existingDecision?.required_approver_user_ids ?? []);
+  const { required: requiredApprovers, reasons } = decisionReviewers(
+    room.governance_policy, decisionKind, selectedFiles, chosenReviewers,
   );
   const [aiProvenance, setAiProvenance] = useState<AiProvenance | null>(
-    seed.existingDecision?.ai_provenance ?? null,
+    saved?.ai_provenance ?? null,
   );
-  const [synthesizing, setSynthesizing] = useState(Boolean(seed.autoSynthesize && canSynthesize));
+  const progress = `正在用 ${target} 提炼 ${discussion.messages.length} 条消息…`;
+  const [progressText, setProgressText] = useState(seed.autoSynthesize && canSynthesize ? progress : '');
+  const synthesizing = Boolean(progressText);
+  const [fallbackNote, setFallbackNote] = useState('');
   const autoStarted = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [emergencyReason, setEmergencyReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  const fields = {
+    title, content, decision_kind: decisionKind, referenced_files: selectedFiles,
+    rejected_options: rejectedOptions, agent_actions: agentActions,
+  };
+  const editKey = draftEditKey(fields);
+  const [original, setOriginal] = useState({ editKey, reviewers: chosenReviewers });
+  const changed = editKey !== original.editKey || !!newFileInput.trim() || !!emergencyReason.trim() ||
+    invitations.length > 0 || JSON.stringify(chosenReviewers) !== JSON.stringify(original.reviewers);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing) {
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  const dialog = useEditorDialog(suspended);
 
   const isSingleHuman = humans.length <= 1;
   const driUserId = room.dri_user_id ?? room.created_by;
@@ -140,58 +168,91 @@ export function DecisionDraftModal({
   const canEmergencyOverride =
     currentUserId === driUserId || room.governance_policy.emergency_override_user_ids.includes(currentUserId);
   const request: UpsertDecisionDraftRequest = {
+    creation_id: decisionId ? undefined : creationId,
     decision_id: decisionId,
+    expected_revision: savedDraft?.draft_revision,
+    discussion_review: reviewed,
     title: title.trim() || content.trim().split('\n')[0].slice(0, 64),
     content: content.trim(),
     decision_kind: decisionKind,
     source_message_ids: sourceMessageIds,
     referenced_files: selectedFiles,
     rejected_options: rejectedOptions.filter((o) => o.option.trim() || o.reason.trim()),
-    agent_actions: agentActions.filter((a) => a.title.trim() || a.expected_output.trim()),
+    agent_actions: agentActions.filter((a) => a.title.trim() || a.expected_output.trim()).map((a) => ({
+      ...a, target_modules: a.target_modules.map((name) => name.trim()).filter(Boolean),
+    })),
     required_approver_user_ids: requiredApprovers,
     ai_provenance: aiProvenance ?? undefined,
-    supersedes_decision_id:
-      seed.supersedesDecisionId ?? seed.existingDecision?.supersedes_decision_id ?? undefined,
+    supersedes_decision_id: baseId,
   };
+  const targets = handoffTargets(request.agent_actions, participants, room.id);
+  const invited = targets.filter((p) => invitations.includes(p.id)).map((p) => p.id);
   const liveDraft = snapshot.decisions.find((decision) => decision.id === decisionId);
-  const { signed, edited, stale, pending, canSign } = draftReview(savedDraft, liveDraft, request, currentUserId);
+  const review = draftReview(savedDraft, liveDraft, request, currentUserId);
+  const { signed, edited, pending, needsSave } = review;
+  const archived = room.state === 'archived';
+  const stale = review.stale || baseChanged || archived;
+  const close = useDiscardChanges(dialog, changed, submitting, onClose,
+    replacePrompt && !stale ? () => setReplacePrompt(false) : undefined);
+  const canSign = !stale && review.canSign;
   const canConfirm = isSingleHuman || (isDriOrDelegate && pending.length === 0);
-  const disabled = submitting || synthesizing || stale || !content.trim();
+  const issue = draftInputIssue(agentActions, newFileInput);
+  const done = !canSign && !canConfirm && !needsSave && !issue && !replacePrompt && !changed;
+  const unavailable = unavailableAssignee(agentActions, participants);
+  const recovery = useDraftRecovery({
+    roomId: room.id, userId: currentUserId, onRefresh, onClose, onToast,
+    onSaved: acceptDraft, onError: setError, onNotice: setNotice,
+  });
+  const conflict = recovery.conflict === 'ambiguous' ? '发现相似的新记录，请到列表核对。'
+    : recovery.conflict === 'changed' ? '记录与本次填写不一致，请核对最新内容。'
+    : recovery.pending || !stale ? ''
+    : archived ? '群聊已归档，暂时无法提交。'
+    : baseChanged ? '原版本已失效，请从最新结论发起修订。'
+    : liveDraft?.status === 'draft' ? '草案已更新，请重新审阅。' : '这份草案已经发布。';
+  const record = recovery.conflict === 'ambiguous' ? undefined
+    : baseChanged ? base : liveDraft ?? snapshot.decisions.find((d) => d.id === creationId && d.room_id === room.id);
+  const latest = record && (latestRevision(record, snapshot.decisions) ?? record);
+  const disabled = submitting || !!recovery.pending || synthesizing || stale || !!issue || !content.trim();
+  const reviewDisabled = disabled || unavailable >= 0 || updates.pending || replacePrompt;
+  const confirmDisabled = reviewDisabled || answering;
   const inferredSet = useMemo(
     () => new Set(aiProvenance?.inferred_fields ?? []),
     [aiProvenance],
   );
 
-  const matchedCodeowners = useMemo(() => {
-    const matched = new Set<string>();
-    for (const rule of room.governance_policy.codeowner_rules) {
-      if (selectedFiles.some((f) => f.startsWith(rule.path_prefix))) {
-        for (const uid of rule.required_reviewer_user_ids) {
-          matched.add(uid);
-        }
-      }
+  const changeAssignments = (items: AgentActionItem[]) => {
+    setAgentActions(items);
+    if (invitations.length) {
+      setInvitations([]);
+      setInviteReset(true);
     }
-    return Array.from(matched);
-  }, [room.governance_policy.codeowner_rules, selectedFiles]);
+  };
 
   const handleSynthesize = async () => {
     if (!canSynthesize) return;
-    setSynthesizing(true);
+    const position = discussionPosition(snapshot);
+    setReplacePrompt(false);
+    setProgressText(progress);
     setError(null);
     try {
-      const localAgent = activeAgents.find((a) =>
-        a.status === 'live' && a.owner_user_id === currentUserId);
       const synth = await veonClient.synthesizeDecisionDraft(
         {
           room_title: room.title,
           ...discussion,
+          messages: discussion.messages.map((m) => ({ ...m, attachments: [] })),
           participants,
-          contexts,
-          anchor_message_ids: seed.anchorMessage ? [seed.anchorMessage.id] : [],
+          contexts: seed.anchors ? [] : contexts,
+          anchor_message_ids: seed.anchors?.map((m) => m.id) ?? [],
         },
         room.id,
-        localAgent?.id ?? null,
+        localId,
       );
+      // A selected excerpt never silently expands to include new room messages.
+      const covered = !updates.changed && updates.messages.every((m) =>
+        !m.attachments.length && discussion.messages.some((included) => included.id === m.id));
+      if (!seed.anchors && covered && !/裁剪|不可用/.test(synth.ai_provenance.diff_summary)) {
+        setReviewed(position);
+      }
       setTitle(synth.title);
       setContent(synth.content);
       setDecisionKind(synth.decision_kind);
@@ -199,21 +260,24 @@ export function DecisionDraftModal({
       setAllFiles(Array.from(new Set([...allFiles, ...synth.referenced_files])));
       setSelectedFiles(synth.referenced_files);
       setRejectedOptions(synth.rejected_options);
-      setAgentActions(synth.agent_actions);
+      changeAssignments(synth.agent_actions);
+      setOriginal((previous) => ({ ...previous, editKey: draftEditKey(synth) }));
       setAiProvenance(synth.ai_provenance);
+      setFallbackNote(synth.ai_provenance.synthesizer === 'local_runner'
+        ? reason || `${target} 未返回可用草案` : '');
     } catch (err) {
       setError(`提炼失败，可重试或手动填写。${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setSynthesizing(false);
+      setProgressText('');
     }
   };
 
   // An explicit toolbar action starts exactly one request, including under StrictMode.
   useEffect(() => {
-    if (!seed.autoSynthesize || autoStarted.current) return;
+    if (suspended || !seed.autoSynthesize || autoStarted.current) return;
     autoStarted.current = true;
     void handleSynthesize();
-  }, [seed]);
+  }, [seed, suspended]);
 
   const addFile = () => {
     const trimmed = newFileInput.trim();
@@ -223,24 +287,48 @@ export function DecisionDraftModal({
     setNewFileInput('');
   };
 
-  const saveDraft = async (): Promise<DecisionRecord> => {
-    if (!content.trim()) {
-      throw new Error('决策核心结论不能为空');
+  const refreshReview = async () => {
+    setSubmitting(true);
+    try {
+      if (recovery.pending) {
+        setError(null);
+        await recovery.check(recovery.pending);
+        return;
+      }
+      onRefresh(await veonClient.getRoomSnapshot(room.id));
+      setError(null);
+    } catch {
+      setError('刷新失败，当前草案已保留。请检查连接后重试。');
+    } finally {
+      setSubmitting(false);
     }
-    const saved = await veonClient.upsertDecisionDraft(room.id, request);
+  };
+
+  function acceptDraft(saved: DecisionRecord) {
     setSavedDraft(saved);
-    setRequiredApprovers(saved.required_approver_user_ids);
+    setChosenReviewers(saved.required_approver_user_ids);
+    setOriginal({ editKey, reviewers: saved.required_approver_user_ids });
     onDecisionSaved(saved);
-    return saved;
+  }
+
+  const saveDraft = async (forConfirmation: boolean) => {
+    if (!content.trim()) throw new Error('决策核心结论不能为空');
+    const draft = await recovery.submit({
+      kind: 'save', request, forConfirmation, known: new Set(snapshot.decisions.map((d) => d.id)),
+    }, () => veonClient.upsertDecisionDraft(room.id, request));
+    if (draft) acceptDraft(draft);
+    return draft;
   };
 
   const handleSaveDraftOnly = async () => {
+    if (!needsSave || disabled || replacePrompt) return;
     setSubmitting(true);
     setError(null);
     try {
-      await saveDraft();
+      const draft = await saveDraft(false);
+      if (!draft) return;
       onToast('success', '已保存结构化决策草案');
-      onClose();
+      onClose(draft.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -249,14 +337,19 @@ export function DecisionDraftModal({
   };
 
   const handleApprove = async () => {
-    if (!decisionId || !canSign) return;
+    if (!savedDraft || !canSign || reviewDisabled) return;
     setSubmitting(true);
     setError(null);
     try {
-      const updated = await veonClient.approveDecisionDraft(room.id, decisionId);
+      const updated = await recovery.submit({ kind: 'approve', draft: savedDraft },
+        () => veonClient.approveDecisionDraft(room.id, savedDraft.id, {
+          expected_revision: savedDraft.draft_revision,
+          discussion_review: reviewed,
+        }));
+      if (!updated) return;
       setSavedDraft(updated);
       onDecisionSaved(updated);
-      onToast('success', '已完成会签同意');
+      setNotice('已完成会签同意。');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -265,6 +358,8 @@ export function DecisionDraftModal({
   };
 
   const handleConfirm = async (override = false) => {
+    if (confirmDisabled) return;
+    const editor = dialog.current;
     if (override && !emergencyReason.trim()) {
       setError('紧急变更覆盖必须填写审计原因');
       return;
@@ -272,24 +367,39 @@ export function DecisionDraftModal({
     setSubmitting(true);
     setError(null);
     try {
-      const draft = await saveDraft();
+      const draft = review.ready ?? await saveDraft(true);
+      if (!draft) return;
+      if (!editor?.open || editor !== dialog.current) {
+        setNotice('连接已变化，草案已保存。请核对后再次确认。');
+        return;
+      }
       if (!override && !isSingleHuman && draft.required_approver_user_ids.some(
         (id) => id !== currentUserId && !draft.approved_by_user_ids.includes(id),
       )) {
         onToast('info', '草案已保存，等待其他成员会签');
-        onClose();
+        onClose(draft.id);
         return;
       }
-      const confirmed = await veonClient.confirmDecision(room.id, draft.id, {
+      const eligible = handoffTargets(draft.agent_actions, participants, room.id);
+      if (invited.some((id) => !eligible.some((agent) => agent.id === id))) {
+        throw new Error('分工已变化，请重新核对收件人。');
+      }
+      const publication = {
+        expected_revision: draft.draft_revision,
+        discussion_review: reviewed,
+        handoff_participant_ids: invited,
         emergency_override: override,
         emergency_reason: override ? emergencyReason.trim() : undefined,
-      });
+      };
+      const confirmed = await recovery.submit({ kind: 'confirm', draft, request: publication },
+        () => veonClient.confirmDecision(room.id, draft.id, publication));
+      if (!confirmed) return;
       onDecisionSaved(confirmed);
       onToast(
         'success',
-        override ? '已通过紧急变更覆盖确认决策并下发交接' : '已拍板确认决策并创建检查点封口',
+        confirmed.acks.length ? `结论已确认，已邀请 ${confirmed.acks.length} 个会话接收分工` : '结论已确认，已开启新一轮讨论',
       );
-      onClose();
+      onClose(confirmed.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -298,36 +408,48 @@ export function DecisionDraftModal({
   };
 
   const nameForUser = (uid: string) =>
-    humans.find((h) => h.owner_user_id === uid)?.display_name ?? uid.slice(0, 8);
+    humans.find((h) => h.owner_user_id === uid)?.display_name ?? '原成员';
 
+  if (suspended) return null;
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card modal-card-wide"
-        role="dialog"
-        aria-modal="true"
-        aria-label="结构化决策草案审阅"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <h3>{decisionId ? '编辑 / 拍板决策草案' : '起草结构化决策'}</h3>
-            {isSingleHuman && <span className="workflow-pill green">单人快捷拍板</span>}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+    <dialog
+      ref={dialog}
+      className="draft-dialog"
+      aria-labelledby="draft-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        close.cancel();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close.requestClose();
+      }}
+    >
+      <div className="modal-card modal-card-wide">
+        <div className="modal-head" inert={close.confirming}>
+          <h3 id="draft-title">{baseId ? '修订决策' : decisionId ? '审阅决策' : '起草决策'}</h3>
+          <div className="draft-tools">
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={synthesizing || submitting || stale || !canSynthesize}
-              onClick={() => void handleSynthesize()}
+              title={reason ? `${reason}，使用本地规则` : `使用 ${target} 只读提炼，可在群信息的成员页更换`}
+              disabled={synthesizing || submitting || !!recovery.pending || stale || replacePrompt || !canSynthesize}
+              onClick={() => {
+                if (changed || title.trim() || content.trim() || agentActions.length || rejectedOptions.length || decisionId) {
+                  setReplacePrompt(true);
+                } else {
+                  void handleSynthesize();
+                }
+              }}
             >
               <Sparkles size={13} />
-              <span>{synthesizing ? '本地提炼中…' : seed.anchorMessage ? '提炼所选消息' : '提炼本轮'}</span>
+              {canSynthesize && !synthesizing && <span className="draft-target">{target}</span>}
+              <span>{synthesizing ? '提炼中…' : seed.anchors ? '提炼所选消息' : '提炼本轮'}</span>
             </button>
             <button
               type="button"
               className="icon-btn"
-              onClick={onClose}
+              onClick={close.requestClose}
+              disabled={submitting}
               aria-label="关闭"
               title="关闭 (Esc)"
             >
@@ -336,108 +458,81 @@ export function DecisionDraftModal({
           </div>
         </div>
 
-        {error && <div className="connect-error" role="alert">{error}</div>}
-        <fieldset className="modal-body modal-body-scroll draft-fields" disabled={synthesizing || submitting || stale}>
-          {synthesizing && <p role="status">正在本地提炼 {discussion.messages.length} 条消息…</p>}
-          {!canSynthesize && !decisionId && (
+        {error && !recovery.pending && !conflict && (
+          <div className="connect-error" role="alert" inert={close.confirming}>
+            {error}
+            <button type="button" className="btn btn-ghost btn-sm" disabled={submitting}
+              onClick={() => void refreshReview()}>刷新群聊</button>
+          </div>
+        )}
+        {replacePrompt && !stale && (
+          <div className="draft-replace" role="group" aria-label="重新提炼">
+            <span>将替换当前结论、分工与来源，清空邀请选择。</span>
+            <button type="button" className="btn btn-secondary btn-sm"
+              onClick={() => setReplacePrompt(false)}>保留当前内容</button>
+            <button type="button" className="btn btn-primary btn-sm" disabled={submitting || !canSynthesize}
+              onClick={() => void handleSynthesize()}>替换并重新提炼</button>
+          </div>
+        )}
+        {updates.pending && !stale && !replacePrompt && !recovery.pending && (
+          <DraftUpdates updates={updates} snapshot={snapshot} disabled={synthesizing || submitting || close.confirming}
+            onReviewed={() => { setReviewed(discussionPosition(snapshot)); setError(null); }} />
+        )}
+        <fieldset className="modal-body modal-body-scroll draft-fields" inert={close.confirming}
+          onChangeCapture={() => setNotice('')}
+          onFocusCapture={close.rememberField} disabled={synthesizing || submitting || !!recovery.pending || stale || replacePrompt}>
+          {synthesizing && <p role="status">{progressText}</p>}
+          {base && !baseChanged && (
+            <p className="draft-empty">v{base.version} 仍生效，确认后由 v{base.version + 1} 替代。</p>
+          )}
+          {!canSynthesize && !decisionId && !baseId && (
             <p className="draft-empty">本轮暂无讨论，可直接填写决策。</p>
           )}
-          {aiProvenance && (
-            <div className="ai-provenance-box">
-              <div className="ai-provenance-head">
-                <span className="ai-provenance-badge">
-                  <Sparkles size={12} />
-                  来源：{aiProvenance.synthesizer}
-                </span>
-                <span className="workflow-pill neutral">
-                  置信度 {Math.round(aiProvenance.confidence * 100)}%
-                </span>
-                <span className="workflow-pill neutral">
-                  引用 {aiProvenance.source_message_ids.length} 条消息
-                </span>
-              </div>
-              {aiProvenance.diff_summary && (
-                <p className="ai-provenance-summary">{aiProvenance.diff_summary}</p>
+          {!synthesizing && aiProvenance && (
+            <details className="draft-source">
+              <summary>
+                {decisionSource(aiProvenance, participants)} · 引用 {aiProvenance.source_message_ids.length} 条消息
+                {fallbackNote && ` · ${fallbackNote}`}
+                {/裁剪|不可用/.test(aiProvenance.diff_summary) && <span className="inferred-dot">部分摘录</span>}
+              </summary>
+              {aiProvenance.diff_summary && <p>{aiProvenance.diff_summary}</p>}
+              {aiProvenance.synthesizer !== 'local_runner' && (
+                <p>置信度 {Math.round(aiProvenance.confidence * 100)}%</p>
               )}
               {aiProvenance.inferred_fields.length > 0 && (
-                <div className="ai-inferred-row">
-                  <span>AI 推断字段（请重点核对）：</span>
-                  {aiProvenance.inferred_fields.map((field) => (
-                    <span key={field} className="workflow-pill amber">
-                      {field}
-                    </span>
-                  ))}
-                </div>
+                <p>请核对推断的{aiProvenance.inferred_fields.map((f) => FIELD_LABELS[f] ?? f).join('、')}</p>
               )}
-            </div>
+            </details>
           )}
 
-          <div className="field-row">
-            <div className="field" style={{ flex: 2 }}>
-              <label htmlFor="decTitle">决策标题</label>
-              <input
-                id="decTitle"
-                className="input"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="例如：Feed API 采用游标分页契约"
-              />
-            </div>
-            <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="decKind">
-                决策类型
-                {inferredSet.has('decision_kind') && (
-                  <span className="inferred-dot" title="AI 推断">
-                    AI 推断
-                  </span>
-                )}
-              </label>
-              <select
-                id="decKind"
-                className="select"
-                value={decisionKind}
-                onChange={(e) => setDecisionKind(e.target.value as DecisionKind)}
-              >
-                {Object.entries(DECISION_KIND_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="field">
+            <label htmlFor="decTitle">标题</label>
+            <input id="decTitle" className="input" value={title}
+              onChange={(e) => setTitle(e.target.value)} placeholder="留空时使用结论首行" />
           </div>
 
           <div className="field">
-            <label htmlFor="decContent">1. 团队公共契约与核心结论</label>
+            <label htmlFor="decContent">结论</label>
             <textarea
               id="decContent"
               className="textarea"
-              style={{ minHeight: 96 }}
+              rows={4}
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder="明确最终采用的方案、API / 数据模型契约和核心约束…"
             />
           </div>
 
-          <div className="field">
-            <div className="workflow-section-head">
-              <label>
-                2. 明确否决方案（防止后续 Agent 走回头路）
-                {inferredSet.has('rejected_options') && (
-                  <span className="inferred-dot">AI 推断</span>
-                )}
-              </label>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() =>
-                  setRejectedOptions((prev) => [...prev, { option: '', reason: '' }])
-                }
-              >
-                <Plus size={12} />
-                <span>添加否决项</span>
-              </button>
-            </div>
+          <DecisionAssignments actions={agentActions} participants={participants}
+            inferred={inferredSet.has('agent_actions')}
+            targets={canConfirm || (canEmergencyOverride && emergencyOpen) ? targets : []}
+            invited={invited} reset={inviteReset} onChange={changeAssignments}
+            onInvite={(ids) => { setInvitations(ids); setInviteReset(false); }} />
+
+          <details className="draft-section">
+            <summary>否决方案 · {rejectedOptions.length}
+              {rejectedOptions.length > 0 && inferredSet.has('rejected_options') && <span className="inferred-dot">请核对</span>}
+            </summary>
             {rejectedOptions.map((item, idx) => (
               <div key={idx} className="workflow-inline-card">
                 <input
@@ -464,301 +559,242 @@ export function DecisionDraftModal({
                   type="button"
                   className="icon-btn"
                   onClick={() => setRejectedOptions((prev) => prev.filter((_, i) => i !== idx))}
-                  aria-label="移除否决项"
+                  aria-label="移除否决项" title="移除否决项"
                 >
                   <Trash2 size={14} />
                 </button>
               </div>
             ))}
-          </div>
+            <button type="button" className="btn btn-ghost btn-sm"
+              onClick={() => setRejectedOptions((prev) => [...prev, { option: '', reason: '' }])}>
+              <Plus size={12} />添加否决项
+            </button>
+          </details>
 
-          <div className="field">
-            <div className="workflow-section-head">
-              <label>
-                3. 分 Agent 定向行动与改动边界
-                {inferredSet.has('agent_actions') && <span className="inferred-dot">AI 推断</span>}
+          <details className="draft-section">
+            <summary>
+              {DECISION_KIND_LABELS[decisionKind]} · {selectedFiles.length} 个文件{!isSingleHuman && ' · 会签设置'}
+              {newFileInput.trim() && <span className="inferred-dot">路径待添加</span>}
+            </summary>
+            <div className="field">
+              <label htmlFor="decKind">
+                决策类型
+                {inferredSet.has('decision_kind') && (
+                  <span className="inferred-dot" title="提炼时推断的字段">
+                    推断
+                  </span>
+                )}
               </label>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() =>
-                  setAgentActions((prev) => [
-                    ...prev,
-                    {
-                      participant_id: activeAgents[0]?.id ?? null,
-                      owner_user_id: activeAgents[0]?.owner_user_id ?? null,
-                      title: '',
-                      target_modules: [],
-                      expected_output: '',
-                      boundary: '仅修改本 Agent 负责模块',
-                    },
-                  ])
-                }
+              <select
+                id="decKind"
+                className="select"
+                value={decisionKind}
+                onChange={(e) => setDecisionKind(e.target.value as DecisionKind)}
               >
-                <Plus size={12} />
-                <span>添加行动项</span>
-              </button>
+                {Object.entries(DECISION_KIND_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </div>
-            {agentActions.map((act, idx) => (
-              <div key={idx} className="workflow-action-card">
-                <div className="field-row">
-                  <select
-                    className="select"
-                    value={act.participant_id ?? ''}
-                    onChange={(e) => {
-                      const pid = e.target.value || null;
-                      const matched = activeAgents.find((a) => a.id === pid);
-                      setAgentActions((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? {
-                                ...row,
-                                participant_id: pid,
-                                owner_user_id: matched?.owner_user_id ?? null,
-                              }
-                            : row,
-                        ),
-                      );
-                    }}
-                  >
-                    <option value="">全体 Agent</option>
-                    {activeAgents.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.display_name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    className="input"
-                    value={act.title}
-                    onChange={(e) =>
-                      setAgentActions((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, title: e.target.value } : row)),
-                      )
-                    }
-                    placeholder="行动项标题"
-                  />
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => setAgentActions((prev) => prev.filter((_, i) => i !== idx))}
-                    aria-label="移除行动项"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-                <div className="field-row" style={{ marginTop: 6 }}>
-                  <input
-                    className="input"
-                    value={act.target_modules.join(', ')}
-                    onChange={(e) =>
-                      setAgentActions((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? {
-                                ...row,
-                                target_modules: e.target.value
-                                  .split(',')
-                                  .map((s) => s.trim())
-                                  .filter(Boolean),
-                              }
-                            : row,
-                        ),
-                      )
-                    }
-                    placeholder="目标模块（逗号分隔，如 crates/veon-server）"
-                  />
-                  <input
-                    className="input"
-                    value={act.expected_output}
-                    onChange={(e) =>
-                      setAgentActions((prev) =>
-                        prev.map((row, i) =>
-                          i === idx ? { ...row, expected_output: e.target.value } : row,
-                        ),
-                      )
-                    }
-                    placeholder="预期产出"
-                  />
-                </div>
+            <div className="field">
+              <label htmlFor="decFile">关联文件</label>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
                 <input
                   className="input"
-                  style={{ marginTop: 6 }}
-                  value={act.boundary ?? ''}
-                  onChange={(e) =>
-                    setAgentActions((prev) =>
-                      prev.map((row, i) =>
-                        i === idx ? { ...row, boundary: e.target.value || null } : row,
-                      ),
-                    )
-                  }
-                  placeholder="防越界约束（例如：勿修改前端状态层）"
+                  id="decFile" value={newFileInput}
+                  onChange={(e) => setNewFileInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && newFileInput.trim()) {
+                      e.preventDefault();
+                      addFile();
+                    }
+                  }}
+                  placeholder="手动补充文件路径，例如 crates/veon-protocol/src/lib.rs"
                 />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={addFile}
+                  disabled={!newFileInput.trim()}
+                >
+                  添加
+                </button>
               </div>
-            ))}
-          </div>
-
-          <div className="field">
-            <label>4. 关联文件（可勾选剔除无关文件，影响 Codeowners 匹配）</label>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
-              <input
-                className="input"
-                value={newFileInput}
-                onChange={(e) => setNewFileInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && newFileInput.trim()) {
-                    e.preventDefault();
-                    addFile();
-                  }
-                }}
-                placeholder="手动补充文件路径，例如 crates/veon-protocol/src/lib.rs"
-              />
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={addFile}
-                disabled={!newFileInput.trim()}
-              >
-                添加
-              </button>
-            </div>
-            {allFiles.length > 0 && (
-              <div className="file-toggle-grid">
-                {allFiles.map((file) => {
-                  const on = selectedFiles.includes(file);
-                  return (
-                    <button
-                      key={file}
-                      type="button"
-                      className={`file-toggle${on ? ' selected' : ''}`}
-                      onClick={() =>
-                        setSelectedFiles((prev) =>
-                          on ? prev.filter((f) => f !== file) : [...prev, file],
-                        )
-                      }
-                    >
-                      <FileCode2 size={12} />
-                      <span>{file}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {!isSingleHuman && (
-            <div className="field">
-              <label>
-                5. 会签审批人（DRI：{nameForUser(driUserId)}
-                {matchedCodeowners.length > 0
-                  ? ` · Codeowners 自动命中 ${matchedCodeowners.map(nameForUser).join('、')}`
-                  : ''}
-                ）
-              </label>
-              <div className="file-toggle-grid">
-                {humans.map((h) => {
-                  const selected = requiredApprovers.includes(h.owner_user_id);
-                  const approved = signed.includes(h.owner_user_id);
-                  return (
-                    <button
-                      key={h.owner_user_id}
-                      type="button"
-                      className={`file-toggle${selected ? ' selected' : ''}`}
-                      onClick={() =>
-                        setRequiredApprovers((prev) =>
-                          selected
-                            ? prev.filter((id) => id !== h.owner_user_id)
-                            : [...prev, h.owner_user_id],
-                        )
-                      }
-                    >
-                      <span>{h.display_name}</span>
-                      {approved && <span className="workflow-pill green">已会签</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {!isSingleHuman && canEmergencyOverride && (
-            <div className="workflow-emergency-box">
-              <button
-                type="button"
-                className="drawer-inline-toggle"
-                onClick={() => setEmergencyOpen((v) => !v)}
-              >
-                <ShieldAlert size={13} />
-                <span>{emergencyOpen ? '收起紧急变更通道' : '紧急变更覆盖（需审计原因）'}</span>
-              </button>
-              {emergencyOpen && (
-                <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-                  <input
-                    className="input"
-                    value={emergencyReason}
-                    onChange={(e) => setEmergencyReason(e.target.value)}
-                    placeholder="填写紧急跳过会签的审计原因（例如 P0 线上故障止血）"
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    disabled={submitting || !emergencyReason.trim()}
-                    onClick={() => void handleConfirm(true)}
-                  >
-                    <AlertTriangle size={13} />
-                    <span>紧急拍板</span>
-                  </button>
+              {allFiles.length > 0 && (
+                <div className="file-toggle-grid">
+                  {allFiles.map((file) => {
+                    const on = selectedFiles.includes(file);
+                    return (
+                      <button
+                        key={file}
+                        type="button"
+                        className={`file-toggle${on ? ' selected' : ''}`}
+                        onClick={() =>
+                          setSelectedFiles((prev) =>
+                            on ? prev.filter((f) => f !== file) : [...prev, file],
+                          )
+                        }
+                      >
+                        <FileCode2 size={12} />
+                        <span>{file}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
-          )}
 
+            {!isSingleHuman && (
+              <div className="field">
+                <label>会签人 · 由 {nameForUser(driUserId)} 或代理人确认</label>
+                <div className="file-toggle-grid">
+                  {humans.map((h) => {
+                    const selected = requiredApprovers.includes(h.owner_user_id);
+                    const approved = selected && signed.includes(h.owner_user_id);
+                    const rules = reasons.get(h.owner_user_id);
+                    const reason = rules && [...rules].join('、');
+                    return (
+                      <button
+                        key={h.owner_user_id}
+                        type="button"
+                        className={`file-toggle${selected ? ' selected' : ''}`}
+                        disabled={!!rules}
+                        aria-pressed={selected}
+                        title={reason ? reason + '要求会签' : undefined}
+                        onClick={() =>
+                          setChosenReviewers((prev) =>
+                            selected
+                              ? prev.filter((id) => id !== h.owner_user_id)
+                              : [...prev, h.owner_user_id],
+                          )
+                        }
+                      >
+                        <span>{h.display_name}</span>
+                        {approved ? <span className="workflow-pill green">已会签</span>
+                          : reason && <small>{reason}必签</small>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {!isSingleHuman && canEmergencyOverride && (
+              <div className="workflow-emergency-box">
+                <button
+                  type="button"
+                  className="drawer-inline-toggle"
+                  onClick={() => setEmergencyOpen((v) => !v)}
+                >
+                  <ShieldAlert size={13} />
+                  <span>{emergencyOpen ? '收起紧急变更通道' : '紧急变更覆盖（需审计原因）'}</span>
+                </button>
+                {emergencyOpen && (
+                  <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                    <input
+                      className="input"
+                      value={emergencyReason}
+                      onChange={(e) => setEmergencyReason(e.target.value)}
+                      placeholder="填写紧急跳过会签的审计原因（例如 P0 线上故障止血）"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      disabled={confirmDisabled || !emergencyReason.trim()}
+                      onClick={() => void handleConfirm(true)}
+                    >
+                      <AlertTriangle size={13} />
+                      <span>紧急确认{invited.length > 0 && `并邀请 ${invited.length} 个会话`}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </details>
+          {!isSingleHuman && !isDriOrDelegate && <p>由 {nameForUser(driUserId)} 或代理人确认</p>}
         </fieldset>
 
-        <div className="modal-footer draft-footer">
-          {stale ? (
-            <span role="alert">草案已更新，请关闭后重新审阅。</span>
-          ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
-            <span role="status">内容已改动，保存后需重新会签。</span>
-          ) : !isSingleHuman && pending.length > 0 ? (
-            <span role="status" title={pending.map(nameForUser).join('、')}>待 {pending.length} 人会签</span>
-          ) : null}
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            取消
-          </button>
-          <button
-            type="button"
-            className={canConfirm || canSign ? 'btn btn-secondary' : 'btn btn-primary'}
-            disabled={disabled}
-            onClick={() => void handleSaveDraftOnly()}
-          >
-            保存草案
-          </button>
-          {canSign && (
-            <button
-              type="button"
-              className={canConfirm ? 'btn btn-secondary' : 'btn btn-primary'}
-              disabled={disabled}
-              onClick={() => void handleApprove()}
-            >
-              <CheckCircle2 size={14} />
-              <span>会签同意</span>
+        {close.discard ? <DiscardChanges onResume={close.resume} onDiscard={close.discard}
+          readOnly={!!conflict || !!recovery.pending} /> : conflict && !submitting ? (
+          <DraftConflict message={conflict} hasRecord={!!latest}
+            notes={changed || !decisionId ? draftNotes(fields, participants, newFileInput) : ''}
+            onInspect={() => close.requestAction(() => onInspect(latest?.id))} />
+        ) : recovery.pending ? (
+          <div className="modal-footer draft-footer">
+            <span role="alert">{error}</span>
+            <button type="button" className="btn btn-secondary" disabled={submitting}
+              onClick={close.requestClose}>取消</button>
+            <button type="button" className="btn btn-primary" disabled={submitting}
+              onClick={() => void refreshReview()}>{submitting ? '核对中…' : recovery.label}</button>
+          </div>
+        ) : (
+          <div className="modal-footer draft-footer">
+            <div className="draft-impact">
+              {notice && !stale && !error && <div role="status">{notice}</div>}
+              {canConfirm && !stale && !issue && unavailable < 0 && !answering && !updates.pending && (
+                <div>
+                  确认后结束本轮，{invited.length ? '不创建工单。' : '不发邀请、不建工单。'}
+                  {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
+                </div>
+              )}
+              {stale ? null : issue ? (
+                <span role="alert">{issue}</span>
+              ) : unavailable >= 0 ? (
+                <span role="alert">分工 {unavailable + 1} 的负责人不可用，{needsSave ? '可先保存草案。' : '请重新指定。'}</span>
+              ) : answering && (canConfirm || canEmergencyOverride) ? (
+                <span role="status">Agent 仍在回答，{needsSave ? '可先保存草案。' : '结束后可确认。'}</span>
+              ) : !isSingleHuman && edited && requiredApprovers.length > 0 ? (
+                <span role="status">内容已改动，保存后需重新会签。</span>
+              ) : !isSingleHuman && pending.length > 0 ? (
+                <span role="status" title={pending.map(nameForUser).join('、')}>
+                  待 {pending.length === 1 ? nameForUser(pending[0]) : pending.length + ' 人'} 会签
+                </span>
+              ) : !notice && done && requiredApprovers.includes(currentUserId) && signed.includes(currentUserId) ? (
+                <span role="status">你已会签。</span>
+              ) : null}
+            </div>
+            <button type="button" className={done ? 'btn btn-primary' : 'btn btn-secondary'}
+              disabled={submitting} onClick={close.requestClose}>
+              {done ? '完成' : '取消'}
             </button>
-          )}
-          {canConfirm && (
-            <button
-              type="button"
-              className="btn btn-decision"
-              disabled={disabled}
-              title="确认决策并封口当前讨论轮次"
-              onClick={() => void handleConfirm(false)}
-            >
-              <CheckCircle2 size={14} />
-              <span>{submitting ? '处理中…' : '确认拍板并下发'}</span>
-            </button>
-          )}
-        </div>
+            {needsSave && (
+              <button
+                type="button"
+                className={canConfirm || canSign ? 'btn btn-secondary' : 'btn btn-primary'}
+                disabled={disabled || replacePrompt}
+                onClick={() => void handleSaveDraftOnly()}
+              >
+                保存草案
+              </button>
+            )}
+            {canSign && (
+              <button
+                type="button"
+                className={canConfirm ? 'btn btn-secondary' : 'btn btn-primary'}
+                disabled={reviewDisabled}
+                onClick={() => void handleApprove()}
+              >
+                <CheckCircle2 size={14} />
+                <span>会签同意</span>
+              </button>
+            )}
+            {canConfirm && (
+              <button
+                type="button"
+                className="btn btn-decision"
+                disabled={confirmDisabled}
+                title="确认结论，开启新一轮讨论"
+                onClick={() => void handleConfirm(false)}
+              >
+                <CheckCircle2 size={14} />
+                <span>{submitting ? '处理中…' : invited.length ? `确认并邀请 ${invited.length} 个会话` : '确认结论'}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
-    </div>
+    </dialog>
   );
 }

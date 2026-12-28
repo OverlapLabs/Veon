@@ -3,6 +3,7 @@ import type { MilestoneId } from "./MilestoneId";
 import type { UncertaintyLevel } from "./UncertaintyLevel";
 import type { UserId } from "./UserId";
 import type { WorkItemId } from "./WorkItemId";
+import type { WorkItemReview } from "./WorkItemReview";
 import type { WorkItemStatus } from "./WorkItemStatus";
 
-export type UpdateWorkItemRequest = { due_date?: string, blocked_reason?: string, title?: string, target_outcome?: string, acceptance_criteria?: Array<string>, milestone_id?: MilestoneId, clear_milestone?: boolean, owner_user_id?: UserId, clear_owner?: boolean, depends_on_work_item_ids?: Array<WorkItemId>, effort_estimate?: string, uncertainty?: UncertaintyLevel, status?: WorkItemStatus, manual_signoff?: string, };
+export type UpdateWorkItemRequest = { expected_work_item?: WorkItemReview, due_date?: string, blocked_reason?: string, title?: string, target_outcome?: string, acceptance_criteria?: Array<string>, milestone_id?: MilestoneId, clear_milestone?: boolean, owner_user_id?: UserId, clear_owner?: boolean, depends_on_work_item_ids?: Array<WorkItemId>, effort_estimate?: string, uncertainty?: UncertaintyLevel, status?: WorkItemStatus, manual_signoff?: string, };

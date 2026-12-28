@@ -148,6 +148,19 @@ impl RoomActorHandle {
             .await
     }
 
+    pub async fn publish_summary(
+        &self,
+        author: UserId,
+        request: veon_protocol::PublishSummaryRequest,
+    ) -> Result<RoomMessage, ServerError> {
+        self.call(|reply| RoomCommand::PublishSummary {
+            author,
+            request,
+            reply,
+        })
+        .await
+    }
+
     pub async fn create_checkpoint(
         &self,
         request: CreateCheckpointRequest,
@@ -222,9 +235,11 @@ impl RoomActorHandle {
         &self,
         approver_user_id: UserId,
         decision_id: DecisionId,
+        request: veon_protocol::ApproveDecisionDraftRequest,
     ) -> Result<DecisionRecord, ServerError> {
         self.call(|reply| RoomCommand::ApproveDecisionDraft {
             approver_user_id,
+            request,
             decision_id,
             reply,
         })
@@ -291,8 +306,20 @@ impl RoomActorHandle {
         &self,
         payload: DecisionAckPayload,
     ) -> Result<DecisionRecord, ServerError> {
-        self.call(|reply| RoomCommand::ReportDecisionAck { payload, reply })
-            .await
+        self.report_handoff_result(payload, false).await
+    }
+
+    pub(crate) async fn report_handoff_result(
+        &self,
+        payload: DecisionAckPayload,
+        file_written: bool,
+    ) -> Result<DecisionRecord, ServerError> {
+        self.call(|reply| RoomCommand::ReportDecisionAck {
+            payload,
+            file_written,
+            reply,
+        })
+        .await
     }
 
     pub async fn device_connected(&self, user_id: UserId, device_id: DeviceId) {

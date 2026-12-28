@@ -8,6 +8,18 @@ use crate::error::ServerError;
 
 pub(crate) const HUMAN_SIGNOFF: &str = "human_signoff";
 
+pub(crate) fn check_review(
+    item: &WorkItem,
+    expected: Option<&veon_protocol::WorkItemReview>,
+) -> Result<(), ServerError> {
+    if expected.is_some_and(|review| *review != veon_protocol::WorkItemReview::from(item)) {
+        return Err(ServerError::Conflict(
+            "工单已更新，请刷新核对后再提交。".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn is_verified_evidence(record: &EvidenceRecord) -> bool {
     record.verification_status == VerificationStatus::Verified
         && !record.kind.trim().is_empty()
@@ -15,10 +27,21 @@ pub(crate) fn is_verified_evidence(record: &EvidenceRecord) -> bool {
         && !record.summary.trim().is_empty()
 }
 
+pub(crate) fn require_open(item: &WorkItem) -> Result<(), ServerError> {
+    if item.status == WorkItemStatus::Cancelled {
+        return Err(ServerError::InvalidPayload(
+            "工单已取消，请先恢复工单。".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_status(item: &WorkItem, status: WorkItemStatus) -> Result<(), ServerError> {
-    if status == WorkItemStatus::Verified
-        && !item.verification_evidences.iter().any(is_verified_evidence)
-    {
+    if status != WorkItemStatus::Verified {
+        return Ok(());
+    }
+    require_open(item)?;
+    if !item.verification_evidences.iter().any(is_verified_evidence) {
         return Err(ServerError::InvalidPayload(
             "a work item needs verified evidence for its current scope".to_owned(),
         ));
@@ -87,7 +110,7 @@ pub(crate) fn manual_signoff(
     Ok(EvidenceRecord {
         id: EvidenceId::new(),
         kind: HUMAN_SIGNOFF.to_owned(),
-        reference: format!("{} ({})", user.display_name, user.user_id),
+        reference: user.signoff_reference(),
         summary: note.trim().to_owned(),
         verification_status: VerificationStatus::Verified,
         created_at: Utc::now(),

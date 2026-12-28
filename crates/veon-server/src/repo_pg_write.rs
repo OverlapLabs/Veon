@@ -32,6 +32,13 @@ pub(crate) async fn upsert_participant(
         .await?;
     }
 
+    save_participant(pool, participant).await
+}
+
+pub(crate) async fn save_participant<'a>(
+    conn: impl sqlx::PgExecutor<'a>,
+    participant: &ParticipantSummary,
+) -> Result<(), ServerError> {
     sqlx::query(
         "WITH saved AS (
          INSERT INTO room_participants (
@@ -75,7 +82,7 @@ pub(crate) async fn upsert_participant(
     .bind(&participant.reasoning_effort)
     .bind(participant_status_str(participant.status))
     .bind(participant.has_approved_context)
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -169,20 +176,21 @@ pub(crate) async fn save_turn_run(pool: &PgPool, turn: &TurnRun) -> Result<(), S
 }
 
 pub(crate) async fn save_checkpoint(
-    pool: &PgPool,
+    pool: impl sqlx::PgExecutor<'_>,
     checkpoint: &Checkpoint,
 ) -> Result<(), ServerError> {
     let round_id = i32::try_from(checkpoint.round_id).unwrap_or(i32::MAX);
     sqlx::query(
         "INSERT INTO checkpoints (
              id, room_id, round_id, kind, title, summary, source_message_ids,
-             boundary_seq, resets_context, ai_provenance, resolved_at, created_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             boundary_seq, resets_context, ai_provenance, resolved_at, created_at, upstream_review_for
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT (id) DO UPDATE SET
              title = EXCLUDED.title,
              summary = EXCLUDED.summary,
              boundary_seq = EXCLUDED.boundary_seq,
-             resolved_at = EXCLUDED.resolved_at",
+             resolved_at = EXCLUDED.resolved_at,
+             upstream_review_for = EXCLUDED.upstream_review_for",
     )
     .bind(checkpoint.id.as_uuid())
     .bind(checkpoint.room_id.as_uuid())
@@ -202,13 +210,14 @@ pub(crate) async fn save_checkpoint(
     .bind(checkpoint.ai_provenance.as_ref().map(Json))
     .bind(checkpoint.resolved_at)
     .bind(checkpoint.created_at)
+    .bind(checkpoint.upstream_review_for.map(DecisionId::as_uuid))
     .execute(pool)
     .await?;
     Ok(())
 }
 
 pub(crate) async fn append_message(
-    pool: &PgPool,
+    connection: &mut sqlx::PgConnection,
     message: &RoomMessage,
 ) -> Result<(), ServerError> {
     let mentions: Vec<Uuid> = message
@@ -221,9 +230,9 @@ pub(crate) async fn append_message(
         "INSERT INTO messages (
              id, room_id, seq, sender_participant_id, kind, content,
              attachments, referenced_files, mentions, turn_run_id,
-             reply_to_seq, is_interrupted, abort_reason, created_at
+             reply_to_seq, decision_id, is_interrupted, abort_reason, created_at, turn_input_seq
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
     )
     .bind(message.id.as_uuid())
     .bind(message.room_id.as_uuid())
@@ -236,31 +245,34 @@ pub(crate) async fn append_message(
     .bind(&mentions)
     .bind(message.turn_run_id.map(TurnRunId::as_uuid))
     .bind(message.reply_to_seq)
+    .bind(message.decision_id.map(DecisionId::as_uuid))
     .bind(message.is_interrupted)
     .bind(message.abort_reason.map(abort_reason_str))
     .bind(message.created_at)
-    .execute(pool)
+    .bind(message.turn_input_seq)
+    .execute(&mut *connection)
     .await?;
 
     sqlx::query("UPDATE rooms SET updated_at = $2 WHERE id = $1")
         .bind(message.room_id.as_uuid())
         .bind(message.created_at)
-        .execute(pool)
+        .execute(connection)
         .await?;
     Ok(())
 }
 
 pub(crate) async fn update_decision_ack(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     decision_id: DecisionId,
     ack: &DecisionAck,
 ) -> Result<(), ServerError> {
     sqlx::query(
-        "INSERT INTO decision_acks (decision_id, participant_id, status, detail, updated_at)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO decision_acks (decision_id, participant_id, status, detail, updated_at, delivery)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (decision_id, participant_id) DO UPDATE SET
              status = EXCLUDED.status,
              detail = EXCLUDED.detail,
+             delivery = EXCLUDED.delivery,
              updated_at = EXCLUDED.updated_at",
     )
     .bind(decision_id.as_uuid())
@@ -268,7 +280,8 @@ pub(crate) async fn update_decision_ack(
     .bind(decision_ack_status_str(ack.status))
     .bind(&ack.detail)
     .bind(ack.updated_at)
-    .execute(pool)
+    .bind(ack.delivery.as_ref().map(Json))
+    .execute(db)
     .await?;
     Ok(())
 }

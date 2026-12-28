@@ -1,10 +1,11 @@
-import { selectionIssue } from '../utils/roadmapPatch';
-import { useEffect, useRef, useState } from 'react';
+import { RoadmapPatchCard } from './RoadmapPatchCard';
+import { useDialogEscape } from './useDialogEscape';
+import { reviewOperations, selectionIssue, submittedOperation } from '../utils/roadmapPatch';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   FileDiff,
   RefreshCw,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { veonClient } from '../api/veonClient';
@@ -13,12 +14,12 @@ import type {
   DecisionRecord,
   ProjectSnapshot,
   RoadmapPatchOp,
-  UncertaintyLevel,
 } from '../types/protocol';
 
 interface RoadmapPatchModalProps {
   decision: DecisionRecord;
   projectSnapshot: ProjectSnapshot;
+  workItemId?: string;
   roomId?: string | null;
   localAgentId?: string | null;
   onApplied: (nextSnapshot: ProjectSnapshot) => void;
@@ -31,19 +32,10 @@ interface EditableOpEntry {
   op: RoadmapPatchOp;
 }
 
-function opBadge(op: RoadmapPatchOp): { label: string; cls: string } {
-  if ('CreateMilestone' in op) return { label: '新增里程碑', cls: 'green' };
-  if ('CreateWorkItem' in op) return { label: '新增功能工单', cls: 'green' };
-  if ('UpdateWorkItemScope' in op) return { label: '修订工单范围', cls: 'blue' };
-  if ('UpdateDependencies' in op) return { label: '更新前置依赖', cls: 'blue' };
-  if ('ReassignOwner' in op) return { label: '指派负责人', cls: 'blue' };
-  if ('MarkBlocked' in op) return { label: '标记阻塞', cls: 'amber' };
-  return { label: '关闭 / 取消工单', cls: 'red' };
-}
-
 export function RoadmapPatchModal({
   decision,
   projectSnapshot,
+  workItemId,
   roomId,
   localAgentId,
   onApplied,
@@ -56,14 +48,16 @@ export function RoadmapPatchModal({
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [prompt, setPrompt] = useState<'close' | 'replace' | null>(null);
+  const original = useRef<EditableOpEntry[]>([]);
+  const dialog = useRef<HTMLDialogElement>(null);
   const synthesisId = useRef(0);
   const workItemTitleById = new Map(projectSnapshot.work_items.map((w) => [w.id, w.title]));
 
   const runSynthesis = async () => {
     const id = ++synthesisId.current;
     setSynthesizing(true);
-    setEntries([]);
-    setProvenance(null);
+    setPrompt(null);
     setError(null);
     try {
       const synth = await veonClient.synthesizeRoadmapPatch(
@@ -75,7 +69,13 @@ export function RoadmapPatchModal({
         localAgentId ?? null,
       );
       if (id !== synthesisId.current) return;
-      setEntries(synth.operations.map((op) => ({ included: true, op })));
+      const review = reviewOperations(synth.operations, workItemId);
+      if (workItemId && !review.length) {
+        setError('未找到这张工单对应的变更，请刷新项目后重新核对。');
+        return;
+      }
+      original.current = review;
+      setEntries(review);
       setProvenance(synth.ai_provenance);
     } catch (err) {
       if (id === synthesisId.current) setError(err instanceof Error ? err.message : String(err));
@@ -84,25 +84,41 @@ export function RoadmapPatchModal({
     }
   };
 
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
   useEffect(() => {
+    setEntries([]);
+    original.current = [];
+    setProvenance(null);
     void runSynthesis();
     return () => { synthesisId.current += 1; };
     // Synthesize once on open for this decision & project snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [decision.id, projectSnapshot.project.id]);
+  }, [decision.id, projectSnapshot.project.id, workItemId]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!applying && event.key === 'Escape' && !event.isComposing) {
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose, applying]);
+  const requestAction = (action: 'close' | 'replace') => {
+    if (applying || prompt) return;
+    const edited = entries.some(({ op, included }, index) => {
+      if (action === 'replace' && included !== original.current[index]?.included) return true;
+      const initial = original.current[index]?.op;
+      return op !== initial && JSON.stringify(op) !== JSON.stringify(initial);
+    });
+    if (edited) setPrompt(action);
+    else if (action === 'close') onClose();
+    else void runSynthesis();
+  };
 
-  const selectedOps = entries.filter((e) => e.included).map((e) => e.op);
+  const cancel = () => {
+    if (prompt) setPrompt(null);
+    else requestAction('close');
+  };
+  useDialogEscape(dialog, cancel);
 
+  const selectedOps = entries.filter((e) => e.included).map((e) => submittedOperation(e.op));
   const issue = selectionIssue(projectSnapshot, selectedOps);
 
   const updateOp = (index: number, nextOp: RoadmapPatchOp) => {
@@ -119,8 +135,22 @@ export function RoadmapPatchModal({
     );
   };
 
+  const renderCard = (entry: EditableOpEntry, index: number) => (
+    <RoadmapPatchCard
+      key={index}
+      index={index}
+      op={entry.op}
+      included={entry.included}
+      applying={applying || !!prompt}
+      decision={decision}
+      workItemTitleById={workItemTitleById}
+      onToggle={() => toggleInclude(index)}
+      onChange={(op) => updateOp(index, op)}
+    />
+  );
+
   const handleApply = async () => {
-    if (issue || applying || synthesizing) return;
+    if (issue || prompt || applying || synthesizing) return;
     if (selectedOps.length === 0) {
       setError('请至少勾选一项路线图变更后再应用');
       return;
@@ -147,25 +177,27 @@ export function RoadmapPatchModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={applying ? undefined : onClose}>
-      <div
-        className="modal-card modal-card-wide"
-        role="dialog"
-        aria-modal="true"
-        aria-label="审阅路线图变更"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <dialog
+      ref={dialog}
+      className="draft-dialog patch-dialog"
+      aria-label="审阅路线图变更"
+      onCancel={(event) => {
+        event.preventDefault();
+        cancel();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) requestAction('close');
+      }}
+    >
+      <div className="modal-card modal-card-wide">
         <div className="modal-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <FileDiff size={17} style={{ color: 'var(--accent-primary)' }} />
-            <h3>审阅路线图 · {projectSnapshot.project.name}</h3>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <h3><FileDiff size={17} />审阅路线图 · {projectSnapshot.project.name}</h3>
+          <div className="draft-tools">
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={synthesizing || applying}
-              onClick={() => void runSynthesis()}
+              disabled={synthesizing || applying || !!prompt}
+              onClick={() => requestAction('replace')}
             >
               <RefreshCw size={12} className={synthesizing ? 'spin' : ''} />
               <span>重新提炼</span>
@@ -173,8 +205,8 @@ export function RoadmapPatchModal({
             <button
               type="button"
               className="icon-btn"
-              onClick={onClose}
-              disabled={applying}
+              onClick={() => requestAction('close')}
+              disabled={applying || !!prompt}
               aria-label="关闭"
               title="关闭 (Esc)"
             >
@@ -192,37 +224,19 @@ export function RoadmapPatchModal({
           </div>
 
           {decision.supersedes_decision_id && <p>{decision.content}</p>}
-          {provenance && entries.length > 0 && (
-            <div className="ai-provenance-box">
-              <div className="ai-provenance-head">
-                <span className="ai-provenance-badge">
-                  <Sparkles size={12} />
-                  {provenance.synthesizer === 'local_runner' ? '本地规则' : provenance.synthesizer}
-                </span>
-                {provenance.synthesizer !== 'local_runner' && (
-                  <span className="workflow-pill neutral">
-                    置信度 {Math.round(provenance.confidence * 100)}%
-                  </span>
-                )}
-                <span className="workflow-pill neutral">
-                  引用 {provenance.source_message_ids.length} 条消息 ·{' '}
-                  {provenance.evidence_refs.length} 项文件/证据
-                </span>
-              </div>
-              {provenance.diff_summary && (
-                <p className="ai-provenance-summary">{provenance.diff_summary}</p>
-              )}
-              {provenance.inferred_fields.length > 0 && (
-                <div className="ai-inferred-row">
-                  <span>请核对推断字段</span>
-                  {provenance.inferred_fields.map((field) => (
-                    <span key={field} className="workflow-pill amber">
-                      {field}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+          {provenance && entries.length > 0 && !synthesizing && (
+            <details className="patch-origin">
+              <summary>
+                {provenance.synthesizer === 'local_runner' ? '本地规则' : provenance.synthesizer}
+                {provenance.inferred_fields.length > 0 && ` · 请核对 ${provenance.inferred_fields.length} 项推断`}
+                {' · 查看依据'}
+              </summary>
+              {provenance.diff_summary && <p>{provenance.diff_summary}</p>}
+              {provenance.source_message_ids.length > 0 && <p>引用 {provenance.source_message_ids.length} 条消息</p>}
+              {provenance.evidence_refs.length > 0 && <p>引用 {provenance.evidence_refs.length} 项文件或证据</p>}
+              {provenance.synthesizer !== 'local_runner' && <p>置信度 {Math.round(provenance.confidence * 100)}%</p>}
+              {provenance.inferred_fields.map((field) => <p key={field}>{inferredLabel(field)}</p>)}
+            </details>
           )}
 
           {synthesizing ? (
@@ -234,222 +248,59 @@ export function RoadmapPatchModal({
             <p role="status">当前决策无需变更路线图。</p>
           ) : (
             <div className="patch-diff-list">
-              {entries.map((entry, idx) => {
-                const badge = opBadge(entry.op);
-                const { op } = entry;
-                return (
-                  <div
-                    key={idx}
-                    className={`patch-diff-card${entry.included ? '' : ' excluded'}`}
-                  >
-                    <div className="patch-diff-head">
-                      <label className="patch-diff-check">
-                        <input
-                          type="checkbox"
-                          checked={entry.included}
-                          disabled={applying}
-                          onChange={() => toggleInclude(idx)}
-                        />
-                        <span className={`workflow-pill ${badge.cls}`}>{badge.label}</span>
-                        {'UpdateWorkItemScope' in op && (
-                          <strong>{workItemTitleById.get(op.UpdateWorkItemScope.work_item_id) ??
-                            op.UpdateWorkItemScope.work_item_id}</strong>
-                        )}
-                      </label>
-                      <span className="muted" style={{ fontSize: 11.5 }}>
-                        操作 #{idx + 1}
-                      </span>
-                    </div>
-
-                    {'CreateMilestone' in op && (
-                      <div className="patch-diff-fields">
-                        <input
-                          className="input"
-                          value={op.CreateMilestone.title}
-                          onChange={(e) =>
-                            updateOp(idx, {
-                              CreateMilestone: { ...op.CreateMilestone, title: e.target.value },
-                            })
-                          }
-                          placeholder="里程碑标题"
-                        />
-                        <input
-                          className="input"
-                          value={op.CreateMilestone.target_outcome}
-                          onChange={(e) =>
-                            updateOp(idx, {
-                              CreateMilestone: {
-                                ...op.CreateMilestone,
-                                target_outcome: e.target.value,
-                              },
-                            })
-                          }
-                          placeholder="里程碑目标结果"
-                        />
+              {workItemId ? (
+                <>
+                  {renderCard(entries[0], 0)}
+                  {entries.length > 1 && (
+                    <details className="patch-others">
+                      <summary>其他变更 · 已选 {entries.slice(1).filter((entry) => entry.included).length}/{entries.length - 1}</summary>
+                      <div className="patch-diff-list">
+                        {entries.slice(1).map((entry, idx) => renderCard(entry, idx + 1))}
                       </div>
-                    )}
-
-                    {'CreateWorkItem' in op && (
-                      <div className="patch-diff-fields">
-                        <div className="field-row">
-                          <input
-                            className="input"
-                            style={{ flex: 2 }}
-                            value={op.CreateWorkItem.title}
-                            onChange={(e) =>
-                              updateOp(idx, {
-                                CreateWorkItem: { ...op.CreateWorkItem, title: e.target.value },
-                              })
-                            }
-                            placeholder="功能工单标题"
-                          />
-                          <select
-                            className="select"
-                            style={{ flex: 1 }}
-                            value={op.CreateWorkItem.uncertainty}
-                            onChange={(e) =>
-                              updateOp(idx, {
-                                CreateWorkItem: {
-                                  ...op.CreateWorkItem,
-                                  uncertainty: e.target.value as UncertaintyLevel,
-                                },
-                              })
-                            }
-                          >
-                            <option value="low">低不确定性</option>
-                            <option value="medium">中不确定性</option>
-                            <option value="high">高不确定性</option>
-                          </select>
-                        </div>
-                        <input
-                          className="input"
-                          value={op.CreateWorkItem.target_outcome}
-                          onChange={(e) =>
-                            updateOp(idx, {
-                              CreateWorkItem: {
-                                ...op.CreateWorkItem,
-                                target_outcome: e.target.value,
-                              },
-                            })
-                          }
-                          placeholder="可验收目标结果"
-                        />
-                        <textarea
-                          className="textarea"
-                          style={{ minHeight: 52 }}
-                          value={op.CreateWorkItem.acceptance_criteria.join('\n')}
-                          onChange={(e) =>
-                            updateOp(idx, {
-                              CreateWorkItem: {
-                                ...op.CreateWorkItem,
-                                acceptance_criteria: e.target.value
-                                  .split('\n')
-                                  .map((l) => l.trim())
-                                  .filter(Boolean),
-                              },
-                            })
-                          }
-                          placeholder="验收标准（每行一条）"
-                        />
-                      </div>
-                    )}
-
-                    {'UpdateWorkItemScope' in op && (
-                      <div className="patch-diff-fields">
-                        {decision.supersedes_decision_id && (
-                          <span className="muted">应用后将关联 v{decision.version}，原验收记录需复核。</span>
-                        )}
-                        <input
-                          className="input"
-                          aria-label="更新后的目标结果"
-                          value={op.UpdateWorkItemScope.target_outcome}
-                          onChange={(e) =>
-                            updateOp(idx, {
-                              UpdateWorkItemScope: {
-                                ...op.UpdateWorkItemScope,
-                                target_outcome: e.target.value,
-                              },
-                            })
-                          }
-                          placeholder="更新后的目标结果"
-                        />
-                        <textarea
-                          className="textarea"
-                          style={{ minHeight: 48 }}
-                          aria-label="更新后的验收标准"
-                          value={op.UpdateWorkItemScope.acceptance_criteria.join('\n')}
-                          onChange={(e) =>
-                            updateOp(idx, {
-                              UpdateWorkItemScope: {
-                                ...op.UpdateWorkItemScope,
-                                acceptance_criteria: e.target.value
-                                  .split('\n')
-                                  .map((l) => l.trim())
-                                  .filter(Boolean),
-                              },
-                            })
-                          }
-                          placeholder="更新后的验收标准（每行一条）"
-                        />
-                      </div>
-                    )}
-
-                    {'UpdateDependencies' in op && (
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        更新工单「
-                        {workItemTitleById.get(op.UpdateDependencies.work_item_id) ??
-                          op.UpdateDependencies.work_item_id}
-                        」的前置依赖为 {op.UpdateDependencies.depends_on_work_item_ids.length} 项
-                      </div>
-                    )}
-
-                    {'ReassignOwner' in op && (
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        变更工单「
-                        {workItemTitleById.get(op.ReassignOwner.work_item_id) ??
-                          op.ReassignOwner.work_item_id}
-                        」负责人
-                      </div>
-                    )}
-
-                    {'MarkBlocked' in op && (
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        标记阻塞：{op.MarkBlocked.reason}
-                      </div>
-                    )}
-
-                    {'CloseOrCancelWorkItem' in op && (
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        {op.CloseOrCancelWorkItem.cancelled ? '取消' : '关闭'}工单：
-                        {op.CloseOrCancelWorkItem.reason}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                    </details>
+                  )}
+                </>
+              ) : entries.map(renderCard)}
             </div>
           )}
-
-          {(issue || error) && <div role="alert" className="connect-error">{issue || error}</div>}
         </div>
-
-        <div className="modal-footer">
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={applying}>
-            {synthesizing || error ? '关闭' : '保持路线图不变'}
-          </button>
-          {entries.length > 0 && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={synthesizing || applying || !!issue || selectedOps.length === 0}
-              onClick={() => void handleApply()}
-            >
-              <CheckCircle2 size={14} />
-              <span>{applying ? '应用中…' : `应用 ${selectedOps.length} 项变更`}</span>
+        {!synthesizing && (issue || error) && (
+          <div role="alert" className="connect-error patch-error">{issue || error}</div>
+        )}
+        {prompt ? (
+          <div className="modal-footer draft-replace" role="group" aria-label="确认放弃修改">
+            <span>{prompt === 'close' ? '关闭会丢失未应用的修改。' : '重新提炼会替换你的修改。'}</span>
+            <button type="button" className="btn btn-secondary" autoFocus onClick={() => setPrompt(null)}>继续编辑</button>
+            <button type="button" className="btn btn-primary"
+              onClick={() => prompt === 'close' ? onClose() : void runSynthesis()}>
+              {prompt === 'close' ? '放弃修改' : '替换并重新提炼'}
             </button>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={() => requestAction('close')} disabled={applying}>
+              {synthesizing || (error && !entries.length) ? '关闭' : '保持路线图不变'}
+            </button>
+            {entries.length > 0 && !synthesizing && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={applying || !!issue || selectedOps.length === 0}
+                onClick={() => void handleApply()}
+              >
+                <CheckCircle2 size={14} />
+                <span>{applying ? '应用中…' : `应用 ${selectedOps.length} 项变更`}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
-    </div>
+    </dialog>
   );
+}
+
+function inferredLabel(field: string) {
+  const match = field.match(/^work_items\[(\d+)\]\.(uncertainty|depends_on_work_item_ids)$/);
+  if (match) return `工单 ${Number(match[1]) + 1} · ${match[2] === 'uncertainty' ? '不确定性' : '前置依赖'}`;
+  return /^milestones\[\d+\]$/.test(field) ? '新增里程碑' : field;
 }

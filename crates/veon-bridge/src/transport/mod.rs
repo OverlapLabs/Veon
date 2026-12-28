@@ -1,9 +1,12 @@
+mod automatic;
 mod bindings;
 mod client;
 mod executor;
+mod local_handoff;
 mod types;
 
 pub use client::BridgeClient;
+pub use local_handoff::{HandoffPreview, LocalReceipt};
 pub use types::{BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding};
 
 #[cfg(test)]
@@ -131,10 +134,11 @@ mod tests {
         let WsEvent::Hello(h) = hello.event else {
             return Err("expected hello event");
         };
+        let owner = UserId::new();
         send_raw_envelope(
             &mut tx,
             &WsEnvelope::new(WsEvent::HelloAck(HelloAckPayload {
-                user_id: UserId::new(),
+                user_id: owner,
                 display_name: "Lin".to_owned(),
                 device_id: h.device_id,
                 server_time: Utc::now(),
@@ -155,15 +159,9 @@ mod tests {
                 room_id,
                 participant_id,
                 local_session_ref: Some("gui-origin-1".to_owned()),
-                runtime_session_ref: None,
                 attach_mode: SessionAttachMode::ForkNewSession,
-                model: None,
-                reasoning_effort: None,
                 round_index,
                 round_limit: 2,
-                trigger_seq: None,
-                code_contexts: Vec::new(),
-                discussion_messages: Vec::new(),
                 read_only: true,
                 ..Default::default()
             }));
@@ -188,16 +186,21 @@ mod tests {
             assert!(saw_status && saw_delta && saw_done);
         }
 
-        let sync = WsEnvelope::new(WsEvent::DecisionSync(DecisionSyncPayload {
-            decision_id,
-            room_id,
-            participant_id,
-            local_session_ref: Some("gui-origin-1".to_owned()),
-            attach_mode: SessionAttachMode::ForkNewSession,
-            content: "Adopt cursor pagination.".to_owned(),
-            status: veon_protocol::DecisionStatus::Confirmed,
-            ..Default::default()
-        }));
+        let (agent, payload) =
+            client::tests::invitation(owner, h.device_id, room_id, participant_id, decision_id)
+                .map_err(|_| "bad invitation")?;
+        for event in [
+            WsEvent::ParticipantUpdated(agent),
+            WsEvent::HandoffCreated(veon_protocol::HandoffCreatedPayload {
+                decision_id,
+                participant_id,
+            }),
+        ] {
+            send_raw_envelope(&mut tx, &WsEnvelope::new(event))
+                .await
+                .map_err(|_| "send invitation")?;
+        }
+        let sync = WsEnvelope::new(WsEvent::DecisionSync(payload));
         send_raw_envelope(&mut tx, &sync)
             .await
             .map_err(|_| "send sync")?;
@@ -283,38 +286,6 @@ mod tests {
                 .join("current.md")
                 .exists()
         );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn decision_requires_trust_and_a_workspace_before_reporting_file_delivery()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let state = LocalStateStore::open(dir.path().join("bridge.db"))?;
-        let client = BridgeClient::new(
-            BridgeConnectionConfig::new("ws://localhost", "dev:lin"),
-            state.clone(),
-        );
-        let payload = DecisionSyncPayload {
-            status: veon_protocol::DecisionStatus::Confirmed,
-            content: "Terms".to_owned(),
-            ..Default::default()
-        };
-        client
-            .owned_participants
-            .write()
-            .await
-            .insert((payload.room_id, payload.participant_id));
-        let (tx, mut rx) = mpsc::channel(2);
-        executor::handle_decision_sync(&client, payload.clone(), tx.clone()).await;
-        assert!(rx.try_recv().is_err());
-        state.set_room_auto_writeback(payload.room_id, true)?;
-        executor::handle_decision_sync(&client, payload, tx).await;
-        let WsEvent::DecisionAck(ack) = rx.try_recv()?.event else {
-            return Err("missing receipt".into());
-        };
-        assert_eq!(ack.status, DecisionAckStatus::Failed);
-        assert_eq!(ack.detail.as_deref(), Some("veon:no-workspace"));
         Ok(())
     }
 

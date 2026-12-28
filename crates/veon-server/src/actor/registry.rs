@@ -21,7 +21,9 @@ pub const MAX_INVITE_TTL_SECONDS: i64 = 604_800;
 #[derive(Clone)]
 pub struct RoomRegistry {
     rooms: Arc<RwLock<HashMap<RoomId, RoomActorHandle>>>,
-    invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
+    // Link changes may touch two rooms and two projects. Serialize these
+    // infrequent changes across handlers, leaving chat and project reads free.
+    pub(crate) link_changes: Arc<tokio::sync::Mutex<()>>,
     bridge_connections: Arc<Mutex<HashMap<DeviceId, usize>>>,
     repo: Arc<dyn RoomRepository>,
     turn_lease: StdDuration,
@@ -41,7 +43,7 @@ impl RoomRegistry {
     pub fn with_repository(repo: Arc<dyn RoomRepository>) -> Self {
         Self {
             rooms: Arc::new(RwLock::new(HashMap::new())),
-            invites: Arc::new(RwLock::new(HashMap::new())),
+            link_changes: Arc::new(tokio::sync::Mutex::new(())),
             bridge_connections: Arc::new(Mutex::new(HashMap::new())),
             repo,
             turn_lease: StdDuration::from_secs(DEFAULT_TURN_LEASE_SECONDS),
@@ -57,15 +59,14 @@ impl RoomRegistry {
         &self.repo
     }
 
-    pub async fn create_room(
-        &self,
+    pub(crate) fn new_summary(
         title: String,
         mode: RoomMode,
         default_turn_limit: u8,
         created_by: UserId,
-    ) -> Result<RoomActorHandle, ServerError> {
+    ) -> RoomSummary {
         let now = Utc::now();
-        let summary = RoomSummary {
+        RoomSummary {
             id: RoomId::new(),
             title,
             mode,
@@ -78,7 +79,17 @@ impl RoomRegistry {
             work_item_id: None,
             created_at: now,
             updated_at: now,
-        };
+        }
+    }
+
+    pub async fn create_room(
+        &self,
+        title: String,
+        mode: RoomMode,
+        default_turn_limit: u8,
+        created_by: UserId,
+    ) -> Result<RoomActorHandle, ServerError> {
+        let summary = Self::new_summary(title, mode, default_turn_limit, created_by);
         self.repo.save_room(&summary).await?;
         let handle = RoomActor::spawn(summary, Arc::clone(&self.repo), self.turn_lease);
         self.rooms
@@ -122,17 +133,19 @@ impl RoomRegistry {
         self.repo.list_rooms_for_user(user_id).await
     }
 
-    pub async fn invalidate_room_invites(&self, room_id: RoomId) {
-        self.invites
-            .write()
-            .await
-            .retain(|_, existing| existing.room_id != room_id);
-    }
-
     pub async fn create_invite(
         &self,
         room_id: RoomId,
         ttl_seconds: Option<i64>,
+    ) -> Result<RoomInvite, ServerError> {
+        self.issue_invite(room_id, ttl_seconds, false).await
+    }
+
+    pub(crate) async fn issue_invite(
+        &self,
+        room_id: RoomId,
+        ttl_seconds: Option<i64>,
+        reuse_active: bool,
     ) -> Result<RoomInvite, ServerError> {
         let ttl = ttl_seconds.unwrap_or(DEFAULT_INVITE_TTL_SECONDS);
         if !(MIN_INVITE_TTL_SECONDS..=MAX_INVITE_TTL_SECONDS).contains(&ttl) {
@@ -146,12 +159,7 @@ impl RoomRegistry {
             invite_token: format!("inv_{}", Uuid::now_v7().simple()),
             expires_at: Utc::now() + Duration::seconds(ttl),
         };
-        self.repo.save_invite(&invite).await?;
-
-        let mut guard = self.invites.write().await;
-        guard.retain(|_, existing| existing.room_id != room_id);
-        guard.insert(invite.invite_token.clone(), invite.clone());
-        Ok(invite)
+        self.repo.issue_invite(&invite, reuse_active).await
     }
 
     pub async fn resolve_invite(&self, invite_token: &str) -> Result<RoomInvite, ServerError> {
@@ -162,21 +170,11 @@ impl RoomRegistry {
             ));
         }
 
-        let cached = self.invites.read().await.get(token).cloned();
-        let invite = if let Some(found) = cached {
-            found
-        } else {
-            let loaded = self
-                .repo
-                .find_invite(token)
-                .await?
-                .ok_or_else(|| ServerError::NotFound("invite token not found".to_owned()))?;
-            self.invites
-                .write()
-                .await
-                .insert(loaded.invite_token.clone(), loaded.clone());
-            loaded
-        };
+        let invite = self
+            .repo
+            .find_invite(token)
+            .await?
+            .ok_or_else(|| ServerError::NotFound("invite token not found".to_owned()))?;
 
         if invite.expires_at <= Utc::now() {
             return Err(ServerError::Forbidden(

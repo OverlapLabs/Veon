@@ -1,5 +1,6 @@
 import { localDay } from './projectAccess.ts';
-import type { ProjectSnapshot, WorkItem } from '../types/protocol';
+import { latestRevision } from './decisionMessage.ts';
+import type { DecisionRecord, ProjectSnapshot, WorkItem } from '../types/protocol';
 import { acceptedWork, isVerifiedEvidence } from './workItemProgress.ts';
 
 export const lanes = {
@@ -7,12 +8,19 @@ export const lanes = {
   ready: '可开始', backlog: '待排期', verified: '已验收', cancelled: '已取消',
 };
 
+export interface WorkItemRevision {
+  linkedId: string;
+  linked?: DecisionRecord;
+  latest?: DecisionRecord;
+}
+
 export interface QueueEntry {
   item: WorkItem;
   lane: keyof typeof lanes;
   reason: string;
   waiting: string[];
   revision: boolean;
+  revisions: WorkItemRevision[];
   assignee: string;
   overdue: boolean;
 }
@@ -21,28 +29,16 @@ export function projectQueue(snapshot: ProjectSnapshot, today = localDay(), acce
   const { work_items: items, decisions } = snapshot;
   const byId = new Map(items.map((item) => [item.id, item]));
   const members = new Map(snapshot.project?.members?.map((m) => [m.user_id, m.display_name]));
-  // A work item can still reference v1 when v2 has itself been replaced by v3.
-  const replaced = new Map(decisions.filter((d) => d.status !== 'draft' && d.supersedes_decision_id)
-    .map((d) => [d.supersedes_decision_id!, d.id]));
-  const retired = new Set(decisions.filter((d) => d.status === 'superseded').map((d) => d.id));
+  const revisionsFor = indexRevisions(decisions);
   return items.map((item) => {
     const waiting = item.depends_on_work_item_ids.filter((id) => !accepted.has(id))
       .map((id) => byId.get(id)?.title ?? '前置工单不可用');
-    const revision = item.linked_decision_ids.some((id) => {
-      const next = replaced.get(id);
-      if (!next) return retired.has(id);
-      const seen = new Set([id]);
-      let current = next;
-      while (replaced.has(current) && !seen.has(current)) {
-        seen.add(current);
-        current = replaced.get(current)!;
-      }
-      return !item.linked_decision_ids.includes(current);
-    });
+    const revisions = item.status === 'cancelled' ? [] : revisionsFor(item.linked_decision_ids);
+    const revision = revisions.length > 0;
     const assignee = item.owner_user_id ? members.get(item.owner_user_id) ?? '非项目成员' : '';
     const overdue = !!item.due_date && item.due_date < today && item.status !== 'cancelled' && !accepted.has(item.id);
     const entry = (lane: QueueEntry['lane'], reason = '') => ({
-      item, lane, reason, waiting, revision, assignee, overdue,
+      item, lane, reason, waiting, revision, revisions, assignee, overdue,
     });
     if (item.status === 'cancelled') return entry('cancelled');
     if (revision) return entry('attention', '上游决策已修订');
@@ -56,4 +52,42 @@ export function projectQueue(snapshot: ProjectSnapshot, today = localDay(), acce
     if (item.status === 'in_progress') return entry('ongoing');
     return entry(item.status === 'ready' ? 'ready' : 'backlog');
   });
+}
+
+// A ledger can omit the original version. Only follow explicit, unambiguous
+// links. Never use a matching title or the highest version in another room.
+function indexRevisions(decisions: DecisionRecord[]) {
+  const published = decisions.filter((d) => d.status !== 'draft');
+  const byId = new Map(published.map((d) => [d.id, d]));
+  const successors = new Map<string, DecisionRecord[]>();
+  for (const decision of published) {
+    const id = decision.supersedes_decision_id;
+    if (id) successors.set(id, [...(successors.get(id) ?? []), decision]);
+  }
+  const cache = new Map<string, WorkItemRevision>();
+  function resolve(linkedId: string): WorkItemRevision | undefined {
+    if (cache.has(linkedId)) return cache.get(linkedId);
+    const linked = byId.get(linkedId);
+    const next = successors.get(linkedId) ?? [];
+    if (linked ? linked.status !== 'superseded' : !next.length) return;
+    const first = linked ?? (next.length === 1 ? next[0] : undefined);
+    const latest = first?.status === 'confirmed' ? first : first && latestRevision(first, published);
+    const revision = { linkedId, linked, latest };
+    cache.set(linkedId, revision);
+    return revision;
+  }
+
+  return (ids: string[]) => {
+    const revisions = new Map<string, WorkItemRevision>();
+    for (const id of ids) {
+      const version = resolve(id);
+      if (!version || (version.latest && ids.includes(version.latest.id))) continue;
+      const key = version.latest?.id ?? id;
+      const previous = revisions.get(key);
+      if (!previous || (previous.linked?.version ?? 0) < (version.linked?.version ?? 0)) {
+        revisions.set(key, version);
+      }
+    }
+    return [...revisions.values()];
+  };
 }

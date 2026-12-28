@@ -14,6 +14,9 @@ pub struct CreateCheckpointRequest {
     pub title: String,
     pub summary: String,
     #[serde(default)]
+    #[ts(optional)]
+    pub discussion_review: Option<crate::DiscussionReview>,
+    #[serde(default)]
     pub source_message_ids: Vec<MessageId>,
     #[serde(default)]
     #[ts(optional)]
@@ -39,6 +42,12 @@ pub struct UpsertDecisionDraftRequest {
     #[ts(optional)]
     pub referenced_files: Option<Vec<String>>,
     #[serde(default)]
+    #[ts(optional)]
+    pub expected_revision: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub discussion_review: Option<crate::DiscussionReview>,
+    #[serde(default)]
     pub rejected_options: Vec<RejectedOption>,
     #[serde(default)]
     pub agent_actions: Vec<AgentActionItem>,
@@ -50,11 +59,36 @@ pub struct UpsertDecisionDraftRequest {
     #[serde(default)]
     #[ts(optional)]
     pub supersedes_decision_id: Option<DecisionId>,
+    // Stable decision ID for an insert only. Updates require decision_id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub creation_id: Option<DecisionId>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApproveDecisionDraftRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_revision: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub discussion_review: Option<crate::DiscussionReview>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ConfirmDecisionRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_revision: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub discussion_review: Option<crate::DiscussionReview>,
+    // Only these explicitly assigned room agents receive a handoff on confirmation.
+    #[serde(default)]
+    #[ts(optional)]
+    pub handoff_participant_ids: Option<Vec<ParticipantId>>,
     #[serde(default)]
     pub emergency_override: bool,
     #[serde(default)]
@@ -87,12 +121,20 @@ pub struct AddEvidenceRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct VerifyDecisionRequest {
+    // Assessments are append-only. Zero means the reviewer saw no previous evidence.
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_evidence_count: Option<u32>,
     pub evidences: Vec<AddEvidenceRequest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ReportHandoffAckRequest {
+    // Explicit file result from local writeback, never inferred from a requested strategy.
+    #[serde(default)]
+    #[ts(optional)]
+    pub file_written: Option<bool>,
     pub participant_id: ParticipantId,
     pub status: DecisionAckStatus,
     #[serde(default)]
@@ -115,6 +157,17 @@ pub enum DecisionAgentChoice {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct UpdateRoomGovernanceRequest {
+    // Agent selection and the rules form are independent edits. Clients supply
+    // only the baseline of the settings that they actually reviewed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_decision_agent: Option<DecisionAgentChoice>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_dri_user_id: Option<UserId>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_governance_policy: Option<RoomGovernancePolicy>,
     #[serde(default)]
     #[ts(optional)]
     pub decision_agent: Option<DecisionAgentChoice>,

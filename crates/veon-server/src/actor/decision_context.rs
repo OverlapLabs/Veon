@@ -113,7 +113,7 @@ impl RoomActor {
 
         let pinned = self.active_pinned_checkpoints(self.current_round_id());
         if !pinned.is_empty() {
-            let mut block = String::from("[当前轮次钉选信号]\n");
+            let mut block = String::from("[未解除的阻塞与本轮工件]\n");
             for cp in &pinned {
                 let _ = writeln!(block, "- {:?}: {} — {}", cp.kind, cp.title, cp.summary);
             }

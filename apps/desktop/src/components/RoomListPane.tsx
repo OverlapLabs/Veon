@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Archive,
   ChevronDown,
@@ -11,14 +11,19 @@ import {
 } from 'lucide-react';
 import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import { GroupAvatar, formatShortTime } from './Avatar';
+import { unreadMentionsMe } from '../utils/round';
+import { groupedRoomTitle, nextRoomId, type RoomListState } from '../utils/roomList';
+import type { UnreadByRoom } from '../utils/unread';
 
 interface RoomListPaneProps {
   rooms: RoomSummary[];
+  listState: RoomListState;
+  onReload: () => void;
   snapshots: Record<string, RoomSnapshotPayload>;
   projectNameById: Record<string, string>;
   activeRoomId: string | null;
   currentUserId: string;
-  unreadByRoom: Record<string, number>;
+  unreadByRoom: UnreadByRoom;
   onSelectRoom: (roomId: string) => void;
   onUnarchiveRoom: (roomId: string) => void;
   onOpenCreateModal: () => void;
@@ -29,8 +34,6 @@ function stateBadge(state: RoomState): { label: string; cls: string } | null {
   switch (state) {
     case 'agent_speaking':
       return { label: '讨论中', cls: 'speaking' };
-    case 'awaiting_human':
-      return { label: '待回应', cls: 'awaiting' };
     case 'archived':
       return { label: '归档', cls: 'archived' };
     default:
@@ -40,6 +43,8 @@ function stateBadge(state: RoomState): { label: string; cls: string } | null {
 
 export function RoomListPane({
   rooms,
+  listState = 'ready',
+  onReload,
   snapshots,
   projectNameById,
   activeRoomId,
@@ -51,9 +56,22 @@ export function RoomListPane({
   onOpenJoinModal,
 }: RoomListPaneProps) {
   const [query, setQuery] = useState('');
-  const [archivedOpen, setArchivedOpen] = useState(false);
-  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
-  const [highlightedIdx, setHighlightedIdx] = useState(-1);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ archived: true });
+  const [searchCollapsed, setSearchCollapsed] = useState<Record<string, boolean>>({});
+  const searching = !!query.trim();
+  const folded = searching ? searchCollapsed : collapsed;
+  function toggleGroup(key: string) {
+    const update = searching ? setSearchCollapsed : setCollapsed;
+    update((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+  function selectRoom(room: RoomSummary) {
+    const group = room.state === 'archived' ? 'archived' : room.project_id;
+    if (searching && group) setCollapsed((prev) => ({ ...prev, [group]: false }));
+    onSelectRoom(room.id);
+  }
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const firstMatch = useRef(false);
+  const resultsId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const roomItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -78,7 +96,7 @@ export function RoomListPane({
     };
   }, [menuOpen]);
 
-    const filtered = useMemo(() => {
+  const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rooms.filter((room) => {
       if (!q) return true;
@@ -117,11 +135,11 @@ export function RoomListPane({
     () => filtered.filter((room) => room.state === 'archived'),
     [filtered],
   );
-  const isArchivedExpanded = archivedOpen || Boolean(query.trim());
+  const isArchivedExpanded = !folded.archived;
   const visibleRooms = useMemo(() => {
     const list: RoomSummary[] = [];
     for (const group of projectGroups) {
-      if (query.trim() || !collapsedProjects[group.projectId]) {
+      if (!folded[group.projectId]) {
         list.push(...group.rooms);
       }
     }
@@ -130,78 +148,63 @@ export function RoomListPane({
       list.push(...archivedRooms);
     }
     return list;
-  }, [archivedRooms, collapsedProjects, isArchivedExpanded, projectGroups, query, standaloneRooms]);
+  }, [archivedRooms, folded, isArchivedExpanded, projectGroups, standaloneRooms]);
 
-  useEffect(() => {
-    if (visibleRooms.length === 0) {
-      setHighlightedIdx(-1);
-      return;
-    }
-    setHighlightedIdx((prev) => {
-      if (prev < 0) return -1;
-      return Math.min(prev, visibleRooms.length - 1);
-    });
-  }, [visibleRooms.length]);
+  // New queries start at the first match. Later messages can reorder that same result set.
+  useLayoutEffect(() => {
+    if (!firstMatch.current || !visibleRooms.length) return;
+    firstMatch.current = false;
+    setHighlightedId(visibleRooms[0].id);
+  }, [visibleRooms]);
 
-  const highlightedRoom =
-    highlightedIdx >= 0 && highlightedIdx < visibleRooms.length
-      ? visibleRooms[highlightedIdx]
-      : null;
+  const highlightedRoom = visibleRooms.find((room) => room.id === highlightedId);
 
   useEffect(() => {
     if (!highlightedRoom) return;
     roomItemRefs.current[highlightedRoom.id]?.scrollIntoView({ block: 'nearest' });
-  }, [highlightedRoom]);
+  }, [highlightedRoom, visibleRooms]);
+
+  useEffect(() => {
+    if (!searching && activeRoomId) roomItemRefs.current[activeRoomId]?.scrollIntoView({ block: 'nearest' });
+  }, [searching, activeRoomId]);
 
   const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.key === 'Process') return;
 
     if (e.key === 'Escape') {
-      if (query || highlightedIdx !== -1) {
+      if (query || highlightedId) {
         e.preventDefault();
         setQuery('');
-        setHighlightedIdx(-1);
+        firstMatch.current = false;
+        setHighlightedId(null);
       }
       return;
     }
 
     if (visibleRooms.length === 0) return;
 
-    if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      setHighlightedIdx((prev) => (prev < 0 ? 0 : (prev + 1) % visibleRooms.length));
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      setHighlightedId((prev) => nextRoomId(visibleRooms, prev, step));
       return;
     }
 
-    if (e.key === 'ArrowUp') {
+    if (e.key === 'Enter' && highlightedRoom) {
       e.preventDefault();
-      setHighlightedIdx((prev) =>
-        prev < 0
-          ? visibleRooms.length - 1
-          : (prev - 1 + visibleRooms.length) % visibleRooms.length,
-      );
-      return;
-    }
-
-    if (e.key === 'Enter') {
-      const target =
-        highlightedIdx >= 0 && highlightedIdx < visibleRooms.length
-          ? visibleRooms[highlightedIdx]
-          : query.trim()
-            ? visibleRooms[0]
-            : null;
-      if (target) {
-        e.preventDefault();
-        onSelectRoom(target.id);
-      }
+      selectRoom(highlightedRoom);
     }
   };
 
   const renderRoom = (room: RoomSummary) => {
     const snap = snapshots[room.id];
-    const unread = unreadByRoom[room.id] ?? 0;
+    const pending = unreadByRoom[room.id];
+    const unread = pending?.size ?? 0;
+    const unreadLabel = unread > 99 ? '99+' : String(unread);
+    const mentioned = unreadMentionsMe(snap, pending, currentUserId);
     const badge = stateBadge(room.state);
     const linkedProjectName = room.project_id ? projectNameById[room.project_id] ?? null : null;
+    const title = groupedRoomTitle(room, linkedProjectName);
     const isArchived = room.state === 'archived';
     const canRestore = isArchived && room.created_by === currentUserId;
     const isHighlighted = highlightedRoom?.id === room.id;
@@ -222,17 +225,17 @@ export function RoomListPane({
           }}
           type="button"
           className={`room-item${activeRoomId === room.id ? ' active' : ''}${isHighlighted ? ' highlighted' : ''}${isArchived ? ' archived' : ''}`}
-          onClick={() => onSelectRoom(room.id)}
+          onClick={() => selectRoom(room)}
         >
           <GroupAvatar
-            title={room.title}
+            title={title}
             participants={snap?.participants}
             size={38}
             archived={isArchived}
           />
           <span className="room-item-body">
             <span className="room-item-head">
-              <span className="room-item-title" title={room.title}>{room.title}</span>
+              <span className="room-item-title" title={room.title}>{title}</span>
               <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
             </span>
             {isArchived && linkedProjectName && (
@@ -246,7 +249,9 @@ export function RoomListPane({
             <span className="room-item-sub">
               <span className="room-item-meta">{memberSummary}</span>
               {unread > 0 ? (
-                <span className="unread-pill">{unread}</span>
+                <span className={`unread-pill${mentioned ? ' mentioned' : ''}`} title={`${unread} 条未读`}>
+                  {mentioned ? `@你 · ${unreadLabel}` : unreadLabel}
+                </span>
               ) : (
                 badge && <span className={`state-tag ${badge.cls}`}>{badge.label}</span>
               )}
@@ -333,37 +338,47 @@ export function RoomListPane({
             onChange={(e) => {
               const next = e.target.value;
               setQuery(next);
-              setHighlightedIdx(next.trim() ? 0 : -1);
+              setSearchCollapsed({});
+              firstMatch.current = !!next.trim();
+              setHighlightedId(null);
             }}
             onKeyDown={handleSearchKeyDown}
-            onBlur={() => setHighlightedIdx(-1)}
+            onFocus={() => { if (query.trim()) setHighlightedId(visibleRooms[0]?.id ?? null); }}
+            onBlur={() => { firstMatch.current = false; setHighlightedId(null); }}
             placeholder="搜索群聊"
             aria-label="搜索群聊"
+            aria-controls={resultsId}
             aria-activedescendant={highlightedRoom ? `room-item-${highlightedRoom.id}` : undefined}
           />
         </div>
       </div>
 
-      <div className="room-list-scroll">
+      {activeRoomId && listState === 'error' && (
+        <div className="room-list-retry" role="alert">
+          群聊列表刷新失败
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="重试加载群聊" onClick={onReload}>
+            重试
+          </button>
+        </div>
+      )}
+      <div className="room-list-scroll" id={resultsId} aria-busy={listState === 'loading'}>
+        {activeRoomId && listState === 'loading' && !filtered.length && (
+          <div className="room-list-empty" role="status">正在加载群聊…</div>
+        )}
         {projectGroups.map((group) => {
-          const isOpen = Boolean(query.trim()) || !collapsedProjects[group.projectId];
+          const isOpen = !folded[group.projectId];
           return (
             <div key={group.projectId} className="room-list-section">
               <button
                 type="button"
                 className="room-list-section-toggle"
-                onClick={() =>
-                  setCollapsedProjects((prev) => ({
-                    ...prev,
-                    [group.projectId]: !prev[group.projectId],
-                  }))
-                }
+                onClick={() => toggleGroup(group.projectId)}
                 aria-expanded={isOpen}
               >
                 <span className="room-list-section-label">
                   <ChevronDown size={14} className={isOpen ? '' : 'collapsed'} />
                   <FolderKanban size={13} />
-                  {group.name}
+                  <span title={group.name}>{group.name}</span>
                 </span>
                 <span className="room-list-section-count">{group.rooms.length}</span>
               </button>
@@ -372,24 +387,24 @@ export function RoomListPane({
           );
         })}
 
-        <div className="room-list-section">
+        {(standaloneRooms.length > 0 || (!filtered.length && listState === 'ready')) && <div className="room-list-section">
           <div className="room-list-section-head">
             <span>{projectGroups.length > 0 ? '独立快速群' : '进行中'}</span>
             <span className="room-list-section-count">{standaloneRooms.length}</span>
           </div>
           {standaloneRooms.length > 0 ? (
             standaloneRooms.map(renderRoom)
-          ) : projectGroups.length === 0 ? (
-            <div className="room-list-empty">{query ? '没有匹配的群聊' : '暂无群聊'}</div>
-          ) : null}
-        </div>
+          ) : (
+            <div className="room-list-empty">{searching ? '没有匹配的群聊' : '暂无群聊'}</div>
+          )}
+        </div>}
 
         {archivedRooms.length > 0 && (
           <div className="room-list-section archived-section">
             <button
               type="button"
               className="room-list-section-toggle"
-              onClick={() => setArchivedOpen((open) => !open)}
+              onClick={() => toggleGroup('archived')}
               aria-expanded={isArchivedExpanded}
             >
               <span className="room-list-section-label">

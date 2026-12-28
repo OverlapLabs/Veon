@@ -268,3 +268,310 @@ async fn dormant_agent_stays_excluded_across_disconnect_and_reconnect() -> Resul
     assert!(room.start_alignment().await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn reviewed_summary_keeps_the_round_open_without_triggering_mentions() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let token = "dev:lin:Lin";
+    let created: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth(token)
+        .json(&json!({ "title": "Ideas" }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let room = state
+        .rooms
+        .get_room(created.room.id)
+        .await?
+        .context("room actor missing")?;
+    let sender = created.participants[0].id;
+    let m = room
+        .send_human_message(sender, "Maybe a map?".into(), vec![], vec![])
+        .await?;
+    room.upsert_participant(make_late_agent(created.room.id, created.room.created_by))
+        .await?;
+    let url = format!("{base}/api/v1/rooms/{}/summaries", created.room.id);
+    let body = json!({"summary": "@LateCodex map or list?", "source_message_ids": [m.id, m.id]});
+    let outsider = client
+        .post(&url)
+        .bearer_auth("dev:other:Other")
+        .json(&body)
+        .send()
+        .await?;
+    assert_eq!(outsider.status(), reqwest::StatusCode::FORBIDDEN);
+    let foreign = client
+        .post(&url)
+        .bearer_auth(token)
+        .json(&json!({"summary":"unknown", "source_message_ids":[veon_protocol::MessageId::new()]}))
+        .send()
+        .await?;
+    assert_eq!(foreign.status(), reqwest::StatusCode::BAD_REQUEST);
+    let mut events = room.subscribe();
+    let result: veon_protocol::RoomMessage = client
+        .post(&url)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(result.sender_participant_id, Some(sender));
+    assert_eq!(result.kind, veon_protocol::MessageKind::Chat);
+    assert!(result.content.ends_with("来源消息 · #1"));
+    assert_eq!(result.mentions, Vec::<ParticipantId>::new());
+    assert!(
+        matches!(events.try_recv()?.event, WsEvent::MessageCreated(message) if message.id == result.id)
+    );
+    assert!(events.is_empty());
+    let after = room.snapshot(None).await?;
+    assert!(after.decisions.is_empty() && after.checkpoints.is_empty());
+    assert!(after.active_turns.is_empty() && after.queued_turns.is_empty());
+    assert_eq!(after.messages.len(), 2);
+    room.archive_room().await?;
+    assert!(
+        !client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await?
+            .status()
+            .is_success()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn followups_during_an_answer_survive_the_reply_and_restart() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let created: RoomSnapshotPayload = Client::new()
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth("dev:lin:Lin")
+        .json(&json!({ "title": "Mid-turn follow-ups" }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let room_id = created.room.id;
+    let human = &created.participants[0];
+    let agent = make_late_agent(room_id, human.owner_user_id);
+    let room = state
+        .rooms
+        .get_room(room_id)
+        .await?
+        .context("missing room")?;
+    room.upsert_participant(agent.clone()).await?;
+    let mut events = room.subscribe();
+    let initial = room
+        .send_human_message(human.id, "first".into(), vec![agent.id], vec![])
+        .await?;
+    let first = next_turn_start(&mut events).await?;
+    let mut followups = Vec::new();
+    for text in ["keep old clients working", "include tests"] {
+        followups.push(
+            room.send_human_message(human.id, text.into(), vec![agent.id], vec![])
+                .await?,
+        );
+    }
+    let answer = |t: &TurnStartPayload| veon_protocol::TurnDonePayload {
+        turn_run_id: t.turn_run_id,
+        room_id,
+        participant_id: agent.id,
+        content: "my reply".to_owned(),
+        referenced_files: vec![],
+        mentions: vec![],
+    };
+    let reply = room.complete_turn(answer(&first)).await?;
+    assert_eq!(reply.reply_to_seq, Some(initial.seq));
+    assert_eq!(reply.turn_input_seq, Some(initial.seq));
+    assert!(
+        serde_json::to_value(&reply)?
+            .get("turn_input_seq")
+            .is_none()
+    );
+    let second = next_turn_start(&mut events).await?;
+    assert_eq!(second.trigger_seq, Some(followups[1].seq));
+    assert_eq!(second.discussion_messages, followups);
+    // The second turn had the floor, but did not complete. Its inputs must still be available.
+    room.manual_stop().await?;
+    let restored_registry = RoomRegistry::with_repository(Arc::clone(state.rooms.repository()));
+    let restored = restored_registry
+        .get_room(room_id)
+        .await?
+        .context("restore")?;
+    let mut events = restored.subscribe();
+    restored.continue_alignment(Some(1)).await?;
+    let resumed = next_turn_start(&mut events).await?;
+    assert_eq!(resumed.discussion_messages, followups);
+    restored.complete_turn(answer(&resumed)).await?;
+    let next = restored
+        .send_human_message(human.id, "next".into(), vec![agent.id], vec![])
+        .await?;
+    assert_eq!(
+        next_turn_start(&mut events).await?.discussion_messages,
+        vec![next]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_open_blockers_survive_seals_and_restart_until_explicitly_resolved() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let token = "dev:lin:Lin";
+    let client = Client::new();
+    let created: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth(token)
+        .json(&json!({"title":"Across rounds"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let id = created.room.id;
+    let post = |kind, title| post_checkpoint(&client, &base, token, id, kind, title, "summary");
+    let blocked = post("blocked", "Open dispute").await?;
+    let _ = post("artifact", "Expired example").await?;
+    let _ = post("manual_checkpoint", "Round one").await?;
+    let seal = post("scope_change", "Round two").await?;
+    let artifact = post("artifact", "New example").await?;
+    let restore = || RoomRegistry::with_repository(Arc::clone(state.rooms.repository()));
+    let room = restore().get_room(id).await?.context("room missing")?;
+    assert!(room.resolve_checkpoint(seal.id).await.is_err());
+    let human = &created.participants[0];
+    let agent = make_late_agent(id, human.owner_user_id);
+    room.upsert_participant(agent.clone()).await?;
+    let mut events = room.subscribe();
+    room.send_human_message(human.id, "Read baseline".into(), vec![agent.id], vec![])
+        .await?;
+    let turn = next_turn_start(&mut events).await?;
+    assert_eq!(turn.pinned_checkpoints, [blocked.clone(), artifact.clone()]);
+    assert_eq!(turn.round_summary, Some(seal.summary));
+    room.manual_stop().await?;
+    let resolved = room.resolve_checkpoint(blocked.id).await?;
+    assert!(resolved.resolved_at.is_some());
+    assert_eq!(room.resolve_checkpoint(blocked.id).await?, resolved);
+
+    let reopened = restore()
+        .get_room(id)
+        .await?
+        .context("missing after resolution")?;
+    let mut events = reopened.subscribe();
+    reopened
+        .send_human_message(human.id, "Anything else?".into(), vec![agent.id], vec![])
+        .await?;
+    let turn = next_turn_start(&mut events).await?;
+    assert_eq!(turn.pinned_checkpoints, [artifact]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_seals_only_end_the_reviewed_round_and_cannot_issue_a_decision() -> Result<()> {
+    use reqwest::StatusCode;
+
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let token = "dev:lin:Lin";
+    let created: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth(token)
+        .json(&json!({"title":"Review before sealing"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let id = created.room.id;
+    let room = state.rooms.get_room(id).await?.context("missing room")?;
+    let url = format!("{base}/api/v1/rooms/{id}/checkpoints");
+    let post =
+        |payload: &serde_json::Value| client.post(&url).bearer_auth(token).json(payload).send();
+    let human = &created.participants[0];
+    let first = room
+        .send_human_message(human.id, "Use cursors".into(), vec![], vec![])
+        .await?;
+    let mut seal = json!({"kind":"manual_checkpoint","title":"Cursor","summary":"Next step",
+        "source_message_ids":[first.id],"discussion_review":{"round_id":0,"through_seq":first.seq}});
+    let late = room
+        .send_human_message(human.id, "Keep old clients".into(), vec![], vec![])
+        .await?;
+    let mut events = room.subscribe();
+    for kind in ["manual_checkpoint", "handoff", "scope_change"] {
+        seal["kind"] = json!(kind);
+        assert_eq!(post(&seal).await?.status(), StatusCode::CONFLICT);
+    }
+    seal["discussion_review"]["through_seq"] = json!(late.seq);
+    seal["kind"] = json!("decision");
+    assert_eq!(post(&seal).await?.status(), StatusCode::BAD_REQUEST);
+    seal["kind"] = json!("manual_checkpoint");
+    let mut foreign = seal.clone();
+    foreign["source_message_ids"] = json!([veon_protocol::MessageId::new()]);
+    assert_eq!(post(&foreign).await?.status(), StatusCode::BAD_REQUEST);
+    seal["ai_provenance"] = json!({"synthesizer":"local_runner","source_message_ids":[late.id],
+        "confidence":0.74,"diff_summary":"excerpt"});
+    assert_eq!(post(&seal).await?.status(), StatusCode::BAD_REQUEST);
+    seal["ai_provenance"]["source_message_ids"] = json!([first.id]);
+    assert!(events.try_recv().is_err());
+    assert_eq!(room.snapshot(None).await?.checkpoints.len(), 0);
+
+    let saved: Checkpoint = post(&seal).await?.error_for_status()?.json().await?;
+    assert_eq!(saved.boundary_seq, late.seq);
+    assert_eq!(saved.round_id, 1);
+    assert_eq!(saved.source_message_ids, [first.id]);
+    assert_eq!(post(&seal).await?.status(), StatusCode::CONFLICT);
+    seal["kind"] = json!("artifact");
+    assert_eq!(post(&seal).await?.status(), StatusCode::CONFLICT);
+    assert_eq!(room.snapshot(None).await?.checkpoints, [saved]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_live_answer_allows_pinning_but_never_sealing_even_for_older_clients() -> Result<()> {
+    let (base, state, _task) = spawn_server().await?;
+    let client = Client::new();
+    let token = "dev:lin:Lin";
+    let created: RoomSnapshotPayload = client
+        .post(format!("{base}/api/v1/rooms"))
+        .bearer_auth(token)
+        .json(&json!({"title":"Busy room"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let id = created.room.id;
+    let room = state.rooms.get_room(id).await?.context("missing room")?;
+    let agent = make_late_agent(id, created.room.created_by);
+    room.upsert_participant(agent.clone()).await?;
+    let mut events = room.subscribe();
+    room.send_human_message(
+        created.participants[0].id,
+        "Review".into(),
+        vec![agent.id],
+        vec![],
+    )
+    .await?;
+    let _started = next_turn_start(&mut events).await?;
+    let url = format!("{base}/api/v1/rooms/{id}/checkpoints");
+    let mut payload = json!({"kind":"scope_change","title":"Plan","summary":"Scope"});
+    let post =
+        |payload: &serde_json::Value| client.post(&url).bearer_auth(token).json(payload).send();
+    assert_eq!(
+        post(&payload).await?.status(),
+        reqwest::StatusCode::CONFLICT
+    );
+    payload["kind"] = json!("blocked");
+    payload["discussion_review"] = json!({"round_id":0,"through_seq":0});
+    let pin: Checkpoint = post(&payload).await?.error_for_status()?.json().await?;
+    assert!(!pin.resets_context);
+    let after = room.snapshot(None).await?;
+    assert_eq!(after.checkpoints, [pin]);
+    assert_eq!(after.active_turns.len(), 1);
+    Ok(())
+}

@@ -1,3 +1,6 @@
+mod candidates;
+mod room_writes;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -6,19 +9,25 @@ use tokio::sync::RwLock;
 use veon_protocol::{
     Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, EvidenceId, EvidenceRecord,
     ParticipantKind, ParticipantSummary, Project, ProjectId, ProjectMemberCandidate,
-    ProjectSnapshot, RoadmapPatchId, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnRun, UserId,
+    ProjectSnapshot, RoadmapPatchId, RoomCreationId, RoomId, RoomMessage, RoomSnapshotPayload,
+    RoomSummary, TurnRun, UserId,
 };
 
 use crate::actor::RoomInvite;
 use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
-use crate::repo::{DeviceRecord, RoadmapPatchBackup, RoomRepository};
+use crate::repo::{
+    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, DraftWrite,
+    RoadmapPatchBackup, RoomRepository, TaskRoomCreation,
+};
+
+type Creations = HashMap<(UserId, RoomCreationId), RoomId>;
 
 #[derive(Clone, Default)]
 pub struct InMemoryRoomRepository {
     rooms: Arc<RwLock<HashMap<RoomId, RoomSnapshotPayload>>>,
+    creations: Arc<RwLock<Creations>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
     projects: Arc<RwLock<HashMap<ProjectId, ProjectSnapshot>>>,
     evidences: Arc<RwLock<HashMap<EvidenceId, EvidenceRecord>>>,
@@ -43,23 +52,46 @@ impl RoomRepository for InMemoryRoomRepository {
 
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
         let mut guard = self.rooms.write().await;
+        if room.state == veon_protocol::RoomState::Archived {
+            self.invites
+                .write()
+                .await
+                .retain(|_, invite| invite.room_id != room.id);
+        }
         guard
             .entry(room.id)
             .and_modify(|snap| snap.room = room.clone())
-            .or_insert_with(|| RoomSnapshotPayload {
-                room: room.clone(),
-                participants: Vec::new(),
-                contexts: Vec::new(),
-                messages: Vec::new(),
-                active_turn: None,
-                active_turns: Vec::new(),
-                queued_turns: Vec::new(),
-                decisions: Vec::new(),
-                checkpoints: Vec::new(),
-                inherited_decisions: Vec::new(),
-                upstream_evidences: Vec::new(),
-            });
+            .or_insert_with(|| room_writes::new_snapshot(room));
         Ok(())
+    }
+
+    async fn create_discussion(
+        &self,
+        change: DiscussionCreation<'_>,
+    ) -> Result<RoomId, ServerError> {
+        change.validate()?;
+        let mut rooms = self.rooms.write().await;
+        let mut creations = self.creations.write().await;
+        Ok(room_writes::discussion(&mut rooms, &mut creations, change))
+    }
+
+    async fn created_room(
+        &self,
+        user_id: UserId,
+        creation_id: RoomCreationId,
+    ) -> Result<Option<RoomId>, ServerError> {
+        Ok(self
+            .creations
+            .read()
+            .await
+            .get(&(user_id, creation_id))
+            .copied())
+    }
+
+    async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError> {
+        let mut rooms = self.rooms.write().await;
+        let mut projects = self.projects.write().await;
+        room_writes::task_room(&mut rooms, &mut projects, change)
     }
 
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {
@@ -87,11 +119,20 @@ impl RoomRepository for InMemoryRoomRepository {
         Ok(rooms)
     }
 
-    async fn save_invite(&self, invite: &RoomInvite) -> Result<(), ServerError> {
+    async fn issue_invite(
+        &self,
+        invite: &RoomInvite,
+        reuse_active: bool,
+    ) -> Result<RoomInvite, ServerError> {
+        let rooms = self.rooms.read().await;
+        if rooms
+            .get(&invite.room_id)
+            .is_none_or(|s| s.room.state == veon_protocol::RoomState::Archived)
+        {
+            return Err(veon_protocol::OrchestratorError::RoomArchived.into());
+        }
         let mut guard = self.invites.write().await;
-        guard.retain(|_, existing| existing.room_id != invite.room_id);
-        guard.insert(invite.invite_token.clone(), invite.clone());
-        Ok(())
+        Ok(room_writes::issue_invite(&mut guard, invite, reuse_active))
     }
 
     async fn find_invite(&self, invite_token: &str) -> Result<Option<RoomInvite>, ServerError> {
@@ -106,18 +147,7 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard.get_mut(&participant.room_id).ok_or_else(|| {
             ServerError::NotFound(format!("room {} not found", participant.room_id))
         })?;
-        if let Some(existing) = snap
-            .participants
-            .iter_mut()
-            .find(|p| p.id == participant.id)
-        {
-            *existing = participant.clone();
-        } else {
-            snap.participants.push(participant.clone());
-        }
-        snap.room
-            .governance_policy
-            .clear_detached_agent(participant);
+        room_writes::participant(snap, participant);
         Ok(())
     }
 
@@ -137,15 +167,7 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard.get_mut(&checkpoint.room_id).ok_or_else(|| {
             ServerError::NotFound(format!("room {} not found", checkpoint.room_id))
         })?;
-        if let Some(existing) = snap
-            .checkpoints
-            .iter_mut()
-            .find(|item| item.id == checkpoint.id)
-        {
-            *existing = checkpoint.clone();
-        } else {
-            snap.checkpoints.push(checkpoint.clone());
-        }
+        room_writes::checkpoint(snap, checkpoint);
         Ok(())
     }
 
@@ -158,22 +180,24 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard
             .get_mut(&message.room_id)
             .ok_or_else(|| ServerError::NotFound(format!("room {} not found", message.room_id)))?;
-        snap.room.updated_at = message.created_at;
-        snap.messages.push(message.clone());
+        room_writes::message(snap, message);
         Ok(())
     }
 
-    async fn save_decision(&self, decision: &DecisionRecord) -> Result<(), ServerError> {
+    async fn save_draft(&self, change: DraftWrite<'_>) -> Result<(), ServerError> {
+        room_writes::save_draft(&mut *self.rooms.write().await, change)
+    }
+
+    async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError> {
         let mut guard = self.rooms.write().await;
-        let snap = guard
-            .get_mut(&decision.room_id)
-            .ok_or_else(|| ServerError::NotFound(format!("room {} not found", decision.room_id)))?;
-        if let Some(existing) = snap.decisions.iter_mut().find(|d| d.id == decision.id) {
-            *existing = decision.clone();
-        } else {
-            snap.decisions.push(decision.clone());
-        }
-        Ok(())
+        let room = guard
+            .get_mut(&change.decision.room_id)
+            .ok_or_else(DecisionConfirmation::conflict)?;
+        room_writes::confirm(room, change)
+    }
+
+    async fn assess_decision(&self, change: Assessment<'_>) -> Result<(), ServerError> {
+        room_writes::assess_decision(self, change).await
     }
 
     async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError> {
@@ -194,21 +218,7 @@ impl RoomRepository for InMemoryRoomRepository {
         let snap = guard
             .get_mut(&room_id)
             .ok_or_else(|| ServerError::NotFound(format!("room {room_id} not found")))?;
-        let record = snap
-            .decisions
-            .iter_mut()
-            .find(|d| d.id == decision_id)
-            .ok_or_else(|| ServerError::NotFound(format!("decision {decision_id} not found")))?;
-        if let Some(existing) = record
-            .acks
-            .iter_mut()
-            .find(|a| a.participant_id == ack.participant_id)
-        {
-            *existing = ack.clone();
-        } else {
-            record.acks.push(ack.clone());
-        }
-        Ok(())
+        room_writes::ack(snap, decision_id, ack)
     }
 
     async fn list_decisions_for_project(
@@ -260,34 +270,10 @@ impl RoomRepository for InMemoryRoomRepository {
         project_id: ProjectId,
         owner: UserId,
     ) -> Result<Vec<ProjectMemberCandidate>, ServerError> {
-        let active = |p: &ParticipantSummary| {
-            p.kind == ParticipantKind::Human
-                && p.status != veon_protocol::ParticipantStatus::Detached
-        };
-        let mut candidates = HashMap::new();
-        for room in self.rooms.read().await.values() {
-            if room.room.project_id != Some(project_id)
-                || !room
-                    .participants
-                    .iter()
-                    .any(|p| active(p) && p.owner_user_id == owner)
-            {
-                continue;
-            }
-            for p in room
-                .participants
-                .iter()
-                .filter(|p| active(p) && p.owner_user_id != owner)
-            {
-                candidates
-                    .entry(p.owner_user_id)
-                    .or_insert_with(|| ProjectMemberCandidate {
-                        user_id: p.owner_user_id,
-                        display_name: p.display_name.clone(),
-                    });
-            }
-        }
-        Ok(candidates.into_values().collect())
+        let rooms = self.rooms.read().await;
+        Ok(candidates::project_member_candidates(
+            &rooms, project_id, owner,
+        ))
     }
 
     async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError> {
@@ -443,6 +429,8 @@ mod tests {
             mentions: Vec::new(),
             turn_run_id: None,
             reply_to_seq: None,
+            turn_input_seq: None,
+            decision_id: None,
             is_interrupted: false,
             abort_reason: None,
             created_at: now,

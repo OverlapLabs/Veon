@@ -2,10 +2,12 @@ export type { ActiveTurnSnapshot } from '../../../../crates/veon-protocol/bindin
 export type { AdapterCapabilityMode } from '../../../../crates/veon-protocol/bindings/AdapterCapabilityMode';
 export type { AdapterKind } from '../../../../crates/veon-protocol/bindings/AdapterKind';
 export type { AddEvidenceRequest } from '../../../../crates/veon-protocol/bindings/AddEvidenceRequest';
+export type { AddWorkItemEvidenceRequest } from '../../../../crates/veon-protocol/bindings/AddWorkItemEvidenceRequest';
 export type { AgentActionItem } from '../../../../crates/veon-protocol/bindings/AgentActionItem';
 export type { AgentQueueState } from '../../../../crates/veon-protocol/bindings/AgentQueueState';
 export type { AiProvenance } from '../../../../crates/veon-protocol/bindings/AiProvenance';
 export type { AmendDecisionRequest } from '../../../../crates/veon-protocol/bindings/AmendDecisionRequest';
+export type { ApproveDecisionDraftRequest } from '../../../../crates/veon-protocol/bindings/ApproveDecisionDraftRequest';
 export type { ApplyRoadmapPatchRequest } from '../../../../crates/veon-protocol/bindings/ApplyRoadmapPatchRequest';
 export type { Checkpoint } from '../../../../crates/veon-protocol/bindings/Checkpoint';
 export type { CheckpointKind } from '../../../../crates/veon-protocol/bindings/CheckpointKind';
@@ -18,10 +20,14 @@ export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindi
 export type { CreateMilestoneRequest } from '../../../../crates/veon-protocol/bindings/CreateMilestoneRequest';
 export type { CreateProjectRequest } from '../../../../crates/veon-protocol/bindings/CreateProjectRequest';
 export type { CreateRoomRequest } from '../../../../crates/veon-protocol/bindings/CreateRoomRequest';
+export type { RoomCreationId } from '../../../../crates/veon-protocol/bindings/RoomCreationId';
 export type { CreateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/CreateWorkItemRequest';
 export type { DecisionAck } from '../../../../crates/veon-protocol/bindings/DecisionAck';
+export type { DecisionDelivery } from '../../../../crates/veon-protocol/bindings/DecisionDelivery';
+export type { DeliveryStatus } from '../../../../crates/veon-protocol/bindings/DeliveryStatus';
 export type { DecisionAckStatus } from '../../../../crates/veon-protocol/bindings/DecisionAckStatus';
 export type { DecisionKind } from '../../../../crates/veon-protocol/bindings/DecisionKind';
+export type { DiscussionReview } from '../../../../crates/veon-protocol/bindings/DiscussionReview';
 export type { DecisionRecord } from '../../../../crates/veon-protocol/bindings/DecisionRecord';
 export type { DecisionStatus } from '../../../../crates/veon-protocol/bindings/DecisionStatus';
 export type { DecisionTypeRule } from '../../../../crates/veon-protocol/bindings/DecisionTypeRule';
@@ -47,6 +53,7 @@ export type { ProjectResponse } from '../../../../crates/veon-protocol/bindings/
 export type { ProjectRole } from '../../../../crates/veon-protocol/bindings/ProjectRole';
 export type { ProjectSnapshot } from '../../../../crates/veon-protocol/bindings/ProjectSnapshot';
 export type { ProjectStatus } from '../../../../crates/veon-protocol/bindings/ProjectStatus';
+export type { PublishSummaryRequest } from '../../../../crates/veon-protocol/bindings/PublishSummaryRequest';
 export type { PublishContextRequest } from '../../../../crates/veon-protocol/bindings/PublishContextRequest';
 export type { QueuedAgentTurn } from '../../../../crates/veon-protocol/bindings/QueuedAgentTurn';
 export type { RejectedOption } from '../../../../crates/veon-protocol/bindings/RejectedOption';
@@ -55,6 +62,7 @@ export type { RoadmapPatch } from '../../../../crates/veon-protocol/bindings/Roa
 export type { RoadmapPatchOp } from '../../../../crates/veon-protocol/bindings/RoadmapPatchOp';
 export type { RoomGovernancePolicy } from '../../../../crates/veon-protocol/bindings/RoomGovernancePolicy';
 export type { RoomInvite } from '../../../../crates/veon-protocol/bindings/RoomInvite';
+export type { RoomLinkReview } from '../../../../crates/veon-protocol/bindings/RoomLinkReview';
 export type { RoomListResponse } from '../../../../crates/veon-protocol/bindings/RoomListResponse';
 export type { RoomMessage } from '../../../../crates/veon-protocol/bindings/RoomMessage';
 export type { RoomMode } from '../../../../crates/veon-protocol/bindings/RoomMode';
@@ -62,6 +70,7 @@ export type { RoomQueueUpdatedPayload } from '../../../../crates/veon-protocol/b
 export type { RoomSnapshotPayload } from '../../../../crates/veon-protocol/bindings/RoomSnapshotPayload';
 export type { RoomState } from '../../../../crates/veon-protocol/bindings/RoomState';
 export type { RoomSummary } from '../../../../crates/veon-protocol/bindings/RoomSummary';
+export type { RoomUnlinkReview } from '../../../../crates/veon-protocol/bindings/RoomUnlinkReview';
 export type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
 export type { SetProjectMemberRequest } from '../../../../crates/veon-protocol/bindings/SetProjectMemberRequest';
 export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';
@@ -79,6 +88,7 @@ export type { UpsertParticipantRequest } from '../../../../crates/veon-protocol/
 export type { VerificationStatus } from '../../../../crates/veon-protocol/bindings/VerificationStatus';
 export type { VerifyDecisionRequest } from '../../../../crates/veon-protocol/bindings/VerifyDecisionRequest';
 export type { WorkItem } from '../../../../crates/veon-protocol/bindings/WorkItem';
+export type { WorkItemReview } from '../../../../crates/veon-protocol/bindings/WorkItemReview';
 export type { WorkItemStatus } from '../../../../crates/veon-protocol/bindings/WorkItemStatus';
 export type { WsEnvelope } from '../../../../crates/veon-protocol/bindings/WsEnvelope';
 export type { WsEvent } from '../../../../crates/veon-protocol/bindings/WsEvent';
@@ -108,6 +118,7 @@ export interface DiscoveredSession {
   capability_mode: AdapterCapabilityMode;
   surface: SessionSurface;
   session_id: string;
+  name?: string | null;
   title: string;
   preview: string;
   workspace_path: string | null;
@@ -252,6 +263,7 @@ export interface CheckpointSynthesisInput {
 }
 
 export interface SynthesizedCheckpoint {
+  clipped_seqs?: number[];
   kind: CheckpointKind;
   title: string;
   summary: string;

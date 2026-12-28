@@ -4,18 +4,15 @@ import {
   BookmarkCheck,
   CheckCircle2,
   FileCode2,
-  Flag,
   GitBranch,
   GitCommitHorizontal,
   Pin,
-  Plus,
   RefreshCw,
-  Sparkles,
 } from 'lucide-react';
-import { discussionForDraft } from '../utils/round';
+import { decisionSource } from '../utils/decisionAgent';
+import { activePin, latestBoundary } from '../utils/round';
 import { veonClient } from '../api/veonClient';
 import type {
-  AiProvenance,
   Checkpoint,
   CheckpointKind,
   ContextStalenessReport,
@@ -23,12 +20,15 @@ import type {
   RoomSnapshotPayload,
 } from '../types/protocol';
 import { formatShortTime } from './Avatar';
+import { CheckpointEditor } from './CheckpointEditor';
+import { verification } from './DecisionProgress';
 
 interface DrawerContextTabProps {
   snapshot: RoomSnapshotPayload;
   currentUserId: string;
   stalenessByParticipant: Record<string, ContextStalenessReport>;
   onUpdateAgentContext: (agent: ParticipantSummary) => void;
+  onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
   onRefreshStaleness: () => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
@@ -48,6 +48,7 @@ export function DrawerContextTab({
   currentUserId,
   stalenessByParticipant,
   onUpdateAgentContext,
+  onRefresh,
   onCheckpointSaved,
   onRefreshStaleness,
   onToast,
@@ -57,82 +58,20 @@ export function DrawerContextTab({
   const participantById = new Map(participants.map((p) => [p.id, p]));
   const isArchived = room.state === 'archived';
 
-  const [cpFormOpen, setCpFormOpen] = useState(false);
-  const [cpKind, setCpKind] = useState<CheckpointKind>('manual_checkpoint');
-  const [cpTitle, setCpTitle] = useState('');
-  const [cpSummary, setCpSummary] = useState('');
-  const [cpSourceIds, setCpSourceIds] = useState<string[]>([]);
-  const [cpProvenance, setCpProvenance] = useState<AiProvenance | null>(null);
-  const [synthesizing, setSynthesizing] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-
-  const discussion = discussionForDraft(snapshot);
-  const handleSynthesizeCheckpoint = async () => {
-    if (!discussion.messages.length) return;
-    setSynthesizing(true);
-    try {
-      const localAgent = participants.find(
-        (p) => p.kind === 'agent' && p.status === 'live' && p.owner_user_id === currentUserId,
-      );
-      const synth = await veonClient.synthesizeCheckpointSummary(
-        {
-          kind: cpKind,
-          ...discussion,
-          participants,
-        },
-        room.id,
-        localAgent?.id ?? null,
-      );
-      setCpTitle(synth.title);
-      setCpSummary(synth.summary);
-      setCpSourceIds(synth.source_message_ids);
-      setCpProvenance(synth.ai_provenance);
-      onToast('success', '已由本地 Runner 生成检查点摘要，确认后发布');
-    } catch (err) {
-      onToast('error', `生成检查点摘要失败：${String(err)}`);
-    } finally {
-      setSynthesizing(false);
-    }
-  };
-
-  const handleCreateCheckpoint = async () => {
-    if (!cpTitle.trim() || !cpSummary.trim()) {
-      onToast('error', '请填写检查点标题与摘要');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const created = await veonClient.createCheckpoint(room.id, {
-        kind: cpKind,
-        title: cpTitle.trim(),
-        summary: cpSummary.trim(),
-        source_message_ids: cpSourceIds,
-        ai_provenance: cpProvenance ?? undefined,
-      });
-      onCheckpointSaved(created);
-      setCpTitle('');
-      setCpSummary('');
-      setCpSourceIds([]);
-      setCpProvenance(null);
-      setCpFormOpen(false);
-      onToast(
-        'success',
-        created.resets_context ? '已创建封口检查点，后续讨论开启新轮次' : '已钉选检查点信号',
-      );
-    } catch (err) {
-      onToast('error', `创建检查点失败：${String(err)}`);
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const currentRound = latestBoundary(checkpoints)?.round_id ?? 0;
+  const [resolving, setResolving] = useState('');
 
   const handleResolve = async (checkpointId: string) => {
+    if (resolving) return;
+    setResolving(checkpointId);
     try {
       const updated = await veonClient.resolveCheckpoint(room.id, checkpointId);
       onCheckpointSaved(updated);
       onToast('success', '已标记钉选信号为已解除');
     } catch (err) {
       onToast('error', `解除钉选失败：${String(err)}`);
+    } finally {
+      setResolving('');
     }
   };
 
@@ -141,27 +80,37 @@ export function DrawerContextTab({
       {(inherited_decisions.length > 0 || upstream_evidences.length > 0) && (
         <div>
           <div className="drawer-section-title">
-            上游契约与证据 ({inherited_decisions.length + upstream_evidences.length})
+            上游契约与回执 ({inherited_decisions.length + upstream_evidences.length})
           </div>
           {inherited_decisions.map((dec) => (
             <details key={dec.id} className="drawer-card context-detail inherited-card">
               <summary>
                 <span>{dec.title || '上游决策契约'}</span>
-                <span className="workflow-pill green">v{dec.version}</span>
+                {dec.verification_status !== 'unknown' && (
+                  <span className={`verification-result ${dec.verification_status}`}>{verification[dec.verification_status]}</span>
+                )}
+                <span className="workflow-pill neutral">v{dec.version}</span>
               </summary>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{dec.content}</p>
+              <p>{dec.content}</p>
+              {dec.rejected_options.map((rejected, index) => (
+                <p key={index} className="muted">已否决「{rejected.option}」 · {rejected.reason}</p>
+              ))}
             </details>
           ))}
-          {upstream_evidences.map((ev) => (
-            <details key={ev.id} className="drawer-card context-detail inherited-card">
-              <summary>
-                <span>前置证据 · {ev.kind}</span>
-                <span className="workflow-pill green">{ev.verification_status}</span>
-              </summary>
-              <p>{ev.summary}</p>
-              <code style={{ fontSize: 11 }}>{ev.reference}</code>
+          {upstream_evidences.length > 0 && (
+            <details className="drawer-card context-detail inherited-card">
+              <summary><span>前置验收回执</span><span className="workflow-pill neutral">{upstream_evidences.length} 条</span></summary>
+              <p className="muted">这里只共享验收结果，详细证据留在来源工作区。</p>
+              {[...upstream_evidences].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((ev) => (
+                <div key={ev.id} className="upstream-receipt">
+                  <time dateTime={ev.created_at}>{new Date(ev.created_at).toLocaleString('zh-CN', {
+                    dateStyle: 'medium', timeStyle: 'short',
+                  })}</time>
+                  <span className={`verification-result ${ev.verification_status}`}>{verification[ev.verification_status]}</span>
+                </div>
+              ))}
             </details>
-          ))}
+          )}
         </div>
       )}
 
@@ -295,71 +244,12 @@ export function DrawerContextTab({
       </div>
 
       <div>
-        <div className="drawer-section-head">
-          <div className="drawer-section-title">检查点时间线 ({checkpoints.length})</div>
-          {!isArchived && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              aria-expanded={cpFormOpen}
-              onClick={() => setCpFormOpen((v) => !v)}
-            >
-              <Plus size={12} />
-              <span>{cpFormOpen ? '取消' : '新建检查点'}</span>
-            </button>
-          )}
-        </div>
-
-        {cpFormOpen && !isArchived && (
-          <div className="drawer-card checkpoint-form-card">
-            <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-              <select
-                className="select"
-                aria-label="检查点类型" disabled={synthesizing || submitting} value={cpKind}
-                onChange={(e) => setCpKind(e.target.value as CheckpointKind)}
-              >
-                <option value="manual_checkpoint">阶段摘要（封口）</option>
-                <option value="scope_change">范围变更（封口）</option>
-                <option value="handoff">交接换棒（封口）</option>
-                <option value="blocked">阻塞钉选（不封口）</option>
-                <option value="artifact">关键工件（不封口）</option>
-              </select>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={synthesizing || submitting || !discussion.messages.length}
-                onClick={() => void handleSynthesizeCheckpoint()}
-                title={discussion.messages.length ? '汇总本轮讨论' : '本轮暂无讨论，可手动填写'}
-              >
-                <Sparkles size={12} />
-                <span>{synthesizing ? '生成中' : 'AI 摘要'}</span>
-              </button>
-            </div>
-            <input
-              className="input"
-              style={{ marginBottom: 6 }}
-              disabled={synthesizing || submitting} value={cpTitle}
-              onChange={(e) => setCpTitle(e.target.value)}
-              aria-label="检查点标题" placeholder="检查点标题"
-            />
-            <textarea
-              className="textarea"
-              style={{ minHeight: 68, marginBottom: 8 }}
-              disabled={synthesizing || submitting} value={cpSummary}
-              onChange={(e) => setCpSummary(e.target.value)}
-              aria-label="检查点摘要" placeholder="记录当前轮次已收敛结论或阻塞说明…"
-            />
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={synthesizing || submitting || !cpTitle.trim() || !cpSummary.trim()}
-              onClick={() => void handleCreateCheckpoint()}
-            >
-              <Flag size={12} />
-              <span>{submitting ? '发布中…' : '发布检查点'}</span>
-            </button>
-          </div>
-        )}
+        <CheckpointEditor
+          snapshot={snapshot}
+          onRefresh={onRefresh}
+          onCheckpointSaved={onCheckpointSaved}
+          onToast={onToast}
+        />
 
         {checkpoints.length === 0 ? (
           <div className="drawer-card" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -367,7 +257,7 @@ export function DrawerContextTab({
           </div>
         ) : (
           [...checkpoints].reverse().map((cp) => {
-            const isPinned = cp.kind === 'blocked' || cp.kind === 'artifact';
+            const isPinned = activePin(cp, currentRound);
             return (
               <details key={cp.id} className="drawer-card context-detail checkpoint-item-card">
                 <summary>
@@ -388,23 +278,28 @@ export function DrawerContextTab({
                 </summary>
                 <div className="governance-summary-pills" style={{ marginBottom: 6 }}>
                   <span
-                    className={`workflow-pill ${cp.resets_context ? 'blue' : cp.resolved_at ? 'neutral' : 'amber'}`}
+                    className={`workflow-pill ${cp.resets_context ? 'blue' : isPinned ? 'amber' : 'neutral'}`}
                   >
                     {CHECKPOINT_LABELS[cp.kind]}
                   </span>
                   <span className="workflow-pill neutral">R{cp.round_id} · #{cp.boundary_seq}</span>
-                  {cp.ai_provenance && <span className="workflow-pill neutral">AI 辅助</span>}
+                  {cp.ai_provenance && <span className="workflow-pill neutral">{decisionSource(cp.ai_provenance, participants)}</span>}
+                  {cp.kind === 'artifact' && !cp.resolved_at && !isPinned && (
+                    <span className="workflow-pill neutral">已随本轮结束</span>
+                  )}
                   {cp.resolved_at && <span className="workflow-pill green">已解除</span>}
                 </div>
+                {cp.ai_provenance && <p className="muted">{cp.ai_provenance.diff_summary}</p>}
                 <p style={{ whiteSpace: 'pre-wrap' }}>{cp.summary}</p>
-                {isPinned && !cp.resolved_at && !isArchived && (
+                {isPinned && !isArchived && (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
+                    disabled={!!resolving}
                     onClick={() => void handleResolve(cp.id)}
                   >
                     <CheckCircle2 size={12} />
-                    <span>标记已解除</span>
+                    <span>{resolving === cp.id ? '处理中…' : cp.kind === 'blocked' ? '标记已解除' : '取消置顶'}</span>
                   </button>
                 )}
               </details>

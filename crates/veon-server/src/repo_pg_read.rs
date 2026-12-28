@@ -2,7 +2,7 @@ use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
-    AiProvenance, Checkpoint, CheckpointId, ContextPacket, ContextPacketId, DeviceId,
+    AiProvenance, Checkpoint, CheckpointId, ContextPacket, ContextPacketId, DecisionId, DeviceId,
     MessageAttachment, MessageId, ParticipantId, ParticipantSummary, ProjectId,
     RoomGovernancePolicy, RoomId, RoomMessage, RoomSummary, TurnRunId, UserId, WorkItemId,
 };
@@ -181,7 +181,7 @@ pub(crate) async fn load_messages(
     let rows = sqlx::query(
         "SELECT id, room_id, seq, sender_participant_id, kind, content,
                 attachments, referenced_files, mentions, turn_run_id,
-                reply_to_seq, is_interrupted, abort_reason, created_at
+                reply_to_seq, turn_input_seq, decision_id, is_interrupted, abort_reason, created_at
          FROM messages
          WHERE room_id = $1
          ORDER BY seq ASC",
@@ -216,6 +216,10 @@ pub(crate) async fn load_messages(
                     .try_get::<Option<Uuid>, _>("turn_run_id")?
                     .map(TurnRunId::from_uuid),
                 reply_to_seq: row.try_get("reply_to_seq")?,
+                turn_input_seq: row.try_get("turn_input_seq")?,
+                decision_id: row
+                    .try_get::<Option<Uuid>, _>("decision_id")?
+                    .map(DecisionId::from_uuid),
                 is_interrupted: row.try_get("is_interrupted")?,
                 abort_reason,
                 created_at: row.try_get("created_at")?,
@@ -230,7 +234,7 @@ pub(crate) async fn load_checkpoints(
 ) -> Result<Vec<Checkpoint>, ServerError> {
     let rows = sqlx::query(
         "SELECT id, room_id, round_id, kind, title, summary, source_message_ids,
-                boundary_seq, resets_context, ai_provenance, resolved_at, created_at
+                boundary_seq, resets_context, ai_provenance, resolved_at, upstream_review_for, created_at
          FROM checkpoints
          WHERE room_id = $1
          ORDER BY created_at ASC, id ASC",
@@ -257,6 +261,9 @@ pub(crate) async fn load_checkpoints(
                     .try_get::<Option<Json<AiProvenance>>, _>("ai_provenance")?
                     .map(|value| value.0),
                 resolved_at: row.try_get("resolved_at")?,
+                upstream_review_for: row
+                    .try_get::<Option<Uuid>, _>("upstream_review_for")?
+                    .map(DecisionId::from_uuid),
                 created_at: row.try_get("created_at")?,
             })
         })

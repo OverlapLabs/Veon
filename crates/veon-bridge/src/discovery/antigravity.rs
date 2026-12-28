@@ -6,7 +6,7 @@ use chrono::Utc;
 use rusqlite::{Connection, OpenFlags};
 use veon_protocol::{AdapterCapabilityMode, AdapterKind, SessionAttachMode};
 
-use crate::discovery::{parse_file_uri, parse_flexible_timestamp, truncate_preview};
+use crate::discovery::{parse_file_uri, parse_flexible_timestamp, session_name, truncate_preview};
 use crate::error::BridgeError;
 use crate::session::{DiscoveredSession, RefreshMechanism, SessionSurface};
 
@@ -152,6 +152,7 @@ fn read_summaries_db(
             adapter_kind: AdapterKind::Antigravity,
             capability_mode: AdapterCapabilityMode::Active,
             surface,
+            name: session_name(&title, &id),
             session_id: id,
             title: display_title,
             preview: truncate_preview(&preview, 160),
@@ -197,6 +198,7 @@ fn read_cli_cache(
             capability_mode: AdapterCapabilityMode::Active,
             surface: SessionSurface::Cli,
             session_id,
+            name: None,
             title,
             preview: format!("Workspace: {workspace}"),
             workspace_path: Some(ws_path),

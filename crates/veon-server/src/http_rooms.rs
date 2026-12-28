@@ -58,7 +58,6 @@ pub(crate) async fn archive_room(
     }
 
     let archived = handle.archive_room().await?;
-    state.rooms.invalidate_room_invites(room_id).await;
     Ok(Json(archived))
 }
 
@@ -104,7 +103,10 @@ pub(crate) async fn create_invite(
         ));
     }
 
-    let invite = state.rooms.create_invite(room_id, req.ttl_seconds).await?;
+    let invite = state
+        .rooms
+        .issue_invite(room_id, req.ttl_seconds, req.reuse_active.unwrap_or(false))
+        .await?;
     Ok(Json(invite))
 }
 
