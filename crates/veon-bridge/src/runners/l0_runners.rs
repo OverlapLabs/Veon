@@ -24,9 +24,9 @@ use crate::runners::process::run_streaming_cli_with_policy;
 use crate::scrubber::SecretFinding;
 use crate::session::DiscoveredSession;
 
-/// Tool-free, network-free `agy --settings` policy used strictly for summarizing scrubbed
-/// Antigravity conversation excerpts into JSON.
-const NO_TOOLS_AGY_SUMMARY_SETTINGS: &str = r#"{"agentMode":"","enableTerminalSandbox":true,"toolPermission":"deny-all","artifactReviewPolicy":"always-proceed","allowNonWorkspaceAccess":false,"permissions":{"allow":[],"deny":["write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)","command(*)"]}}"#;
+/// Tool-free, network-free `agy --settings` policy verified against `agy 1.6.4` for summarizing
+/// scrubbed Antigravity conversation excerpts into JSON.
+const NO_TOOLS_AGY_SUMMARY_SETTINGS: &str = r#"{"agentMode":"","enableTerminalSandbox":true,"toolPermission":"proceed-in-sandbox","artifactReviewPolicy":"always-proceed","allowNonWorkspaceAccess":false,"permissions":{"allow":[],"deny":["write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)","command(*)"]}}"#;
 
 /// Runs a strictly read-only ephemeral Codex fork (`thread/fork` with `ephemeral: true`)
 /// so the original Codex thread is never mutated or locked, and parses its structured L0 JSON.
@@ -64,7 +64,7 @@ pub(crate) async fn summarize_codex_l0(
     let Ok(run_res) = timeout(L0_SUMMARY_TIMEOUT, run_fut).await else {
         cancel_for_timeout.cancel();
         return Err(BridgeError::Internal(
-            "Codex L0 self-summary timed out after 30s".to_owned(),
+            "Codex L0 self-summary timed out after 60s".to_owned(),
         ));
     };
     drop(tx);
@@ -145,6 +145,8 @@ pub(crate) async fn summarize_antigravity_l0(
         "--disable-slash-commands".to_owned(),
         "--settings".to_owned(),
         NO_TOOLS_AGY_SUMMARY_SETTINGS.to_owned(),
+        "--effort".to_owned(),
+        "low".to_owned(),
         "--output-format".to_owned(),
         "stream-json".to_owned(),
         "--print".to_owned(),
@@ -168,7 +170,7 @@ pub(crate) async fn summarize_antigravity_l0(
     let Ok(run_res) = timeout(L0_SUMMARY_TIMEOUT, run_fut).await else {
         cancel_for_timeout.cancel();
         return Err(BridgeError::Internal(
-            "Antigravity L0 summary timed out after 30s".to_owned(),
+            "Antigravity L0 summary timed out after 60s".to_owned(),
         ));
     };
     drop(tx);
@@ -277,7 +279,7 @@ async fn run_claude_summary_cmd(
         Ok(Err(err)) => return Err(ClaudeCmdError::Bridge(BridgeError::Io(err))),
         Err(_) => {
             return Err(ClaudeCmdError::Bridge(BridgeError::Internal(
-                "Claude Code L0 self-summary timed out after 30s".to_owned(),
+                "Claude Code L0 self-summary timed out after 60s".to_owned(),
             )));
         }
     };
@@ -517,6 +519,57 @@ print(json.dumps({{"type":"result","subtype":"success","is_error":False,"session
             !fork_file.exists(),
             "temporary forked JSONL must be cleaned up"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn antigravity_summary_uses_valid_sandbox_settings_and_parses_stream_json()
+    -> Result<(), Box<dyn std::error::Error>> {
+        assert!(NO_TOOLS_AGY_SUMMARY_SETTINGS.contains(r#""toolPermission":"proceed-in-sandbox""#));
+        let dir = tempfile::tempdir()?;
+        let ws = dir.path().join("repo");
+        fs::create_dir_all(&ws)?;
+        let mock_agy = dir.path().join("mock-agy");
+        fs::write(
+            &mock_agy,
+            r#"#!/usr/bin/env python3
+import json, sys
+settings_idx = sys.argv.index("--settings") + 1
+settings = json.loads(sys.argv[settings_idx])
+assert settings["toolPermission"] == "proceed-in-sandbox"
+assert "command(*)" in settings["permissions"]["deny"]
+assert "--effort" in sys.argv
+payload = json.dumps({
+    "goal": "Optimize Veon room loading",
+    "summary": "Added HTTP gzip and message pagination.",
+    "findings": ["Snapshot payload shrunk by 80%"],
+    "contracts": ["GET /rooms/:id?limit=50"],
+    "rejected_options": ["Load full history on boot — slow startup"],
+    "open_questions": ["Default page size 50 or 80?"],
+    "assumptions": [],
+    "files": ["crates/veon-server/src/http.rs"]
+})
+print(json.dumps({"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":payload}}), flush=True)
+print(json.dumps({"event":"result","result":{"status":"SUCCESS","response":payload}}), flush=True)
+"#,
+        )?;
+        fs::set_permissions(&mock_agy, fs::Permissions::from_mode(0o700))?;
+
+        let session = sample_session(AdapterKind::Antigravity, ws.clone());
+        let mut base = base_draft_for(&session);
+        base.tool_name = "antigravity".to_owned();
+        let draft = summarize_antigravity_l0(
+            &mock_agy,
+            "Veon Performance",
+            "User: optimize loading\nAgent: added gzip and pagination",
+            Some(&ws),
+            &base,
+            Vec::new(),
+        )
+        .await?;
+        assert_eq!(draft.summary_source, L0SummarySource::AgentSelfSummary);
+        assert_eq!(draft.goal, "Optimize Veon room loading");
+        assert_eq!(draft.files, vec!["crates/veon-server/src/http.rs"]);
         Ok(())
     }
 }

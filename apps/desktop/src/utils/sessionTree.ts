@@ -28,10 +28,12 @@ const ADAPTER_ORDER: AdapterKind[] = [
 /** Filters out internal shadow/decision threads spawned by Veon itself so the picker stays clean. */
 export function isInternalVeonSession(session: DiscoveredSession): boolean {
   const title = session.title.trim();
+  const preview = session.preview.trim();
   if (title.startsWith('/plan [Veon Group Alignment')) return true;
   if (title.startsWith('[Veon Group Alignment')) return true;
+  if (title.startsWith('[Veon L0 Summary]') || preview.startsWith('[Veon L0 Summary]')) return true;
   if (title.startsWith('Veon Decision ·')) return true;
-  if (!title && !session.preview.trim() && !session.name?.trim()) return true;
+  if (!title && !preview && !session.name?.trim()) return true;
   return false;
 }
 

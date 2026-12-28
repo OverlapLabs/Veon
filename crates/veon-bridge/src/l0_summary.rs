@@ -11,7 +11,7 @@ use crate::l0_scrub::{filter_safe_outbound_paths, scrub_context_packet_draft};
 use crate::scrubber::SecretFinding;
 
 /// Maximum time allowed for a local agent read-only fork to generate a structured L0 summary.
-pub const L0_SUMMARY_TIMEOUT: Duration = Duration::from_secs(30);
+pub const L0_SUMMARY_TIMEOUT: Duration = Duration::from_secs(60);
 
 const MAX_GOAL_CHARS: usize = 160;
 const MAX_SUMMARY_CHARS: usize = 360;
@@ -70,7 +70,8 @@ pub fn build_self_summary_prompt(git: &GitCodeState) -> String {
         _ => "git state captured separately".to_owned(),
     };
     format!(
-        "You are preparing a concise L0 context handoff from THIS conversation so peer agents in a Veon team room can understand your work in seconds.\n\
+        "[Veon L0 Summary]\n\
+         You are preparing a concise L0 context handoff from THIS conversation so peer agents in a Veon team room can understand your work in seconds.\n\
          Rules:\n\
          - STRICTLY READ-ONLY: do NOT edit files, do NOT run shell commands, do NOT call tools.\n\
          - Summarize ONLY facts established in this conversation. Never invent commits, test results, or file paths.\n\
@@ -94,7 +95,8 @@ pub fn build_self_summary_prompt(git: &GitCodeState) -> String {
 /// Builds a strictly isolated summary prompt for scrubbed Antigravity conversation excerpts.
 pub fn build_antigravity_excerpt_summary_prompt(title: &str, scrubbed_excerpts: &str) -> String {
     format!(
-        "Summarize the following scrubbed excerpts from a local engineering conversation into a concise L0 handoff JSON object for a Veon team room.\n\
+        "[Veon L0 Summary]\n\
+         Summarize the following scrubbed excerpts from a local engineering conversation into a concise L0 handoff JSON object for a Veon team room.\n\
          Rules:\n\
          - Do NOT call any tools or inspect external files.\n\
          - Use ONLY facts present in the excerpts below. Write in the primary language of the excerpts.\n\

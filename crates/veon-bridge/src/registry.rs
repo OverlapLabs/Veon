@@ -98,7 +98,17 @@ impl AdapterRegistry {
                 detail: "adapter is not registered".to_owned(),
             })?;
         if mode == L0ExtractionMode::Quick {
-            return adapter.extract_l0(session_id).await;
+            let live_base = adapter.extract_l0(session_id).await?;
+            if let Some(store) = state
+                && !force_refresh
+                && let Some(updated_at) = live_base.source_session_updated_at
+                && let Ok(Some(mut cached)) =
+                    store.get_cached_l0_draft(kind, session_id, &updated_at.to_rfc3339())
+            {
+                refresh_draft_layer1_git(&mut cached, &live_base, None);
+                return Ok(cached);
+            }
+            return Ok(live_base);
         }
 
         if let Some(store) = state
