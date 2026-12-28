@@ -60,6 +60,41 @@ test('recent teammates can receive, decline and accept a separate invitation wit
   assert.equal(codeRequests, 2);
 });
 
+test('archiving and opening a new issue preserves the old scope without inheriting it', async (t) => {
+  const { login, snapshot, path, api } = await workspace(t);
+  const page = await login('lin');
+  const input = page.getByLabel('群聊消息', {exact:true});
+  await input.fill('保留分页讨论');
+  await input.press('Enter');
+  await page.getByRole('log').getByText('保留分页讨论').waitFor();
+  const more = button(page, '更多群聊操作');
+  await more.click();
+  await page.getByRole('menuitem', {name:'归档群聊'}).click();
+  await button(page.locator('.room-header'), '取消归档').waitFor();
+  await more.click();
+  assert.equal(await page.getByRole('menuitem', {name:'邀请队友'}).count(), 0);
+  await page.getByRole('menuitem', {name:'为新问题建群'}).click();
+  const create = page.getByRole('dialog', {name:'新建群聊'});
+  await create.getByText(/新群从空白开始/).waitFor();
+  assert.equal(await create.locator('#roomTitle').inputValue(), '');
+  await create.locator('#roomTitle').fill('登录失效');
+  await button(create, '创建').click();
+  await page.locator('.room-header h2').filter({hasText:'登录失效'}).waitFor();
+  assert.equal(await input.inputValue(), '');
+  const target = (await api('lin','/rooms')).rooms.find((r) => r.title === '登录失效');
+  const created = await api('lin','/rooms/' + target.id);
+  assert.equal(created.participants.length, 1);
+  assert.equal(created.room.project_id, null);
+  assert.deepEqual(created.messages, []);
+  assert.equal((await snapshot()).room.state, 'archived');
+  await page.getByLabel('搜索群聊').fill('分页');
+  await page.locator('#room-item-' + path.split('/').at(-1)).click();
+  await page.getByRole('log').getByText('保留分页讨论').waitFor();
+  await button(page.locator('.room-header'), '取消归档').click();
+  await input.waitFor();
+  assert.notEqual((await snapshot()).room.state, 'archived');
+});
+
 test('chat is the home screen, with settings and existing project access off the main path', async (t) => {
   const { api, login, path } = await workspace(t);
   const { snapshot: { project } } = await api('lin', '/projects', { name: '旧版客户端' });

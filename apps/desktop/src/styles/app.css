@@ -2338,6 +2338,18 @@ button.room-project-trigger.linked:hover {
   border: 1px solid var(--border-subtle);
 }
 
+.room-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  padding: 16px;
+  border: 0;
+}
+.room-start-avatars { display: flex; gap: 5px; margin-bottom: 4px; }
+.room-start .btn { color: var(--accent-primary); }
+
 .room-welcome-card h3 {
   margin: 0 0 10px;
   font-size: 16.5px;
@@ -7075,6 +7087,15 @@ ul.evidence-list {
 .room-entry-tabs { display: flex; gap: 6px; }
 .room-entry-dialog .field:last-child { margin-bottom: 0; }
 .room-entry-dialog .modal-body { padding-block: 18px; }
+.room-session-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+.room-session-option input { accent-color: var(--accent-primary); margin: 0; }
 .room-options-toggle {
   display: flex;
   align-items: center;

@@ -22,6 +22,7 @@ import {
   PauseCircle,
   Reply,
   Sparkles,
+  UserPlus,
   X,
   ZoomIn,
   ZoomOut,
@@ -76,7 +77,6 @@ export interface StopTurnTarget {
 
 interface MessageFeedProps {
   snapshot: RoomSnapshotPayload;
-  displayTitle: string;
   unread?: ReadonlySet<string>;
   onRead: (roomId: string, messages: RoomMessage[]) => void;
   loadingOlderMessages?: boolean;
@@ -93,7 +93,6 @@ interface MessageFeedProps {
   onInspectDecisions: (id?: string, review?: boolean, participantId?: string) => void;
   onTakeDecision: (decision: DecisionRecord) => void;
   onOpenInviteTeammate: () => void;
-  onOpenInviteAgent: () => void;
   onReplyToAgent: (agent: ParticipantSummary, message?: RoomMessage) => void;
   onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
   onTake: (messages: RoomMessage[], onDone?: () => void) => void;
@@ -208,7 +207,6 @@ function preservedReasonLabel(reason: TurnAbortReason): string {
 
 export function MessageFeed({
   snapshot,
-  displayTitle,
   unread,
   onRead,
   loadingOlderMessages = false,
@@ -225,7 +223,6 @@ export function MessageFeed({
   onInspectDecisions,
   onTakeDecision,
   onOpenInviteTeammate,
-  onOpenInviteAgent,
   onReplyToAgent,
   onTake,
   onSummary,
@@ -1634,30 +1631,24 @@ export function MessageFeed({
               </div>
             </div>
           ) : (
-            <div className="room-welcome-card">
-              <h3 title={room.title}>{displayTitle}</h3>
+            <div className="room-welcome-card room-start">
+              <div className="room-start-avatars" aria-hidden="true">
+                {participants.filter((p) => p.status !== 'detached').slice(0, 4).map((p) => (
+                  <Avatar key={p.id} name={p.display_name} kind={p.kind} adapterKind={p.adapter_kind} size={38} />
+                ))}
+              </div>
+              <p>{isArchived ? '已归档，暂无消息' : participantNames.length === 1
+                ? '可以先写下问题，或邀请队友一起讨论。'
+                : '从一个问题、复现步骤或相关链接聊起。'}</p>
               {upstreamSummary && (
                 <button type="button" className="btn btn-ghost btn-sm upstream-shortcut" onClick={onInspectContext}>
                   {upstreamSummary}<ChevronRight size={13} />
                 </button>
               )}
               {!isArchived && (
-                <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={onOpenInviteTeammate}
-                  >
-                    邀请队友
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={onOpenInviteAgent}
-                  >
-                    接入 Agent
-                  </button>
-                </div>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenInviteTeammate}>
+                  <UserPlus size={15} />邀请队友
+                </button>
               )}
             </div>
           )

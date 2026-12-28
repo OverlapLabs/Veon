@@ -94,14 +94,14 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; review?: boolean; participantId?: string } | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
-  const [roomModal, setRoomModal] = useState<'create' | 'join' | null>(null);
+  const [roomModal, setRoomModal] = useState<'create' | 'join' | 'new-topic' | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [inviteModal, setInviteModal] = useState<{
-    open: boolean;
+    roomId: string;
     fromMention: boolean;
     query?: string;
     preselected: DiscoveredSession | null;
-  }>({ open: false, fromMention: false, preselected: null });
+  } | null>(null);
   const [editingAgent, setEditingAgent] = useState<{
     participant: ParticipantSummary;
     context?: ContextPacket;
@@ -154,6 +154,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setSummary(null);
     setDecisionFocus(null);
     setRoomInvite(null);
+    setInviteModal((current) => current?.roomId === store.activeRoomId ? current : null);
   }, [store.activeRoomId]);
 
   useEffect(() => {
@@ -279,12 +280,15 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   };
 
   const openInviteAgentModal = (options?: {
+    roomId?: string;
     fromMention?: boolean;
     query?: string;
     preselected?: DiscoveredSession;
   }) => {
+    const roomId = options?.roomId ?? activeSnapshot?.room.id;
+    if (!roomId) return;
     setInviteModal({
-      open: true,
+      roomId,
       fromMention: Boolean(options?.fromMention),
       query: options?.query,
       preselected: options?.preselected ?? null,
@@ -489,13 +493,13 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   }}
                   onInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
+                  onNewTopic={() => setRoomModal('new-topic')}
                   onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
                   onUnarchive={() => void store.unarchiveRoom(activeSnapshot.room.id)}
                 />
 
                 <MessageFeed
                   snapshot={activeSnapshot}
-                  displayTitle={displayTitle}
                   unread={store.unreadByRoom[activeSnapshot.room.id]}
                   onRead={store.markRead}
                   loadingOlderMessages={store.activeLoadingOlder}
@@ -517,7 +521,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onInspectDecisions={openDecisions}
                   onTakeDecision={handleTakeDecision}
                   onOpenInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
-                  onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onReplyToAgent={handleReplyToMessage}
                   onSummary={openSummary}
                   onTake={(messages, onDone) => {
@@ -777,8 +780,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             onClose={() => setRoomInvite(null)} onToast={store.showToast} />
         )}
 
-        {inviteModal.open && activeSnapshot && (
+        {inviteModal && activeSnapshot?.room.id === inviteModal.roomId && activeSnapshot.room.state !== 'archived' && (
           <InviteAgentModal
+            key={inviteModal.roomId}
             roomId={activeSnapshot.room.id}
             mountedSessionKeys={mountedSessionKeys}
             roomTitle={activeSnapshot.room.title}
@@ -797,7 +801,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 triggerMentionInsert(mounted);
               }
             }}
-            onClose={() => setInviteModal({ open: false, fromMention: false, preselected: null })}
+            onClose={() => setInviteModal(null)}
           />
         )}
 
@@ -877,14 +881,18 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       <Suspense fallback={null}>
         {roomModal && (
           <CreateJoinRoomModal
-            initialTab={roomModal} suspended={suspended}
+            initialTab={roomModal === 'join' ? 'join' : 'create'} suspended={suspended}
+            newTopic={roomModal === 'new-topic'} canPickSession={isTauriRuntime()}
             onReload={reloadRooms}
-            onCreate={async (request, retry) => {
-              const pending = await store.createRoom(request, retry);
-              if (pending) return pending;
+            onCreate={async (request, retry, pickSession) => {
+              const result = await store.createRoom(request, retry);
+              if (!('snapshot' in result)) return result;
               setDrawerOpen(false);
               setSelectedAgentId(null);
               setSection('chats');
+              if (pickSession && result.snapshot.room.state !== 'archived') {
+                openInviteAgentModal({ roomId: result.snapshot.room.id });
+              }
               return null;
             }}
             onJoin={async (token) => {

@@ -22,6 +22,9 @@ async function installCatalog(page) {
       async invoke(command, args) {
         if (command === 'discover_local_sessions') return sessions.slice(0, args.limit ?? sessions.length);
         if (command === 'get_adapter_cli_statuses') return [];
+        if (command === 'create_room' && window.createTestRoom) return window.createTestRoom(args.request);
+        if (command === 'subscribe_room') return;
+        if (command === 'check_room_context_staleness') return {};
         if (command === 'extract_l0_draft') {
           window.catalogSelections.push(args);
           return { findings: [], redactions: [], files: [], contracts: [], assumptions: [] };
@@ -31,6 +34,34 @@ async function installCatalog(page) {
     };
   });
 }
+
+test('a new issue opens its own optional picker without selecting or mounting a session', async (t) => {
+  const { login, api, path } = await workspace(t);
+  const page = await login('lin');
+  await page.exposeFunction('createTestRoom', (request) => api('lin', '/rooms', request));
+  await installCatalog(page);
+  await button(page, '更多群聊操作').click();
+  await page.getByRole('menuitem', {name:'为新问题建群'}).click();
+  await page.locator('#roomTitle').fill('登录失效');
+  const pick = page.getByLabel('建群后选择本地 Agent 会话');
+  assert.equal(await pick.isChecked(), false);
+  await pick.check();
+  await button(page, '创建').click();
+  const picker = page.getByRole('dialog', {name:'接入 Agent · 登录失效'});
+  await picker.getByRole('tab', {name:/Codex/}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.catalogSelections), []);
+  await picker.getByLabel('搜索项目或会话').fill('分页');
+  await picker.getByText('分页契约', {exact:true}).click();
+  await picker.getByLabel('群内 @ 名称').waitFor();
+  await button(picker, '取消').click();
+  await picker.waitFor({state:'hidden'});
+  const target = (await api('lin','/rooms')).rooms.find((r) => r.title === '登录失效');
+  const created = await api('lin','/rooms/' + target.id);
+  assert.equal(created.participants.length, 1);
+  assert.equal(created.participants[0].kind, 'human');
+  for (const key of ['messages','contexts','checkpoints','decisions']) assert.deepEqual(created[key], []);
+  assert.equal((await api('lin', path)).participants.length, 2);
+});
 
 test('desktop scans past recent and internal sessions and selects the original older thread', async (t) => {
   const { login } = await workspace(t);

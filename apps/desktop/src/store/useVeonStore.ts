@@ -1577,7 +1577,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
       void openRoom(snap.room.id, snap);
       const action = result.status === 'created' ? '已创建' : '已找回';
       showToast('success', `${action}群聊「${snap.room.title}」`);
-      return null;
+      return result;
     },
     [openRoom, showToast],
   );

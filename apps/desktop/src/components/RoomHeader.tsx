@@ -9,6 +9,7 @@ import {
   ChevronDown,
   FolderKanban,
   LoaderCircle,
+  MessageSquarePlus,
   MoreHorizontal,
   PanelRight,
   RotateCcw,
@@ -46,6 +47,7 @@ interface RoomHeaderProps {
   onOpenProject: (projectId: string | null) => void;
   onInviteTeammate: () => void;
   onOpenInviteAgent: () => void;
+  onNewTopic: () => void;
   onArchive: () => void;
   onUnarchive: () => void;
 }
@@ -125,6 +127,7 @@ function RoomHeaderContent({
   onOpenProject,
   onInviteTeammate,
   onOpenInviteAgent,
+  onNewTopic,
   onArchive,
   onUnarchive,
 }: RoomHeaderProps) {
@@ -329,31 +332,35 @@ function RoomHeaderContent({
         >
           <PanelRight size={17} />
         </button>
-        {!isArchived && (
-          <div className="room-actions-menu" {...actions.root}>
-            <button type="button" className={`icon-btn${actions.open ? ' active' : ''}`}
-              {...actions.trigger} title="更多群聊操作" aria-label="更多群聊操作">
-              <MoreHorizontal size={18} />
-            </button>
-            {actions.open && (
-              <div className="feishu-dropdown" id={actions.id} role="menu" aria-label="更多群聊操作">
+        <div className="room-actions-menu" {...actions.root}>
+          <button type="button" className={`icon-btn${actions.open ? ' active' : ''}`}
+            {...actions.trigger} title="更多群聊操作" aria-label="更多群聊操作">
+            <MoreHorizontal size={18} />
+          </button>
+          {actions.open && (
+            <div className="feishu-dropdown" id={actions.id} role="menu" aria-label="更多群聊操作">
+              {!isArchived && (
                 <button type="button" className="feishu-dropdown-item" role="menuitem" tabIndex={-1}
                   onClick={() => actions.run(onInviteTeammate)} title="邀请最近的队友或复制邀请码">
                   <UserPlus size={15} /> 邀请队友
                 </button>
-                {isCreator && (
-                  <>
-                    <div className="dropdown-divider" role="separator" />
-                    <button type="button" className="feishu-dropdown-item" role="menuitem" tabIndex={-1}
-                      onClick={() => actions.run(onArchive)}>
-                      <Archive size={15} /> 归档群聊
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+              )}
+              <button type="button" className="feishu-dropdown-item" role="menuitem" tabIndex={-1}
+                onClick={() => actions.run(onNewTopic)}>
+                <MessageSquarePlus size={15} /> 为新问题建群
+              </button>
+              {!isArchived && isCreator && (
+                <>
+                  <div className="dropdown-divider" role="separator" />
+                  <button type="button" className="feishu-dropdown-item" role="menuitem" tabIndex={-1}
+                    onClick={() => actions.run(onArchive)}>
+                    <Archive size={15} /> 归档群聊
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
       {link.dialog}
     </header>

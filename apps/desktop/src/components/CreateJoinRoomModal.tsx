@@ -7,14 +7,16 @@ import { useEditorDialog } from './useEditorDialog';
 interface CreateJoinRoomModalProps {
   suspended: boolean;
   initialTab: 'create' | 'join';
-  onCreate: (request: CreateRoomRequest, retry?: CreationRetry) => Promise<CreationRetry | null>;
+  newTopic: boolean;
+  canPickSession: boolean;
+  onCreate: (request: CreateRoomRequest, retry: CreationRetry | undefined, pickSession: boolean) => Promise<CreationRetry | null>;
   onReload: () => void;
   onJoin: (inviteToken: string) => Promise<void>;
   onClose: () => void;
 }
 
 export function CreateJoinRoomModal({
-  initialTab, onCreate, onJoin, onReload, onClose, suspended,
+  initialTab, newTopic, canPickSession, onCreate, onJoin, onReload, onClose, suspended,
 }: CreateJoinRoomModalProps) {
   const dialog = useEditorDialog(suspended);
   const entry = useRef<HTMLInputElement>(null);
@@ -22,6 +24,7 @@ export function CreateJoinRoomModal({
   const [title, setTitle] = useState('');
   const [limit, setLimit] = useState(2);
   const [options, setOptions] = useState(false);
+  const [pickSession, setPickSession] = useState(false);
   const [inviteToken, setInviteToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -50,7 +53,7 @@ export function CreateJoinRoomModal({
       if (creating) {
         const next = await onCreate({
           title: title.trim(), mode: 'standalone', default_turn_limit: limit,
-        }, retry);
+        }, retry, canPickSession && pickSession);
         if (next) {
           setRetries((prev) => ({ ...prev, [formKey]: next }));
           setSubmitting(false);
@@ -91,15 +94,23 @@ export function CreateJoinRoomModal({
           {creating ? (
             <>
               <div className="field">
-                <label htmlFor="roomTitle">群名称</label>
+                <label htmlFor="roomTitle">群名称 <span className="field-hint">要一起解决什么问题？</span></label>
                 <input ref={entry} id="roomTitle" className="input" value={title} disabled={submitting}
-                  onChange={(e) => { setTitle(e.target.value); setError(''); }} placeholder="例如，分页接口讨论" required />
+                  onChange={(e) => { setTitle(e.target.value); setError(''); }} placeholder="例如，列表翻到底还会重复请求" required />
+                {newTopic && <span className="field-hint">新群从空白开始，成员和会话需重新选择。</span>}
               </div>
+              {canPickSession && (
+                <label className="room-session-option">
+                  <input type="checkbox" checked={pickSession} disabled={submitting}
+                    onChange={(e) => setPickSession(e.target.checked)} />
+                  建群后选择本地 Agent 会话
+                </label>
+              )}
               <button type="button" className="room-options-toggle" aria-expanded={options}
                 aria-controls="room-options" disabled={submitting} onClick={() => setOptions(!options)}>
                 {options ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 更多设置
-                <span>Agent 最多连续发言 {limit} 轮</span>
+                {!options && limit !== 2 && <span>Agent 最多连续发言 {limit} 轮</span>}
               </button>
               <div id="room-options" hidden={!options}>
                 <div className="field">
