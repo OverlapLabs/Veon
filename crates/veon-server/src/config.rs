@@ -17,6 +17,7 @@ pub struct ServerConfig {
     pub database_url: Option<String>,
     pub auth_mode: AuthMode,
     pub turn_lease: Duration,
+    pub allow_directory_lookup: bool,
     pub github_client_id: Option<String>,
     pub github_client_secret: Option<String>,
 }
@@ -56,11 +57,25 @@ impl ServerConfig {
             ));
         }
 
+        let allow_directory_lookup = match std::env::var("VEON_ALLOW_DIRECTORY_LOOKUP") {
+            Ok(raw) if !raw.trim().is_empty() => match raw.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => true,
+                "0" | "false" | "no" | "off" => false,
+                other => {
+                    return Err(ServerError::Config(format!(
+                        "invalid VEON_ALLOW_DIRECTORY_LOOKUP: {other} (expected true or false)"
+                    )));
+                }
+            },
+            _ => true,
+        };
+
         Ok(Self {
             bind_addr,
             database_url,
             auth_mode,
             turn_lease: Duration::from_secs(lease_secs),
+            allow_directory_lookup,
             github_client_id: std::env::var("VEON_GITHUB_CLIENT_ID")
                 .ok()
                 .filter(|v| !v.trim().is_empty()),

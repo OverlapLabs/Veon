@@ -138,6 +138,23 @@ impl RoomActor {
 
     async fn handle_workflow_command(&mut self, cmd: RoomCommand) {
         match cmd {
+            RoomCommand::PostOpeningCard {
+                sender_participant_id,
+                content,
+                reply,
+            } => {
+                let res = self
+                    .on_post_opening_card(sender_participant_id, content)
+                    .await;
+                let _ = reply.send(res);
+            }
+            RoomCommand::TriggerOpeningReply {
+                target_participant_id,
+                reply,
+            } => {
+                let res = self.on_trigger_opening_reply(target_participant_id).await;
+                let _ = reply.send(res);
+            }
             RoomCommand::LinkProject {
                 project_id,
                 work_item_id,
@@ -375,5 +392,64 @@ impl RoomActor {
         )
         .await?;
         Ok(message)
+    }
+
+    async fn on_post_opening_card(
+        &mut self,
+        sender_participant_id: ParticipantId,
+        content: String,
+    ) -> Result<RoomMessage, ServerError> {
+        if content.trim().is_empty() {
+            return Err(ServerError::InvalidPayload(
+                "opening card content cannot be empty".to_owned(),
+            ));
+        }
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
+        }
+        self.append_message(AppendMessageInput {
+            sender_participant_id: Some(sender_participant_id),
+            kind: MessageKind::OpeningCard,
+            content,
+            attachments: Vec::new(),
+            referenced_files: Vec::new(),
+            mentions: Vec::new(),
+            turn_run_id: None,
+            reply_to_seq: None,
+            turn_input_seq: None,
+            decision_id: None,
+            turn_context: None,
+        })
+        .await
+    }
+
+    async fn on_trigger_opening_reply(
+        &mut self,
+        target_participant_id: ParticipantId,
+    ) -> Result<(), ServerError> {
+        if self.engine.state() == RoomState::Archived {
+            return Err(OrchestratorError::RoomArchived.into());
+        }
+        let anchor_seq = self
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.kind == MessageKind::OpeningCard)
+            .or_else(|| self.messages.last())
+            .map(|m| m.seq);
+        let prev_queue = self.queued_turn_snapshots();
+        let prev_active = self.sorted_active_turn_ids();
+        if let Some(seq) = anchor_seq {
+            self.last_trigger_seq = Some(seq);
+            self.queued_trigger_seqs.insert(target_participant_id, seq);
+        }
+        self.dispatch_engine_input_from(
+            EngineInput::HumanMessage {
+                mentions: vec![target_participant_id],
+            },
+            &prev_queue,
+            &prev_active,
+        )
+        .await
     }
 }

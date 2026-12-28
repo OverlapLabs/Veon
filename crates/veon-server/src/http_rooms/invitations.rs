@@ -7,8 +7,8 @@ use axum::{
 use chrono::{Duration, Utc};
 use std::sync::Arc;
 use veon_protocol::{
-    InviteTeammateRequest, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId,
-    RoomInvitation, RoomInvitationId, RoomSnapshotPayload, UserId,
+    CallState, CallStateChangedPayload, InviteTeammateRequest, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, RoomId, RoomInvitation, RoomInvitationId, RoomSnapshotPayload, UserId,
 };
 
 use super::{join::admit, require_room};
@@ -57,12 +57,27 @@ async fn offer(
     if member(&target.participants, req.recipient_id).is_ok() {
         return Err(ServerError::InvalidPayload("already a room member".into()));
     }
-    let shared = require_room(&state, req.shared_room_id)
-        .await?
-        .access_meta()
-        .await?;
-    member(&shared.participants, user.user_id)?;
-    member(&shared.participants, req.recipient_id)?;
+    if let Some(shared_room_id) = req.shared_room_id {
+        let shared = require_room(&state, shared_room_id)
+            .await?
+            .access_meta()
+            .await?;
+        member(&shared.participants, user.user_id)?;
+        member(&shared.participants, req.recipient_id)?;
+    } else if state.rooms.allow_directory_lookup() {
+        if state
+            .rooms
+            .repository()
+            .find_directory_person(req.recipient_id)
+            .await?
+            .is_none()
+        {
+            return Err(ServerError::NotFound("recipient not found".into()));
+        }
+    } else {
+        return Err(ServerError::Forbidden("teammates must share a room".into()));
+    }
+    let now = Utc::now();
     let invite = state
         .rooms
         .repository()
@@ -73,14 +88,19 @@ async fn offer(
             sender_id: user.user_id,
             sender_name: me.display_name.clone(),
             recipient_id: req.recipient_id,
-            expires_at: Utc::now() + Duration::days(1),
+            expires_at: now + Duration::days(1),
+            state: CallState::Ringing,
+            sender_agent_label: None,
+            opening_brief: None,
+            decline_note: None,
+            updated_at: Some(now),
         })
         .await?;
     notify(&state, [invite.sender_id, invite.recipient_id]);
     Ok(Json(invite))
 }
 
-async fn find(
+pub(super) async fn find(
     state: &AppState,
     user: UserId,
     id: RoomInvitationId,
@@ -98,6 +118,16 @@ async fn find(
 pub(super) fn notify(state: &AppState, users: impl IntoIterator<Item = UserId>) {
     for user in users {
         let _ = state.rooms.invitation_changes.send(user);
+    }
+}
+
+pub(super) fn notify_call_state(
+    state: &AppState,
+    users: impl IntoIterator<Item = UserId>,
+    payload: &CallStateChangedPayload,
+) {
+    for user in users {
+        let _ = state.rooms.call_events.send((user, payload.clone()));
     }
 }
 
@@ -119,8 +149,23 @@ async fn accept(
         .access_meta()
         .await?;
     member(&meta.participants, invite.sender_id)?;
-    // Admission consumes all outstanding invitations for this recipient, regardless of sender.
-    admit(&state, user, invite.room_id, None).await
+    let snapshot = admit(&state, user, invite.room_id, None).await?;
+    let _ = state
+        .rooms
+        .repository()
+        .update_invitation_state(id, CallState::Joined, None)
+        .await?;
+    notify_call_state(
+        &state,
+        [invite.sender_id, invite.recipient_id],
+        &CallStateChangedPayload {
+            call_id: id,
+            room_id: invite.room_id,
+            state: CallState::Joined,
+            note: None,
+        },
+    );
+    Ok(snapshot)
 }
 
 async fn dismiss(

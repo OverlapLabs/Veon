@@ -22,6 +22,7 @@ pub(super) async fn handle_hello(
         capabilities: hello.capabilities.clone(),
     })
     .await?;
+    state.rooms.register_user_connection(user.user_id);
     if hello.capabilities.contains(&ClientCapability::Bridge) {
         state.rooms.register_bridge_connection(hello.device_id);
     }
@@ -30,6 +31,7 @@ pub(super) async fn handle_hello(
         for forwarder in prev.subscribed_rooms.values() {
             forwarder.abort();
         }
+        state.rooms.unregister_user_connection(prev.user.user_id);
         if prev.capabilities.contains(&ClientCapability::Bridge) {
             state
                 .rooms
@@ -44,20 +46,27 @@ pub(super) async fn handle_hello(
         server_time: Utc::now(),
     };
     let mut changes = state.rooms.invitation_changes.subscribe();
+    let mut calls = state.rooms.call_events.subscribe();
     let forward = out_tx.clone();
     let viewer = user.user_id;
     let invitations = tokio::spawn(async move {
         loop {
-            match changes.recv().await {
-                Ok(id) if id != viewer => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                _ => {}
-            }
-            if forward
-                .send(WsEnvelope::new(WsEvent::RoomInvitationsChanged {}))
-                .await
-                .is_err()
-            {
+            let event = tokio::select! {
+                res = changes.recv() => match res {
+                    Ok(id) if id == viewer => WsEvent::RoomInvitationsChanged {},
+                    Ok(_) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        WsEvent::RoomInvitationsChanged {}
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                },
+                res = calls.recv() => match res {
+                    Ok((id, payload)) if id == viewer => WsEvent::CallStateChanged(payload),
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                },
+            };
+            if forward.send(WsEnvelope::new(event)).await.is_err() {
                 break;
             }
         }

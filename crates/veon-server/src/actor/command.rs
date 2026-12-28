@@ -86,6 +86,15 @@ pub enum RoomCommand {
         reply_to_seq: Option<i64>,
         reply: Reply<RoomMessage>,
     },
+    PostOpeningCard {
+        sender_participant_id: ParticipantId,
+        content: String,
+        reply: Reply<RoomMessage>,
+    },
+    TriggerOpeningReply {
+        target_participant_id: ParticipantId,
+        reply: Reply<()>,
+    },
     StartAlignment {
         reply: Reply<()>,
     },

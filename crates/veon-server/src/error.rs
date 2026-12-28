@@ -17,6 +17,8 @@ pub enum ServerError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("{0}")]
+    RateLimited(String),
     #[error("invalid payload: {0}")]
     InvalidPayload(String),
     #[error("protocol version mismatch: expected {expected}, got {got}")]
@@ -51,6 +53,7 @@ impl ServerError {
             Self::Orchestrator(OrchestratorError::NoEligibleAgent) => {
                 (ProtocolErrorCode::AgentOffline, false)
             }
+            Self::RateLimited(_) => (ProtocolErrorCode::RateLimited, true),
             Self::Conflict(_)
             | Self::InvalidPayload(_)
             | Self::Config(_)
@@ -84,6 +87,7 @@ impl ServerError {
                 | OrchestratorError::RoomArchived
                 | OrchestratorError::NoEligibleAgent,
             ) => StatusCode::CONFLICT,
+            Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,
             Self::Config(_) | Self::Database(_) | Self::Internal(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR

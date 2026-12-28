@@ -12,6 +12,7 @@ use crate::domain::{
     Checkpoint, ContextPacket, DecisionRecord, PROTOCOL_VERSION, ParticipantSummary, RoadmapPatch,
     RoomMessage, RoomSummary,
 };
+use crate::http::CallStateChangedPayload;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -44,6 +45,7 @@ pub enum ProtocolErrorCode {
     RoomArchived,
     FloorBusy,
     AgentOffline,
+    RateLimited,
     Internal,
 }
 
@@ -76,6 +78,7 @@ pub enum WsEvent {
     // Room state & timeline
     RoomSubscribe(RoomSubscribePayload),
     RoomInvitationsChanged {},
+    CallStateChanged(CallStateChangedPayload),
     RoomUnsubscribe(RoomUnsubscribePayload),
     RoomSnapshot(RoomSnapshotPayload),
     RoomStateChanged(RoomStateChangedPayload),

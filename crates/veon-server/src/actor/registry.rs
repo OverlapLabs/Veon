@@ -6,7 +6,9 @@ use chrono::{Duration, Utc};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 pub use veon_protocol::RoomInvite;
-use veon_protocol::{DeviceId, RoomId, RoomMode, RoomState, RoomSummary, UserId};
+use veon_protocol::{
+    CallStateChangedPayload, DeviceId, RoomId, RoomMode, RoomState, RoomSummary, UserId,
+};
 
 use crate::actor::handle::RoomActorHandle;
 use crate::actor::runtime::RoomActor;
@@ -22,13 +24,16 @@ pub const MAX_INVITE_TTL_SECONDS: i64 = 604_800;
 pub struct RoomRegistry {
     pub(crate) membership: Arc<tokio::sync::Mutex<()>>,
     pub(crate) invitation_changes: tokio::sync::broadcast::Sender<UserId>,
+    pub(crate) call_events: tokio::sync::broadcast::Sender<(UserId, CallStateChangedPayload)>,
     rooms: Arc<RwLock<HashMap<RoomId, RoomActorHandle>>>,
     // Link changes may touch two rooms and two projects. Serialize these
     // infrequent changes across handlers, leaving chat and project reads free.
     pub(crate) link_changes: Arc<tokio::sync::Mutex<()>>,
     bridge_connections: Arc<Mutex<HashMap<DeviceId, usize>>>,
+    online_users: Arc<Mutex<HashMap<UserId, usize>>>,
     repo: Arc<dyn RoomRepository>,
     turn_lease: StdDuration,
+    allow_directory_lookup: bool,
 }
 
 impl Default for RoomRegistry {
@@ -46,12 +51,24 @@ impl RoomRegistry {
         Self {
             membership: Arc::new(tokio::sync::Mutex::new(())),
             invitation_changes: tokio::sync::broadcast::channel(128).0,
+            call_events: tokio::sync::broadcast::channel(128).0,
             rooms: Arc::new(RwLock::new(HashMap::new())),
             link_changes: Arc::new(tokio::sync::Mutex::new(())),
             bridge_connections: Arc::new(Mutex::new(HashMap::new())),
+            online_users: Arc::new(Mutex::new(HashMap::new())),
             repo,
             turn_lease: StdDuration::from_secs(DEFAULT_TURN_LEASE_SECONDS),
+            allow_directory_lookup: true,
         }
+    }
+
+    pub const fn with_directory_lookup(mut self, allow: bool) -> Self {
+        self.allow_directory_lookup = allow;
+        self
+    }
+
+    pub const fn allow_directory_lookup(&self) -> bool {
+        self.allow_directory_lookup
     }
 
     pub fn with_turn_lease(mut self, turn_lease: StdDuration) -> Self {
@@ -187,6 +204,30 @@ impl RoomRegistry {
         }
 
         Ok(invite)
+    }
+
+    pub fn register_user_connection(&self, user_id: UserId) {
+        if let Ok(mut guard) = self.online_users.lock() {
+            let count = guard.entry(user_id).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+    }
+
+    pub fn unregister_user_connection(&self, user_id: UserId) {
+        if let Ok(mut guard) = self.online_users.lock()
+            && let Some(count) = guard.get_mut(&user_id)
+        {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                guard.remove(&user_id);
+            }
+        }
+    }
+
+    pub fn is_user_online(&self, user_id: UserId) -> bool {
+        self.online_users
+            .lock()
+            .is_ok_and(|guard| guard.get(&user_id).copied().unwrap_or(0) > 0)
     }
 
     pub fn register_bridge_connection(&self, device_id: DeviceId) {

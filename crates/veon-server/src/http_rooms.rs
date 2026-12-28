@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use axum::Json;
+pub(crate) mod calls;
 pub(crate) mod invitations;
 mod join;
 use axum::extract::{Path, Query, State};
@@ -135,6 +136,20 @@ pub(crate) async fn publish_context(
         })?;
     validate_agent_owner(target, user.user_id)?;
 
+    let expected_version = req.expected_version;
+    let packet = build_context_packet(room_id, target, req)?;
+
+    let saved = handle
+        .publish_context_if_current(packet, expected_version)
+        .await?;
+    Ok(Json(saved))
+}
+
+pub(crate) fn build_context_packet(
+    room_id: RoomId,
+    target: &ParticipantSummary,
+    req: PublishContextRequest,
+) -> Result<ContextPacket, ServerError> {
     let summary = req.summary.trim().to_owned();
     let goal = req.goal.trim().to_owned();
     if summary.is_empty() || goal.is_empty() {
@@ -149,10 +164,10 @@ pub(crate) async fn publish_context(
             .map_or_else(|| "custom".to_owned(), adapter_kind_label)
     });
 
-    let packet = ContextPacket {
+    Ok(ContextPacket {
         id: ContextPacketId::new(),
         room_id,
-        participant_id: req.participant_id,
+        participant_id: target.id,
         version: 0,
         summary,
         goal,
@@ -175,12 +190,7 @@ pub(crate) async fn publish_context(
         build_status: trim_non_empty(req.build_status),
         captured_at: req.captured_at.unwrap_or_else(Utc::now),
         approved_at: Utc::now(),
-    };
-
-    let saved = handle
-        .publish_context_if_current(packet, req.expected_version)
-        .await?;
-    Ok(Json(saved))
+    })
 }
 
 pub(crate) async fn get_message_attachment(
