@@ -242,11 +242,14 @@ impl RoomActor {
                 let _ = reply.send(res);
             }
             RoomCommand::VerifyDecision {
+                reviewer,
                 decision_id,
                 request,
                 reply,
             } => {
-                let res = self.on_verify_decision(decision_id, request).await;
+                let res = self
+                    .on_verify_decision(reviewer, decision_id, request)
+                    .await;
                 let _ = reply.send(res);
             }
             RoomCommand::ReportDecisionAck {

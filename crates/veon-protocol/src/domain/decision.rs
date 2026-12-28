@@ -155,6 +155,9 @@ pub struct EvidenceRecord {
     pub reference: String,
     pub summary: String,
     pub verification_status: VerificationStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment_id: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 

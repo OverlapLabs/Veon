@@ -139,13 +139,36 @@ impl RoomActor {
                 "请核对检查点的消息来源。".to_owned(),
             ));
         }
-        let checkpoint = self.prepare_checkpoint(
+        if let Some(target) = &request.assignment {
+            if request.kind != CheckpointKind::Blocked
+                || !self.decisions.iter().any(|decision| {
+                    decision.id == target.decision_id
+                        && decision.status.is_effective_baseline()
+                        && decision
+                            .agent_actions
+                            .iter()
+                            .any(|a| a.id.as_ref() == Some(&target.assignment_id))
+                        && !super::verification::accepted(decision, &target.assignment_id)
+                })
+            {
+                return Err(ServerError::InvalidPayload("该分工不能再报告阻塞。".into()));
+            }
+            if self
+                .checkpoints
+                .iter()
+                .any(|c| c.assignment.as_ref() == Some(target) && c.resolved_at.is_none())
+            {
+                return Err(ServerError::Conflict("这项分工已有未解除的阻塞。".into()));
+            }
+        }
+        let mut checkpoint = self.prepare_checkpoint(
             request.kind,
             &request.title,
             &request.summary,
             request.source_message_ids,
             request.ai_provenance,
         )?;
+        checkpoint.assignment = request.assignment;
         self.persist_checkpoint(checkpoint).await
     }
 
@@ -185,6 +208,7 @@ impl RoomActor {
             ai_provenance,
             resolved_at: None,
             upstream_review_for: None,
+            assignment: None,
             created_at: Utc::now(),
         })
     }

@@ -334,10 +334,12 @@ impl RoomActorHandle {
 
     pub async fn verify_decision(
         &self,
+        reviewer: UserId,
         decision_id: DecisionId,
         request: VerifyDecisionRequest,
     ) -> Result<DecisionRecord, ServerError> {
         self.call(|reply| RoomCommand::VerifyDecision {
+            reviewer,
             decision_id,
             request,
             reply,

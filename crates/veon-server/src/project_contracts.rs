@@ -58,6 +58,7 @@ pub(crate) fn verification_receipt(ev: &EvidenceRecord) -> EvidenceRecord {
         reference: format!("evidence:{}", ev.id),
         summary: "详情仅在来源工作区可见".to_owned(),
         verification_status: ev.verification_status,
+        assignment_id: None,
         created_at: ev.created_at,
     }
 }

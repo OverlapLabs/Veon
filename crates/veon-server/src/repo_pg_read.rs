@@ -243,7 +243,7 @@ pub(crate) async fn load_checkpoints(
 ) -> Result<Vec<Checkpoint>, ServerError> {
     let rows = sqlx::query(
         "SELECT id, room_id, round_id, kind, title, summary, source_message_ids,
-                boundary_seq, resets_context, ai_provenance, resolved_at, upstream_review_for, created_at
+                boundary_seq, resets_context, ai_provenance, resolved_at, upstream_review_for, assignment, created_at
          FROM checkpoints
          WHERE room_id = $1
          ORDER BY created_at ASC, id ASC",
@@ -257,6 +257,9 @@ pub(crate) async fn load_checkpoints(
             let source_ids: Vec<Uuid> = row.try_get("source_message_ids")?;
             let round_id = u32::try_from(row.try_get::<i32, _>("round_id")?).unwrap_or(0);
             Ok(Checkpoint {
+                assignment: row
+                    .try_get::<Option<Json<veon_protocol::AssignmentRef>>, _>("assignment")?
+                    .map(|v| v.0),
                 id: CheckpointId::from_uuid(row.try_get("id")?),
                 room_id: RoomId::from_uuid(row.try_get("room_id")?),
                 round_id,

@@ -229,7 +229,17 @@ impl CheckpointKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct AssignmentRef {
+    pub decision_id: DecisionId,
+    pub assignment_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct Checkpoint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment: Option<crate::AssignmentRef>,
     pub id: CheckpointId,
     pub room_id: RoomId,
     pub round_id: u32,
@@ -238,7 +248,7 @@ pub struct Checkpoint {
     pub summary: String,
     #[serde(default)]
     pub source_message_ids: Vec<MessageId>,
-    /// Authoritative room message sequence boundary anchored when this checkpoint was created.
+    // Authoritative room message sequence boundary anchored when this checkpoint was created.
     #[serde(default)]
     #[ts(type = "number")]
     pub boundary_seq: i64,

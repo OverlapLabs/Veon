@@ -122,7 +122,9 @@ pub(crate) async fn verify_decision(
         }
     }
     let submitted = req.evidences.len();
-    let verified = handle.verify_decision(decision_id, req).await?;
+    let verified = handle
+        .verify_decision(user.user_id, decision_id, req)
+        .await?;
 
     // A room may assess new terms before its project owner adopts them. Do not
     // change the work item's contract or evidence until the patch is reviewed.
@@ -142,13 +144,24 @@ pub(crate) async fn verify_decision(
             || item.linked_decision_ids.contains(&verified.id))
     {
         // Earlier assessments may predate the current work item's scope or room link.
+        let mut matches_scope = false;
+        let mut needs_review = false;
         for ev in verified.evidences.iter().rev().take(submitted).rev() {
+            // A scoped assessment may only be copied to the corresponding assignment.
+            if ev.assignment_id.is_some() && item.source_assignment_id != ev.assignment_id {
+                continue;
+            }
+            matches_scope = true;
+            needs_review |= ev.verification_status != veon_protocol::VerificationStatus::Verified;
             if !item.verification_evidences.iter().any(|e| e.id == ev.id) {
                 item.verification_evidences
                     .push(crate::project_contracts::verification_receipt(ev));
             }
         }
-        if verified.verification_status != veon_protocol::VerificationStatus::Verified {
+        if !matches_scope {
+            return Ok(Json(verified));
+        }
+        if needs_review {
             crate::work_item_verification::require_review(item);
         }
         if !item.linked_decision_ids.contains(&verified.id) {

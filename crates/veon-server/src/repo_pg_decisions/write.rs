@@ -215,8 +215,8 @@ pub(crate) async fn save_evidence(
     evidence: &EvidenceRecord,
 ) -> Result<(), ServerError> {
     sqlx::query(
-        "INSERT INTO evidences (id, kind, reference, summary, verification_status, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO evidences (id, kind, reference, summary, verification_status, created_at, assignment_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (id) DO UPDATE SET
              kind = EXCLUDED.kind, reference = EXCLUDED.reference,
              summary = EXCLUDED.summary, verification_status = EXCLUDED.verification_status",
@@ -227,6 +227,7 @@ pub(crate) async fn save_evidence(
     .bind(&evidence.summary)
     .bind(verification_status_str(evidence.verification_status))
     .bind(evidence.created_at)
+    .bind(&evidence.assignment_id)
     .execute(pool)
     .await?;
     Ok(())

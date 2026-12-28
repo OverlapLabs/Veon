@@ -2,4 +2,4 @@
 import type { VerificationStatus } from "./VerificationStatus";
 import type { WorkItemReview } from "./WorkItemReview";
 
-export type AddWorkItemEvidenceRequest = { expected_work_item?: WorkItemReview, kind: string, reference: string, summary: string, verification_status?: VerificationStatus, };
+export type AddWorkItemEvidenceRequest = { expected_work_item?: WorkItemReview, kind: string, reference: string, summary: string, verification_status?: VerificationStatus, assignment_id?: string, };

@@ -191,6 +191,7 @@ async fn assess_concurrently(
     use veon_protocol::{VerificationStatus, VerifyDecisionRequest};
     let actor = reload(repo, id).await?;
     let other = reload(repo, id).await?;
+    let reviewer = actor.snapshot(None).await?.room.effective_dri();
     let mut pending = other.subscribe();
     let mut ack = actor.snapshot(None).await?.decisions[1].acks[0].clone();
     ack.status = DecisionAckStatus::Adopted;
@@ -203,7 +204,7 @@ async fn assess_concurrently(
         }))
     };
     actor
-        .verify_decision(decision, request(0, "verified")?)
+        .verify_decision(reviewer, decision, request(0, "verified")?)
         .await?;
     let before = repo.load_room(id).await?.context("missing assessment")?;
     let current = &before.decisions[1];
@@ -215,7 +216,7 @@ async fn assess_concurrently(
     for writer in [&actor, &other] {
         assert!(matches!(
             writer
-                .verify_decision(decision, request(0, "failed")?)
+                .verify_decision(reviewer, decision, request(0, "failed")?)
                 .await,
             Err(ServerError::Conflict(_))
         ));
@@ -223,7 +224,7 @@ async fn assess_concurrently(
     assert!(matches!(pending.try_recv(), Err(TryRecvError::Empty)));
     assert_eq!(repo.load_room(id).await?, Some(before));
     actor
-        .verify_decision(decision, request(1, "failed")?)
+        .verify_decision(reviewer, decision, request(1, "failed")?)
         .await?;
     let saved = reload(repo, id).await?.snapshot(None).await?;
     let current = &saved.decisions[1];

@@ -170,6 +170,7 @@ pub enum RoomCommand {
         reply: Reply<DecisionRecord>,
     },
     VerifyDecision {
+        reviewer: UserId,
         decision_id: DecisionId,
         request: VerifyDecisionRequest,
         reply: Reply<DecisionRecord>,

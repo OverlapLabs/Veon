@@ -10,6 +10,9 @@ use crate::ids::{DecisionId, MessageId, ParticipantId, UserId};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CreateCheckpointRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment: Option<crate::AssignmentRef>,
     pub kind: CheckpointKind,
     pub title: String,
     pub summary: String,
@@ -116,6 +119,9 @@ pub struct AddEvidenceRequest {
     #[serde(default)]
     #[ts(optional)]
     pub verification_status: Option<VerificationStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

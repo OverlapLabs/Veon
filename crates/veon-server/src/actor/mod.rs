@@ -15,6 +15,7 @@ mod runtime;
 mod turn_context;
 mod turns;
 mod upstream;
+mod verification;
 
 pub use command::RoomCommand;
 pub use command::SnapshotQuery;
@@ -35,6 +36,114 @@ mod tests {
 
     use super::*;
     use crate::error::ServerError;
+
+    fn human_task(id: &str, owner: UserId) -> AgentActionItem {
+        AgentActionItem {
+            id: Some(id.into()),
+            title: id.into(),
+            owner_user_id: Some(owner),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn assignments_keep_their_own_assessments_and_blockers() -> Result<(), ServerError> {
+        use veon_protocol::{
+            AddEvidenceRequest, AssignmentRef, CheckpointKind, CreateCheckpointRequest,
+            VerificationStatus::{Failed, Pending, Verified},
+            VerifyDecisionRequest,
+        };
+        let (lin, zhou) = (UserId::new(), UserId::new());
+        let room = RoomRegistry::new()
+            .create_room("Review".into(), RoomMode::Standalone, 2, lin)
+            .await?;
+        for (user, name) in [(lin, "Lin"), (zhou, "Zhou")] {
+            room.upsert_participant(make_human(room.room_id(), user, name))
+                .await?;
+        }
+        let draft = room
+            .upsert_decision_draft(
+                lin,
+                UpsertDecisionDraftRequest {
+                    content: "Cursor".into(),
+                    agent_actions: vec![human_task("backend", lin), human_task("ios", zhou)],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let d = room.confirm_decision(lin, draft.id, invite(&[])).await?;
+        let assess = |user, id: Option<&str>, outcome| {
+            room.verify_decision(
+                user,
+                d.id,
+                VerifyDecisionRequest {
+                    expected_evidence_count: None,
+                    evidences: vec![AddEvidenceRequest {
+                        kind: "test".into(),
+                        reference: "test/run".into(),
+                        summary: "checked".into(),
+                        assignment_id: id.map(str::to_owned),
+                        verification_status: outcome,
+                    }],
+                },
+            )
+        };
+        let block = room
+            .create_checkpoint(CreateCheckpointRequest {
+                title: "API".into(),
+                summary: "No server".into(),
+                kind: CheckpointKind::Blocked,
+                assignment: Some(AssignmentRef {
+                    decision_id: d.id,
+                    assignment_id: "backend".into(),
+                }),
+                discussion_review: None,
+                source_message_ids: vec![],
+                ai_provenance: None,
+            })
+            .await?;
+        assert!(assess(lin, None, Some(Verified)).await.is_err());
+        assert!(assess(lin, Some("missing"), Some(Verified)).await.is_err());
+        assert!(assess(zhou, Some("ios"), Some(Verified)).await.is_err());
+        assert!(assess(zhou, Some("backend"), Some(Pending)).await.is_err());
+        assert_eq!(
+            assess(zhou, Some("ios"), None).await?.verification_status,
+            Pending
+        );
+        assert_eq!(
+            assess(lin, Some("ios"), Some(Verified))
+                .await?
+                .verification_status,
+            Pending
+        );
+        assert!(assess(lin, Some("backend"), Some(Verified)).await.is_err());
+        room.resolve_checkpoint(block.id).await?;
+        assert_eq!(
+            assess(lin, Some("backend"), Some(Verified))
+                .await?
+                .verification_status,
+            Verified
+        );
+        assert_eq!(
+            assess(lin, Some("ios"), Some(Failed))
+                .await?
+                .verification_status,
+            Failed
+        );
+        assert_eq!(
+            assess(lin, Some("backend"), Some(Verified))
+                .await?
+                .verification_status,
+            Failed
+        );
+        assert_eq!(
+            assess(lin, Some("ios"), Some(Verified))
+                .await?
+                .verification_status,
+            Verified
+        );
+        Ok(())
+    }
 
     fn make_agent(
         room_id: RoomId,
@@ -978,6 +1087,7 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].participant_id, second.id);
         let checkpoint = |kind| CreateCheckpointRequest {
+            assignment: None,
             kind,
             title: "Progress".into(),
             summary: "Use a cursor".into(),
