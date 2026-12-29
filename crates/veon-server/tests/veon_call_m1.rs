@@ -304,3 +304,25 @@ async fn outcomes_require_membership_and_include_attributed_human_replies() -> R
     assert!(out.latest_decision.is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn directory_matches_beyond_the_first_page_and_resolves_stable_ids() -> Result<()> {
+    let server = CallTestServer::start(true).await?;
+    for n in 0..54 {
+        server
+            .get("/api/v1/rooms", &format!("dev:z{n}:Anna{n}"))
+            .await?;
+    }
+    server.get("/api/v1/rooms", "dev:anna:Zoe").await?;
+    let (_, data) = server.get("/api/v1/people?q=%40anna", LIN).await?;
+    let people: DirectoryPeopleResponse = serde_json::from_value(data)?;
+    assert_eq!(people.people.len(), 50);
+    assert_eq!(people.people[0].handle, "anna");
+    let id = people.people[0].user_id;
+    let endpoint = format!("/api/v1/people?ids={id}");
+    let (_, data) = server.get(&endpoint, LIN).await?;
+    assert_eq!(data["people"][0]["display_name"], "Zoe");
+    let (_, own) = server.get(&endpoint, "dev:anna:Zoe").await?;
+    assert_eq!(own["people"], json!([]));
+    Ok(())
+}

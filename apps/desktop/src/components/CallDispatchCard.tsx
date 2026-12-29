@@ -12,6 +12,7 @@ import type {
 import { extractProjectName, sessionDisplayTitle } from '../utils/sessionTree';
 import { hasModKey, MOD_LABEL } from '../utils/shortcuts';
 import { Avatar, adapterLabel } from './Avatar';
+import { exactRecipient } from '../utils/callPeople';
 import { useEditorDialog } from './useEditorDialog';
 
 interface Props {
@@ -37,7 +38,9 @@ export function CallDispatchCard({
   const [aliases, setAliases] = useState<Record<string, string[]>>({});
   const [loadingPeople, setLoadingPeople] = useState(true);
   const [query, setQuery] = useState(staged?.request.to ?? '');
-  const [recipientId, setRecipientId] = useState(staged?.request.recipient_id ?? '');
+  const [recipientId, setRecipientId] = useState('');
+  const [directoryError, setDirectoryError] = useState('');
+  const [retry, setRetry] = useState(0);
   const [title, setTitle] = useState(staged?.request.title ?? '');
   const [question, setQuestion] = useState(staged?.request.question ?? '');
   const [evidenceText, setEvidenceText] = useState((staged?.request.evidence ?? []).join('\n'));
@@ -59,35 +62,28 @@ export function CallDispatchCard({
   useEffect(() => {
     let active = true;
     setLoadingPeople(true);
-    void Promise.all([
-      veonClient.listPeople().catch(() => ({ people: [] })),
-      veonClient.listContactAliases().catch((): Record<string, string[]> => ({})),
-    ]).then(([dir, aliasMap]) => {
-      if (!active) return;
-      setPeople(dir.people);
-      setAliases(aliasMap);
-      setLoadingPeople(false);
-      if (!staged?.request.recipient_id && staged?.request.to) {
-        const needle = staged.request.to.trim().toLowerCase();
-        const found = dir.people.find((p) => {
-          const list = aliasMap[p.user_id] ?? [];
-          return (
-            p.handle.toLowerCase() === needle ||
-            p.display_name.toLowerCase() === needle ||
-            p.display_name.toLowerCase().includes(needle) ||
-            p.handle.toLowerCase().includes(needle) ||
-            list.some((a) => a.toLowerCase().includes(needle))
-          );
+    setDirectoryError('');
+    const timer = window.setTimeout(() => {
+      void Promise.all([veonClient.listPeople(query), veonClient.listContactAliases()])
+        .then(([dir, aliasMap]) => {
+          if (!active) return;
+          setPeople(dir.people);
+          setAliases(aliasMap);
+          const hint = query === staged?.request.to ? staged.request.recipient_id : null;
+          setRecipientId(exactRecipient(query, dir.people, aliasMap, hint)?.user_id ?? '');
+        })
+        .catch((err) => {
+          if (active) setDirectoryError(String(err));
+        })
+        .finally(() => {
+          if (active) setLoadingPeople(false);
         });
-        if (found) setRecipientId(found.user_id);
-      } else if (!staged && dir.people.length === 1) {
-        setRecipientId(dir.people[0].user_id);
-      }
-    });
+    }, query ? 140 : 0);
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, [staged]);
+  }, [query, retry, staged]);
 
   const selectedSession = useMemo(
     () =>
@@ -122,19 +118,6 @@ export function CallDispatchCard({
     };
   }, [desktop, selectedSession, staged]);
 
-  const filteredPeople = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return people;
-    return people.filter((p) => {
-      const list = aliases[p.user_id] ?? [];
-      return (
-        p.display_name.toLowerCase().includes(q) ||
-        p.handle.toLowerCase().includes(q) ||
-        list.some((a) => a.toLowerCase().includes(q))
-      );
-    });
-  }, [aliases, people, query]);
-
   const recipient = people.find((p) => p.user_id === recipientId) ?? null;
 
   function resolveCancelled() {
@@ -163,8 +146,8 @@ export function CallDispatchCard({
     if (sending) return;
     const cleanTitle = title.trim();
     const cleanQuestion = question.trim();
-    if (!recipientId) {
-      setError('请选择呼叫对象');
+    if (loadingPeople || !recipient) {
+      setError('请确认队友账号');
       return;
     }
     if (!cleanTitle || !cleanQuestion) {
@@ -248,7 +231,9 @@ export function CallDispatchCard({
       setShowDetails((v) => !v);
       return;
     }
-    if (e.key === 'Enter' && (hasModKey(e) || (e.target as HTMLElement)?.tagName !== 'TEXTAREA')) {
+    const target = e.target as HTMLElement;
+    if (e.key === 'Enter' && !['BUTTON', 'SELECT'].includes(target.tagName)
+      && !aliasEditing && (hasModKey(e) || target.tagName !== 'TEXTAREA')) {
       e.preventDefault();
       void submit();
     }
@@ -309,7 +294,7 @@ export function CallDispatchCard({
                   placeholder="小周 客户端"
                   aria-label="本地别名"
                 />
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void saveAlias()}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void saveAlias().catch((err) => setError(String(err)))}>
                   保存
                 </button>
               </div>
@@ -318,16 +303,31 @@ export function CallDispatchCard({
               id="call-recipient-search"
               className="input"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setRecipientId('');
+                setPeople([]);
+                setQuery(e.target.value);
+                setLoadingPeople(true);
+                setAliasEditing(false);
+                setError('');
+              }}
               placeholder="搜索队友或别名"
             />
+            {directoryError && <div className="form-error">{directoryError}</div>}
+            {!recipientId && people.length > 1 && query.trim() && (
+              <span className="call-muted">有多位匹配，请按账号选择队友</span>
+            )}
             <div className="call-people-pills" role="radiogroup" aria-label="队友列表">
               {loadingPeople ? (
                 <span className="call-muted">加载中…</span>
-              ) : filteredPeople.length === 0 ? (
+              ) : directoryError ? (
+                <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRetry(retry + 1)}>
+                  查找失败，重试
+                </button>
+              ) : people.length === 0 ? (
                 <span className="call-muted">暂无可呼叫队友</span>
               ) : (
-                filteredPeople.slice(0, 8).map((p) => {
+                people.map((p) => {
                   const selected = p.user_id === recipientId;
                   const personAliases = aliases[p.user_id] ?? [];
                   return (
@@ -337,10 +337,10 @@ export function CallDispatchCard({
                       role="radio"
                       aria-checked={selected}
                       className={`call-person-chip${selected ? ' selected' : ''}`}
-                      onClick={() => setRecipientId(p.user_id)}
+                      onClick={() => { setRecipientId(p.user_id); setAliasEditing(false); setError(''); }}
                     >
                       <Avatar name={p.display_name} kind="human" size={20} round />
-                      <span>{p.display_name}</span>
+                      <span>{p.display_name} · @{p.handle}</span>
                       {personAliases[0] && <small>{personAliases[0]}</small>}
                       <i className={`status-dot${p.online ? '' : ' offline'}`} />
                     </button>
@@ -459,7 +459,7 @@ export function CallDispatchCard({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={sending || !recipientId || !title.trim() || !question.trim()}
+            disabled={sending || loadingPeople || !recipient || !title.trim() || !question.trim()}
             onClick={() => void submit()}
           >
             {sending ? '发出中…' : '发出'} <kbd>↵</kbd>

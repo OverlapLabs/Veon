@@ -13,6 +13,12 @@ test('teammates can dispatch a Veon Call, dock inline from the sidebar, view the
   await dispatch.waitFor();
   await dispatch.getByRole('radio', { name: /周明/ }).click();
   await dispatch.getByLabel('群名').fill('末页分页对齐');
+  const search = dispatch.getByPlaceholder('搜索队友或别名');
+  await search.fill('周');
+  await dispatch.getByRole('radio', { name: /周明/ }).waitFor();
+  assert.equal(await dispatch.getByRole('radio', { checked: true }).count(), 0);
+  await search.fill('@zhou');
+  await dispatch.getByRole('radio', { checked: true, name: /@zhou/ }).waitFor();
   await dispatch.getByLabel('开场问题').fill('后端末页返空串，客户端只在 null 停止吗？');
   await button(dispatch, /发出/).click();
   await dispatch.waitFor({ state: 'detached' });

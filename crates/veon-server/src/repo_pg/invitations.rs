@@ -182,17 +182,16 @@ impl InvitationRepository for PgRoomRepository {
         query: &str,
     ) -> Result<Vec<DirectoryPerson>, ServerError> {
         let needle = query.trim().to_lowercase();
-        let pattern = format!("%{needle}%");
         let rows = sqlx::query(
             "SELECT id, handle, display_name FROM users
              WHERE id <> $1
-               AND ($2 = '' OR LOWER(handle) LIKE $3 OR LOWER(display_name) LIKE $3)
-             ORDER BY updated_at DESC, display_name ASC
+               AND ($2 = '' OR strpos(LOWER(handle), $2)>0 OR strpos(LOWER(display_name), $2)>0)
+             ORDER BY (LOWER(handle) = $2) DESC, (LOWER(display_name) = $2) DESC,
+                      updated_at DESC, display_name, id
              LIMIT 50",
         )
         .bind(requester.as_uuid())
         .bind(&needle)
-        .bind(&pattern)
         .fetch_all(&self.pool)
         .await?;
         let mut people = Vec::with_capacity(rows.len());

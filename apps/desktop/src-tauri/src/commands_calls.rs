@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use serde_json::json;
@@ -24,13 +23,14 @@ pub async fn list_people(
     state: State<'_, DesktopState>,
     query: Option<String>,
 ) -> Result<DirectoryPeopleResponse, String> {
-    let q = query.unwrap_or_default();
-    let trimmed = q.trim();
-    let path = if trimmed.is_empty() {
-        "/api/v1/people".to_owned()
-    } else {
-        format!("/api/v1/people?q={}", url_encode(trimmed))
-    };
+    let account = state.account_key().await?;
+    let aliases = state
+        .local_state
+        .list_contact_aliases(&account)
+        .map_err(|e| e.to_string())?;
+    let path =
+        veon_bridge::local_ipc::directory_path(query.as_deref().unwrap_or_default(), &aliases)
+            .map_err(|e| e.to_string())?;
     get_json(&state, &path).await
 }
 
@@ -40,7 +40,7 @@ pub async fn create_call(
     mut request: CreateCallRequest,
     workspace_root: Option<String>,
 ) -> Result<CreateCallResponse, String> {
-    let (base, _) = state.active_credentials().await?;
+    let base = state.account_key().await?;
     let device_id = state
         .local_state
         .get_or_create_device_id()
@@ -100,7 +100,7 @@ pub async fn answer_call(
     workspace_root: Option<String>,
     sender_id: Option<UserId>,
 ) -> Result<RoomSnapshotPayload, String> {
-    let (base, _) = state.active_credentials().await?;
+    let base = state.account_key().await?;
     let device_id = state
         .local_state
         .get_or_create_device_id()
@@ -208,16 +208,15 @@ pub async fn match_call_sessions(
     let sessions = discover_all_sessions(&config)
         .await
         .map_err(|e| e.to_string())?;
-    let (peer_workspaces, preferred_adapter) =
-        if let Ok((base, _)) = state.active_credentials().await {
-            let ws = sender_id
-                .and_then(|peer| state.local_state.list_peer_workspaces(&base, peer).ok())
-                .unwrap_or_default();
-            let pref = state.local_state.preferred_adapter(&base).ok().flatten();
-            (ws, pref)
-        } else {
-            (Vec::new(), None)
-        };
+    let (peer_workspaces, preferred_adapter) = if let Ok(base) = state.account_key().await {
+        let ws = sender_id
+            .and_then(|peer| state.local_state.list_peer_workspaces(&base, peer).ok())
+            .unwrap_or_default();
+        let pref = state.local_state.preferred_adapter(&base).ok().flatten();
+        (ws, pref)
+    } else {
+        (Vec::new(), None)
+    };
     let input = SessionMatchInput {
         room_title,
         brief: opening_brief,
@@ -233,7 +232,7 @@ pub async fn match_call_sessions(
 pub async fn list_contact_aliases(
     state: State<'_, DesktopState>,
 ) -> Result<HashMap<UserId, Vec<String>>, String> {
-    let (base, _) = state.active_credentials().await?;
+    let base = state.account_key().await?;
     state
         .local_state
         .list_contact_aliases(&base)
@@ -246,7 +245,7 @@ pub async fn save_contact_aliases(
     user_id: UserId,
     aliases: Vec<String>,
 ) -> Result<(), String> {
-    let (base, _) = state.active_credentials().await?;
+    let base = state.account_key().await?;
     state
         .local_state
         .save_contact_aliases(&base, user_id, &aliases)
@@ -283,16 +282,4 @@ pub fn register_mcp_client_config(
         .filter(|s| !s.is_empty())
         .map_or_else(resolve_veon_daemon_command, str::to_owned);
     register_mcp_client(&home, client, &cmd).map_err(|e| e.to_string())
-}
-
-fn url_encode(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.as_bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(*byte));
-        } else {
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
 }

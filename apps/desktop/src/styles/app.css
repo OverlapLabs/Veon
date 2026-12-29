@@ -7649,6 +7649,8 @@ ul.evidence-list {
 }
 
 .call-people-pills {
+  max-height: 120px;
+  overflow-y: auto;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;

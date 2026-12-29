@@ -79,13 +79,17 @@ impl LocalIpcHandler for DesktopIpcBridge {
         &self,
         req: IpcFindPeopleRequest,
     ) -> Result<IpcFindPeopleResponse, BridgeError> {
-        let (base, _) = self.credentials().await?;
-        let directory: DirectoryPeopleResponse = self.get_server_json("/api/v1/people").await?;
-        let alias_map = self
-            .local_state
-            .list_contact_aliases(&base)
-            .unwrap_or_default();
-        let needle = req.query.trim().to_lowercase();
+        let account = self
+            .session
+            .read()
+            .await
+            .as_ref()
+            .ok_or_else(|| BridgeError::Internal("请先登录 Veon".into()))?
+            .account_key()
+            .map_err(BridgeError::Internal)?;
+        let alias_map = self.local_state.list_contact_aliases(&account)?;
+        let path = veon_bridge::local_ipc::directory_path(&req.query, &alias_map)?;
+        let directory: DirectoryPeopleResponse = self.get_server_json(&path).await?;
         let people: Vec<IpcPerson> = directory
             .people
             .into_iter()
@@ -98,12 +102,6 @@ impl LocalIpcHandler for DesktopIpcBridge {
                     aliases,
                     online: p.online,
                 }
-            })
-            .filter(|p| {
-                needle.is_empty()
-                    || p.handle.to_lowercase().contains(&needle)
-                    || p.display_name.to_lowercase().contains(&needle)
-                    || p.aliases.iter().any(|a| a.to_lowercase().contains(&needle))
             })
             .collect();
         Ok(IpcFindPeopleResponse { people })

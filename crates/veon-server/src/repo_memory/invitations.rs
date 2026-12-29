@@ -155,7 +155,14 @@ impl InvitationRepository for InMemoryRoomRepository {
                 online: false,
             })
             .collect();
-        people.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        people.sort_by_key(|p| {
+            (
+                p.handle.to_lowercase() != needle,
+                p.display_name.to_lowercase() != needle,
+                p.display_name.clone(),
+                p.handle.clone(),
+            )
+        });
         people.truncate(50);
         Ok(people)
     }

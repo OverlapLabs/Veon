@@ -36,6 +36,7 @@ const CALL_DEFAULT_TURN_LIMIT: u8 = 2;
 struct PeopleQuery {
     #[serde(default)]
     q: String,
+    ids: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,11 +69,27 @@ async fn list_people(
             "same-server people directory is disabled".to_owned(),
         ));
     }
-    let mut people = state
-        .rooms
-        .repository()
-        .list_directory_people(user.user_id, &query.q)
-        .await?;
+    let repo = state.rooms.repository();
+    let mut people = if let Some(ids) = query.ids {
+        let mut result = Vec::new();
+        if ids.split(',').count() > 50 {
+            return Err(ServerError::InvalidPayload("too many contact IDs".into()));
+        }
+        for raw in ids.split(',') {
+            let id = raw
+                .parse::<veon_protocol::UserId>()
+                .map_err(|_| ServerError::InvalidPayload("invalid contact ID".into()))?;
+            if id != user.user_id
+                && let Some(person) = repo.find_directory_person(id).await?
+            {
+                result.push(person);
+            }
+        }
+        result
+    } else {
+        repo.list_directory_people(user.user_id, query.q.trim().trim_start_matches('@'))
+            .await?
+    };
     for person in &mut people {
         person.online = state.rooms.is_user_online(person.user_id);
     }
