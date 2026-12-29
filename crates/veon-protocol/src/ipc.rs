@@ -104,3 +104,23 @@ pub struct IpcRoomTarget {
     #[ts(optional)]
     pub session_id: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+#[ts(export)]
+pub enum DesktopReview {
+    New {
+        request: IpcStageCallRequest,
+        recommended_session_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StagedCallEventPayload {
+    pub stage_id: String,
+    pub user_id: UserId,
+    pub server_url: String,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub review: DesktopReview,
+}

@@ -58,7 +58,29 @@ pub async fn post_json<Req: Serialize + Sync, Res: DeserializeOwned>(
     path: &str,
     body: &Req,
 ) -> Result<Res, String> {
-    let (base, token) = state.active_credentials().await?;
+    post_with_approval(state, path, body, None).await
+}
+
+pub async fn post_with_approval<Req: Serialize + Sync, Res: DeserializeOwned>(
+    state: &DesktopState,
+    path: &str,
+    body: &Req,
+    approval_id: Option<&str>,
+) -> Result<Res, String> {
+    let (base, token) = if let Some(id) = approval_id {
+        let guard = state.session.read().await;
+        let active = guard.as_ref().ok_or("已断开连接")?;
+        state
+            .pending_staged_calls
+            .lock()
+            .await
+            .get_mut(id)
+            .ok_or("确认已结束，请回原会话重新发起")?
+            .authorize(&active.account_key()?, path)?;
+        (active.server_http_url.clone(), active.token.clone())
+    } else {
+        state.active_credentials().await?
+    };
     let resp = state
         .http
         .post(format!("{base}{path}"))

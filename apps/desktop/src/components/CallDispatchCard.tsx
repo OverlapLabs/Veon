@@ -40,20 +40,22 @@ export function CallDispatchCard({
 }: Props) {
   const dialog = useEditorDialog(suspended);
   const desktop = isTauriRuntime();
+  const review = staged?.review.action === 'new' ? staged.review : null;
+  const matching = localSessions.filter(s => s.session_id === review?.recommended_session_id);
   const [choices, setChoices] = useState(() => [
-    choice(staged?.request.to ?? seed?.to, staged?.request.recipient_id ?? seed?.recipientId),
-    ...(staged?.request.also ?? []).map(name => choice(name)),
+    choice(review?.request.to ?? seed?.to, review?.request.recipient_id ?? seed?.recipientId),
+    ...(review?.request.also ?? []).map(name => choice(name)),
   ]);
   const recipients = resolvedRecipients(choices);
   const recipient = recipients[0];
   const submitted = useRef<{ body: string; id: string } | null>(null);
   const [aliasEditing, setAliasEditing] = useState(false);
-  const [title, setTitle] = useState(staged?.request.title ?? Array.from(seed?.question.replace(/\s+/g, ' ') ?? '').slice(0, 22).join(''));
-  const [question, setQuestion] = useState(staged?.request.question ?? seed?.question ?? '');
-  const [evidenceText, setEvidenceText] = useState((staged?.request.evidence ?? []).join('\n'));
-  const [askText, setAskText] = useState((staged?.request.ask ?? []).join('\n'));
+  const [title, setTitle] = useState(review?.request.title ?? Array.from(seed?.question.replace(/\s+/g, ' ') ?? '').slice(0, 22).join(''));
+  const [question, setQuestion] = useState(review?.request.question ?? seed?.question ?? '');
+  const [evidenceText, setEvidenceText] = useState((review?.request.evidence ?? []).join('\n'));
+  const [askText, setAskText] = useState((review?.request.ask ?? []).join('\n'));
   const [showDetails, setShowDetails] = useState(
-    Boolean(staged?.request.evidence.length || staged?.request.ask.length),
+    Boolean(review?.request.evidence.length || review?.request.ask.length),
   );
   const [sessionId, setSessionId] = useState('');
   const [summary, setSummary] = useState<string | null>(null);
@@ -156,12 +158,12 @@ export function CallDispatchCard({
       const body = JSON.stringify(request);
       if (submitted.current?.body !== body) submitted.current = { body, id: crypto.randomUUID() };
       const created = await veonClient.createCall(
-        { ...request, creation_id: submitted.current.id }, selectedSession?.workspace_path,
+        { ...request, creation_id: submitted.current.id }, selectedSession?.workspace_path, staged?.stage_id,
       );
 
       if (staged && !resolvedRef.current) {
         resolvedRef.current = true;
-        await veonClient.resolveStagedCall(staged.stage_id, {
+        void veonClient.resolveStagedCall(staged.stage_id, {
           status: 'sent',
           call_id: created.call.id,
           invitations: (created.invitations ?? [created.call]).map(i => ({
@@ -296,7 +298,7 @@ export function CallDispatchCard({
               <div className="call-session-row">
                 <Bot size={14} />
                 <CallSessionPicker sessions={localSessions} value={sessionId}
-                  suggested={staged?.matched_session} onChange={key => { resetSharing(); setSessionId(key); }}
+                  suggested={matching.length === 1 ? matching[0] : null} onChange={key => { resetSharing(); setSessionId(key); }}
                   label="带上会话" empty="仅发送开场，不接入 Agent" />
                 {selectedSession && summary === null && (
                   <button type="button" className="btn btn-ghost btn-xs"

@@ -468,10 +468,11 @@ export const veonClient = {
   async createCall(
     request: CreateCallRequest,
     workspaceRoot?: string | null,
+    stageId?: string,
   ): Promise<CreateCallResponse> {
     if (isTauriRuntime()) {
       return invoke<CreateCallResponse>('create_call', {
-        request,
+        request, stageId,
         workspaceRoot: workspaceRoot ?? null,
       });
     }
@@ -549,9 +550,16 @@ export const veonClient = {
     await invoke('resolve_staged_call', { stageId, response });
   },
 
-  async listenStagedCall(cb: (payload: StagedCallEventPayload) => void): Promise<UnlistenFn> {
+  async listenStagedCall(cb: (payload: StagedCallEventPayload) => void, ended: (id: string) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
-    return listen<StagedCallEventPayload>('veon://call-staged', (event) => cb(event.payload));
+    const end = await listen<string>('veon://stage-ended', event => ended(event.payload), { target: 'main' });
+    try {
+      const start = await listen<StagedCallEventPayload>('veon://call-staged', event => cb(event.payload), { target: 'main' });
+      return () => { start(); end(); };
+    } catch (error) {
+      end();
+      throw error;
+    }
   },
 
   async getMcpRegistrationStatuses(): Promise<McpClientRegistrationStatus[]> {

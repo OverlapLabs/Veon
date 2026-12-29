@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { button, workspace } from './workspace.mjs';
+
+async function beforeLogin(page) {
+  await page.evaluate(async () => {
+    const { veonClient } = await import('/src/api/veonClient.ts');
+    window.receipts = [];
+    veonClient.listenStagedCall = async (start, end) => {
+      window.review = { start, end };
+      return () => { if (start === window.review?.start) delete window.review; };
+    };
+    veonClient.resolveStagedCall = async (id, reply) => {
+      window.receipts.push({ id, ...reply });
+    };
+  });
+}
+
+function stage(page, apiUrl, userId, review, id = 'example') {
+  return page.evaluate(payload => window.review.start(payload), {
+    server_url: apiUrl, user_id: userId, expires_at: new Date(Date.now() + 120000).toISOString(),
+    stage_id: id, review,
+  });
+}
+
+test('a staged group request cannot replace another editor, expire into a send or cross accounts', async t => {
+  const { apiUrl, login, api, snapshot } = await workspace(t, { beforeLogin });
+  const lin = await login('lin');
+  await api('chen', '/rooms');
+  const me = (await snapshot()).room.created_by;
+  const review = { action: 'new', request: {
+    to: '@zhou', also: ['@chen'], title: '群聊确认', question: '哪版有重试上限？', evidence: [], ask: [],
+  } };
+  const card = lin.getByRole('dialog', { name: '发起呼叫' });
+  await stage(lin, apiUrl, 'wrong', review, 'wrong');
+  assert.equal(await card.count(), 0);
+  await button(lin, '呼叫队友').click();
+  await card.getByLabel('开场问题').fill('正在编辑的草稿');
+  await stage(lin, apiUrl, me, review, 'conflict');
+  assert.equal(await card.getByLabel('开场问题').inputValue(), '正在编辑的草稿');
+  await button(card, '关闭').click();
+  await stage(lin, apiUrl, me, review, 'timeout');
+  await card.getByText('同一群聊 · 2 份独立邀请').waitFor();
+  await lin.evaluate(() => window.review.end('timeout'));
+  await card.waitFor({ state: 'hidden' });
+  assert.deepEqual(await api('lin', '/invitations'), []);
+  await stage(lin, apiUrl, me, review, 'cancel');
+  await card.waitFor();
+  await lin.keyboard.press('Escape');
+  await card.waitFor({ state: 'hidden' });
+  await stage(lin, apiUrl, me, review, 'approved');
+  await button(card, /发给 2 人/).click();
+  await card.waitFor({ state: 'hidden' });
+  const results = await lin.evaluate(() => window.receipts);
+  assert.deepEqual(results.map(r => [r.id, r.status]), [
+    ['wrong', 'cancelled'], ['conflict', 'busy'], ['cancel', 'cancelled'], ['approved', 'sent'],
+  ]);
+  const sent = results.at(-1);
+  const offers = await api('lin', '/invitations');
+  assert.equal(offers.length, 2);
+  assert.ok(offers.every(i => sent.room_id === i.room_id &&
+    sent.invitations.some(r => r.call_id === i.id && r.recipient_id === i.recipient_id)));
+});

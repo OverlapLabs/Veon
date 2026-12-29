@@ -39,6 +39,7 @@ pub async fn create_call(
     state: State<'_, DesktopState>,
     mut request: CreateCallRequest,
     workspace_root: Option<String>,
+    stage_id: Option<String>,
 ) -> Result<CreateCallResponse, String> {
     let base = state.account_key().await?;
     let device_id = state
@@ -70,7 +71,13 @@ pub async fn create_call(
         let _ = scrub_publish_context_request(ctx, ws_path.as_deref());
     }
 
-    let created: CreateCallResponse = post_json(&state, "/api/v1/calls", &request).await?;
+    let created: CreateCallResponse = crate::http_proxy::post_with_approval(
+        &state,
+        "/api/v1/calls",
+        &request,
+        stage_id.as_deref(),
+    )
+    .await?;
     if let (Some(ws), Some(agent_req)) = (ws_path, request.sender_agent.as_ref())
         && let Some(adapter_kind) = agent_req.adapter_kind
         && let Some(agent_summary) =
@@ -269,8 +276,8 @@ pub async fn resolve_staged_call(
     stage_id: String,
     response: IpcStageCallResponse,
 ) -> Result<(), String> {
-    if let Some(tx) = state.pending_staged_calls.lock().await.remove(&stage_id) {
-        let _ = tx.send(response);
+    if let Some(approval) = state.pending_staged_calls.lock().await.remove(&stage_id) {
+        approval.finish(response);
     }
     Ok(())
 }

@@ -1,3 +1,4 @@
+import { useDesktopReview } from './store/useDesktopReview';
 import { decisionAgentFor } from './utils/decisionAgent';
 import type { DecisionFocus, InspectDecision } from './utils/assignmentState';
 import { projectAccess } from './utils/projectAccess';
@@ -114,7 +115,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [pairMessage, setPairMessage] = useState<RoomMessage | null>(null);
   const [checkMessage, setCheckMessage] = useState<RoomMessage | null>(null);
   const [preview, setPreview] = useState<RoomInvitation | null>(null);
-  const [callModal, setCallModal] = useState<{ staged: StagedCallEventPayload | null; seed?: NewDiscussion } | null>(null);
+  const [manualCall, setCallModal] = useState<{ staged: StagedCallEventPayload | null; seed?: NewDiscussion } | null>(null);
   const [offerDraft, setOfferDraft] = useState<InviteDraft | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [inviteModal, setInviteModal] = useState<{
@@ -196,26 +197,23 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setPendingMention(null);
   }, []);
 
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void veonClient
-      .listenStagedCall((payload) => {
-        setSection('chats');
-        setCallModal({ staged: payload });
-        void store.refreshLocalSessions();
-      })
-      .then((fn) => {
-        unlisten = fn;
-      });
-    return () => {
-      unlisten?.();
-    };
-  }, [store.refreshLocalSessions]);
-
   const currentUser = store.currentUser;
   const suspended = !store.connection?.connected || !currentUser;
   const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
   const activeSnapshot = preview ? null : store.activeSnapshot;
+  const review = useDesktopReview({
+    userId: suspended ? undefined : currentUser.user_id,
+    server: store.connection?.server_url,
+    blocked: !!(manualCall || preview || roomInvite || offerDraft || inviteModal || checkMessage || pairMessage || roomModal || draftModalSeed || takeaway),
+    onOpen: () => { setSection('chats'); void store.refreshLocalSessions(); },
+    onExpired: () => store.showToast('info', '会话确认已结束'),
+  });
+  const callModal = review.pending?.review.action === 'new'
+    ? { staged: review.pending, seed: undefined } : manualCall;
+  function closeCall() {
+    if (callModal?.staged) review.settle(callModal.staged.stage_id);
+    setCallModal(null);
+  }
 
   useEffect(() => {
     if (suspended || section !== 'chats' || !activeSnapshot || offerDraft || pairMessage || checkMessage || callModal || roomModal || draftModalSeed || takeaway) {
@@ -1014,6 +1012,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       <Suspense fallback={null}>
         {callModal && (
           <CallDispatchCard
+            key={callModal.staged?.stage_id ?? 'manual'}
             owner={currentUser?.display_name ?? ''}
             suspended={suspended}
             seed={callModal.seed}
@@ -1021,7 +1020,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             localSessions={store.localSessions}
             defaultAttachMode={store.defaultAttachMode}
             onSent={(created) => {
-              setCallModal(null);
+              closeCall();
               setDrawerOpen(false);
               setSelectedAgentId(null);
               setSection('chats');
@@ -1031,7 +1030,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               void store.openRoom(created.room.room.id, created.room);
               store.showToast('success', `已呼叫 · ${created.room.room.title}`);
             }}
-            onClose={() => setCallModal(null)}
+            onClose={closeCall}
           />
         )}
 

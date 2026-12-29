@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { preview } from 'vite';
+import { createServer as createViteServer, preview } from 'vite';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const names = { lin: '林夕', zhou: '周明', chen: '陈晨' };
@@ -42,9 +42,12 @@ async function startServer(t) {
   throw new Error('Test server did not become ready');
 }
 
-export async function workspace(t) {
+export async function workspace(t, { beforeLogin } = {}) {
   const apiUrl = await startServer(t);
-  const web = await preview({
+  // Let IPC tests replace the local desktop event source before mounting the signed-in workspace.
+  const web = beforeLogin ? await (await createViteServer({
+    root, envFile: false, server: { port: 0, host: '127.0.0.1', strictPort: false, hmr: false },
+  })).listen() : await preview({
     root, configFile: false, envFile: false, preview: { port: 0, host: '127.0.0.1', strictPort: true },
   });
   t.after(() => web.close());
@@ -98,6 +101,7 @@ export async function workspace(t) {
       };
     });
     await page.goto('http://127.0.0.1:' + web.httpServer.address().port);
+    if (beforeLogin) await beforeLogin(page, { apiUrl, user });
     await connect(page, user);
     const theme = page.getByTitle(dark ? '切换深色主题' : '切换浅色主题', { exact: true });
     if (await theme.count()) await theme.click();

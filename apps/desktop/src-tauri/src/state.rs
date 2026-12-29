@@ -2,11 +2,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Serialize;
-use tokio::sync::{Mutex, RwLock, oneshot};
+use tokio::sync::{Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 use veon_bridge::{
-    AdapterRegistry, BridgeClient, BridgeConnectionStatus, IpcStageCallResponse, LocalIpcGuard,
-    LocalStateStore,
+    AdapterRegistry, BridgeClient, BridgeConnectionStatus, LocalIpcGuard, LocalStateStore,
 };
 use veon_protocol::DeviceId;
 
@@ -38,7 +37,7 @@ impl ActiveWorkspace {
     }
 }
 
-pub type PendingStagedCalls = Arc<Mutex<HashMap<String, oneshot::Sender<IpcStageCallResponse>>>>;
+pub type PendingStagedCalls = Arc<Mutex<HashMap<String, crate::local_ipc_bridge::PendingApproval>>>;
 
 pub struct DesktopState {
     pub http: reqwest::Client,

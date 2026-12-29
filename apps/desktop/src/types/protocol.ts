@@ -408,12 +408,7 @@ export interface McpClientRegistrationStatus {
   daemon_command: string;
 }
 
-import type { IpcStageCallRequest } from '../../../../crates/veon-protocol/bindings/IpcStageCallRequest';
-export type { IpcStageCallRequest };
+export type { IpcStageCallRequest } from '../../../../crates/veon-protocol/bindings/IpcStageCallRequest';
 export type { IpcStageCallResponse } from '../../../../crates/veon-protocol/bindings/IpcStageCallResponse';
 
-export interface StagedCallEventPayload {
-  stage_id: string;
-  request: IpcStageCallRequest;
-  matched_session: DiscoveredSession | null;
-}
+export type { StagedCallEventPayload } from '../../../../crates/veon-protocol/bindings/StagedCallEventPayload';

@@ -1,12 +1,12 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+mod confirm;
+pub(crate) use confirm::PendingApproval;
 
 use async_trait::async_trait;
-use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{RwLock, oneshot};
-use tokio::time::timeout;
+use tauri::AppHandle;
+use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
 use veon_bridge::{
     BridgeError, DiscoveredSession, DiscoveryConfig, IpcCallOutcomeRequest, IpcCallStatusResponse,
     IpcFindPeopleRequest, IpcFindPeopleResponse, IpcPerson, IpcStageCallRequest,
@@ -14,20 +14,12 @@ use veon_bridge::{
     scrub_outbound_text,
 };
 use veon_protocol::{
-    CallOutcomeResponse, DirectoryPeopleResponse, ErrorPayload, RoomInvitation, RoomInvitationId,
-    RoomOutcomeResponse, UserId, ipc::IpcRoomTarget,
+    CallOutcomeResponse, DirectoryPeopleResponse, ErrorPayload, RoomInvitation,
+    RoomOutcomeResponse, UserId,
+    ipc::{DesktopReview, IpcRoomTarget},
 };
 
 use crate::state::{ActiveWorkspace, PendingStagedCalls};
-
-const STAGE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(120);
-
-#[derive(Debug, Clone, Serialize)]
-pub struct StagedCallEventPayload {
-    pub stage_id: String,
-    pub request: IpcStageCallRequest,
-    pub matched_session: Option<DiscoveredSession>,
-}
 
 pub struct DesktopIpcBridge {
     pub app: AppHandle,
@@ -42,6 +34,7 @@ struct ConnectedAccount {
     token: String,
     key: String,
     user_id: UserId,
+    shutdown: CancellationToken,
 }
 
 impl DesktopIpcBridge {
@@ -80,6 +73,7 @@ impl DesktopIpcBridge {
             token: active.token.clone(),
             key: active.account_key().map_err(BridgeError::Internal)?,
             user_id: ack.user_id,
+            shutdown: active.shutdown.clone(),
         })
     }
 
@@ -157,38 +151,11 @@ impl LocalIpcHandler for DesktopIpcBridge {
             *field = scrub_outbound_text(field).redacted_text;
         }
 
-        let stage_id = RoomInvitationId::new().to_string();
-        let (tx, rx) = oneshot::channel();
-        self.pending_staged_calls
-            .lock()
-            .await
-            .insert(stage_id.clone(), tx);
-
-        let payload = StagedCallEventPayload {
-            stage_id: stage_id.clone(),
+        let review = DesktopReview::New {
             request: req,
-            matched_session,
+            recommended_session_id: matched_session.map(|s| s.session_id),
         };
-        let _ = self.app.emit("veon://call-staged", &payload);
-        if let Some(window) = self.app.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
-
-        if let Ok(Ok(res)) = timeout(STAGE_CONFIRM_TIMEOUT, rx).await {
-            Ok(self.record_origin(&account, origin.as_deref(), res))
-        } else {
-            self.pending_staged_calls.lock().await.remove(&stage_id);
-            Ok(IpcStageCallResponse {
-                invitations: None,
-                status: "timeout".to_owned(),
-                call_id: None,
-                room_id: None,
-                state: None,
-                message: "发车确认超时，未发送呼叫。".to_owned(),
-            })
-        }
+        self.confirm(&account, origin.as_deref(), review).await
     }
 
     async fn call_outcome(
