@@ -53,14 +53,7 @@ pub fn write_ipc_descriptor(
     }
     let json = serde_json::to_string_pretty(descriptor)
         .map_err(|e| BridgeError::Internal(format!("encode ipc descriptor failed: {e}")))?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    fs::rename(&tmp, path)?;
+    crate::private_file::replace(path, &json)?;
     Ok(())
 }
 

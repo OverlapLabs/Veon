@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::error::BridgeError;
+use crate::private_file;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpClientRegistrationStatus {
@@ -159,7 +160,7 @@ fn register_claude_json(path: &Path, daemon_command: &str) -> Result<(), BridgeE
     );
     let formatted = serde_json::to_string_pretty(&root)
         .map_err(|e| BridgeError::Internal(format!("serialize ~/.claude.json failed: {e}")))?;
-    atomic_write(path, &formatted)
+    Ok(private_file::replace(path, &formatted)?)
 }
 
 fn is_codex_registered(path: &Path) -> bool {
@@ -184,7 +185,7 @@ fn register_codex_toml(path: &Path, daemon_command: &str) -> Result<(), BridgeEr
     let escaped = daemon_command.replace('\\', "\\\\").replace('"', "\\\"");
     let section = format!("[mcp_servers.veon]\ncommand = \"{escaped}\"\nargs = [\"mcp\"]\n");
     let updated = replace_or_append_toml_section(&existing, "[mcp_servers.veon]", &section);
-    atomic_write(path, &updated)
+    Ok(private_file::replace(path, &updated)?)
 }
 
 fn replace_or_append_toml_section(content: &str, header: &str, replacement: &str) -> String {
@@ -221,18 +222,10 @@ fn replace_or_append_toml_section(content: &str, header: &str, replacement: &str
 }
 
 fn backup_file(path: &Path, raw: &str) -> Result<(), BridgeError> {
-    let bak = path.with_extension("veon.bak");
-    if !bak.exists() {
-        fs::write(bak, raw)?;
-    }
-    Ok(())
-}
-
-fn atomic_write(path: &Path, content: &str) -> Result<(), BridgeError> {
-    let tmp = path.with_extension("veon.tmp");
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    Ok(private_file::backup_once(
+        &path.with_extension("veon.bak"),
+        raw,
+    )?)
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ pub mod l0_summary;
 pub mod local_ipc;
 pub mod mcp_config;
 pub mod private_check;
+mod private_file;
 pub mod registry;
 pub mod runners;
 pub mod sandbox;
