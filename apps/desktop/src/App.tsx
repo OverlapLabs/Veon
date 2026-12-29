@@ -537,7 +537,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
 
           <main className="chat-main">
             {preview ? (
-              <InvitationPreview key={preview.id} invite={preview} server={store.connection.server_url ?? ''}
+              <InvitationPreview key={preview.id} invite={preview} owner={currentUser.display_name} server={store.connection.server_url ?? ''}
                 available={store.invitations.incoming.some(i => i.id === preview.id)}
                 onClose={() => setPreview(null)} onRefresh={() => void store.invitations.refresh()}
                 onJoined={(snap, draft) => {

@@ -7616,6 +7616,28 @@ ul.evidence-list {
 
 .reply-actions .btn-ghost:first-child { margin-right: auto; }
 
+.private-reply {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.private-reply-head, .private-reply-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.private-reply-head strong { margin-right: auto; }
+.private-reply-choice .select { flex: 1; min-width: 0; }
+.private-reply-choice .btn { flex-shrink: 0; }
+.private-reply > p { margin: 0; }
+.private-check-trigger { margin-bottom: 8px; color: var(--accent-primary); }
+.private-reply .btn-primary { height: auto; min-height: 34px; white-space: normal; overflow-wrap: anywhere; }
+
 .outgoing-call-row {
   display: flex;
   align-items: center;

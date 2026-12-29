@@ -1,16 +1,18 @@
-import { Clock3, X } from 'lucide-react';
+import { Bot, Clock3, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { veonClient } from '../api/veonClient';
+import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { RoomInvitation, RoomSnapshotPayload } from '../types/protocol';
 import { invitationDraftKey, loadInvitationDraft, saveInvitationDraft } from '../utils/invitationDraft';
 import { hasModKey, MOD_LABEL } from '../utils/shortcuts';
 import { Avatar } from './Avatar';
+import { PrivateReplyEditor, type PrivateDraft } from './PrivateReplyEditor';
 import { OpeningCardMessage } from './OpeningCardMessage';
 import { ReplyAudience, useReplyAudience } from './ReplyAudience';
 
 interface Props {
   invite: RoomInvitation;
   server: string;
+  owner: string;
   available: boolean;
   onClose: () => void;
   onJoined: (snapshot: RoomSnapshotPayload, draft: string) => void;
@@ -26,9 +28,19 @@ function openingText({ opening_brief: brief }: RoomInvitation) {
 
 type Action = 'reply' | 'join' | 'later' | 'decline';
 
-export function InvitationPreview({ invite, server, available, onClose, onJoined, onRefresh }: Props) {
+function savedCheck(key: string): PrivateDraft | null {
+  try {
+    const draft = JSON.parse(loadInvitationDraft(key + '.check') || 'null');
+    if (['claude_code', 'codex'].includes(draft?.adapter) && typeof draft.text === 'string') return draft;
+  } catch { /* Ignore malformed drafts. */ }
+  return null;
+}
+
+export function InvitationPreview({ invite, server, owner, available, onClose, onJoined, onRefresh }: Props) {
   const key = invitationDraftKey(server, invite);
   const [draft, setDraft] = useState(() => loadInvitationDraft(key));
+  const [privateDraft, setPrivateDraft] = useState(() => savedCheck(key));
+  const [checking, setChecking] = useState(!!privateDraft && isTauriRuntime());
   const [unsaved, setUnsaved] = useState(false);
   const [declining, setDeclining] = useState(false);
   const [note, setNote] = useState('');
@@ -47,10 +59,21 @@ export function InvitationPreview({ invite, server, available, onClose, onJoined
 
   useEffect(() => {
     if (!available && !busy && !joined) {
-      saveInvitationDraft(key, invite.expires_at, '');
+      clearDrafts();
       onClose();
     }
   }, [available, busy, joined, onClose, key, invite.expires_at]);
+
+  function clearDrafts() {
+    saveInvitationDraft(key, invite.expires_at, '');
+    saveInvitationDraft(key + '.check', invite.expires_at, '');
+  }
+
+  function editCheck(next: PrivateDraft | null) {
+    setPrivateDraft(next);
+    setUnsaved(!saveInvitationDraft(key + '.check', invite.expires_at, next ? JSON.stringify(next) : ''));
+    setError('');
+  }
 
   function edit(text: string) {
     setDraft(text);
@@ -58,12 +81,12 @@ export function InvitationPreview({ invite, server, available, onClose, onJoined
     setError('');
   }
 
-  async function deliver(action: 'reply' | 'join', content: string) {
+  async function deliver(action: 'reply' | 'join', content: string, check?: PrivateDraft) {
     if (!range.audience) return;
     let result: RoomSnapshotPayload;
     try {
       result = action === 'reply'
-        ? await veonClient.replyToInvitation(invite.id, { audience: range.audience, content })
+        ? await veonClient.replyToInvitation(invite.id, { audience: range.audience, content, adapter_kind: check?.adapter })
         : invite.opening_brief
           ? await veonClient.answerCall(invite.id, { auto_opening_reply: false })
           : await veonClient.acceptInvitation(invite.id);
@@ -84,12 +107,12 @@ export function InvitationPreview({ invite, server, available, onClose, onJoined
     }
     if (result.room.id !== invite.room_id) throw new Error('无法核对群聊，请刷新后重试');
     const delivered = result.messages.find(m => m.id === invite.id);
-    const remaining = action === 'join' || delivered && delivered.content !== content ? draft : '';
-    saveInvitationDraft(key, invite.expires_at, '');
+    const remaining = action === 'join' || check || (delivered && delivered.content !== content) ? draft : '';
+    clearDrafts();
     if (alive.current) onJoined(result, remaining);
   }
 
-  async function act(action: Action) {
+  async function act(action: Action, check?: PrivateDraft) {
     if (sending.current || (!available && !joined)) return;
     sending.current = true;
     setBusy(action);
@@ -100,13 +123,14 @@ export function InvitationPreview({ invite, server, available, onClose, onJoined
         if (alive.current) onClose();
         return;
       }
-      const text = action === 'decline' ? note.trim() : action === 'reply' ? draft.trim() : '';
+      const text = action === 'decline' ? note.trim() : action === 'reply' ? (check?.text ?? draft).trim() : '';
       if (action === 'reply' && !text) return;
       if (text) {
         const checked = await veonClient.scrubOutboundPreview(text);
         if (!alive.current) return;
         if (checked.redacted_text !== text) {
           if (action === 'decline') setNote(checked.redacted_text);
+          else if (check) editCheck({ ...check, text: checked.redacted_text });
           else edit(checked.redacted_text);
           throw new Error('已遮盖敏感信息，请检查后再次确认。');
         }
@@ -114,10 +138,10 @@ export function InvitationPreview({ invite, server, available, onClose, onJoined
       if (action === 'decline') {
         if (invite.opening_brief) await veonClient.declineCall(invite.id, { note: text || undefined });
         else await veonClient.dismissInvitation(invite.id);
-        saveInvitationDraft(key, invite.expires_at, '');
+        clearDrafts();
         if (alive.current) onClose();
       } else {
-        await deliver(action, text);
+        await deliver(action, text, check);
       }
     } catch (cause) {
       if (alive.current) setError(cause instanceof Error ? cause.message : String(cause));
@@ -162,8 +186,20 @@ export function InvitationPreview({ invite, server, available, onClose, onJoined
                 onClick={() => void act('decline')}>确认不参与</button>
             </div>
           </div>
+        ) : checking ? (
+          <PrivateReplyEditor title={invite.room_title} senderId={invite.sender_id}
+            question={invite.opening_brief?.question ?? ''} owner={owner} busy={!!busy} disabled={disabled}
+            submit={joined ? '重试发送' : '回复并加入'} exit="改为本人回复"
+            draft={privateDraft} onChange={editCheck} onSubmit={check => void act('reply', check)}
+            onExit={() => { setChecking(false); setError(''); }} />
         ) : (
           <div className="reviewed-editor">
+            {isTauriRuntime() && invite.opening_brief?.question && (
+              <button type="button" className="btn btn-ghost btn-sm private-check-trigger" disabled={!!busy}
+                onClick={() => { setChecking(true); setError(''); }}>
+                <Bot size={15} />{privateDraft ? '查看 Agent 草稿' : '让我的 Agent 查一下'}
+              </button>
+            )}
             <textarea autoFocus aria-label="邀请回复" placeholder="写下你的回复…" rows={4} value={draft} maxLength={8000}
               disabled={!!busy} onChange={e => edit(e.target.value)}
               onKeyDown={e => {
