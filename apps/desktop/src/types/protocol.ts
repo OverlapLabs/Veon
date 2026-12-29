@@ -53,6 +53,7 @@ export type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/
 export type { JoinRoomRequest } from '../../../../crates/veon-protocol/bindings/JoinRoomRequest';
 export type { LinkProjectRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkProjectRoomRequest';
 export type { LinkWorkItemRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkWorkItemRoomRequest';
+export type { MessagePosition } from '../../../../crates/veon-protocol/bindings/MessagePosition';
 export type { MessageAttachment } from '../../../../crates/veon-protocol/bindings/MessageAttachment';
 export type { MessageKind } from '../../../../crates/veon-protocol/bindings/MessageKind';
 export type { Milestone } from '../../../../crates/veon-protocol/bindings/Milestone';

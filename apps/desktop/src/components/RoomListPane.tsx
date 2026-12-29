@@ -79,7 +79,8 @@ export function RoomListPane({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ archived: true });
   const [searchCollapsed, setSearchCollapsed] = useState<Record<string, boolean>>({});
   const searching = !!query.trim();
-  const historyMode = searching && scope !== '群聊';
+  const isLink = query.trim().startsWith('veon://');
+  const historyMode = isLink || (searching && scope !== '群聊');
   function resetSearch() {
     setQuery('');
     setScope('群聊');
@@ -375,7 +376,7 @@ export function RoomListPane({
           {query && <button type="button" className="icon-btn" title="清空搜索 (Esc)" aria-label="清空搜索"
             onClick={resetSearch}><X size={14} /></button>}
         </div>
-        {searching && <div className="room-search-scope" role="group" aria-label="搜索范围">
+        {searching && !isLink && <div className="room-search-scope" role="group" aria-label="搜索范围">
           {(['群聊', '聊天记录', '结论'] as const).map((value) => (
             <button key={value} type="button" className={`tab-pill${scope === value ? ' active' : ''}`}
               aria-pressed={scope === value} onClick={() => setScope(value)}>{value}</button>

@@ -7020,7 +7020,7 @@ ul.evidence-list {
   transform: none;
   z-index: 25;
 }
-.mention-actions .message-menu { top: calc(100% + 4px); width: 184px; }
+.mention-actions .message-menu { top: calc(100% + 4px); width: 184px; overflow-y: auto; }
 .mention-actions .message-menu.above { top: auto; bottom: calc(100% + 4px); }
 .msg-row.mentions-current-user .message-menu { left: 0; right: auto; }
 .msg-row.mentions-current-user .msg-footer:has(.turn-context-meta[open]) .mention-actions { position: relative; inset: auto; }

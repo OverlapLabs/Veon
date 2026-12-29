@@ -1,7 +1,8 @@
-import { ArrowUpRight, Bot, UserPlus, Users, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, Bot, Link2, UserPlus, Users, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { RoomMessage } from '../types/protocol';
 import { isTauriRuntime } from '../api/veonClient';
+import { messageLink } from '../utils/messageLink';
 import { useDisclosure } from '../utils/useDisclosure';
 
 interface Actions {
@@ -25,13 +26,27 @@ export function MessageActions({ message, onSelect, onReply, onQuote, onInvite, 
   const { rootRef, triggerRef, toggle, open, close } = useDisclosure();
   const id = useId();
   const [above, setAbove] = useState(false);
+  const [maxHeight, setMaxHeight] = useState<number>();
+  const [copyState, setCopyState] = useState('复制消息链接');
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(messageLink(message));
+      setCopyState('已复制，粘贴到搜索');
+    } catch {
+      setCopyState('复制失败，点击重试');
+    }
+  }
 
   function openMenu() {
+    setCopyState('复制消息链接');
     const trigger = triggerRef.current;
     const bounds = trigger?.closest('.message-feed')?.getBoundingClientRect();
     if (trigger && bounds) {
       const { top, bottom } = trigger.getBoundingClientRect();
-      setAbove(bounds.bottom - bottom < 300 && top - bounds.top > bounds.bottom - bottom);
+      const up = bounds.bottom - bottom < 320 && top - bounds.top > bounds.bottom - bottom;
+      setAbove(up);
+      setMaxHeight(Math.max(64, (up ? top - bounds.top : bounds.bottom - bottom) - 10));
     }
     toggle();
   }
@@ -46,7 +61,7 @@ export function MessageActions({ message, onSelect, onReply, onQuote, onInvite, 
         <Ellipsis size={17} />
       </button>
       {open && (
-        <div id={id} role="group" aria-label="消息操作"
+        <div id={id} role="group" aria-label="消息操作" style={{ maxHeight }}
           className={`feishu-dropdown message-menu${above ? ' above' : ''}`}>
           {onQuote && quoteInMenu && (
             <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onQuote(); }}>
@@ -56,6 +71,12 @@ export function MessageActions({ message, onSelect, onReply, onQuote, onInvite, 
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSelect(); }}>
             <CheckSquare size={15} />多选
           </button>
+          {!message.is_interrupted && (message.kind === 'chat' || message.kind === 'opening_card') && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => void copyLink()}
+              title="仅群成员可查看 · 将链接粘贴到 Veon 群聊搜索">
+              <Link2 size={15} /><span aria-live="polite">{copyState}</span>
+            </button>
+          )}
           {onInvite && (
             <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onInvite(); }}>
               <UserPlus size={15} />请其他人一起聊
