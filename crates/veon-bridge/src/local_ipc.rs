@@ -10,9 +10,8 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-use veon_protocol::{
-    CallOutcomeResponse, CallState, RoomId, RoomInvitation, RoomInvitationId, UserId,
-};
+use veon_protocol::CallOutcomeResponse;
+pub use veon_protocol::ipc::*;
 
 use crate::error::BridgeError;
 pub use server::{IpcRouter, LocalIpcGuard, LocalIpcHandler, start_local_ipc_server};
@@ -24,68 +23,6 @@ pub struct DesktopIpcDescriptor {
     pub port: u16,
     pub token: String,
     pub pid: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IpcFindPeopleRequest {
-    #[serde(default)]
-    pub query: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IpcPerson {
-    pub user_id: UserId,
-    pub handle: String,
-    pub display_name: String,
-    #[serde(default)]
-    pub aliases: Vec<String>,
-    pub online: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IpcFindPeopleResponse {
-    pub people: Vec<IpcPerson>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IpcStageCallRequest {
-    pub to: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recipient_id: Option<UserId>,
-    pub title: String,
-    pub question: String,
-    #[serde(default)]
-    pub evidence: Vec<String>,
-    #[serde(default)]
-    pub ask: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IpcStageCallResponse {
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call_id: Option<RoomInvitationId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub room_id: Option<RoomId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<CallState>,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IpcCallOutcomeRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call_id: Option<RoomInvitationId>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IpcCallStatusResponse {
-    pub outgoing: Vec<RoomInvitation>,
-    pub incoming: Vec<RoomInvitation>,
 }
 
 pub fn default_ipc_descriptor_path() -> Result<PathBuf, BridgeError> {

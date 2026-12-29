@@ -2,6 +2,7 @@ pub mod attachments;
 pub mod domain;
 pub mod http;
 pub mod ids;
+pub mod ipc;
 pub mod orchestrator;
 pub mod ws;
 
