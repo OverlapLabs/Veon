@@ -116,11 +116,16 @@ fn render_pair_check(req: &TurnStartPayload, image_paths: &[PathBuf]) -> String 
 }
 
 fn render_decision_baseline(out: &mut String, req: &TurnStartPayload) {
-    if req.baseline_decisions.is_empty() && req.upstream_evidences.is_empty() {
+    let mut local = req
+        .baseline_decisions
+        .iter()
+        .filter(|d| d.room_id == req.room_id)
+        .peekable();
+    if local.peek().is_none() {
         return;
     }
     out.push_str("## Active Decision Baseline\n");
-    for decision in &req.baseline_decisions {
+    for decision in local {
         let heading = if decision.title.trim().is_empty() {
             decision.content.trim()
         } else {
@@ -143,12 +148,6 @@ fn render_decision_baseline(out: &mut String, req: &TurnStartPayload) {
                 .map(|opt| format!("{} ({})", opt.option, opt.reason))
                 .collect();
             let _ = writeln!(out, "  Rejected (do NOT revisit): {}", rejected.join("; "));
-        }
-    }
-    if !req.upstream_evidences.is_empty() {
-        out.push_str("### Upstream Verification Evidences\n");
-        for ev in &req.upstream_evidences {
-            let _ = writeln!(out, "- [{}] {}: {}", ev.kind, ev.reference, ev.summary);
         }
     }
     out.push('\n');
@@ -327,6 +326,26 @@ mod tests {
             read_only: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_room_decisions_reach_the_prompt() -> Result<(), serde_json::Error> {
+        use veon_protocol::{DecisionId, UserId};
+        let mut req = request_with_messages(Vec::new());
+        for (room, content) in [
+            (req.room_id, "Room terms"),
+            (RoomId::new(), "Foreign terms"),
+        ] {
+            req.baseline_decisions
+                .push(serde_json::from_value(serde_json::json!({
+                    "id": DecisionId::new(), "room_id": room, "author_user_id": UserId::new(),
+                    "content": content, "status": "confirmed", "created_at": Utc::now(), "acks": [],
+                }))?);
+        }
+        let prompt = build_turn_prompt(&req);
+        assert!(prompt.contains("Room terms"));
+        assert!(!prompt.contains("Foreign terms"));
+        Ok(())
     }
 
     #[test]

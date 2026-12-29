@@ -204,8 +204,7 @@ impl BridgeClient {
         let state = self.state.clone();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let mut records = snapshot.decisions;
-            records.extend(snapshot.inherited_decisions);
+            let records = snapshot.decisions;
             for (participant, root) in targets {
                 if !matches!(state.get_room_auto_writeback(room_id), Ok(Some(true))) {
                     break;

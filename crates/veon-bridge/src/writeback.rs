@@ -163,13 +163,13 @@ fn rebuild_projections(
         .map_err(|_| BridgeError::Internal("projection lock poisoned".to_owned()))?;
     let dir = room_dir(workspace_root, room_id);
     let current = write_baseline(&dir, room_id, decisions)?;
-    for record in decisions {
+    for record in decisions.iter().filter(|d| d.room_id == room_id) {
         if record.status == DecisionStatus::Superseded {
             let contract = Contract::from(record);
             write_atomic(&dir.join(contract.path()), &contract.render(room_id))?;
             continue;
         }
-        if !record.status.is_effective_baseline() || record.room_id != room_id {
+        if !record.status.is_effective_baseline() {
             continue;
         }
         let invitation = match session {

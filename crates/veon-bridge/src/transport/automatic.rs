@@ -43,14 +43,7 @@ impl LiveInvitations {
                 self.set_room_state(room_id, snapshot.room.state);
                 self.indexes.insert(
                     room_id,
-                    ContractIndex::from_records(
-                        room_id,
-                        snapshot
-                            .decisions
-                            .iter()
-                            .filter(|d| d.room_id == room_id)
-                            .chain(snapshot.inherited_decisions.iter()),
-                    ),
+                    ContractIndex::from_records(room_id, &snapshot.decisions),
                 );
                 for p in &snapshot.participants {
                     if p.room_id == room_id {

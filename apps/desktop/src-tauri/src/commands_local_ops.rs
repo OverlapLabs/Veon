@@ -167,8 +167,11 @@ async fn projection_source(
         .verified_binding(&participant)
         .await
         .ok_or_else(|| "无法确认该 Agent 是本人在本机绑定的会话".to_owned())?;
-    let mut records = snapshot.decisions;
-    records.extend(snapshot.inherited_decisions);
+    let records = snapshot
+        .decisions
+        .into_iter()
+        .filter(|d| d.room_id == room_id)
+        .collect();
     Ok((binding, participant, records))
 }
 
