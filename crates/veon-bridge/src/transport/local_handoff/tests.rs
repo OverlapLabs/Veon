@@ -159,6 +159,9 @@ mod cli {
             adapter.as_ref(),
             r"#!/usr/bin/env python3
 import json, sys
+if 'mcp' in sys.argv:
+    print('[]')
+    sys.exit(0)
 for line in sys.stdin:
     msg = json.loads(line)
     if msg['method'] == 'initialize':
@@ -232,6 +235,9 @@ for line in sys.stdin:
 import json, sys
 def send(message):
     print(json.dumps(message), flush=True)
+if 'mcp' in sys.argv:
+    print('[]')
+    sys.exit(0)
 for line in sys.stdin:
     msg = json.loads(line)
     method, params = msg['method'], msg['params']

@@ -1,3 +1,4 @@
+mod isolation;
 mod retry;
 pub(crate) use retry::run_codex_app_server_turn_with_images;
 
@@ -6,7 +7,6 @@ use std::process::Stdio;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use veon_protocol::TurnStartPayload;
@@ -236,10 +236,7 @@ async fn run_codex_app_server_with_policy(
     events_tx: &mpsc::Sender<LocalTurnEvent>,
     cancel: &CancellationToken,
 ) -> Result<(), BridgeError> {
-    let mut cmd = Command::new(binary);
-    if strategy == ThreadAttachStrategy::EphemeralReadOnlyFork {
-        cmd.args(["-c", "mcp_servers={}", "-c", "web_search=\"disabled\""]);
-    }
+    let mut cmd = isolation::command(binary, input.workspace_root, cancel).await?;
     cmd.args(["app-server", "--listen", "stdio://"])
         .current_dir(input.workspace_root)
         .stdin(Stdio::piped())
