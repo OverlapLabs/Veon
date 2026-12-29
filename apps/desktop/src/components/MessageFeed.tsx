@@ -53,6 +53,7 @@ import { handoffSignoffs } from '../utils/handoffSignoffs';
 import { PinnedSignals } from './PinnedSignals';
 import { activePin, currentQueue, draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
+import { useContextTarget } from './ContextMenu';
 import { MessageActions, SelectionBar } from './MessageActions';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
@@ -391,6 +392,7 @@ export function MessageFeed({
     [scopedMessages, latestSealingCheckpoint]);
   const visibleMessages = showHistoricalRounds ? scopedMessages : history.current;
 
+  const messageMenu = useContextTarget();
   const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
   useEffect(() => setSelectedIds(null), [historyKey]);
   const selectedMessages = selectedIds ? visibleMessages.filter((m) => selectedIds.has(m.id)) : [];
@@ -1336,6 +1338,7 @@ export function MessageFeed({
       <article
         key={timelineKey}
         data-timeline-key={timelineKey}
+        {...(selectable && !choosing ? messageMenu.bind(msg.id) : {})}
         onClick={choosing ? (event) => {
           if (!(event.target as Element).closest('button, a, input, summary, label') && !window.getSelection()?.toString()) {
             toggleMessage(msg.id);
@@ -1487,7 +1490,7 @@ export function MessageFeed({
                   onInvite={isArchived || !quote ? undefined : () => onInvite(msg)}
                   onPair={isArchived || !onPair ? undefined : () => onPair(msg)}
                   onCheck={isArchived ? undefined : () => onCheck(msg)}
-                  onReply={pendingReply ? undefined : reply} onQuote={quote} quoteInMenu={!!reply}
+                  menu={messageMenu} pendingReply={pendingReply} onReply={reply} onQuote={quote} quoteInMenu={!!reply}
                   onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
               )}
             </div>

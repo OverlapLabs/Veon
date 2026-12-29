@@ -1,8 +1,9 @@
-import { ArrowUpRight, Bot, Link2, UserPlus, Users, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
+import { Copy, Reply, ArrowUpRight, Bot, Link2, UserPlus, Users, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { RoomMessage } from '../types/protocol';
 import { isTauriRuntime } from '../api/veonClient';
 import { messageLink } from '../utils/messageLink';
+import { ContextMenu, MenuItems, type MenuAction, type useContextTarget } from './ContextMenu';
 import { useDisclosure } from '../utils/useDisclosure';
 
 interface Actions {
@@ -20,26 +21,32 @@ interface MessageActionsProps extends Actions {
   onCheck?: () => void;
   onPair?: () => void;
   quoteInMenu?: boolean;
+  menu: ReturnType<typeof useContextTarget>;
+  pendingReply?: boolean;
 }
 
-export function MessageActions({ message, onSelect, onReply, onQuote, onInvite, onCheck, onPair, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
+export function MessageActions({ menu, pendingReply, message, onSelect, onReply, onQuote, onInvite, onCheck, onPair, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
   const { rootRef, triggerRef, toggle, open, close } = useDisclosure();
   const id = useId();
   const [above, setAbove] = useState(false);
   const [maxHeight, setMaxHeight] = useState<number>();
-  const [copyState, setCopyState] = useState('复制消息链接');
-
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(messageLink(message));
-      setCopyState('已复制，粘贴到搜索');
-    } catch {
-      setCopyState('复制失败，点击重试');
-    }
+  const anchor = menu.target?.id === message.id ? menu.target : null;
+  const actions: MenuAction[] = [];
+  if (anchor && onReply) actions.push({ label: '回复', icon: Reply, run: onReply });
+  if (onQuote && (quoteInMenu || anchor)) actions.push({ label: '引用回复', icon: CornerUpLeft, run: onQuote });
+  actions.push({ label: '复制消息', icon: Copy, copy: message.content });
+  if (!message.is_interrupted && (message.kind === 'chat' || message.kind === 'opening_card')) {
+    actions.push({ label: '复制消息链接', icon: Link2, copy: messageLink(message), hint: '已复制，粘贴到搜索' });
   }
+  actions.push({ label: '多选', icon: CheckSquare, run: onSelect });
+  if (onInvite) actions.push({ label: '请其他人一起聊', icon: UserPlus, run: onInvite });
+  if (onPair) actions.push({ label: '让双方核对一次', icon: Users, run: onPair });
+  if (onCheck && isTauriRuntime()) actions.push({ label: '让我的 Agent 核对一次', icon: Bot, run: onCheck });
+  actions.push({ label: '带回我的 Agent', icon: ArrowUpRight, run: () => onTake([message]) });
+  if (onSummary) actions.push({ label: '保存小结', icon: NotebookPen, run: () => onSummary([message]) });
+  if (onDraft) actions.push({ label: '提炼为结论', icon: Sparkles, run: () => onDraft([message]) });
 
   function openMenu() {
-    setCopyState('复制消息链接');
     const trigger = triggerRef.current;
     const bounds = trigger?.closest('.message-feed')?.getBoundingClientRect();
     if (trigger && bounds) {
@@ -53,58 +60,18 @@ export function MessageActions({ message, onSelect, onReply, onQuote, onInvite, 
 
   return (
     <div className="mention-actions" ref={rootRef}>
-      {onReply && <button className="btn btn-ghost btn-sm" onClick={onReply}>回复</button>}
+      {onReply && !pendingReply && <button className="btn btn-ghost btn-sm" onClick={onReply}>回复</button>}
       {onQuote && !quoteInMenu && <button type="button" className="btn btn-ghost btn-sm" onClick={onQuote}>引用回复</button>}
       <button type="button" ref={triggerRef} className="icon-btn message-more"
         title="更多操作" aria-label={`消息 #${message.seq} 更多操作`} aria-expanded={open}
         aria-controls={open ? id : undefined} onClick={openMenu}>
         <Ellipsis size={17} />
       </button>
-      {open && (
+      {anchor && <ContextMenu anchor={anchor} dismiss={menu.dismiss} actions={actions} label="消息操作" />}
+      {!anchor && open && (
         <div id={id} role="group" aria-label="消息操作" style={{ maxHeight }}
           className={`feishu-dropdown message-menu${above ? ' above' : ''}`}>
-          {onQuote && quoteInMenu && (
-            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onQuote(); }}>
-              <CornerUpLeft size={15} />引用回复
-            </button>
-          )}
-          <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSelect(); }}>
-            <CheckSquare size={15} />多选
-          </button>
-          {!message.is_interrupted && (message.kind === 'chat' || message.kind === 'opening_card') && (
-            <button type="button" className="feishu-dropdown-item" onClick={() => void copyLink()}
-              title="仅群成员可查看 · 将链接粘贴到 Veon 群聊搜索">
-              <Link2 size={15} /><span aria-live="polite">{copyState}</span>
-            </button>
-          )}
-          {onInvite && (
-            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onInvite(); }}>
-              <UserPlus size={15} />请其他人一起聊
-            </button>
-          )}
-          {onPair && (
-            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onPair(); }}>
-              <Users size={15} />让双方核对一次
-            </button>
-          )}
-          {onCheck && isTauriRuntime() && (
-            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onCheck(); }}>
-              <Bot size={15} />让我的 Agent 核对一次
-            </button>
-          )}
-          <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onTake([message]); }}>
-            <ArrowUpRight size={15} />带回我的 Agent
-          </button>
-          {onSummary && (
-            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSummary([message]); }}>
-              <NotebookPen size={15} />保存小结
-            </button>
-          )}
-          {onDraft && (
-            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onDraft([message]); }}>
-              <Sparkles size={15} />提炼为结论
-            </button>
-          )}
+          <MenuItems actions={actions} close={close} />
         </div>
       )}
     </div>

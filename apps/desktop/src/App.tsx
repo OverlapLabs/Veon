@@ -521,6 +521,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               setHistoryTarget({ roomId: snapshot.room.id, messageId });
               void store.openRoom(snapshot.room.id, snapshot);
             }}
+            onArchiveRoom={(id) => void store.archiveRoom(id)}
             onUnarchiveRoom={(id) => void store.unarchiveRoom(id)}
             onOpenCallModal={() => {
               setCallModal({ staged: null });

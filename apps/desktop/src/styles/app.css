@@ -578,6 +578,25 @@ code {
   background: var(--fill-0);
 }
 
+.context-menu {
+  position: fixed;
+  inset: auto;
+  width: min(208px, calc(100vw - 16px));
+  min-width: 0;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 1200;
+}
+
+.context-menu .feishu-dropdown-item:focus-visible {
+  outline: none;
+  background: var(--bg-hover);
+  box-shadow: var(--focus-ring);
+}
+
+.context-menu .feishu-dropdown-item svg { flex: none; }
+
 .feishu-dropdown-item.active {
   background: var(--bg-selected-flat);
   color: var(--accent-primary);
