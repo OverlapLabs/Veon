@@ -1122,7 +1122,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               void store.invitations.refresh();
               setPreview(null);
               void store.openRoom(created.room.room.id, created.room);
-              store.showToast('success', `已发出邀请 · ${created.room.room.title}`);
+              if (created.agent_warning) store.showToast('info', '邀请已发出。' + created.agent_warning);
+              else store.showToast('success', `已发出邀请 · ${created.room.room.title}`);
             }}
             onClose={closeCall}
           />

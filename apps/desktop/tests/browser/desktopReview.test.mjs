@@ -48,10 +48,20 @@ test('a staged group request cannot replace another editor, expire into a send o
   await card.waitFor();
   await lin.keyboard.press('Escape');
   await card.waitFor({ state: 'hidden' });
+  // A desktop attachment failure must not turn an already delivered invitation into a retry.
+  await lin.evaluate(async () => {
+    const { veonClient } = await import('/src/api/veonClient.ts');
+    const send = veonClient.createCall;
+    veonClient.createCall = async (...args) => ({
+      ...await send(...args), agent_warning: 'Agent 未连接，请在群内重新接入',
+    });
+  });
   await stage(lin, apiUrl, me, review, 'approved');
   await button(card, /发给 2 人/).click();
   await card.waitFor({ state: 'hidden' });
+  await lin.getByText('邀请已发出。Agent 未连接，请在群内重新接入').waitFor();
   const results = await lin.evaluate(() => window.receipts);
+  assert.match(results.at(-1).message, /已邀请.*Agent 未连接/);
   assert.deepEqual(results.map(r => [r.id, r.status]), [
     ['wrong', 'cancelled'], ['conflict', 'busy'], ['cancel', 'cancelled'], ['approved', 'sent'],
   ]);

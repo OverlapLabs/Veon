@@ -7,6 +7,17 @@ use crate::{CallState, RoomId, RoomInvitation, RoomInvitationId, UserId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct DesktopDispatch {
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub created: crate::CreateCallResponse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct IpcFindPeopleRequest {
     #[serde(default)]
     pub query: String,

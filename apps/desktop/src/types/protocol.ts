@@ -25,6 +25,7 @@ export type { ConfirmDecisionRequest } from '../../../../crates/veon-protocol/bi
 export type { ContextPacket } from '../../../../crates/veon-protocol/bindings/ContextPacket';
 export type { CreateCallRequest } from '../../../../crates/veon-protocol/bindings/CreateCallRequest';
 export type { CreateCallResponse } from '../../../../crates/veon-protocol/bindings/CreateCallResponse';
+export type { DesktopDispatch } from '../../../../crates/veon-protocol/bindings/DesktopDispatch';
 export type { CreateCheckpointRequest } from '../../../../crates/veon-protocol/bindings/CreateCheckpointRequest';
 export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindings/CreateInviteRequest';
 export type { CreateMilestoneRequest } from '../../../../crates/veon-protocol/bindings/CreateMilestoneRequest';

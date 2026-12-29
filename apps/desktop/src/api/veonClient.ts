@@ -27,6 +27,7 @@ import type {
   ContextStalenessReport,
   CreateCallRequest,
   CreateCallResponse,
+  DesktopDispatch,
   CreateCheckpointRequest,
   CreateInviteRequest,
   CreateMilestoneRequest,
@@ -470,9 +471,9 @@ export const veonClient = {
     request: CreateCallRequest,
     workspaceRoot?: string | null,
     stageId?: string,
-  ): Promise<CreateCallResponse> {
+  ): Promise<DesktopDispatch> {
     if (isTauriRuntime()) {
-      return invoke<CreateCallResponse>('create_call', {
+      return invoke<DesktopDispatch>('create_call', {
         request, stageId,
         workspaceRoot: workspaceRoot ?? null,
       });

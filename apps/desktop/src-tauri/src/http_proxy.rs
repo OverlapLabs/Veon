@@ -67,13 +67,23 @@ pub async fn post_with_approval<Req: Serialize + Sync, Res: DeserializeOwned>(
     body: &Req,
     approval_id: Option<&str>,
 ) -> Result<Res, String> {
-    post_with_receipt(state, path, body, approval_id, None).await
+    post_with_receipt(state, path, body, approval_id, None, None).await
+}
+
+pub async fn post_for_account<Req: Serialize + Sync, Res: DeserializeOwned>(
+    state: &DesktopState,
+    account: &str,
+    path: &str,
+    body: &Req,
+) -> Result<Res, String> {
+    post_with_receipt(state, path, body, None, None, Some(account)).await
 }
 
 pub async fn post_dispatch(
     state: &DesktopState,
     body: &veon_protocol::CreateCallRequest,
     approval_id: Option<&str>,
+    account: &str,
 ) -> Result<veon_protocol::CreateCallResponse, String> {
     let receipt = body
         .creation_id
@@ -84,6 +94,7 @@ pub async fn post_dispatch(
         body,
         approval_id,
         receipt.as_deref(),
+        Some(account),
     )
     .await
 }
@@ -94,17 +105,24 @@ async fn post_with_receipt<Req: Serialize + Sync, Res: DeserializeOwned>(
     body: &Req,
     approval_id: Option<&str>,
     receipt: Option<&str>,
+    account: Option<&str>,
 ) -> Result<Res, String> {
-    let (base, token) = if let Some(id) = approval_id {
+    let (base, token) = if approval_id.is_some() || account.is_some() {
         let guard = state.session.read().await;
         let active = guard.as_ref().ok_or("已断开连接")?;
-        state
-            .pending_staged_calls
-            .lock()
-            .await
-            .get_mut(id)
-            .ok_or("确认已结束，请回原会话重新发起")?
-            .authorize(&active.account_key()?, path)?;
+        let key = active.account_key()?;
+        if account.is_some_and(|expected| key != expected) {
+            return Err("账号已切换，请重新确认".into());
+        }
+        if let Some(id) = approval_id {
+            state
+                .pending_staged_calls
+                .lock()
+                .await
+                .get_mut(id)
+                .ok_or("确认已结束，请回原会话重新发起")?
+                .authorize(&key, path)?;
+        }
         (active.server_http_url.clone(), active.token.clone())
     } else {
         state.active_credentials().await?

@@ -2,7 +2,7 @@ import { Bot, ChevronDown, ChevronRight, MessagesSquare, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
-  CreateCallResponse,
+  DesktopDispatch,
   CreateCallRequest,
   DiscoveredSession,
   SessionAttachMode,
@@ -10,7 +10,7 @@ import type {
 } from '../types/protocol';
 import type { ContactPreferences } from '../store/useTrustedContacts';
 import { sameContact } from '../utils/directQuestion';
-import { sessionKey } from '../utils/sessionTree';
+import { isInternalVeonSession, sessionKey } from '../utils/sessionTree';
 import type { NewDiscussion } from './InviteWithQuestionDialog';
 import { CallSessionPicker } from './CallSessionPicker';
 import { reviewedSummary } from '../utils/callSharing';
@@ -27,7 +27,7 @@ interface Props {
   seed?: NewDiscussion;
   localSessions: DiscoveredSession[];
   defaultAttachMode: SessionAttachMode;
-  onSent: (created: CreateCallResponse) => void;
+  onSent: (created: DesktopDispatch) => void;
   onClose: () => void;
 }
 
@@ -45,7 +45,9 @@ export function CallDispatchCard({
   const dialog = useEditorDialog(suspended);
   const desktop = isTauriRuntime();
   const review = staged?.review.action === 'new' ? staged.review : null;
-  const matching = localSessions.filter(s => s.session_id === review?.recommended_session_id);
+  const available = useMemo(() => localSessions.filter(s =>
+    s.capability_mode === 'active' && !!s.workspace_path && !isInternalVeonSession(s)), [localSessions]);
+  const matching = available.filter(s => s.session_id === review?.recommended_session_id);
   const [choices, setChoices] = useState(() => [
     choice(review?.request.to ?? seed?.to, review?.request.recipient_id ?? seed?.recipientId),
     ...(review?.request.also ?? []).map(name => choice(name)),
@@ -70,7 +72,7 @@ export function CallDispatchCard({
   const resolvedRef = useRef(false);
 
   const selectedSession = useMemo(() =>
-    localSessions.find(s => sessionKey(s) === sessionId) ?? null, [localSessions, sessionId]);
+    available.find(s => sessionKey(s) === sessionId) ?? null, [available, sessionId]);
   const summaryVersion = useRef(0);
   function resetSharing() {
     summaryVersion.current++;
@@ -109,6 +111,10 @@ export function CallDispatchCard({
     const cleanQuestion = question.trim();
     if (!recipient) {
       setError('请确认队友账号');
+      return;
+    }
+    if (sessionId && !selectedSession) {
+      setError('原会话已不可用，请重新选择或只发送问题');
       return;
     }
     if (!cleanTitle || !cleanQuestion) {
@@ -177,7 +183,7 @@ export function CallDispatchCard({
           })),
           room_id: created.room.room.id,
           state: created.call.state,
-          message: '已邀请 ' + recipients.map(p => p.display_name).join('、'),
+          message: ['已邀请 ' + recipients.map(p => p.display_name).join('、'), created.agent_warning].filter(Boolean).join('。'),
         });
       }
       onSent(created);
@@ -306,7 +312,7 @@ export function CallDispatchCard({
             <div className="call-session-box">
               <div className="call-session-row">
                 <Bot size={14} />
-                <CallSessionPicker sessions={localSessions} value={sessionId}
+                <CallSessionPicker sessions={available} value={sessionId}
                   suggested={matching.length === 1 ? matching[0] : null} onChange={key => { resetSharing(); setSessionId(key); }}
                   label="带上会话" empty="仅发送开场，不接入 Agent" />
                 {selectedSession && summary === null && (
