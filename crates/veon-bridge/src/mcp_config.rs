@@ -183,7 +183,10 @@ fn register_codex_toml(path: &Path, daemon_command: &str) -> Result<(), BridgeEr
     };
 
     let escaped = daemon_command.replace('\\', "\\\\").replace('"', "\\\"");
-    let section = format!("[mcp_servers.veon]\ncommand = \"{escaped}\"\nargs = [\"mcp\"]\n");
+    // Allow 120 s for review, up to 25 s for an in-flight write and time for lookup.
+    let section = format!(
+        "[mcp_servers.veon]\ncommand = \"{escaped}\"\nargs = [\"mcp\"]\ntool_timeout_sec = 180\n"
+    );
     let updated = replace_or_append_toml_section(&existing, "[mcp_servers.veon]", &section);
     Ok(private_file::replace(path, &updated)?)
 }
@@ -250,7 +253,26 @@ mod tests {
         register_mcp_client(home, "codex", "/opt/veon-daemon")?;
         let toml = fs::read_to_string(home.join(".codex").join("config.toml"))?;
         assert_eq!(toml.matches("[mcp_servers.veon]").count(), 1);
+        assert_eq!(toml.matches("tool_timeout_sec = 180").count(), 1);
         assert!(toml.contains("/opt/veon-daemon"));
+        Ok(())
+    }
+
+    #[test]
+    fn upgrades_only_the_veon_registration_for_desktop_review() -> Result<(), BridgeError> {
+        let dir = tempdir()?;
+        let path = dir.path().join("config.toml");
+        let other_server = "[mcp_servers.other]\ncommand = \"other\"\ntool_timeout_sec = 30\n";
+        fs::write(
+            &path,
+            format!(
+                "[mcp_servers.veon]\ncommand = \"veon-daemon\"\nargs = [\"mcp\"]\n{other_server}"
+            ),
+        )?;
+        register_codex_toml(&path, "/opt/veon-daemon")?;
+        let upgraded = fs::read_to_string(path)?;
+        assert!(upgraded.contains("tool_timeout_sec = 180"));
+        assert!(upgraded.ends_with(other_server));
         Ok(())
     }
 }
