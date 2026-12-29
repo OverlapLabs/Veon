@@ -217,6 +217,23 @@ async fn dismiss(
         .repository()
         .dismiss_invitation(id, user.user_id)
         .await?;
-    notify(&state, [invite.sender_id, invite.recipient_id]);
+    let users = [invite.sender_id, invite.recipient_id];
+    notify(&state, users);
+    if invite.opening_brief.is_some() {
+        notify_call_state(
+            &state,
+            users,
+            &CallStateChangedPayload {
+                call_id: id,
+                room_id: invite.room_id,
+                state: if invite.sender_id == user.user_id {
+                    CallState::Cancelled
+                } else {
+                    CallState::Declined
+                },
+                note: None,
+            },
+        );
+    }
     Ok(Json(()))
 }

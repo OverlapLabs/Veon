@@ -186,3 +186,31 @@ async fn pair_checks_require_two_owners_and_retry_without_starting_another_turn(
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn withdrawal_preserves_history_and_reinviting_does_not_reuse_a_call_brief() -> Result<()> {
+    let (server, created, _) = offered().await?;
+    let call = created.call;
+    let path = format!("/api/v1/invitations/{}", call.id);
+    let resp = server
+        .client
+        .delete(server.url(&path))
+        .bearer_auth(LIN)
+        .send()
+        .await?;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let outcome = format!("/api/v1/calls/{}/outcome", call.id);
+    assert_eq!(server.get(&outcome, LIN).await?.1["state"], "cancelled");
+    assert_eq!(
+        server.get(&format!("{path}/audience"), ZHOU).await?.0,
+        StatusCode::NOT_FOUND
+    );
+    let add = format!("/api/v1/rooms/{}/invitations", call.room_id);
+    let (_, new) = server
+        .post(&add, LIN, &json!({"recipient_id":call.recipient_id}))
+        .await?;
+    assert_ne!(new["id"], call.id.to_string());
+    assert!(new["opening_brief"].is_null());
+    assert_eq!(server.get(&outcome, LIN).await?.1["state"], "cancelled");
+    Ok(())
+}

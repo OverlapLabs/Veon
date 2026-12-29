@@ -58,10 +58,7 @@ impl RoomRepository for InMemoryRoomRepository {
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
         let mut guard = self.rooms.write().await;
         if room.state == veon_protocol::RoomState::Archived {
-            self.invitations
-                .write()
-                .await
-                .retain(|i| i.room_id != room.id || !i.state.is_active_incoming());
+            invitations::cancel_for_archive(&mut *self.invitations.write().await, room.id);
             self.invites
                 .write()
                 .await
