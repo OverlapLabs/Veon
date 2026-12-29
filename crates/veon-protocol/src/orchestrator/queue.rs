@@ -1,7 +1,7 @@
 use crate::domain::{AgentQueueState, QueuedAgentTurn, RoomState, TurnAbortReason};
 use crate::ids::{ParticipantId, TurnRunId};
-use crate::orchestrator::RoomEngine;
 use crate::orchestrator::types::{ActiveTurn, EngineEffect, EngineParticipant};
+use crate::orchestrator::{Relay, RoomEngine};
 
 impl RoomEngine {
     /// Forget the sealed round's rotation without starting or interrupting any work.
@@ -14,7 +14,7 @@ impl RoomEngine {
         self.pending_queue.clear();
         self.deferred_queue.clear();
         self.last_speaker = None;
-        self.rotation_enabled = false;
+        self.relay = Relay::Directed;
         self.pause_auto_handoff_after_turn = false;
         self.human_queued_during_turn = false;
         self.begin_wave(self.default_turn_limit);

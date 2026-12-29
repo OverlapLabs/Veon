@@ -1,9 +1,33 @@
 use crate::domain::{ParticipantKind, ParticipantStatus, RoomState, TurnAbortReason};
 use crate::ids::{DeviceId, ParticipantId, TurnRunId};
-use crate::orchestrator::RoomEngine;
 use crate::orchestrator::types::{EngineEffect, OrchestratorError};
+use crate::orchestrator::{Relay, RoomEngine};
 
 impl RoomEngine {
+    pub(super) fn on_check_pair(
+        &mut self,
+        ids: [ParticipantId; 2],
+        effects: &mut Vec<EngineEffect>,
+    ) -> Result<(), OrchestratorError> {
+        if self.active_turn.is_some() {
+            return Err(OrchestratorError::FloorBusy);
+        }
+        if self.filter_live_active_agents(&ids).len() != 2 {
+            return Err(OrchestratorError::NoEligibleAgent);
+        }
+        self.pending_queue.clear();
+        self.relay = Relay::Pair;
+        self.pause_auto_handoff_after_turn = false;
+        self.human_queued_during_turn = false;
+        self.begin_wave(2);
+        for id in ids {
+            self.deferred_queue.retain(|other| *other != id);
+            self.enqueue_unique(id);
+        }
+        self.dispatch_next_from_queue(effects);
+        Ok(())
+    }
+
     pub(super) fn on_start_alignment(
         &mut self,
         effects: &mut Vec<EngineEffect>,
@@ -18,7 +42,7 @@ impl RoomEngine {
             .ok_or(OrchestratorError::NoEligibleAgent)?;
         self.pending_queue.clear();
         self.deferred_queue.clear();
-        self.rotation_enabled = false;
+        self.relay = Relay::Directed;
         self.pause_auto_handoff_after_turn = false;
         self.human_queued_during_turn = false;
         self.begin_wave(self.default_turn_limit);
@@ -48,7 +72,11 @@ impl RoomEngine {
 
         if self.promote_deferred_to_pending() {
             let queued = u8::try_from(self.pending_queue.len()).unwrap_or(limit);
-            self.rotation_enabled = self.pending_queue.len() < usize::from(limit);
+            self.relay = if self.pending_queue.len() < usize::from(limit) {
+                Relay::Rotate
+            } else {
+                Relay::Directed
+            };
             self.begin_wave(limit.max(queued));
             self.dispatch_next_from_queue(effects);
             return Ok(());
@@ -57,7 +85,7 @@ impl RoomEngine {
         let next_speaker = self
             .pick_rotation_speaker(self.last_speaker)
             .ok_or(OrchestratorError::NoEligibleAgent)?;
-        self.rotation_enabled = true;
+        self.relay = Relay::Rotate;
         self.begin_wave(limit);
         self.enqueue_unique(next_speaker);
         self.dispatch_next_from_queue(effects);
@@ -84,21 +112,21 @@ impl RoomEngine {
         let handoff = self
             .filter_live_active_agents(mentions)
             .into_iter()
-            .find(|&id| id != finished.participant_id);
+            .find(|&id| self.relay != Relay::Pair && id != finished.participant_id);
 
         if paused_by_human {
             if let Some(target) = handoff {
                 self.enqueue_deferred(target);
             }
             self.defer_pending_queue();
-            self.rotation_enabled = false;
+            self.relay = Relay::Directed;
             self.set_state(RoomState::AwaitingHuman, effects);
             return Ok(());
         }
 
         if self.completed_in_wave >= self.wave_limit {
             self.defer_pending_queue();
-            self.rotation_enabled = false;
+            self.relay = Relay::Directed;
             self.set_state(RoomState::AwaitingHuman, effects);
             return Ok(());
         }
@@ -109,7 +137,7 @@ impl RoomEngine {
             })
         }) {
             self.defer_pending_queue();
-            self.rotation_enabled = false;
+            self.relay = Relay::Directed;
             self.set_state(RoomState::AwaitingHuman, effects);
             return Ok(());
         }
@@ -126,16 +154,16 @@ impl RoomEngine {
             self.dispatch_next_from_queue(effects);
         } else if !self.pending_queue.is_empty() {
             self.dispatch_next_from_queue(effects);
-        } else if self.rotation_enabled && self.live_active_agent_count() == 2 {
+        } else if self.relay == Relay::Rotate && self.live_active_agent_count() == 2 {
             if let Some(counterpart) = self.pick_rotation_speaker(Some(finished.participant_id)) {
                 self.enqueue_unique(counterpart);
                 self.dispatch_next_from_queue(effects);
             } else {
-                self.rotation_enabled = false;
+                self.relay = Relay::Directed;
                 self.set_state(RoomState::AwaitingHuman, effects);
             }
         } else {
-            self.rotation_enabled = false;
+            self.relay = Relay::Directed;
             self.set_state(RoomState::AwaitingHuman, effects);
         }
         Ok(())
@@ -153,7 +181,7 @@ impl RoomEngine {
             .filter(|turn| turn.turn_run_id == turn_run_id)
             .ok_or(OrchestratorError::TurnMismatch(turn_run_id))?;
         self.defer_pending_queue();
-        self.rotation_enabled = false;
+        self.relay = Relay::Directed;
         self.pause_auto_handoff_after_turn = false;
         self.human_queued_during_turn = false;
         effects.push(EngineEffect::AbortTurn {
@@ -189,7 +217,7 @@ impl RoomEngine {
             .is_some_and(|turn| turn.device_id == device_id)
         {
             self.defer_pending_queue();
-            self.rotation_enabled = false;
+            self.relay = Relay::Directed;
             self.pause_auto_handoff_after_turn = false;
             self.human_queued_during_turn = false;
             self.abort_active_turn(TurnAbortReason::DeviceDisconnected, effects);

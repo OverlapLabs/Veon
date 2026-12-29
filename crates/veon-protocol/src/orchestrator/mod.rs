@@ -9,6 +9,13 @@ pub use types::{ActiveTurn, EngineEffect, EngineInput, EngineParticipant, Orches
 use crate::domain::{DEFAULT_TURN_LIMIT, ParticipantStatus, RoomState, TurnAbortReason};
 use crate::ids::{ParticipantId, RoomId, TurnRunId};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Relay {
+    Directed,
+    Rotate,
+    Pair,
+}
+
 /// Pure, deterministic room scheduling state machine (zero IO).
 ///
 /// Enforces:
@@ -31,7 +38,7 @@ pub struct RoomEngine {
     pub(super) last_speaker: Option<ParticipantId>,
     pub(super) pending_queue: VecDeque<ParticipantId>,
     pub(super) deferred_queue: VecDeque<ParticipantId>,
-    pub(super) rotation_enabled: bool,
+    relay: Relay,
     pub(super) pause_auto_handoff_after_turn: bool,
     pub(super) human_queued_during_turn: bool,
 }
@@ -50,7 +57,7 @@ impl RoomEngine {
             last_speaker: None,
             pending_queue: VecDeque::new(),
             deferred_queue: VecDeque::new(),
-            rotation_enabled: false,
+            relay: Relay::Directed,
             pause_auto_handoff_after_turn: false,
             human_queued_during_turn: false,
         }
@@ -76,6 +83,10 @@ impl RoomEngine {
         self.active_turn.as_ref()
     }
 
+    pub const fn is_pair_check(&self) -> bool {
+        matches!(self.relay, Relay::Pair) && self.active_turn.is_some()
+    }
+
     pub fn participants(&self) -> &[EngineParticipant] {
         &self.participants
     }
@@ -98,6 +109,7 @@ impl RoomEngine {
             EngineInput::HumanMessage { mentions } => {
                 self.on_human_message(&mentions, &mut effects);
             }
+            EngineInput::CheckPair(ids) => self.on_check_pair(ids, &mut effects)?,
             EngineInput::StartAlignment => self.on_start_alignment(&mut effects)?,
             EngineInput::ContinueAlignment { extra_turns } => {
                 self.on_continue_alignment(extra_turns, &mut effects)?;
@@ -121,7 +133,7 @@ impl RoomEngine {
                 self.abort_active_turn(TurnAbortReason::ManualStop, &mut effects);
                 self.pending_queue.clear();
                 self.deferred_queue.clear();
-                self.rotation_enabled = false;
+                self.relay = Relay::Directed;
                 self.pause_auto_handoff_after_turn = false;
                 self.human_queued_during_turn = false;
                 self.set_state(RoomState::Archived, &mut effects);
@@ -158,7 +170,9 @@ impl RoomEngine {
         if status != ParticipantStatus::Live {
             self.pending_queue.retain(|&id| id != participant_id);
             self.deferred_queue.retain(|&id| id != participant_id);
-            self.rotation_enabled = false;
+            if self.relay == Relay::Rotate {
+                self.relay = Relay::Directed;
+            }
             if self
                 .active_turn
                 .as_ref()
@@ -186,9 +200,17 @@ impl RoomEngine {
     fn on_human_message(&mut self, mentions: &[ParticipantId], effects: &mut Vec<EngineEffect>) {
         let mentioned_agents = self.filter_live_active_agents(mentions);
         if self.active_turn.is_some() {
+            if self.relay == Relay::Pair {
+                self.defer_pending_queue();
+                for id in mentioned_agents {
+                    self.enqueue_deferred(id);
+                }
+                self.pause_auto_handoff_after_turn = true;
+                return;
+            }
             if mentioned_agents.is_empty() {
                 self.defer_pending_queue();
-                self.rotation_enabled = false;
+                self.relay = Relay::Directed;
                 self.pause_auto_handoff_after_turn = true;
             } else {
                 self.pause_auto_handoff_after_turn = false;
@@ -206,7 +228,7 @@ impl RoomEngine {
             return;
         }
 
-        self.rotation_enabled = false;
+        self.relay = Relay::Directed;
         self.pause_auto_handoff_after_turn = false;
         self.human_queued_during_turn = false;
         if mentioned_agents.is_empty() {
@@ -243,7 +265,7 @@ impl RoomEngine {
             } else {
                 self.deferred_queue.clear();
             }
-            self.rotation_enabled = false;
+            self.relay = Relay::Directed;
             self.pause_auto_handoff_after_turn = false;
             self.human_queued_during_turn = false;
             self.set_state(RoomState::AwaitingHuman, effects);
@@ -259,7 +281,7 @@ impl RoomEngine {
         if matches_active {
             self.abort_active_turn(TurnAbortReason::ManualStop, effects);
             self.defer_pending_queue();
-            self.rotation_enabled = false;
+            self.relay = Relay::Directed;
             self.pause_auto_handoff_after_turn = false;
             self.human_queued_during_turn = false;
             self.set_state(RoomState::AwaitingHuman, effects);
@@ -310,6 +332,79 @@ mod tests {
             status: ParticipantStatus::Live,
             has_approved_context: false,
         }
+    }
+
+    #[test]
+    fn a_pair_check_is_bounded_regardless_of_budget_or_agent_mentions()
+    -> Result<(), OrchestratorError> {
+        let ids = [
+            ParticipantId::new(),
+            ParticipantId::new(),
+            ParticipantId::new(),
+        ];
+        let mut engine = RoomEngine::new(RoomId::new(), 9);
+        for id in ids {
+            engine.handle(EngineInput::UpsertParticipant(agent(
+                id,
+                DeviceId::new(),
+                false,
+            )))?;
+        }
+        assert_eq!(
+            engine.handle(EngineInput::CheckPair([ids[0], ids[0]])),
+            Err(OrchestratorError::NoEligibleAgent)
+        );
+        engine.handle(EngineInput::CheckPair([ids[1], ids[0]]))?;
+        assert_eq!(
+            engine.handle(EngineInput::CheckPair([ids[0], ids[2]])),
+            Err(OrchestratorError::FloorBusy)
+        );
+        for id in [ids[1], ids[0]] {
+            let turn = engine
+                .active_turn()
+                .ok_or(OrchestratorError::NoEligibleAgent)?;
+            assert_eq!(turn.participant_id, id);
+            assert_eq!(turn.round_limit, 2);
+            assert!(engine.is_pair_check());
+            engine.handle(EngineInput::TurnCompleted {
+                turn_run_id: turn.turn_run_id,
+                mentions: vec![ids[2], ids[1]],
+            })?;
+        }
+        assert!(engine.active_turn().is_none());
+        assert_eq!(engine.queued_turns(), Vec::<QueuedAgentTurn>::new());
+        engine.handle(EngineInput::HumanMessage {
+            mentions: vec![ids[2]],
+        })?;
+        assert!(!engine.is_pair_check());
+        Ok(())
+    }
+
+    #[test]
+    fn a_human_can_pause_a_pair_before_the_second_answer() -> Result<(), OrchestratorError> {
+        let a = ParticipantId::new();
+        let b = ParticipantId::new();
+        let mut engine = RoomEngine::new(RoomId::new(), 1);
+        for id in [a, b] {
+            engine.handle(EngineInput::UpsertParticipant(agent(
+                id,
+                DeviceId::new(),
+                true,
+            )))?;
+        }
+        engine.handle(EngineInput::CheckPair([a, b]))?;
+        let turn = engine
+            .active_turn()
+            .ok_or(OrchestratorError::NoEligibleAgent)?
+            .turn_run_id;
+        engine.handle(EngineInput::HumanMessage { mentions: vec![] })?;
+        engine.handle(EngineInput::TurnCompleted {
+            turn_run_id: turn,
+            mentions: vec![b],
+        })?;
+        assert!(engine.active_turn().is_none());
+        assert_eq!(engine.queued_turns()[0].state, AgentQueueState::Deferred);
+        Ok(())
     }
 
     #[test]
