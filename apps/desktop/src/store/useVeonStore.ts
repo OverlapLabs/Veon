@@ -7,7 +7,6 @@ import { applyRules, latestRules } from '../utils/governance';
 import { later } from '../utils/timestamp';
 import { readMessages, unreadArrivals, type UnreadByRoom } from '../utils/unread';
 import { isQuestionTransfer, latestInbox, originalQuestion } from '../utils/replyInbox';
-import { newestProject, refreshProjectRows, updateProjectRow } from '../utils/projectList';
 import { refreshRoomRows, type RoomListState } from '../utils/roomList';
 import {
   clearL0SharePolicy,
@@ -37,7 +36,6 @@ import {
   loadWorkspaceCache,
   sanitizeRoomSnapshotForCache,
   saveWorkspaceCache,
-  type CachedProjectEntry,
   type CachedRoomEntry,
 } from '../utils/workspaceCache';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -58,14 +56,10 @@ import type {
   MountSessionArgs,
   ParticipantSummary,
   PreservedTurn,
-  Project,
-  ProjectSnapshot,
-  RoomLinkReview,
   RoomMessage,
   RoomSnapshotPayload,
   RoomState,
   RoomSummary,
-  RoomUnlinkReview,
   SessionAttachMode,
   StreamingTurnState,
   ThemeMode,
@@ -176,16 +170,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     roomRows.current = update(roomRows.current);
     setRoomRows(roomRows.current);
   }, []);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const projectRows = useRef<Project[]>([]);
   const listRequest = useRef(0);
-  const liveProjectsSynced = useRef(false);
-  const projectsFromCache = useRef(false);
-  const [projectsLoading, setProjectsLoading] = useState(false);
-  const [projectsLoaded, setProjectsLoaded] = useState(false);
-  const [projectSnapshots, setProjectSnapshots] = useState<Record<string, ProjectSnapshot>>({});
-  const projectSnapshotsRef = useRef<Record<string, ProjectSnapshot>>({});
-  const projectCachedAtRef = useRef<Record<string, number>>({});
   const [snapshots, setSnapshots] = useState<Record<string, RoomSnapshotPayload>>({});
   const roomCachedAtRef = useRef<Record<string, number>>({});
   const cacheSaveTimerRef = useRef<number | null>(null);
@@ -257,20 +242,11 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
           cachedAt: roomCachedAtRef.current[id] ?? now,
         };
       }
-      const projectEntries: Record<string, CachedProjectEntry> = {};
-      for (const [id, snap] of Object.entries(projectSnapshotsRef.current)) {
-        projectEntries[id] = {
-          snapshot: snap,
-          cachedAt: projectCachedAtRef.current[id] ?? now,
-        };
-      }
       void saveWorkspaceCache(scope, {
         version: 1,
         updatedAt: now,
         rooms: roomRows.current,
-        projects: projectRows.current,
         roomSnapshots: roomEntries,
-        projectSnapshots: projectEntries,
       });
     }, 400);
   }, [scope]);
@@ -285,20 +261,6 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
       if (next === snapshotsRef.current) return;
       snapshotsRef.current = next;
       setSnapshots(next);
-    },
-    [],
-  );
-
-  const updateProjectSnapshots = useCallback(
-    (
-      updater: (
-        prev: Record<string, ProjectSnapshot>,
-      ) => Record<string, ProjectSnapshot>,
-    ) => {
-      const next = updater(projectSnapshotsRef.current);
-      if (next === projectSnapshotsRef.current) return;
-      projectSnapshotsRef.current = next;
-      setProjectSnapshots(next);
     },
     [],
   );
@@ -671,73 +633,6 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     }
   }, [showToast]);
 
-  const refreshProjects = useCallback(async () => {
-    const request = ++listRequest.current;
-    const before = projectRows.current;
-    setProjectsLoading(true);
-    try {
-      const res = await veonClient.listProjects();
-      if (request === listRequest.current) {
-        const base = projectsFromCache.current ? projectRows.current : before;
-        projectsFromCache.current = false;
-        liveProjectsSynced.current = true;
-        projectRows.current = refreshProjectRows(base, projectRows.current, res.projects);
-        setProjects(projectRows.current);
-        scheduleCacheSave();
-      }
-      return projectRows.current;
-    } finally {
-      if (request === listRequest.current) {
-        setProjectsLoaded(true);
-        setProjectsLoading(false);
-      }
-    }
-  }, [scheduleCacheSave]);
-
-  const upsertProject = useCallback(
-    (project: Project) => {
-      projectsFromCache.current = false;
-      projectRows.current = updateProjectRow(projectRows.current, project);
-      setProjects(projectRows.current);
-      setProjectsLoaded(true);
-      scheduleCacheSave();
-    },
-    [scheduleCacheSave],
-  );
-
-  const upsertProjectSnapshot = useCallback(
-    (incoming: ProjectSnapshot) => {
-      const projectId = incoming.project.id;
-      let accepted = incoming;
-      updateProjectSnapshots((prev) => {
-        const current = prev[projectId];
-        if (current && newestProject(current.project, incoming.project) !== incoming.project) {
-          accepted = current;
-          return prev;
-        }
-        return { ...prev, [projectId]: incoming };
-      });
-      projectCachedAtRef.current[projectId] = Date.now();
-      upsertProject(accepted.project);
-      return accepted;
-    },
-    [updateProjectSnapshots, upsertProject],
-  );
-
-  const evictProjectSnapshot = useCallback(
-    (projectId: string) => {
-      updateProjectSnapshots((prev) => {
-        if (!(projectId in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[projectId];
-        return copy;
-      });
-      delete projectCachedAtRef.current[projectId];
-      scheduleCacheSave();
-    },
-    [scheduleCacheSave, updateProjectSnapshots],
-  );
-
   const applyRoomSnapshot = useCallback(
     (
       snap: RoomSnapshotPayload,
@@ -749,49 +644,6 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
       );
     },
     [setRooms, storeRoomSnapshot],
-  );
-
-  const changeRoomProject = useCallback(
-    async (roomId: string, destination: string | null, change: Promise<RoomSnapshotPayload>) => {
-      try {
-        const saved = await change;
-        applyRoomSnapshot(saved);
-        return saved;
-      } catch (error) {
-        const afterSeq = historyLoadedRooms.current.has(roomId)
-          ? snapshotLatestSeq(snapshotsRef.current[roomId]) ?? undefined
-          : undefined;
-        const latest = await veonClient
-          .getRoomSnapshot(
-            roomId,
-            afterSeq !== undefined
-              ? { afterSeq, omitAttachmentData: true }
-              : { limit: ROOM_MESSAGE_PAGE_SIZE, omitAttachmentData: true },
-          )
-          .catch(() => null);
-        if (latest) {
-          historyLoadedRooms.current.add(roomId);
-          applyRoomSnapshot(latest);
-          if (latest.room.project_id === destination && !latest.room.work_item_id) return latest;
-        }
-        throw error;
-      }
-    },
-    [applyRoomSnapshot],
-  );
-
-  const linkRoomToProject = useCallback(
-    (projectId: string, roomId: string, expected: RoomLinkReview) =>
-      changeRoomProject(roomId, projectId, veonClient.linkProjectRoom(projectId, {
-        room_id: roomId, expected_link: expected,
-      })),
-    [changeRoomProject],
-  );
-
-  const unlinkRoomFromProject = useCallback(
-    (projectId: string, roomId: string, review: RoomUnlinkReview) =>
-      changeRoomProject(roomId, null, veonClient.unlinkProjectRoom(projectId, roomId, review)),
-    [changeRoomProject],
   );
 
   const refreshRoomStaleness = useCallback(async (roomId: string, contexts?: ContextPacket[]) => {
@@ -999,9 +851,8 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
   const loadWorkspace = useCallback(() => {
     void refreshInvitations();
     void refreshRooms().catch(() => {});
-    void refreshProjects().catch(() => {});
     void refreshLocalSessions();
-  }, [refreshInvitations, refreshLocalSessions, refreshProjects, refreshRooms]);
+  }, [refreshInvitations, refreshLocalSessions, refreshRooms]);
 
   const handleWsEnvelope = useCallback(
     (env: WsEnvelope) => {
@@ -1530,11 +1381,6 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
         roomsFromCache.current = true;
         setRooms(() => cached.rooms);
       }
-      if (!liveProjectsSynced.current && projectRows.current.length === 0 && cached.projects.length > 0) {
-        projectsFromCache.current = true;
-        projectRows.current = cached.projects;
-        setProjects(cached.projects);
-      }
       const cachedRoomEntries = Object.entries(cached.roomSnapshots ?? {});
       if (cachedRoomEntries.length > 0) {
         updateSnapshots((prev) => {
@@ -1551,26 +1397,11 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
           return changed ? next : prev;
         });
       }
-      const cachedProjectEntries = Object.entries(cached.projectSnapshots ?? {});
-      if (cachedProjectEntries.length > 0) {
-        updateProjectSnapshots((prev) => {
-          let changed = false;
-          const next = { ...prev };
-          for (const [projectId, entry] of cachedProjectEntries) {
-            if (!(projectId in next) && entry?.snapshot) {
-              next[projectId] = entry.snapshot;
-              projectCachedAtRef.current[projectId] = entry.cachedAt ?? cached.updatedAt;
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
-        });
-      }
     });
     return () => {
       cancelled = true;
     };
-  }, [scope, subscriber, setRooms, updateProjectSnapshots, updateSnapshots]);
+  }, [scope, subscriber, setRooms, updateSnapshots]);
 
   useEffect(() => {
     return () => {
@@ -1950,10 +1781,6 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     currentUser,
     rooms,
     roomListState,
-    projects,
-    projectsLoading,
-    projectsLoaded,
-    projectSnapshots,
     snapshots,
     activeRoomId,
     roomOpenState,
@@ -1988,17 +1815,11 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     connect,
     disconnect,
     refreshRooms,
-    refreshProjects,
     refreshRoomStaleness,
-    upsertProject,
-    upsertProjectSnapshot,
-    evictProjectSnapshot,
     upsertDecisionInRoom,
     upsertCheckpointInRoom,
     applyRoomSummaryUpdate,
     applyRoomSnapshot,
-    linkRoomToProject,
-    unlinkRoomFromProject,
     refreshLocalSessions,
     refreshCliStatuses,
     configureAdapterCliPath,

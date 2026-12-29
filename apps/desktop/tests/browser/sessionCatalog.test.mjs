@@ -50,7 +50,7 @@ test('a new issue opens its own optional picker without selecting or mounting a 
   const picker = page.getByRole('dialog', {name:'接入 Agent · 登录失效'});
   await picker.getByRole('tab', {name:/Codex/}).waitFor();
   assert.deepEqual(await page.evaluate(() => window.catalogSelections), []);
-  await picker.getByLabel('搜索项目或会话').fill('分页');
+  await picker.getByLabel('搜索工作区或会话').fill('分页');
   await picker.getByText('分页契约', {exact:true}).click();
   await picker.getByLabel('群内 @ 名称').waitFor();
   await button(picker, '取消').click();
@@ -71,7 +71,7 @@ test('desktop scans past recent and internal sessions and selects the original o
   const picker = page.getByRole('dialog');
   await picker.getByRole('tab', { name: /Codex/ }).waitFor();
   assert.equal(await picker.locator('.agent-seg.active .seg-count').textContent(), '105');
-  await picker.getByLabel('搜索项目或会话').fill('分页');
+  await picker.getByLabel('搜索工作区或会话').fill('分页');
   assert.equal(await picker.locator('.tree-session-row').count(), 2);
   await picker.getByText('分页契约', { exact: true }).click();
   assert.equal(await picker.getByLabel('群内 @ 名称').inputValue(), '分页契约');
@@ -86,7 +86,7 @@ test('search reveals folded sessions and offers results from other tools without
   await installCatalog(page);
   await button(page, '接入 Agent').first().click();
   const picker = page.getByRole('dialog');
-  const search = picker.getByLabel('搜索项目或会话');
+  const search = picker.getByLabel('搜索工作区或会话');
   const codex = picker.getByRole('tab', { name: /Codex/ });
   await codex.click();
   const client = picker.locator('.tree-project-row').filter({ hasText: 'Client' });
@@ -101,7 +101,7 @@ test('search reveals folded sessions and offers results from other tools without
   assert.equal(await codex.locator('.seg-count').textContent(), '0');
   await button(picker, '查看全部 1 个结果').click();
   await picker.getByText('分页原型', { exact: true }).waitFor();
-  await search.fill('不存在的项目');
+  await search.fill('不存在的工作区');
   await button(picker, '清空搜索').click();
   await codex.click();
   assert.equal(await client.getAttribute('aria-expanded'), 'false');
@@ -127,7 +127,7 @@ test('the mention shortcut keeps the search when browsing beyond four suggestion
   await page.locator('.mention-opt-name').filter({ hasText: '服务端联调' }).nth(3).waitFor();
   assert.equal(await page.locator('.invite-pill-mini').count(), 4);
   await button(page, '更多 Agent 会话...').click();
-  assert.equal(await picker.getByLabel('搜索项目或会话').inputValue(), '服务端');
+  assert.equal(await picker.getByLabel('搜索工作区或会话').inputValue(), '服务端');
   assert.equal(await picker.locator('.agent-seg.active .seg-count').textContent(), '103');
   await picker.getByText('服务端联调 122', { exact: true }).click();
   assert.equal(await picker.getByLabel('群内 @ 名称').inputValue(), '服务端联调 122');

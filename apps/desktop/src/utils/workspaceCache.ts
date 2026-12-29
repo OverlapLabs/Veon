@@ -1,6 +1,4 @@
 import type {
-  Project,
-  ProjectSnapshot,
   RoomSnapshotPayload,
   RoomSummary,
 } from '../types/protocol';
@@ -10,7 +8,6 @@ const DB_NAME = 'veon-workspace-cache';
 const DB_VERSION = 1;
 const STORE_NAME = 'workspaces';
 export const MAX_CACHED_ROOMS = 20;
-export const MAX_CACHED_PROJECTS = 20;
 
 export interface CachedRoomEntry {
   snapshot: RoomSnapshotPayload;
@@ -18,18 +15,11 @@ export interface CachedRoomEntry {
   cachedAt: number;
 }
 
-export interface CachedProjectEntry {
-  snapshot: ProjectSnapshot;
-  cachedAt: number;
-}
-
 export interface WorkspaceCacheRecord {
   version: 1;
   updatedAt: number;
   rooms: RoomSummary[];
-  projects: Project[];
   roomSnapshots: Record<string, CachedRoomEntry>;
-  projectSnapshots: Record<string, CachedProjectEntry>;
 }
 
 export function sanitizeRoomSnapshotForCache(
@@ -87,15 +77,13 @@ function pruneMapByTimestamp<T extends { cachedAt: number }>(
 export function pruneWorkspaceCache(
   record: WorkspaceCacheRecord,
   maxRooms = MAX_CACHED_ROOMS,
-  maxProjects = MAX_CACHED_PROJECTS,
 ): WorkspaceCacheRecord {
   const allowedRoomIds = record.rooms.length > 0 ? new Set(record.rooms.map((r) => r.id)) : undefined;
-  const allowedProjectIds =
-    record.projects.length > 0 ? new Set(record.projects.map((p) => p.id)) : undefined;
   return {
-    ...record,
+    version: record.version,
+    updatedAt: record.updatedAt,
+    rooms: record.rooms,
     roomSnapshots: pruneMapByTimestamp(record.roomSnapshots, maxRooms, allowedRoomIds),
-    projectSnapshots: pruneMapByTimestamp(record.projectSnapshots, maxProjects, allowedProjectIds),
   };
 }
 
@@ -132,8 +120,8 @@ export async function loadWorkspaceCache(scope: string): Promise<WorkspaceCacheR
       const req = tx.objectStore(STORE_NAME).get(scope);
       req.onsuccess = () => {
         const value = req.result as WorkspaceCacheRecord | undefined;
-        if (value && value.version === 1 && Array.isArray(value.rooms) && Array.isArray(value.projects)) {
-          resolve(value);
+        if (value && value.version === 1 && Array.isArray(value.rooms) && value.roomSnapshots) {
+          resolve(pruneWorkspaceCache(value));
         } else {
           resolve(null);
         }

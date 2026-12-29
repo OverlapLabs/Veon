@@ -146,7 +146,7 @@ export function DecisionVerification({
             已核对，继续复验
           </button>
         </details>
-      ) : room.work_item_id && <span>这里只记录决策结果，工单需单独验收。</span>}
+      ) : null}
       <div className="decision-action-row">
         <button type="button" className="btn btn-ghost btn-sm" disabled={!!busyKey} onClick={onClose}>
           {readOnly ? '关闭' : Object.values(drafts).some((d) => d.summary.trim() || d.reference.trim()) ? '放弃填写' : '取消'}

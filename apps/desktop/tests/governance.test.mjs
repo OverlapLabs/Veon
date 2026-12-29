@@ -89,12 +89,12 @@ test('reconciling two edits carries over only my changes, preserves other review
   assert.equal(ruleReview({ ...latest, dri_user_id: 'z' }, next).stale, true);
 });
 
-test('delayed settings responses preserve a newer selection, room state, messages and project links', () => {
+test('delayed settings responses preserve a newer selection, room state, messages and title', () => {
   const saved = { ...room, id: 'r', updated_at: '2026-06-01T12:10:00.000111Z',
     governance_policy: { ...policy, decision_agent_id: 'a' } };
   const latest = { ...saved, updated_at: '2026-06-01T12:10:00.000112Z',
     governance_policy: { ...policy, decision_agent_id: 'b' } };
-  const current = { ...saved, state: 'archived', project_id: 'team', updated_at: '2026-06-01T12:10:01Z' };
+  const current = { ...saved, state: 'archived', title: 'team', updated_at: '2026-06-01T12:10:01Z' };
   assert.equal(latestRules(saved, latest), latest);
   assert.equal(latestRules(latest, saved), latest);
   assert.equal(latestRules({ ...latest, id: 'other' }, saved), saved);

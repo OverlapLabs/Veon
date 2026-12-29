@@ -13,7 +13,6 @@ const manual = (reference, members = people) =>
 test('manual reviews preserve the signed name and only resolve legacy references to people', () => {
   assert.deepEqual(manual(`林 (客户端) (${id})`), { label: '人工验收 · 林 (客户端)', reference: '' });
   assert.deepEqual(manual(`user:${id}`), { label: '人工验收 · 林夕', reference: '' });
-  assert.deepEqual(manual(`user:${id}`, [{user_id: id, display_name:'林夕'}]), manual(`user:${id}`));
   assert.deepEqual(manual(`user:${id}`, []), { label: '人工验收', reference: '' });
   assert.deepEqual(manual('验收单 #280'), { label: '人工验收', reference:'验收单 #280' });
 });

@@ -48,8 +48,6 @@ function makeRoomSnapshot(seqs) {
       created_by: 'u1',
       dri_user_id: 'u1',
       governance_policy: {},
-      project_id: null,
-      work_item_id: null,
       created_at: '2026-12-28T00:00:00Z',
       updated_at: '2026-12-28T00:00:00Z',
     },
@@ -64,8 +62,6 @@ function makeRoomSnapshot(seqs) {
     queued_turns: [{ participant_id: 'a1' }],
     decisions: [],
     checkpoints: [],
-    inherited_decisions: [],
-    upstream_evidences: [],
   };
 }
 
@@ -86,7 +82,7 @@ test('sanitizeRoomSnapshotForCache strips base64, caps tail messages, updates ha
   assert.deepEqual(sanitized.queued_turns, []);
 });
 
-test('pruneWorkspaceCache evicts unlisted rooms/projects and keeps only newest LRU entries', () => {
+test('pruneWorkspaceCache discards old project data and keeps the newest listed rooms', () => {
   const record = {
     version: 1,
     updatedAt: 500,
@@ -106,7 +102,8 @@ test('pruneWorkspaceCache evicts unlisted rooms/projects and keeps only newest L
     },
   };
 
-  const pruned = pruneWorkspaceCache(record, 2, 2);
+  const pruned = pruneWorkspaceCache(record, 2);
   assert.deepEqual(Object.keys(pruned.roomSnapshots).sort(), ['r2', 'r3']);
-  assert.deepEqual(Object.keys(pruned.projectSnapshots).sort(), ['p2', 'p3']);
+  assert.equal('projects' in pruned, false);
+  assert.equal('projectSnapshots' in pruned, false);
 });

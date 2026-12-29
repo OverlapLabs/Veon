@@ -435,7 +435,7 @@ export function InviteAgentModal({
       return;
     }
     if (selected.some((item) => !item.workspaceRoot.trim())) {
-      setError('所选会话没有可识别的原项目目录，无法接入');
+      setError('所选会话没有可识别的本地工作区，无法接入');
       return;
     }
     if (missingRequiredClis.length > 0) {
@@ -558,7 +558,7 @@ export function InviteAgentModal({
             </div>
             <div className="field-row">
               <div className="field">
-                <label htmlFor="mWorkspace">项目路径</label>
+                <label htmlFor="mWorkspace">本地工作区路径</label>
                 <input
                   id="mWorkspace"
                   className="input"
@@ -645,8 +645,8 @@ export function InviteAgentModal({
                         changeQuery('');
                       }
                     }}
-                    placeholder="搜索项目或会话"
-                    aria-label="搜索项目或会话"
+                    placeholder="搜索工作区或会话"
+                    aria-label="搜索工作区或会话"
                     autoFocus
                   />
                   {query && (
@@ -709,7 +709,7 @@ export function InviteAgentModal({
                       </>
                     ) : search ? (
                       <>
-                        <p>没有匹配的项目或会话</p>
+                        <p>没有匹配的工作区或会话</p>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => changeQuery('')}>
                           清空搜索
                         </button>

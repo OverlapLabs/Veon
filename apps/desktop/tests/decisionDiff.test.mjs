@@ -19,7 +19,6 @@ function makeDecision(overrides = {}) {
         target_modules: ['api/feed.rs'],
         expected_output: '支持 next_cursor',
         boundary: '仅改 feed 接口',
-        track_in_roadmap: true,
       },
       {
         id: 'act-frontend',
@@ -29,7 +28,6 @@ function makeDecision(overrides = {}) {
         target_modules: ['src/Feed.tsx'],
         expected_output: '滚动加载下一页',
         boundary: null,
-        track_in_roadmap: true,
       },
     ],
     ...overrides,
@@ -61,7 +59,6 @@ test('tracks renamed assignment by stable id and detects added/removed assignmen
         target_modules: ['api/feed.rs'],
         expected_output: '支持 next_cursor，末页返回 null',
         boundary: '仅改 feed 接口',
-        track_in_roadmap: false,
       },
       {
         id: 'act-qa',
@@ -71,7 +68,6 @@ test('tracks renamed assignment by stable id and detects added/removed assignmen
         target_modules: ['tests/feed.test.ts'],
         expected_output: '覆盖空列表和末页边界',
         boundary: null,
-        track_in_roadmap: true,
       },
     ],
   });
@@ -85,5 +81,5 @@ test('tracks renamed assignment by stable id and detects added/removed assignmen
   assert.equal(diff.removedActions.length, 1);
   assert.equal(diff.removedActions[0].id, 'act-frontend');
   assert.equal(diff.changedActions.length, 1);
-  assert.deepEqual(diff.changedActions[0].changedFields, ['任务标题', '预期产出', '路线图跟踪']);
+  assert.deepEqual(diff.changedActions[0].changedFields, ['任务标题', '预期产出']);
 });

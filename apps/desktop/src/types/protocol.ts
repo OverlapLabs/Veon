@@ -2,14 +2,12 @@ export type { ActiveTurnSnapshot } from '../../../../crates/veon-protocol/bindin
 export type { AdapterCapabilityMode } from '../../../../crates/veon-protocol/bindings/AdapterCapabilityMode';
 export type { AdapterKind } from '../../../../crates/veon-protocol/bindings/AdapterKind';
 export type { AddEvidenceRequest } from '../../../../crates/veon-protocol/bindings/AddEvidenceRequest';
-export type { AddWorkItemEvidenceRequest } from '../../../../crates/veon-protocol/bindings/AddWorkItemEvidenceRequest';
 export type { AgentActionItem } from '../../../../crates/veon-protocol/bindings/AgentActionItem';
 export type { AgentQueueState } from '../../../../crates/veon-protocol/bindings/AgentQueueState';
 export type { AiProvenance } from '../../../../crates/veon-protocol/bindings/AiProvenance';
 export type { AmendDecisionRequest } from '../../../../crates/veon-protocol/bindings/AmendDecisionRequest';
 export type { AnswerCallRequest } from '../../../../crates/veon-protocol/bindings/AnswerCallRequest';
 export type { ApproveDecisionDraftRequest } from '../../../../crates/veon-protocol/bindings/ApproveDecisionDraftRequest';
-export type { ApplyRoadmapPatchRequest } from '../../../../crates/veon-protocol/bindings/ApplyRoadmapPatchRequest';
 export type { CallAudience } from '../../../../crates/veon-protocol/bindings/CallAudience';
 export type { ReviewedReplyRequest } from '../../../../crates/veon-protocol/bindings/ReviewedReplyRequest';
 export type { CallOpeningBrief } from '../../../../crates/veon-protocol/bindings/CallOpeningBrief';
@@ -28,11 +26,8 @@ export type { CreateCallResponse } from '../../../../crates/veon-protocol/bindin
 export type { DesktopDispatch } from '../../../../crates/veon-protocol/bindings/DesktopDispatch';
 export type { CreateCheckpointRequest } from '../../../../crates/veon-protocol/bindings/CreateCheckpointRequest';
 export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindings/CreateInviteRequest';
-export type { CreateMilestoneRequest } from '../../../../crates/veon-protocol/bindings/CreateMilestoneRequest';
-export type { CreateProjectRequest } from '../../../../crates/veon-protocol/bindings/CreateProjectRequest';
 export type { CreateRoomRequest } from '../../../../crates/veon-protocol/bindings/CreateRoomRequest';
 export type { RoomCreationId } from '../../../../crates/veon-protocol/bindings/RoomCreationId';
-export type { CreateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/CreateWorkItemRequest';
 export type { DecisionAck } from '../../../../crates/veon-protocol/bindings/DecisionAck';
 export type { DecisionDelivery } from '../../../../crates/veon-protocol/bindings/DecisionDelivery';
 export type { DeliveryStatus } from '../../../../crates/veon-protocol/bindings/DeliveryStatus';
@@ -51,35 +46,21 @@ export type { HandoffStrategy } from '../../../../crates/veon-protocol/bindings/
 export type { HealthResponse } from '../../../../crates/veon-protocol/bindings/HealthResponse';
 export type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/HelloAckPayload';
 export type { JoinRoomRequest } from '../../../../crates/veon-protocol/bindings/JoinRoomRequest';
-export type { LinkProjectRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkProjectRoomRequest';
-export type { LinkWorkItemRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkWorkItemRoomRequest';
 export type { MessagePosition } from '../../../../crates/veon-protocol/bindings/MessagePosition';
 export type { MessageAttachment } from '../../../../crates/veon-protocol/bindings/MessageAttachment';
 export type { MessageKind } from '../../../../crates/veon-protocol/bindings/MessageKind';
-export type { Milestone } from '../../../../crates/veon-protocol/bindings/Milestone';
 export type { ParticipantKind } from '../../../../crates/veon-protocol/bindings/ParticipantKind';
 export type { ParticipantStatus } from '../../../../crates/veon-protocol/bindings/ParticipantStatus';
 export type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
-export type { Project } from '../../../../crates/veon-protocol/bindings/Project';
-export type { ProjectListResponse } from '../../../../crates/veon-protocol/bindings/ProjectListResponse';
-export type { ProjectMember } from '../../../../crates/veon-protocol/bindings/ProjectMember';
-export type { ProjectMemberCandidate } from '../../../../crates/veon-protocol/bindings/ProjectMemberCandidate';
-export type { ProjectResponse } from '../../../../crates/veon-protocol/bindings/ProjectResponse';
-export type { ProjectRole } from '../../../../crates/veon-protocol/bindings/ProjectRole';
-export type { ProjectSnapshot } from '../../../../crates/veon-protocol/bindings/ProjectSnapshot';
-export type { ProjectStatus } from '../../../../crates/veon-protocol/bindings/ProjectStatus';
 export type { PublishSummaryRequest } from '../../../../crates/veon-protocol/bindings/PublishSummaryRequest';
 export type { PublishContextRequest } from '../../../../crates/veon-protocol/bindings/PublishContextRequest';
 export type { QueuedAgentTurn } from '../../../../crates/veon-protocol/bindings/QueuedAgentTurn';
 export type { RejectedOption } from '../../../../crates/veon-protocol/bindings/RejectedOption';
 export type { ReportHandoffAckRequest } from '../../../../crates/veon-protocol/bindings/ReportHandoffAckRequest';
-export type { RoadmapPatch } from '../../../../crates/veon-protocol/bindings/RoadmapPatch';
-export type { RoadmapPatchOp } from '../../../../crates/veon-protocol/bindings/RoadmapPatchOp';
 export type { RoomGovernancePolicy } from '../../../../crates/veon-protocol/bindings/RoomGovernancePolicy';
 export type { RoomInvite } from '../../../../crates/veon-protocol/bindings/RoomInvite';
 export type { RoomInvitation } from '../../../../crates/veon-protocol/bindings/RoomInvitation';
 export type { InviteTeammateRequest } from '../../../../crates/veon-protocol/bindings/InviteTeammateRequest';
-export type { RoomLinkReview } from '../../../../crates/veon-protocol/bindings/RoomLinkReview';
 export type { RoomListResponse } from '../../../../crates/veon-protocol/bindings/RoomListResponse';
 export type { RoomSearchHit } from '../../../../crates/veon-protocol/bindings/RoomSearchHit';
 export type { RoomSearchPage } from '../../../../crates/veon-protocol/bindings/RoomSearchPage';
@@ -90,9 +71,7 @@ export type { RoomQueueUpdatedPayload } from '../../../../crates/veon-protocol/b
 export type { RoomSnapshotPayload } from '../../../../crates/veon-protocol/bindings/RoomSnapshotPayload';
 export type { RoomState } from '../../../../crates/veon-protocol/bindings/RoomState';
 export type { RoomSummary } from '../../../../crates/veon-protocol/bindings/RoomSummary';
-export type { RoomUnlinkReview } from '../../../../crates/veon-protocol/bindings/RoomUnlinkReview';
 export type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
-export type { SetProjectMemberRequest } from '../../../../crates/veon-protocol/bindings/SetProjectMemberRequest';
 export type { TurnAbortPayload } from '../../../../crates/veon-protocol/bindings/TurnAbortPayload';
 export type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
 export type { TurnActivityEntry } from '../../../../crates/veon-protocol/bindings/TurnActivityEntry';
@@ -105,16 +84,11 @@ export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/Tu
 export type { TurnStartPayload } from '../../../../crates/veon-protocol/bindings/TurnStartPayload';
 export type { TurnStopPayload } from '../../../../crates/veon-protocol/bindings/TurnStopPayload';
 export type { UncertaintyLevel } from '../../../../crates/veon-protocol/bindings/UncertaintyLevel';
-export type { UpdateProjectRequest } from '../../../../crates/veon-protocol/bindings/UpdateProjectRequest';
 export type { UpdateRoomGovernanceRequest } from '../../../../crates/veon-protocol/bindings/UpdateRoomGovernanceRequest';
-export type { UpdateWorkItemRequest } from '../../../../crates/veon-protocol/bindings/UpdateWorkItemRequest';
 export type { UpsertDecisionDraftRequest } from '../../../../crates/veon-protocol/bindings/UpsertDecisionDraftRequest';
 export type { UpsertParticipantRequest } from '../../../../crates/veon-protocol/bindings/UpsertParticipantRequest';
 export type { VerificationStatus } from '../../../../crates/veon-protocol/bindings/VerificationStatus';
 export type { VerifyDecisionRequest } from '../../../../crates/veon-protocol/bindings/VerifyDecisionRequest';
-export type { WorkItem } from '../../../../crates/veon-protocol/bindings/WorkItem';
-export type { WorkItemReview } from '../../../../crates/veon-protocol/bindings/WorkItemReview';
-export type { WorkItemStatus } from '../../../../crates/veon-protocol/bindings/WorkItemStatus';
 export type { WsEnvelope } from '../../../../crates/veon-protocol/bindings/WsEnvelope';
 export type { WsEvent } from '../../../../crates/veon-protocol/bindings/WsEvent';
 
@@ -128,9 +102,7 @@ import type { DecisionKind } from '../../../../crates/veon-protocol/bindings/Dec
 import type { DecisionRecord } from '../../../../crates/veon-protocol/bindings/DecisionRecord';
 import type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/HelloAckPayload';
 import type { ParticipantSummary } from '../../../../crates/veon-protocol/bindings/ParticipantSummary';
-import type { ProjectSnapshot } from '../../../../crates/veon-protocol/bindings/ProjectSnapshot';
 import type { RejectedOption } from '../../../../crates/veon-protocol/bindings/RejectedOption';
-import type { RoadmapPatchOp } from '../../../../crates/veon-protocol/bindings/RoadmapPatchOp';
 import type { RoomMessage } from '../../../../crates/veon-protocol/bindings/RoomMessage';
 import type { SessionAttachMode } from '../../../../crates/veon-protocol/bindings/SessionAttachMode';
 import type { TurnAbortReason } from '../../../../crates/veon-protocol/bindings/TurnAbortReason';
@@ -350,16 +322,6 @@ export interface SynthesizedCheckpoint {
   ai_provenance: AiProvenance;
 }
 
-export interface RoadmapSynthesisInput {
-  decision: DecisionRecord;
-  project_snapshot: ProjectSnapshot;
-}
-
-export interface SynthesizedRoadmapPatch {
-  operations: RoadmapPatchOp[];
-  ai_provenance: AiProvenance;
-}
-
 export interface StreamingTurnState {
   turn_run_id: string;
   room_id: string;
@@ -388,7 +350,7 @@ export interface PreservedTurn {
 }
 
 export type ThemeMode = 'light' | 'dark';
-export type NavSection = 'projects' | 'chats' | 'settings';
+export type NavSection = 'chats' | 'settings';
 export type DrawerTab = 'members' | 'context' | 'decisions';
 
 export interface ScoredSession {

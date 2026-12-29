@@ -2,7 +2,7 @@ import type { CodeownerRule, RoomGovernancePolicy, RoomSummary, UpdateRoomGovern
 import { later } from './timestamp.ts';
 
 // Track room snapshots and governance events separately from message timestamps.
-// A late PATCH must never undo a newer selection, archive or project link.
+// A late PATCH must never undo a newer selection or archive.
 export function latestRules(previous: RoomSummary | undefined, incoming: RoomSummary) {
   if (previous?.id === incoming.id && (later(previous.updated_at, incoming.updated_at) ||
     (previous.updated_at === incoming.updated_at && !previous.governance_policy.decision_agent_id &&

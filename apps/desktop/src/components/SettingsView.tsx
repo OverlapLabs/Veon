@@ -15,7 +15,6 @@ import { AdapterCliConfigBox } from './AdapterCliConfigBox';
 import { Avatar, adapterLabel } from './Avatar';
 
 interface SettingsViewProps {
-  onOpenProjects?: () => void;
   connection: ConnectionInfo;
   localSessions: DiscoveredSession[];
   cliStatuses: AdapterCliStatus[];
@@ -35,7 +34,6 @@ interface SettingsViewProps {
 type SettingsPanel = 'connection' | 'agents' | 'appearance';
 
 export function SettingsView({
-  onOpenProjects,
   connection,
   localSessions,
   cliStatuses,
@@ -179,11 +177,6 @@ export function SettingsView({
                 </div>
               </div>
 
-              {onOpenProjects && (
-                <button type="button" className="btn btn-sm btn-secondary" onClick={onOpenProjects}>
-                  查看已有项目 <ChevronRight size={14} />
-                </button>
-              )}
               <div className="settings-info-card">
                 <ShieldCheck size={17} />
                 <div>
@@ -218,7 +211,7 @@ export function SettingsView({
                   <div>
                     <div className="settings-label">已发现的本地会话</div>
                     <div className="settings-meta">
-                      接入群聊时会在选择器中按 Agent、项目、会话展开。
+                      接入群聊时会在选择器中按 Agent、本地工作区、会话展开。
                       {filteredInternalCount > 0 &&
                         ` 已隐藏 ${filteredInternalCount} 个内部或空白会话。`}
                     </div>
@@ -276,7 +269,7 @@ export function SettingsView({
                               <strong>{label}</strong>
                               <span>
                                 {group
-                                  ? `${group.projects.length} 个项目 · ${group.totalCount} 个会话`
+                                  ? `${group.projects.length} 个本地工作区 · ${group.totalCount} 个会话`
                                   : '暂未扫描到会话'}
                               </span>
                             </div>

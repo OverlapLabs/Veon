@@ -2,7 +2,6 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import {
   Archive,
   ChevronDown,
-  FolderKanban,
   MessageSquarePlus,
   SquarePen,
   Plus,
@@ -17,7 +16,7 @@ import { GroupAvatar, formatShortTime } from './Avatar';
 import { RoomHistoryResults } from './RoomHistoryResults';
 import { computeRoomAttention, attentionSummary } from '../utils/attention';
 import { unreadMentionsMe } from '../utils/round';
-import { groupedRoomTitle, nextRoomId, type RoomListState } from '../utils/roomList';
+import { nextRoomId, type RoomListState } from '../utils/roomList';
 import type { UnreadByRoom } from '../utils/unread';
 
 interface RoomListPaneProps {
@@ -28,7 +27,6 @@ interface RoomListPaneProps {
   listState: RoomListState;
   onReload: () => void;
   snapshots: Record<string, RoomSnapshotPayload>;
-  projectNameById: Record<string, string>;
   activeRoomId: string | null;
   currentUserId: string;
   unreadByRoom: UnreadByRoom;
@@ -60,7 +58,6 @@ export function RoomListPane({
   listState = 'ready',
   onReload,
   snapshots,
-  projectNameById,
   activeRoomId,
   currentUserId,
   unreadByRoom,
@@ -126,14 +123,8 @@ export function RoomListPane({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return rooms.filter((room) => {
-      if (!q) return true;
-      const projectName = room.project_id ? projectNameById[room.project_id] ?? '' : '';
-      return (
-        room.title.toLowerCase().includes(q) || projectName.toLowerCase().includes(q)
-      );
-    });
-  }, [projectNameById, rooms, query]);
+    return rooms.filter((room) => !q || room.title.toLowerCase().includes(q));
+  }, [rooms, query]);
 
   const activeRooms = useMemo(
     () => filtered.filter((room) => room.state !== 'archived'),
@@ -211,8 +202,7 @@ export function RoomListPane({
     const attentionItems = computeRoomAttention(snap, currentUserId, dismissedAttentionKeys);
     const topAttention = attentionItems[0];
     const badge = stateBadge(room.state);
-    const linkedProjectName = room.project_id ? projectNameById[room.project_id] ?? null : null;
-    const title = groupedRoomTitle(room, linkedProjectName);
+    const title = room.title;
     const isArchived = room.state === 'archived';
     const canRestore = isArchived && room.created_by === currentUserId;
     const isHighlighted = highlightedRoom?.id === room.id;
@@ -248,14 +238,6 @@ export function RoomListPane({
               <span className="room-item-title" title={room.title}>{title}</span>
               <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
             </span>
-            {linkedProjectName && (
-              <span className="room-item-project-row">
-                <span className="room-project-tag" title={`已关联项目：${linkedProjectName}`}>
-                  <FolderKanban size={10} />
-                  <span>{linkedProjectName}</span>
-                </span>
-              </span>
-            )}
             <span className="room-item-sub">
               {topAttention ? (
                 <span className="room-item-meta room-attention" title={topAttention.title}>

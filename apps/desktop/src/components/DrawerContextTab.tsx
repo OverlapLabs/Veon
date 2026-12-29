@@ -23,7 +23,6 @@ import type {
 } from '../types/protocol';
 import { formatShortTime } from './Avatar';
 import { CheckpointEditor } from './CheckpointEditor';
-import { verification } from './DecisionProgress';
 
 interface DrawerContextTabProps {
   snapshot: RoomSnapshotPayload;
@@ -61,7 +60,7 @@ export function DrawerContextTab({
   onRefreshStaleness,
   onToast,
 }: DrawerContextTabProps) {
-  const { room, participants, contexts, checkpoints, inherited_decisions, upstream_evidences } =
+  const { room, participants, contexts, checkpoints } =
     snapshot;
   const participantById = new Map(participants.map((p) => [p.id, p]));
   const isArchived = room.state === 'archived';
@@ -85,43 +84,6 @@ export function DrawerContextTab({
 
   return (
     <>
-      {(inherited_decisions.length > 0 || upstream_evidences.length > 0) && (
-        <div>
-          <div className="drawer-section-title">
-            上游契约与回执 ({inherited_decisions.length + upstream_evidences.length})
-          </div>
-          {inherited_decisions.map((dec) => (
-            <details key={dec.id} className="drawer-card context-detail inherited-card">
-              <summary>
-                <span>{dec.title || '上游决策契约'}</span>
-                {dec.verification_status !== 'unknown' && (
-                  <span className={`verification-result ${dec.verification_status}`}>{verification[dec.verification_status]}</span>
-                )}
-                <span className="workflow-pill neutral">v{dec.version}</span>
-              </summary>
-              <p>{dec.content}</p>
-              {dec.rejected_options.map((rejected, index) => (
-                <p key={index} className="muted">已否决「{rejected.option}」 · {rejected.reason}</p>
-              ))}
-            </details>
-          ))}
-          {upstream_evidences.length > 0 && (
-            <details className="drawer-card context-detail inherited-card">
-              <summary><span>前置验收回执</span><span className="workflow-pill neutral">{upstream_evidences.length} 条</span></summary>
-              <p className="muted">这里只共享验收结果，详细证据留在来源工作区。</p>
-              {[...upstream_evidences].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((ev) => (
-                <div key={ev.id} className="upstream-receipt">
-                  <time dateTime={ev.created_at}>{new Date(ev.created_at).toLocaleString('zh-CN', {
-                    dateStyle: 'medium', timeStyle: 'short',
-                  })}</time>
-                  <span className={`verification-result ${ev.verification_status}`}>{verification[ev.verification_status]}</span>
-                </div>
-              ))}
-            </details>
-          )}
-        </div>
-      )}
-
       <div>
         <div className="drawer-section-head">
           <div className="drawer-section-title">L0 共享上下文 ({contexts.length})</div>

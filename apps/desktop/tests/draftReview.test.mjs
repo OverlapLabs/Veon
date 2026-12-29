@@ -105,15 +105,3 @@ test('a complete receipt and a later failed reassessment survive stale or partia
     assert.deepEqual(mergeRoomDecisions('r', [failed], [stale]), [failed]);
   }
 });
-
-test('a tracking-only edit invalidates signatures and requires saving both directions', () => {
-  const off = { ...draft, agent_actions: [{ ...draft.agent_actions[0], track_in_roadmap: false }] };
-  const on = { ...draft, agent_actions: [{ ...draft.agent_actions[0], track_in_roadmap: true }] };
-  assert.equal(draftReview(draft, draft, on, 'lin').needsSave, false);
-  for (const [before, after] of [[draft, off], [off, on]]) {
-    const review = draftReview(before, { ...before, approved_by_user_ids: ['zhou'] }, after, 'lin');
-    assert.equal(review.needsSave, true);
-    assert.equal(review.ready, undefined);
-    assert.deepEqual(review.pending, ['zhou']);
-  }
-});
