@@ -23,17 +23,6 @@ use crate::http_decisions::{
     update_room_governance, upsert_decision_draft, verify_decision,
 };
 use crate::http_participants::{detach_participant, upsert_participant};
-use crate::http_project_patches::{
-    add_work_item_evidence, apply_roadmap_patch, rollback_roadmap_patch,
-};
-use crate::http_project_rooms::{
-    create_work_item_room, link_project_room, link_work_item_room, unlink_project_room,
-    unlink_work_item_room,
-};
-use crate::http_projects::{
-    create_milestone, create_project, create_work_item, get_project, list_projects,
-    update_work_item,
-};
 use crate::http_rooms::{
     archive_room, create_invite, get_message_attachment, join_room, list_rooms, publish_context,
     require_human_member, require_room, unarchive_room,
@@ -113,65 +102,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/v1/rooms/{room_id}/governance",
             patch(update_room_governance),
         )
-        .merge(project_routes())
         .route("/ws", get(ws_upgrade))
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
-}
-
-fn project_routes() -> Router<Arc<AppState>> {
-    Router::new()
-        .route("/api/v1/projects", get(list_projects).post(create_project))
-        .route(
-            "/api/v1/projects/{project_id}",
-            get(get_project).patch(crate::project_lifecycle::update_project),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/members",
-            patch(crate::project_lifecycle::set_member),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/rooms",
-            post(link_project_room),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/rooms/{room_id}",
-            delete(unlink_project_room),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/milestones",
-            post(create_milestone),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/work-items",
-            post(create_work_item),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/work-items/{work_item_id}",
-            patch(update_work_item),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/work-items/{work_item_id}/evidences",
-            post(add_work_item_evidence),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/work-items/{work_item_id}/room",
-            post(create_work_item_room).delete(unlink_work_item_room),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/work-items/{work_item_id}/room/link",
-            post(link_work_item_room),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/patches",
-            post(apply_roadmap_patch),
-        )
-        .route(
-            "/api/v1/projects/{project_id}/patches/{patch_id}/rollback",
-            post(rollback_roadmap_patch),
-        )
 }
 
 async fn healthz(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
@@ -214,38 +149,17 @@ async fn create_room(
         ));
     }
 
-    if let Some(item_id) = req.work_item_id {
-        if req.creation_id.is_some() {
-            return Err(ServerError::InvalidPayload(
-                "task rooms use the work item as their key".into(),
-            ));
-        }
-        let project_id = req.project_id.ok_or_else(|| {
-            ServerError::InvalidPayload("work item requires a project".to_owned())
-        })?;
-        return crate::http_project_rooms::open_task_room(
-            &state,
-            user,
-            project_id,
-            item_id,
-            Some(req.title.trim().to_owned()),
-            req.default_turn_limit,
-        )
-        .await;
+    if req.project_id.is_some() || req.work_item_id.is_some() || req.mode != RoomMode::Standalone {
+        return Err(ServerError::InvalidPayload(
+            "only standalone chats are supported".into(),
+        ));
     }
-    if let Some(project_id) = req.project_id {
-        crate::http_projects::load_owned_project(&state, project_id, user.user_id).await?;
-    }
-    let mut room = RoomRegistry::new_summary(
+    let room = RoomRegistry::new_summary(
         req.title.trim().to_owned(),
         req.mode,
         req.default_turn_limit,
         user.user_id,
     );
-    if req.project_id.is_some() {
-        room.mode = RoomMode::Standalone;
-        room.project_id = req.project_id;
-    }
     let id = state
         .rooms
         .repository()
@@ -261,8 +175,6 @@ async fn create_room(
         || snapshot.room.title != room.title
         || snapshot.room.mode != room.mode
         || snapshot.room.default_turn_limit != room.default_turn_limit
-        || snapshot.room.project_id != room.project_id
-        || snapshot.room.work_item_id.is_some()
     {
         return Err(ServerError::Conflict(
             "创建请求对应的群聊信息已变化，请核对群聊列表。".into(),
@@ -344,6 +256,3 @@ async fn get_room_snapshot(
 async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
-
-#[cfg(test)]
-mod project_lifecycle_tests;

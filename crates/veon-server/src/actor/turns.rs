@@ -288,7 +288,7 @@ impl RoomActor {
             pair_check: self.engine.is_pair_check(),
             read_only: true,
             baseline_decisions,
-            upstream_evidences: self.upstream_evidences.clone(),
+            upstream_evidences: Vec::new(),
             round_summary: self.latest_reset_checkpoint().map(|cp| cp.summary.clone()),
             pinned_checkpoints: self.active_pinned_checkpoints(cursor.round_id),
             code_contexts,

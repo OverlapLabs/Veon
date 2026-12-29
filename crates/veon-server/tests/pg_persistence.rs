@@ -179,7 +179,7 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
     let handle = registry_before
         .create_room(
             "Restart Recovery".to_owned(),
-            RoomMode::WorkItem,
+            RoomMode::Standalone,
             DEFAULT_TURN_LIMIT,
             lin,
         )
@@ -431,7 +431,7 @@ async fn run_phase_before_restart(
         .post_json(
             "/api/v1/rooms",
             "dev:pg_lin:PG Lin",
-            &json!({ "title": "PG Restart E2E", "mode": "persistent" }),
+            &json!({ "title": "PG Restart E2E", "mode": "standalone" }),
         )
         .await?;
     let room_id = created.room.id;
@@ -628,17 +628,8 @@ mod confirmation;
 #[path = "pg_persistence/drafts.rs"]
 mod drafts;
 
-#[path = "pg_persistence/project_lifecycle.rs"]
-mod project_lifecycle;
-
-#[path = "pg_persistence/upstream_reviews.rs"]
-mod upstream_reviews;
-
 #[path = "pg_persistence/invites.rs"]
 mod invites;
-
-#[path = "pg_persistence/task_rooms.rs"]
-mod task_rooms;
 
 #[path = "pg_persistence/discussions.rs"]
 mod discussions;

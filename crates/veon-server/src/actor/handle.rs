@@ -2,10 +2,10 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
     AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
     CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
-    ParticipantId, ParticipantSummary, ProjectId, RoomId, RoomMessage, RoomSnapshotPayload,
-    RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId,
-    TurnStatusPayload, UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId,
-    VerifyDecisionRequest, WorkItemId, WsEnvelope,
+    ParticipantId, ParticipantSummary, RoomId, RoomMessage, RoomSnapshotPayload, RoomSummary,
+    TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId, TurnStatusPayload,
+    UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId, VerifyDecisionRequest,
+    WsEnvelope,
 };
 
 use crate::actor::command::{Reply, RoomAccessMeta, RoomCommand, SnapshotQuery};
@@ -137,24 +137,6 @@ impl RoomActorHandle {
 
     pub async fn unarchive_room(&self) -> Result<RoomSummary, ServerError> {
         self.call(|reply| RoomCommand::UnarchiveRoom { reply })
-            .await
-    }
-
-    pub async fn link_project(
-        &self,
-        project_id: Option<ProjectId>,
-        work_item_id: Option<WorkItemId>,
-    ) -> Result<RoomSummary, ServerError> {
-        self.call(|reply| RoomCommand::LinkProject {
-            project_id,
-            work_item_id,
-            reply,
-        })
-        .await
-    }
-
-    pub(crate) async fn refresh_upstream(&self) -> Result<(), ServerError> {
-        self.call(|reply| RoomCommand::RefreshUpstream { reply })
             .await
     }
 

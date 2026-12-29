@@ -48,8 +48,8 @@ impl RoomActor {
             queued_turns: self.queued_turn_snapshots(),
             decisions: self.decisions.clone(),
             checkpoints: self.checkpoints.clone(),
-            inherited_decisions: self.inherited_decisions.clone(),
-            upstream_evidences: self.upstream_evidences.clone(),
+            inherited_decisions: Vec::new(),
+            upstream_evidences: Vec::new(),
             state_version: Some(self.state_version),
         }
     }

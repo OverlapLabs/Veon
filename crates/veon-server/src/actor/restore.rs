@@ -8,8 +8,8 @@ use tokio::time::Instant;
 use tracing::{Instrument, info_span, warn};
 use veon_protocol::{
     EngineInput, EngineParticipant, MessageKind, ParticipantKind, ParticipantStatus,
-    ParticipantSummary, ProjectId, RoomEngine, RoomMode, RoomSnapshotPayload, RoomState,
-    RoomStateChangedPayload, RoomSummary, TurnRunId, WorkItemId, WsEvent,
+    ParticipantSummary, RoomEngine, RoomSnapshotPayload, RoomState, RoomStateChangedPayload,
+    RoomSummary, TurnRunId, WsEvent,
 };
 
 use crate::actor::command::AppendMessageInput;
@@ -38,9 +38,9 @@ impl RoomActor {
                 active_turns: Vec::new(),
                 queued_turns: Vec::new(),
                 decisions: Vec::new(),
-                checkpoints: Vec::new(),
                 inherited_decisions: Vec::new(),
                 upstream_evidences: Vec::new(),
+                checkpoints: Vec::new(),
                 state_version: Some(1),
             },
             repo,
@@ -98,29 +98,6 @@ impl RoomActor {
             warn!(error = %err, "failed to append unarchive system message");
         }
 
-        if let Err(err) = self.refresh_upstream().await {
-            warn!(error = %err, "failed to refresh upstream after unarchive");
-        }
-        Ok(self.summary.clone())
-    }
-
-    pub(super) async fn on_link_project(
-        &mut self,
-        project_id: Option<ProjectId>,
-        work_item_id: Option<WorkItemId>,
-    ) -> Result<RoomSummary, ServerError> {
-        let mut updated_summary = self.summary.clone();
-        updated_summary.project_id = project_id;
-        updated_summary.work_item_id = work_item_id;
-        updated_summary.mode = if work_item_id.is_some() {
-            RoomMode::WorkItem
-        } else {
-            RoomMode::Standalone
-        };
-        updated_summary.updated_at = Utc::now();
-        self.repo.save_room(&updated_summary).await?;
-        self.summary = updated_summary;
-        self.refresh_upstream().await?;
         Ok(self.summary.clone())
     }
 
@@ -184,8 +161,6 @@ impl RoomActor {
             queued_trigger_seqs: HashMap::new(),
             decisions: snapshot.decisions,
             checkpoints: snapshot.checkpoints,
-            inherited_decisions: Vec::new(),
-            upstream_evidences: Vec::new(),
             context_cursor_by_agent,
             state_version: 1,
             events_tx: events_tx.clone(),
@@ -198,15 +173,6 @@ impl RoomActor {
             async move {
                 if recovered_speaking && let Err(err) = actor.repo.save_room(&actor.summary).await {
                     warn!(error = %err, "failed to persist recovered room state");
-                }
-                if (actor.summary.work_item_id.is_some()
-                    || actor
-                        .checkpoints
-                        .iter()
-                        .any(|cp| cp.upstream_review_for.is_some()))
-                    && let Err(err) = actor.refresh_upstream().await
-                {
-                    warn!(error = %err, "failed to restore upstream contracts");
                 }
                 loop {
                     let next_expiry = actor.next_turn_lease_deadline();

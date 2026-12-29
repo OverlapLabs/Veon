@@ -181,7 +181,7 @@ async fn setup_room_and_invites(server: &TestServer) -> Result<RoomId> {
         .post_json(
             "/api/v1/rooms",
             "dev:lin:Lin",
-            &json!({ "title": "Pagination Alignment", "mode": "persistent" }),
+            &json!({ "title": "Pagination Alignment", "mode": "standalone" }),
         )
         .await?;
     let room_id = created.room.id;
