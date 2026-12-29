@@ -39,8 +39,6 @@ pub(super) fn new_snapshot(room: &RoomSummary) -> RoomSnapshotPayload {
         queued_turns: Vec::new(),
         decisions: Vec::new(),
         checkpoints: Vec::new(),
-        inherited_decisions: Vec::new(),
-        upstream_evidences: Vec::new(),
         state_version: None,
     }
 }

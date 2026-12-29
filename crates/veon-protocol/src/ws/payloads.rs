@@ -4,8 +4,8 @@ use ts_rs::TS;
 
 use crate::domain::{
     AdapterKind, AgentActionItem, Checkpoint, ClientCapability, ContextPacket, DecisionAckStatus,
-    DecisionRecord, DecisionStatus, EvidenceRecord, MessageAttachment, ParticipantKind,
-    RejectedOption, RoomMessage, RoundContextCursor, SessionAttachMode, TurnAbortReason,
+    DecisionRecord, DecisionStatus, MessageAttachment, ParticipantKind, RejectedOption,
+    RoomMessage, RoundContextCursor, SessionAttachMode, TurnAbortReason,
 };
 use crate::ids::{
     CheckpointId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId, TurnRunId, UserId,
@@ -103,11 +103,9 @@ pub struct TurnStartPayload {
     pub trigger_seq: Option<i64>,
     /// Hard read-only guard: always true during group A2A turns.
     pub read_only: bool,
-    /// Five-segment context assembly for the turn.
+    /// Effective decisions from this room.
     #[serde(default)]
     pub baseline_decisions: Vec<DecisionRecord>,
-    #[serde(default)]
-    pub upstream_evidences: Vec<EvidenceRecord>,
     // Human-reviewed summary of the boundary referenced by context_cursor.
     #[serde(default)]
     pub round_summary: Option<String>,

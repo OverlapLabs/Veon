@@ -443,7 +443,6 @@ mod tests {
             target_modules: vec![format!("{}/feed", agent.display_name)],
             expected_output: "Cursor pagination".into(),
             boundary: None,
-            track_in_roadmap: None,
         }
     }
 

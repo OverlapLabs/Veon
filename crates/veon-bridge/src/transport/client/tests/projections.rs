@@ -27,7 +27,7 @@ fn snapshot(
     inherited.room_id = RoomId::new();
     inherited.title = "Upstream API".into();
     serde_json::from_value(json!({
-        "room":{"id":agent.room_id,"title":"Test","mode":"standalone","state":"idle",
+        "room":{"id":agent.room_id,"title":"Test","mode":"work_item","state":"idle",
             "default_turn_limit":1,"created_by":agent.owner_user_id,"created_at":Utc::now(),"updated_at":Utc::now()},
         "participants":[agent],"contexts":[],"messages":[],"decisions":[first, separate, inherited],
         "inherited_decisions":[inherited]

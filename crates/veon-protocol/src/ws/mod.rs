@@ -9,8 +9,8 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::domain::{
-    Checkpoint, ContextPacket, DecisionRecord, PROTOCOL_VERSION, ParticipantSummary, RoadmapPatch,
-    RoomMessage, RoomSummary,
+    Checkpoint, ContextPacket, DecisionRecord, PROTOCOL_VERSION, ParticipantSummary, RoomMessage,
+    RoomSummary,
 };
 use crate::http::CallStateChangedPayload;
 
@@ -113,12 +113,6 @@ pub enum WsEvent {
     DecisionConfirmed(DecisionStatusPayload),
     HandoffCreated(HandoffCreatedPayload),
     HandoffStatusUpdated(HandoffStatusUpdatedPayload),
-    RoadmapPatchGenerated(RoadmapPatch),
-    RoadmapPatchApplied(RoadmapPatch),
     DecisionVerified(DecisionStatusPayload),
     DecisionSuperseded(DecisionStatusPayload),
-    WorkItemUpdated {
-        #[serde(flatten)]
-        patch: RoadmapPatch,
-    },
 }

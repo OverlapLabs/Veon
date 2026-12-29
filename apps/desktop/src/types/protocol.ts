@@ -83,7 +83,6 @@ export type { TurnRun } from '../../../../crates/veon-protocol/bindings/TurnRun'
 export type { TurnRunStatus } from '../../../../crates/veon-protocol/bindings/TurnRunStatus';
 export type { TurnStartPayload } from '../../../../crates/veon-protocol/bindings/TurnStartPayload';
 export type { TurnStopPayload } from '../../../../crates/veon-protocol/bindings/TurnStopPayload';
-export type { UncertaintyLevel } from '../../../../crates/veon-protocol/bindings/UncertaintyLevel';
 export type { UpdateRoomGovernanceRequest } from '../../../../crates/veon-protocol/bindings/UpdateRoomGovernanceRequest';
 export type { UpsertDecisionDraftRequest } from '../../../../crates/veon-protocol/bindings/UpsertDecisionDraftRequest';
 export type { UpsertParticipantRequest } from '../../../../crates/veon-protocol/bindings/UpsertParticipantRequest';

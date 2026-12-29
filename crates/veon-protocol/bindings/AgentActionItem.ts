@@ -2,4 +2,4 @@
 import type { ParticipantId } from "./ParticipantId";
 import type { UserId } from "./UserId";
 
-export type AgentActionItem = { id?: string, participant_id: ParticipantId | null, owner_user_id: UserId | null, title: string, target_modules: Array<string>, expected_output: string, boundary: string | null, track_in_roadmap?: boolean, };
+export type AgentActionItem = { id?: string, participant_id: ParticipantId | null, owner_user_id: UserId | null, title: string, target_modules: Array<string>, expected_output: string, boundary: string | null, };

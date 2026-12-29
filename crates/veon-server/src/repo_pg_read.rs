@@ -52,8 +52,6 @@ pub(crate) async fn list_rooms_for_user(
                 governance_policy: row
                     .try_get::<Json<RoomGovernancePolicy>, _>("governance_policy")?
                     .0,
-                project_id: None,
-                work_item_id: None,
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
             })
@@ -269,7 +267,6 @@ pub(crate) async fn load_checkpoints(
                     .try_get::<Option<Json<AiProvenance>>, _>("ai_provenance")?
                     .map(|value| value.0),
                 resolved_at: row.try_get("resolved_at")?,
-                upstream_review_for: None,
                 created_at: row.try_get("created_at")?,
             })
         })

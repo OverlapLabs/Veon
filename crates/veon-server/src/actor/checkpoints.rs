@@ -207,7 +207,6 @@ impl RoomActor {
             resets_context: kind.resets_context(),
             ai_provenance,
             resolved_at: None,
-            upstream_review_for: None,
             assignment: None,
             created_at: Utc::now(),
         })

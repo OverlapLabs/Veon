@@ -92,8 +92,6 @@ impl RoomRegistry {
             created_by,
             dri_user_id: Some(created_by),
             governance_policy: veon_protocol::RoomGovernancePolicy::default(),
-            project_id: None,
-            work_item_id: None,
             created_at: now,
             updated_at: now,
         }

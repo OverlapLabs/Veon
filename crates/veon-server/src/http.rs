@@ -11,7 +11,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use veon_protocol::{
     CreateRoomRequest, HealthResponse, PROTOCOL_VERSION, ParticipantId, ParticipantKind,
-    ParticipantStatus, ParticipantSummary, RoomCreationId, RoomId, RoomMode, RoomSnapshotPayload,
+    ParticipantStatus, ParticipantSummary, RoomCreationId, RoomId, RoomSnapshotPayload,
 };
 
 use crate::actor::{RoomRegistry, SnapshotQuery};
@@ -149,11 +149,6 @@ async fn create_room(
         ));
     }
 
-    if req.project_id.is_some() || req.work_item_id.is_some() || req.mode != RoomMode::Standalone {
-        return Err(ServerError::InvalidPayload(
-            "only standalone chats are supported".into(),
-        ));
-    }
     let room = RoomRegistry::new_summary(
         req.title.trim().to_owned(),
         req.mode,

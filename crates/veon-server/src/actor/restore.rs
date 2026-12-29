@@ -38,8 +38,6 @@ impl RoomActor {
                 active_turns: Vec::new(),
                 queued_turns: Vec::new(),
                 decisions: Vec::new(),
-                inherited_decisions: Vec::new(),
-                upstream_evidences: Vec::new(),
                 checkpoints: Vec::new(),
                 state_version: Some(1),
             },

@@ -155,8 +155,6 @@ impl RoomRepository for PgRoomRepository {
             governance_policy: row
                 .try_get::<Json<RoomGovernancePolicy>, _>("governance_policy")?
                 .0,
-            project_id: None,
-            work_item_id: None,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
         };
@@ -195,8 +193,6 @@ impl RoomRepository for PgRoomRepository {
             queued_turns: Vec::new(),
             decisions,
             checkpoints,
-            inherited_decisions: Vec::new(),
-            upstream_evidences: Vec::new(),
             state_version: None,
         }))
     }

@@ -232,8 +232,6 @@ mod tests {
             created_by: UserId::new(),
             dri_user_id: None,
             governance_policy: RoomGovernancePolicy::default(),
-            project_id: None,
-            work_item_id: None,
             created_at: now,
             updated_at: now,
         };

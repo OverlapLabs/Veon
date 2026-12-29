@@ -203,7 +203,6 @@ fn extract_agent_actions(messages: &[Message], participants: &[Member]) -> Vec<A
                 target_modules: message.referenced_files.iter().take(6).cloned().collect(),
                 expected_output: first_sentence(task, 160),
                 boundary: None,
-                track_in_roadmap: None,
             });
         }
     }

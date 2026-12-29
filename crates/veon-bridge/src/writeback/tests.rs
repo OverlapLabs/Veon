@@ -178,7 +178,6 @@ fn writes_participant_handoffs_and_public_contract_in_shared_workspace()
                 target_modules: vec!["crates/veon-server".to_owned()],
                 expected_output: "Cursor API".to_owned(),
                 boundary: Some("Keep protocol additive".to_owned()),
-                track_in_roadmap: None,
             },
             AgentActionItem {
                 id: None,
@@ -188,7 +187,6 @@ fn writes_participant_handoffs_and_public_contract_in_shared_workspace()
                 target_modules: vec!["apps/desktop/src".to_owned()],
                 expected_output: "Infinite scroll".to_owned(),
                 boundary: None,
-                track_in_roadmap: None,
             },
             AgentActionItem {
                 id: None,
@@ -198,7 +196,6 @@ fn writes_participant_handoffs_and_public_contract_in_shared_workspace()
                 target_modules: vec!["orphan_module".to_owned()],
                 expected_output: "Discuss".to_owned(),
                 boundary: None,
-                track_in_roadmap: None,
             },
         ],
         ..Default::default()
@@ -371,7 +368,6 @@ fn invite(decision: &mut DecisionRecord, id: ParticipantId, status: DecisionAckS
         target_modules: Vec::new(),
         expected_output: "确认".to_owned(),
         boundary: None,
-        track_in_roadmap: None,
     });
     decision.acks.push(veon_protocol::DecisionAck {
         delivery: None,

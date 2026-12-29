@@ -134,7 +134,8 @@ test('archiving and opening a new issue preserves the old scope without inheriti
   const target = (await api('lin','/rooms')).rooms.find((r) => r.title === '登录失效');
   const created = await api('lin','/rooms/' + target.id);
   assert.equal(created.participants.length, 1);
-  assert.ok(created.room.project_id == null);
+  assert.equal('project_id' in created.room, false);
+  assert.equal('work_item_id' in created.room, false);
   assert.deepEqual(created.messages, []);
   assert.equal((await snapshot()).room.state, 'archived');
   await page.getByLabel('搜索群聊').fill('分页');
