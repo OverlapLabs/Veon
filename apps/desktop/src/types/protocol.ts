@@ -25,6 +25,7 @@ export type { ConfirmDecisionRequest } from '../../../../crates/veon-protocol/bi
 export type { ContextPacket } from '../../../../crates/veon-protocol/bindings/ContextPacket';
 export type { CreateCallRequest } from '../../../../crates/veon-protocol/bindings/CreateCallRequest';
 export type { CreateCallResponse } from '../../../../crates/veon-protocol/bindings/CreateCallResponse';
+export type { DesktopDispatch } from '../../../../crates/veon-protocol/bindings/DesktopDispatch';
 export type { CreateCheckpointRequest } from '../../../../crates/veon-protocol/bindings/CreateCheckpointRequest';
 export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindings/CreateInviteRequest';
 export type { CreateMilestoneRequest } from '../../../../crates/veon-protocol/bindings/CreateMilestoneRequest';
@@ -52,6 +53,7 @@ export type { HelloAckPayload } from '../../../../crates/veon-protocol/bindings/
 export type { JoinRoomRequest } from '../../../../crates/veon-protocol/bindings/JoinRoomRequest';
 export type { LinkProjectRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkProjectRoomRequest';
 export type { LinkWorkItemRoomRequest } from '../../../../crates/veon-protocol/bindings/LinkWorkItemRoomRequest';
+export type { MessagePosition } from '../../../../crates/veon-protocol/bindings/MessagePosition';
 export type { MessageAttachment } from '../../../../crates/veon-protocol/bindings/MessageAttachment';
 export type { MessageKind } from '../../../../crates/veon-protocol/bindings/MessageKind';
 export type { Milestone } from '../../../../crates/veon-protocol/bindings/Milestone';
@@ -408,28 +410,7 @@ export interface McpClientRegistrationStatus {
   daemon_command: string;
 }
 
-export interface IpcStageCallRequest {
-  to: string;
-  also?: string[];
-  recipient_id?: string | null;
-  title: string;
-  question: string;
-  evidence: string[];
-  ask: string[];
-  cwd?: string | null;
-  session_id?: string | null;
-}
+export type { IpcStageCallRequest } from '../../../../crates/veon-protocol/bindings/IpcStageCallRequest';
+export type { IpcStageCallResponse } from '../../../../crates/veon-protocol/bindings/IpcStageCallResponse';
 
-export interface IpcStageCallResponse {
-  status: string;
-  call_id?: string | null;
-  room_id?: string | null;
-  state?: string | null;
-  message: string;
-}
-
-export interface StagedCallEventPayload {
-  stage_id: string;
-  request: IpcStageCallRequest;
-  matched_session: DiscoveredSession | null;
-}
+export type { StagedCallEventPayload } from '../../../../crates/veon-protocol/bindings/StagedCallEventPayload';

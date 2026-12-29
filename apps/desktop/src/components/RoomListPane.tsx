@@ -4,7 +4,7 @@ import {
   ChevronDown,
   FolderKanban,
   MessageSquarePlus,
-  PhoneCall,
+  SquarePen,
   Plus,
   RotateCcw,
   Search,
@@ -79,7 +79,8 @@ export function RoomListPane({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ archived: true });
   const [searchCollapsed, setSearchCollapsed] = useState<Record<string, boolean>>({});
   const searching = !!query.trim();
-  const historyMode = searching && scope !== '群聊';
+  const isLink = query.trim().startsWith('veon://');
+  const historyMode = isLink || (searching && scope !== '群聊');
   function resetSearch() {
     setQuery('');
     setScope('群聊');
@@ -299,17 +300,17 @@ export function RoomListPane({
             type="button"
             className="icon-btn"
             onClick={onOpenCallModal}
-            title="呼叫队友"
-            aria-label="呼叫队友"
+            title="找人聊聊"
+            aria-label="找人聊聊"
           >
-            <PhoneCall size={16} />
+            <SquarePen size={16} />
           </button>
           <div className="plus-menu-wrap" ref={menuRef}>
             <button
               type="button"
               className={`icon-btn plus-trigger${menuOpen ? ' active' : ''}`}
               onClick={() => setMenuOpen((v) => !v)}
-              title="呼叫、创建或加入群聊"
+              title="创建或加入群聊"
               aria-label="创建或加入群聊"
               aria-expanded={menuOpen}
               aria-haspopup="menu"
@@ -318,18 +319,6 @@ export function RoomListPane({
             </button>
             {menuOpen && (
               <div className="feishu-dropdown" role="menu">
-                <button
-                  type="button"
-                  className="feishu-dropdown-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenCallModal();
-                  }}
-                >
-                  <PhoneCall size={15} />
-                  <span>呼叫队友</span>
-                </button>
                 <button
                   type="button"
                   className="feishu-dropdown-item"
@@ -387,7 +376,7 @@ export function RoomListPane({
           {query && <button type="button" className="icon-btn" title="清空搜索 (Esc)" aria-label="清空搜索"
             onClick={resetSearch}><X size={14} /></button>}
         </div>
-        {searching && <div className="room-search-scope" role="group" aria-label="搜索范围">
+        {searching && !isLink && <div className="room-search-scope" role="group" aria-label="搜索范围">
           {(['群聊', '聊天记录', '结论'] as const).map((value) => (
             <button key={value} type="button" className={`tab-pill${scope === value ? ' active' : ''}`}
               aria-pressed={scope === value} onClick={() => setScope(value)}>{value}</button>

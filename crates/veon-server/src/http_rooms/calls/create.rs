@@ -2,14 +2,14 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
 use veon_protocol::{
     CallState, CallStateChangedPayload, CreateCallRequest, CreateCallResponse, MessageId,
-    MessageKind, ParticipantId, ParticipantKind, ParticipantStatus, RoomId, RoomInvitation,
-    RoomInvitationId, RoomMessage, RoomMode, UserId,
+    MessageKind, ParticipantId, ParticipantKind, ParticipantStatus, RoomCreationId, RoomId,
+    RoomInvitation, RoomInvitationId, RoomMessage, RoomMode, UserId,
 };
 
 use super::outcome::{check_cooldown, format_opening_card, human_participant, sanitize_brief};
@@ -42,7 +42,7 @@ pub(super) async fn create_call(
     if let Some(key) = req.creation_id
         && let Some(id) = repo.created_room(user.user_id, key).await?
     {
-        return replay(&state, user.user_id, id, digest).await;
+        return replay(&state, user.user_id, id, Some(digest)).await;
     }
     for &recipient in &recipients {
         if repo.find_directory_person(recipient).await?.is_none() {
@@ -157,7 +157,7 @@ async fn dispatch(
         })
         .await?;
     if id != summary.id {
-        return replay(state, user.user_id, id, digest).await;
+        return replay(state, user.user_id, id, Some(digest)).await;
     }
     for call in &invitations {
         let users = [call.sender_id, call.recipient_id];
@@ -198,17 +198,38 @@ fn card(room_id: RoomId, author: ParticipantId, kind: MessageKind, content: Stri
     }
 }
 
+// A missing response must never require another write. Only the creator can
+// recover a dispatch, and a former member cannot use it to read the group.
+pub(super) async fn receipt(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(key): Path<RoomCreationId>,
+) -> Result<Json<Option<CreateCallResponse>>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let _membership = state.rooms.membership.lock().await;
+    let Some(id) = state
+        .rooms
+        .repository()
+        .created_room(user.user_id, key)
+        .await?
+    else {
+        return Ok(Json(None));
+    };
+    let Json(created) = replay(&state, user.user_id, id, None).await?;
+    Ok(Json(Some(created)))
+}
+
 async fn replay(
     state: &AppState,
     owner: UserId,
     id: RoomId,
-    digest: [u8; 32],
+    digest: Option<[u8; 32]>,
 ) -> Result<Json<CreateCallResponse>, ServerError> {
     let repo = state.rooms.repository();
     let receipt = repo
         .call_receipt(id)
         .await?
-        .filter(|r| r.digest == digest)
+        .filter(|r| digest.is_none_or(|value| r.digest == value))
         .ok_or_else(|| {
             ServerError::Conflict("本次请求与先前的群聊或收件人不一致，请重新确认".into())
         })?;

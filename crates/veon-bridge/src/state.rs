@@ -92,6 +92,12 @@ impl LocalStateStore {
                 cached_at TEXT NOT NULL,
                 PRIMARY KEY (adapter_kind, session_id)
             );
+            CREATE TABLE IF NOT EXISTS discussion_origins (
+                account TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                room_id TEXT NOT NULL,
+                PRIMARY KEY (account, session_id, room_id)
+            );
             CREATE TABLE IF NOT EXISTS contact_aliases (
                 server_url TEXT NOT NULL,
                 target_user_id TEXT NOT NULL,

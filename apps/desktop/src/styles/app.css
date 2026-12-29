@@ -7020,7 +7020,7 @@ ul.evidence-list {
   transform: none;
   z-index: 25;
 }
-.mention-actions .message-menu { top: calc(100% + 4px); width: 184px; }
+.mention-actions .message-menu { top: calc(100% + 4px); width: 184px; overflow-y: auto; }
 .mention-actions .message-menu.above { top: auto; bottom: calc(100% + 4px); }
 .msg-row.mentions-current-user .message-menu { left: 0; right: auto; }
 .msg-row.mentions-current-user .msg-footer:has(.turn-context-meta[open]) .mention-actions { position: relative; inset: auto; }
@@ -7430,6 +7430,21 @@ ul.evidence-list {
   border-radius: var(--radius-xs);
 }
 
+.direct-question {
+  margin: 0 16px 10px;
+  max-height: 30vh;
+  overflow-y: auto;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.direct-question summary { cursor: pointer; padding: 4px; }
+.direct-question .call-field { gap: 6px; margin-top: 4px; }
+.direct-question .select, .direct-question .input { width: 100%; min-width: 0; }
+.trust-person { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
+.trust-person input { accent-color: var(--accent-primary); margin-top: 3px; }
+.trust-person small { display: block; margin-top: 2px; }
+
 .call-dock {
   max-height: 36vh;
   flex-shrink: 0;
@@ -7571,6 +7586,15 @@ ul.evidence-list {
 .invitation-sender > div { min-width: 0; }
 .invitation-content .opening-brief-card { margin-top: 20px; padding: 16px 18px; }
 .invitation-content > p { margin: 12px 0 24px; }
+.reply-suggestion {
+  padding: 10px;
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.reply-suggestion p { max-height: 120px; overflow-y: auto; white-space: pre-wrap; }
+.reply-suggestion summary { color: var(--text-secondary); cursor: pointer; }
+
 .reply-audience {
   display: flex;
   flex-wrap: wrap;
@@ -7675,6 +7699,12 @@ ul.evidence-list {
 
 .call-dispatch-dialog {
   width: min(520px, calc(100vw - 32px));
+}
+
+@media (max-height: 740px) {
+  .call-dispatch-dialog .modal-card { max-height: calc(100vh - 40px); }
+  .call-dispatch-dialog .modal-body { padding-block: 12px; gap: 7px; }
+  .call-dispatch-dialog .textarea { min-height: 58px; }
 }
 
 .call-dispatch-dialog .modal-head h3 {

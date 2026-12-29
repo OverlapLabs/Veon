@@ -62,7 +62,7 @@ test('quoted names stay inert until the sender mentions someone outside the quot
   assert.deepEqual((await snapshot()).messages.at(-1).mentions, [turns[0].participant_id]);
 });
 
-test('only a fresh short answer to the sole latest question targets that agent', async (t) => {
+test('a fresh short answer quotes the sole latest question without waking the agent', async (t) => {
   const { page, ask, input, turns, snapshot } = await discussion(t, true);
   const finish = await ask();
   await input.fill('可以。');
@@ -71,7 +71,7 @@ test('only a fresh short answer to the sole latest question targets that agent',
   assert.equal(await page.locator('.composer-reply-banner').count(), 0, 'existing drafts stay ordinary');
   await input.fill('');
   await input.fill('可以。');
-  await page.locator('.composer-reply-banner').filter({hasText:'回复 @前端'}).waitFor();
+  await page.locator('.composer-reply-banner').filter({hasText:'引用 前端'}).waitFor();
   await button(page, '取消关联回复').click();
   assert.equal(await input.inputValue(), '可以。');
   await button(page, '发送消息').waitFor();
@@ -83,6 +83,23 @@ test('only a fresh short answer to the sole latest question targets that agent',
   assert.equal(await page.locator('.turn-activity-pill').count(), 0);
   const question = (await snapshot()).messages.at(-1);
   await input.press('Enter');
+  await page.getByRole('article').getByText('可以。', {exact:true}).waitFor();
+  const result = await snapshot();
+  assert.deepEqual(result.messages.at(-1).mentions, []);
+  assert.equal(result.messages.at(-1).reply_to_seq, question.seq);
+  assert.equal(result.active_turn, null);
+  assert.deepEqual(turns, []);
+});
+
+test('explicitly following up on a short answer targets only the asking agent', async t => {
+  const { page, ask, input, turns, snapshot } = await discussion(t, true);
+  const finish = await ask();
+  finish('@周明 末页返回 null 可以吗？');
+  await page.getByTitle('展开我的待办').waitFor();
+  const question = (await snapshot()).messages.at(-1);
+  await input.fill('可以。');
+  await button(page, '更多发送方式').click();
+  await button(page, '回复并请 @前端 继续').click();
   for (let i=0; i<100 && !turns.length; i++) await wait(40);
   assert.equal(turns.length, 1);
   const next = turns[0];

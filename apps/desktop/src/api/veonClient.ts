@@ -1,5 +1,6 @@
 import { browserDecisionDraft } from '../utils/browserDecisionDraft';
 import { httpErrorMessage } from './httpErrorMessage';
+import { uncertainWrite } from '../utils/writeRecovery';
 import { discussionSummary } from '../utils/discussionSummary';
 import { browserRoadmapPatch } from '../utils/roadmapPatch';
 import { invoke } from '@tauri-apps/api/core';
@@ -26,6 +27,7 @@ import type {
   ContextStalenessReport,
   CreateCallRequest,
   CreateCallResponse,
+  DesktopDispatch,
   CreateCheckpointRequest,
   CreateInviteRequest,
   CreateMilestoneRequest,
@@ -405,8 +407,8 @@ export const veonClient = {
       : browserFetch('/api/v1/invitations', { cache: 'no-store' });
   },
 
-  async inviteTeammate(roomId: string, request: InviteTeammateRequest): Promise<RoomInvitation> {
-    return isTauriRuntime() ? invoke('invite_teammate', { roomId, request })
+  async inviteTeammate(roomId: string, request: InviteTeammateRequest, stageId?: string): Promise<RoomInvitation> {
+    return isTauriRuntime() ? invoke('invite_teammate', { roomId, request, stageId })
       : browserFetch(`/api/v1/rooms/${roomId}/invitations`, { method: 'POST', body: JSON.stringify(request) });
   },
 
@@ -420,13 +422,13 @@ export const veonClient = {
       : browserFetch(`/api/v1/rooms/${roomId}/audience`, { cache: 'no-store' });
   },
 
-  async replyToInvitation(id: string, request: ReviewedReplyRequest): Promise<RoomSnapshotPayload> {
-    return isTauriRuntime() ? invoke('reply_to_invitation', { id, request })
+  async replyToInvitation(id: string, request: ReviewedReplyRequest, stageId?: string): Promise<RoomSnapshotPayload> {
+    return isTauriRuntime() ? invoke('reply_to_invitation', { id, request, stageId })
       : browserFetch(`/api/v1/invitations/${id}/reply`, { method: 'POST', body: JSON.stringify(request) });
   },
 
-  async postReviewedReply(roomId: string, id: string, request: ReviewedReplyRequest): Promise<RoomSnapshotPayload> {
-    return isTauriRuntime() ? invoke('post_reviewed_reply', { roomId, id, request })
+  async postReviewedReply(roomId: string, id: string, request: ReviewedReplyRequest, stageId?: string): Promise<RoomSnapshotPayload> {
+    return isTauriRuntime() ? invoke('post_reviewed_reply', { roomId, id, request, stageId })
       : browserFetch(`/api/v1/rooms/${roomId}/reviewed-replies/${id}`, {
         method: 'POST', body: JSON.stringify(request),
       });
@@ -468,17 +470,35 @@ export const veonClient = {
   async createCall(
     request: CreateCallRequest,
     workspaceRoot?: string | null,
-  ): Promise<CreateCallResponse> {
+    stageId?: string,
+  ): Promise<DesktopDispatch> {
     if (isTauriRuntime()) {
-      return invoke<CreateCallResponse>('create_call', {
-        request,
+      return invoke<DesktopDispatch>('create_call', {
+        request, stageId,
         workspaceRoot: workspaceRoot ?? null,
       });
     }
-    return browserFetch<CreateCallResponse>('/api/v1/calls', {
-      method: 'POST',
-      body: JSON.stringify(request),
-    });
+    const { token, serverUrl } = browserState;
+    const sameAccount = () => browserState.serverUrl === serverUrl && browserState.token === token;
+    const changed = '账号已变化，请在原账号中查看邀请结果';
+    try {
+      const response = await browserFetch<CreateCallResponse>('/api/v1/calls', {
+        method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(15000),
+      });
+      if (!sameAccount()) throw new Error(changed);
+      return response;
+    } catch (error) {
+      if (!sameAccount()) throw new Error(changed);
+      if (!request.creation_id || !(uncertainWrite(error) || (error instanceof DOMException && error.name === 'TimeoutError'))) {
+        throw error;
+      }
+      const receipt = await browserFetch<CreateCallResponse | null>(
+        `/api/v1/calls/creations/${request.creation_id}`, { cache: 'no-store', signal: AbortSignal.timeout(6000) },
+      ).catch(() => null);
+      if (!sameAccount()) throw new Error(changed);
+      if (receipt) return receipt;
+      throw new Error('暂时无法确认是否送达。请核对群聊列表，原样重试不会重复建群。');
+    }
   },
 
   async answerCall(
@@ -511,11 +531,14 @@ export const veonClient = {
     });
   },
 
-  async getCallOutcome(callId?: string): Promise<CallOutcomeResponse> {
-    if (isTauriRuntime()) {
-      return invoke<CallOutcomeResponse>('get_call_outcome', { callId: callId ?? null });
+  async getCallOutcome(callId: string): Promise<CallOutcomeResponse> {
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(callId)) {
+      throw new Error('请提供明确的邀请 ID');
     }
-    const path = callId ? `/api/v1/calls/${callId}/outcome` : '/api/v1/calls/latest/outcome';
+    if (isTauriRuntime()) {
+      return invoke<CallOutcomeResponse>('get_call_outcome', { callId });
+    }
+    const path = `/api/v1/calls/${callId}/outcome`;
     return browserFetch<CallOutcomeResponse>(path, { cache: 'no-store' });
   },
 
@@ -549,9 +572,16 @@ export const veonClient = {
     await invoke('resolve_staged_call', { stageId, response });
   },
 
-  async listenStagedCall(cb: (payload: StagedCallEventPayload) => void): Promise<UnlistenFn> {
+  async listenStagedCall(cb: (payload: StagedCallEventPayload) => void, ended: (id: string) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
-    return listen<StagedCallEventPayload>('veon://call-staged', (event) => cb(event.payload));
+    const end = await listen<string>('veon://stage-ended', event => ended(event.payload), { target: 'main' });
+    try {
+      const start = await listen<StagedCallEventPayload>('veon://call-staged', event => cb(event.payload), { target: 'main' });
+      return () => { start(); end(); };
+    } catch (error) {
+      end();
+      throw error;
+    }
   },
 
   async getMcpRegistrationStatuses(): Promise<McpClientRegistrationStatus[]> {

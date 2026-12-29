@@ -1,5 +1,7 @@
 import { X } from 'lucide-react';
 import { useState } from 'react';
+import { newCreationId } from '../utils/writeRecovery';
+import { reviewedReceipt } from '../utils/reviewedReceipt';
 import { veonClient } from '../api/veonClient';
 import type { RoomMessage, RoomSnapshotPayload } from '../types/protocol';
 import { DiscardChanges, useDiscardChanges } from './DiscardChanges';
@@ -21,7 +23,7 @@ interface Props {
 export function CheckMessageDialog({ message, snapshot, userId, owner, suspended, onClose, onSent }: Props) {
   const dialog = useEditorDialog(suspended);
   const [draft, setDraft] = useState<PrivateDraft | null>(null);
-  const [messageId] = useState(() => crypto.randomUUID());
+  const [messageId] = useState(newCreationId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const close = useDiscardChanges(dialog, !!draft, busy, onClose);
@@ -53,6 +55,9 @@ export function CheckMessageDialog({ message, snapshot, userId, owner, suspended
         if (check?.messages.some(m => m.id === messageId)) return check;
         throw cause;
       });
+      if (!reviewedReceipt(updated, room.id, messageId, userId, {
+        content, reply_to_seq: message.seq, adapter_kind: approved.adapter,
+      })) throw new Error('无法核对本次署名回复，请先查看原群。');
       onSent(updated);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

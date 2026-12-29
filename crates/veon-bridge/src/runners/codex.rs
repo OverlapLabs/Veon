@@ -410,6 +410,11 @@ mod tests {
             &script,
             r#"#!/usr/bin/env python3
 import json, sys
+isolated = 'mcp_servers={"veon"={enabled=false}}' in sys.argv
+if 'mcp' in sys.argv:
+    print(json.dumps([{'name':'veon','enabled':not isolated}]))
+    sys.exit(0)
+assert isolated and 'features.apps=false' in sys.argv and 'web_search="disabled"' in sys.argv
 for raw in sys.stdin:
     msg = json.loads(raw)
     mid = msg.get("id")
@@ -471,6 +476,11 @@ for raw in sys.stdin:
             &script,
             r#"#!/usr/bin/env python3
 import json, pathlib, sys
+isolated = 'mcp_servers={"veon"={enabled=false}}' in sys.argv
+if 'mcp' in sys.argv:
+    print(json.dumps([{'name':'veon','enabled':not isolated}]))
+    sys.exit(0)
+assert isolated and 'features.apps=false' in sys.argv and 'web_search="disabled"' in sys.argv
 for raw in sys.stdin:
     msg = json.loads(raw)
     mid = msg.get("id")

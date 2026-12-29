@@ -1,3 +1,6 @@
+import { DirectQuestion } from './components/DirectQuestion';
+import { useTrustedContacts } from './store/useTrustedContacts';
+import { useDesktopReview } from './store/useDesktopReview';
 import { decisionAgentFor } from './utils/decisionAgent';
 import type { DecisionFocus, InspectDecision } from './utils/assignmentState';
 import { projectAccess } from './utils/projectAccess';
@@ -6,6 +9,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ArrowLeft, CircleAlert, CircleCheck, Info, LoaderCircle, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { isTauriRuntime, veonClient } from './api/veonClient';
 import { PairCheckDialog, checkCandidates } from './components/PairCheckDialog';
+import { ContinueDiscussionDialog } from './components/ContinueDiscussionDialog';
 import { CheckMessageDialog } from './components/CheckMessageDialog';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
@@ -114,7 +118,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [pairMessage, setPairMessage] = useState<RoomMessage | null>(null);
   const [checkMessage, setCheckMessage] = useState<RoomMessage | null>(null);
   const [preview, setPreview] = useState<RoomInvitation | null>(null);
-  const [callModal, setCallModal] = useState<{ staged: StagedCallEventPayload | null; seed?: NewDiscussion } | null>(null);
+  const [syncingOffer, setSyncingOffer] = useState<string | null>(null);
+  const [manualCall, setCallModal] = useState<{ staged: StagedCallEventPayload | null; seed?: NewDiscussion } | null>(null);
   const [offerDraft, setOfferDraft] = useState<InviteDraft | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [inviteModal, setInviteModal] = useState<{
@@ -196,26 +201,48 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setPendingMention(null);
   }, []);
 
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void veonClient
-      .listenStagedCall((payload) => {
-        setSection('chats');
-        setCallModal({ staged: payload });
-        void store.refreshLocalSessions();
-      })
-      .then((fn) => {
-        unlisten = fn;
-      });
-    return () => {
-      unlisten?.();
-    };
-  }, [store.refreshLocalSessions]);
-
   const currentUser = store.currentUser;
   const suspended = !store.connection?.connected || !currentUser;
+  const contacts = useTrustedContacts(store.connection?.server_url, currentUser?.user_id);
   const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
   const activeSnapshot = preview ? null : store.activeSnapshot;
+  const review = useDesktopReview({
+    userId: suspended ? undefined : currentUser.user_id,
+    server: store.connection?.server_url,
+    blocked: !!(manualCall || preview || roomInvite || offerDraft || inviteModal || checkMessage || pairMessage || roomModal || draftModalSeed || takeaway),
+    onOpen: payload => {
+      setSection('chats');
+      if (payload.review.action === 'reply') {
+        const { invitation } = payload.review;
+        setDrawerOpen(false);
+        setPendingMention(null);
+        setSelectedAgentId(null);
+        setSyncingOffer(invitation.id);
+        setPreview(invitation);
+        void store.invitations.refresh().finally(() => setSyncingOffer(id => id === invitation.id ? null : id));
+      } else if (payload.review.action === 'new') {
+        void store.refreshLocalSessions();
+      }
+    },
+    onExpired: payload => {
+      if (payload.review.action === 'reply') setPreview(null);
+      store.showToast('info', '会话确认已结束');
+    },
+  });
+  const stagedReply = review.pending?.review.action === 'reply'
+    ? { id: review.pending.stage_id, ...review.pending.review } : null;
+  useEffect(() => {
+    if (stagedReply && (section !== 'chats' || preview?.id !== stagedReply.invitation.id)) {
+      review.settle(stagedReply.id, { status: 'cancelled', message: '已离开邀请预览' });
+    }
+  }, [stagedReply, section, preview?.id, review]);
+
+  const callModal = review.pending?.review.action === 'new'
+    ? { staged: review.pending, seed: undefined } : manualCall;
+  function closeCall() {
+    if (callModal?.staged) review.settle(callModal.staged.stage_id);
+    setCallModal(null);
+  }
 
   useEffect(() => {
     if (suspended || section !== 'chats' || !activeSnapshot || offerDraft || pairMessage || checkMessage || callModal || roomModal || draftModalSeed || takeaway) {
@@ -489,16 +516,29 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
         <>
           <RoomListPane
             outgoing={store.invitations.outgoing}
-            invitations={<IncomingCallDock
-              invitations={store.invitations}
-              selectedId={preview?.id}
-              onPreview={(invite) => {
-                setDrawerOpen(false);
-                setPendingMention(null);
-                setSelectedAgentId(null);
-                setPreview(invite);
-              }}
-            />}
+            invitations={<>
+              <IncomingCallDock
+                invitations={store.invitations}
+                selectedId={preview?.id}
+                onPreview={(invite) => {
+                  setDrawerOpen(false);
+                  setPendingMention(null);
+                  setSelectedAgentId(null);
+                  setPreview(invite);
+                }}
+              />
+              {!!contacts.people.length && <DirectQuestion key={contacts.key} contacts={contacts}
+                onReview={seed => setCallModal({ staged: null, seed })}
+                onSent={created => {
+                  setPreview(null);
+                  setDrawerOpen(false);
+                  setSelectedAgentId(null);
+                  reloadRooms();
+                  void store.invitations.refresh();
+                  void store.openRoom(created.room.room.id, created.room);
+                  store.showToast('success', '已发出邀请');
+                }} />}
+            </>}
             account={<RoomAccount
               displayName={currentUser.display_name}
               connectionStatus={store.connection.status}
@@ -545,13 +585,29 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           <main className="chat-main">
             {preview ? (
               <InvitationPreview key={preview.id} invite={preview} owner={currentUser.display_name} server={store.connection.server_url ?? ''}
-                available={store.invitations.incoming.some(i => i.id === preview.id)}
-                onClose={() => setPreview(null)} onRefresh={() => void store.invitations.refresh()}
-                onJoined={(snap, draft) => {
+                proposal={stagedReply?.invitation.id === preview.id ? stagedReply : undefined}
+                available={syncingOffer === preview.id || store.invitations.incoming.some(i => i.id === preview.id)}
+                onClose={status => {
+                  if (stagedReply) review.settle(stagedReply.id, {
+                    status, call_id: preview.id, message: {
+                      waiting: '已稍后处理', declined: '已拒绝', unavailable: '邀请已结束', cancelled: '已收起邀请',
+                    }[status],
+                  });
+                  setPreview(null);
+                }} onRefresh={() => void store.invitations.refresh()}
+                onJoined={(snap, draft, seq, elsewhere) => {
+                  if (stagedReply) review.settle(stagedReply.id, {
+                    status: seq ? 'sent' : 'joined', state: 'joined', room_id: snap.room.id, call_id: preview.id,
+                    message_seq: seq, message: seq ? '已回复并加入' : '已加入，本机未发送回复',
+                  });
                   setPreview(null);
                   setDrawerOpen(false);
                   setSelectedAgentId(null);
-                  if (draft) store.updateRoomDraft(snap.room.id, { text: draft });
+                  if (draft) store.updateRoomDraft(snap.room.id, old => ({
+                    ...old, text: old.text && old.text !== draft ? old.text + '\n' + draft : draft,
+                  }));
+                  if (elsewhere) store.showToast('info', draft
+                    ? '已在其他设备加入，本机草稿已保留在输入框' : '已在其他设备加入群聊');
                   void store.openRoom(snap.room.id, snap);
                   reloadRooms();
                 }} />
@@ -598,10 +654,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     setSection('projects');
                   }}
                   onInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
-                  onOpenCallModal={() => {
-                    setCallModal({ staged: null });
-                    void store.refreshLocalSessions();
-                  }}
+                  onInviteWithQuestion={() => setOfferDraft({ room: activeSnapshot.room })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onNewTopic={() => setRoomModal('new-topic')}
                   onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
@@ -1012,8 +1065,52 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     <>
       {screen}
       <Suspense fallback={null}>
+        {!suspended && review.pending?.review.action === 'invite' && (
+          <InviteWithQuestionDialog key={review.pending.stage_id} userId={currentUser.user_id}
+            draft={{
+              room: review.pending.review.room, source: review.pending.review.source ?? undefined,
+              to: review.pending.review.to, question: review.pending.review.question ?? undefined, stageId: review.pending.stage_id,
+            }}
+            recent={store.snapshots[review.pending.review.room.id]
+              ? recentTeammates(store.rooms, store.snapshots, store.snapshots[review.pending.review.room.id], currentUser.user_id) : []}
+            onSent={invite => {
+              if (!review.pending) return;
+              review.settle(review.pending.stage_id, {
+                status: 'sent', room_id: invite.room_id, call_id: invite.id, state: invite.state, message: '已邀请到原群',
+              });
+              void store.invitations.refresh();
+              void store.openRoom(invite.room_id);
+              store.showToast('success', '已发出邀请');
+            }}
+            onNew={seed => {
+              if (!review.pending) return;
+              review.settle(review.pending.stage_id, { status: 'redirected', message: '改为另开小群，未发出原群邀请' });
+              setCallModal({ staged: null, seed });
+            }}
+            onClose={() => review.pending && review.settle(review.pending.stage_id, { status: 'cancelled', message: '已取消邀请' })} />
+        )}
+        {!suspended && review.pending?.review.action === 'continue' && (
+          <ContinueDiscussionDialog key={review.pending.stage_id} stageId={review.pending.stage_id}
+            userId={currentUser.user_id} review={review.pending.review}
+            onClose={() => review.pending && review.settle(review.pending.stage_id, {
+              status: 'cancelled', message: '已取消续聊',
+            })}
+            onSent={(snapshot, seq) => {
+              if (!review.pending) return;
+              review.settle(review.pending.stage_id, {
+                status: 'sent', room_id: snapshot.room.id, message_seq: seq, message: '已发到原群',
+              });
+              setPreview(null);
+              setDrawerOpen(false);
+              setSelectedAgentId(null);
+              void store.openRoom(snapshot.room.id, snapshot);
+              store.showToast('success', '已发到原群');
+            }} />
+        )}
+
         {callModal && (
           <CallDispatchCard
+            key={callModal.staged?.stage_id ?? 'manual'} contacts={contacts}
             owner={currentUser?.display_name ?? ''}
             suspended={suspended}
             seed={callModal.seed}
@@ -1021,7 +1118,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             localSessions={store.localSessions}
             defaultAttachMode={store.defaultAttachMode}
             onSent={(created) => {
-              setCallModal(null);
+              closeCall();
               setDrawerOpen(false);
               setSelectedAgentId(null);
               setSection('chats');
@@ -1029,9 +1126,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               void store.invitations.refresh();
               setPreview(null);
               void store.openRoom(created.room.room.id, created.room);
-              store.showToast('success', `已呼叫 · ${created.room.room.title}`);
+              if (created.agent_warning) store.showToast('info', '邀请已发出。' + created.agent_warning);
+              else store.showToast('success', `已发出邀请 · ${created.room.room.title}`);
             }}
-            onClose={() => setCallModal(null)}
+            onClose={closeCall}
           />
         )}
 

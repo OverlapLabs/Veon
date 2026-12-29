@@ -84,6 +84,48 @@ test('history search finds folded older messages, with keyboard navigation, pagi
   assert.deepEqual((await env.api('zhou','/rooms/' + room.id)).messages, []);
 });
 
+test('a copied message citation opens exactly the original without exposing it to a nonmember', async t => {
+  const { login, api, snapshot } = await workspace(t);
+  const lin = await login('lin');
+  const input = page => page.getByLabel('群聊消息', { exact: true });
+  await input(lin).fill('旧版只认 null。');
+  await input(lin).press('Enter');
+  const row = lin.getByRole('article').filter({ hasText: '旧版只认 null。' });
+  await row.waitFor();
+  const message = (await snapshot()).messages.at(-1);
+  await lin.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async value => { window.citation = value; } },
+  }));
+  await row.hover();
+  await row.getByRole('button', { name: /更多操作/ }).click();
+  await button(row, '复制消息链接').click();
+  await row.getByText('已复制，粘贴到搜索').waitFor();
+  const uri = await lin.evaluate(() => window.citation);
+  assert.equal(uri, `veon://rooms/${message.room_id}/messages/${message.seq}`);
+
+  const own = await api('chen', '/rooms', { title: '私人计划' });
+  const chen = await login('chen', own.room);
+  await chen.getByLabel('搜索群聊').fill(uri);
+  await chen.getByText(/当前账号无法查看此群/).waitFor();
+  assert.equal(await chen.getByText(message.content).count(), 0);
+  const other = await api('zhou','/rooms',{ title:'保留我的草稿' });
+  const zhou = await login('zhou', other.room);
+  await input(zhou).fill('未发的草稿');
+  const query = zhou.getByLabel('搜索群聊');
+  await query.fill(uri + '?token=123');
+  await zhou.getByText(/消息链接无效/).waitFor();
+  await query.fill(uri + '9');
+  await query.press('Enter');
+  await zhou.getByText(/原消息已变化/).waitFor();
+  await query.fill(uri);
+  await zhou.getByText('查看原文').click();
+  await zhou.getByRole('log').getByText(message.content, { exact:true }).waitFor();
+  await button(zhou, '清空搜索').click();
+  await zhou.locator('#room-item-' + other.room.id).click();
+  assert.equal(await input(zhou).inputValue(), '未发的草稿');
+  assert.equal((await snapshot()).messages.length, 1);
+});
+
 test('an outdated conclusion cannot be copied as a current agreement', async (t) => {
   const {login, path, api, snapshot} = await workspace(t);
   const draft = await api('lin', path + '/decisions/draft', {

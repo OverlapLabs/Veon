@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::error::BridgeError;
+use crate::private_file;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpClientRegistrationStatus {
@@ -159,7 +160,7 @@ fn register_claude_json(path: &Path, daemon_command: &str) -> Result<(), BridgeE
     );
     let formatted = serde_json::to_string_pretty(&root)
         .map_err(|e| BridgeError::Internal(format!("serialize ~/.claude.json failed: {e}")))?;
-    atomic_write(path, &formatted)
+    Ok(private_file::replace(path, &formatted)?)
 }
 
 fn is_codex_registered(path: &Path) -> bool {
@@ -182,9 +183,12 @@ fn register_codex_toml(path: &Path, daemon_command: &str) -> Result<(), BridgeEr
     };
 
     let escaped = daemon_command.replace('\\', "\\\\").replace('"', "\\\"");
-    let section = format!("[mcp_servers.veon]\ncommand = \"{escaped}\"\nargs = [\"mcp\"]\n");
+    // Allow 120 s for review, up to 25 s for an in-flight write and time for lookup.
+    let section = format!(
+        "[mcp_servers.veon]\ncommand = \"{escaped}\"\nargs = [\"mcp\"]\ntool_timeout_sec = 180\n"
+    );
     let updated = replace_or_append_toml_section(&existing, "[mcp_servers.veon]", &section);
-    atomic_write(path, &updated)
+    Ok(private_file::replace(path, &updated)?)
 }
 
 fn replace_or_append_toml_section(content: &str, header: &str, replacement: &str) -> String {
@@ -221,18 +225,10 @@ fn replace_or_append_toml_section(content: &str, header: &str, replacement: &str
 }
 
 fn backup_file(path: &Path, raw: &str) -> Result<(), BridgeError> {
-    let bak = path.with_extension("veon.bak");
-    if !bak.exists() {
-        fs::write(bak, raw)?;
-    }
-    Ok(())
-}
-
-fn atomic_write(path: &Path, content: &str) -> Result<(), BridgeError> {
-    let tmp = path.with_extension("veon.tmp");
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    Ok(private_file::backup_once(
+        &path.with_extension("veon.bak"),
+        raw,
+    )?)
 }
 
 #[cfg(test)]
@@ -257,7 +253,26 @@ mod tests {
         register_mcp_client(home, "codex", "/opt/veon-daemon")?;
         let toml = fs::read_to_string(home.join(".codex").join("config.toml"))?;
         assert_eq!(toml.matches("[mcp_servers.veon]").count(), 1);
+        assert_eq!(toml.matches("tool_timeout_sec = 180").count(), 1);
         assert!(toml.contains("/opt/veon-daemon"));
+        Ok(())
+    }
+
+    #[test]
+    fn upgrades_only_the_veon_registration_for_desktop_review() -> Result<(), BridgeError> {
+        let dir = tempdir()?;
+        let path = dir.path().join("config.toml");
+        let other_server = "[mcp_servers.other]\ncommand = \"other\"\ntool_timeout_sec = 30\n";
+        fs::write(
+            &path,
+            format!(
+                "[mcp_servers.veon]\ncommand = \"veon-daemon\"\nargs = [\"mcp\"]\n{other_server}"
+            ),
+        )?;
+        register_codex_toml(&path, "/opt/veon-daemon")?;
+        let upgraded = fs::read_to_string(path)?;
+        assert!(upgraded.contains("tool_timeout_sec = 180"));
+        assert!(upgraded.ends_with(other_server));
         Ok(())
     }
 }

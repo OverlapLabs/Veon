@@ -129,14 +129,19 @@ impl InvitationRepository for PgRoomRepository {
         row.as_ref().map(decode).transpose()
     }
 
-    async fn list_recent_calls(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError> {
+    async fn list_recent_calls(
+        &self,
+        user: UserId,
+        room: Option<RoomId>,
+    ) -> Result<Vec<RoomInvitation>, ServerError> {
         let rows = sqlx::query(
             "SELECT * FROM room_invitations
-             WHERE sender_id=$1 OR recipient_id=$1
+             WHERE (sender_id=$1 OR recipient_id=$1) AND ($2::uuid IS NULL OR room_id=$2)
              ORDER BY updated_at DESC, id DESC
              LIMIT 30",
         )
         .bind(user.as_uuid())
+        .bind(room.map(RoomId::as_uuid))
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(decode).collect()
@@ -152,7 +157,7 @@ impl InvitationRepository for PgRoomRepository {
             "UPDATE room_invitations
              SET state=$2,
                  decline_note=COALESCE($3, decline_note),
-                 updated_at=NOW()
+                 updated_at=CASE WHEN $2='waiting' THEN updated_at ELSE NOW() END
              WHERE id=$1
              RETURNING *",
         )
@@ -173,7 +178,7 @@ impl InvitationRepository for PgRoomRepository {
         let ts: Option<DateTime<Utc>> = sqlx::query_scalar(
             "SELECT MAX(updated_at) FROM room_invitations
              WHERE sender_id=$1 AND recipient_id=$2
-               AND opening_brief IS NOT NULL AND state IN ('declined', 'waiting')
+               AND opening_brief IS NOT NULL AND state='declined'
                AND updated_at >= $3",
         )
         .bind(sender.as_uuid())

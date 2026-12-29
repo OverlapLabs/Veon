@@ -1,18 +1,19 @@
+mod binding;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde_json::json;
 use tauri::State;
 use veon_bridge::{
-    DiscoveryConfig, IpcStageCallResponse, LocalParticipantBinding, McpClientRegistrationStatus,
-    SessionMatchInput, SessionMatchResult, discover_all_sessions, inspect_mcp_registrations,
-    match_sessions_for_call, register_mcp_client, resolve_veon_daemon_command,
-    scrub_publish_context_request,
+    DiscoveryConfig, IpcStageCallResponse, McpClientRegistrationStatus, SessionMatchInput,
+    SessionMatchResult, discover_all_sessions, inspect_mcp_registrations, match_sessions_for_call,
+    register_mcp_client, resolve_veon_daemon_command, scrub_publish_context_request,
 };
 use veon_protocol::{
-    AdapterCapabilityMode, AnswerCallRequest, CallOpeningBrief, CallOutcomeResponse,
-    CreateCallRequest, CreateCallResponse, DeclineCallRequest, DirectoryPeopleResponse,
-    ParticipantKind, RoomInvitation, RoomInvitationId, RoomSnapshotPayload, UserId,
+    AnswerCallRequest, CallOpeningBrief, CallOutcomeResponse, CreateCallRequest,
+    DeclineCallRequest, DirectoryPeopleResponse, RoomInvitation, RoomInvitationId,
+    RoomSnapshotPayload, UserId, ipc::DesktopDispatch,
 };
 
 use crate::http_proxy::{get_json, post_json};
@@ -39,12 +40,9 @@ pub async fn create_call(
     state: State<'_, DesktopState>,
     mut request: CreateCallRequest,
     workspace_root: Option<String>,
-) -> Result<CreateCallResponse, String> {
+    stage_id: Option<String>,
+) -> Result<DesktopDispatch, String> {
     let base = state.account_key().await?;
-    let device_id = state
-        .local_state
-        .get_or_create_device_id()
-        .map_err(|e| e.to_string())?;
     let ws_path = workspace_root
         .as_deref()
         .map(str::trim)
@@ -61,46 +59,29 @@ pub async fn create_call(
         return Err("开场内容包含敏感信息，请脱敏后再发".into());
     }
     if let Some(ref mut agent) = request.sender_agent {
-        agent.device_id = Some(device_id);
-        if agent.capability_mode.is_none() {
-            agent.capability_mode = Some(AdapterCapabilityMode::Active);
-        }
+        binding::prepare(&state, agent, ws_path.as_deref()).await?;
     }
     if let Some(ref mut ctx) = request.sender_context {
         let _ = scrub_publish_context_request(ctx, ws_path.as_deref());
     }
 
-    let created: CreateCallResponse = post_json(&state, "/api/v1/calls", &request).await?;
-    if let (Some(ws), Some(agent_req)) = (ws_path, request.sender_agent.as_ref())
-        && let Some(adapter_kind) = agent_req.adapter_kind
-        && let Some(agent_summary) =
-            created.room.participants.iter().rev().find(|p| {
-                p.kind == ParticipantKind::Agent && p.owner_user_id == created.call.sender_id
-            })
-    {
-        if let Some(adapter) = state.registry.get(adapter_kind)
-            && let Ok(client) = state.active_client().await
-        {
-            client
-                .register_binding(LocalParticipantBinding {
-                    room_id: created.room.room.id,
-                    participant_id: agent_summary.id,
-                    workspace_root: ws.clone(),
-                    adapter,
-                })
-                .await;
-            let _ = client.subscribe_room(created.room.room.id, None).await;
-        }
-        for invite in &created.invitations {
-            let _ = state.local_state.record_collab_session(
-                &base,
-                invite.recipient_id,
-                &ws,
-                adapter_kind,
-            );
-        }
+    let created =
+        crate::http_proxy::post_dispatch(&state, &request, stage_id.as_deref(), &base).await?;
+    if state.account_key().await.as_deref() != Ok(base.as_str()) {
+        return Err("账号已变化，请在原账号中查看邀请结果".into());
     }
-    Ok(created)
+    let agent_warning = if let (Some(ws), Some(agent)) = (ws_path, request.sender_agent.as_ref()) {
+        let peers = created.invitations.iter().map(|i| i.recipient_id).collect();
+        binding::bind(&state, &base, agent, &ws, &created.room, peers)
+            .await
+            .err()
+    } else {
+        None
+    };
+    Ok(DesktopDispatch {
+        created,
+        agent_warning,
+    })
 }
 
 #[tauri::command]
@@ -112,10 +93,6 @@ pub async fn answer_call(
     sender_id: Option<UserId>,
 ) -> Result<RoomSnapshotPayload, String> {
     let base = state.account_key().await?;
-    let device_id = state
-        .local_state
-        .get_or_create_device_id()
-        .map_err(|e| e.to_string())?;
     let ws_path = workspace_root
         .as_deref()
         .map(str::trim)
@@ -124,10 +101,7 @@ pub async fn answer_call(
     let wants_opening_reply = request.auto_opening_reply;
 
     if let Some(ref mut agent) = request.attach_agent {
-        agent.device_id = Some(device_id);
-        if agent.capability_mode.is_none() {
-            agent.capability_mode = Some(AdapterCapabilityMode::Active);
-        }
+        binding::prepare(&state, agent, ws_path.as_deref()).await?;
         // Defer opening turn until local BridgeClient binding and room subscription are registered.
         request.auto_opening_reply = false;
     }
@@ -135,48 +109,39 @@ pub async fn answer_call(
         let _ = scrub_publish_context_request(ctx, ws_path.as_deref());
     }
 
-    let snapshot: RoomSnapshotPayload = post_json(
+    let snapshot: RoomSnapshotPayload = crate::http_proxy::post_for_account(
         &state,
+        &base,
         &format!("/api/v1/invitations/{id}/answer"),
         &request,
     )
     .await?;
-
-    if let (Some(ws), Some(agent_req)) = (ws_path, request.attach_agent.as_ref())
-        && let Some(adapter_kind) = agent_req.adapter_kind
-        && let Some(agent_summary) = snapshot.participants.iter().rev().find(|p| {
-            p.kind == ParticipantKind::Agent
-                && p.device_id == Some(device_id)
-                && p.adapter_kind == Some(adapter_kind)
-        })
-    {
-        if let Some(adapter) = state.registry.get(adapter_kind)
-            && let Ok(client) = state.active_client().await
-        {
-            client
-                .register_binding(LocalParticipantBinding {
-                    room_id: snapshot.room.id,
-                    participant_id: agent_summary.id,
-                    workspace_root: ws.clone(),
-                    adapter,
-                })
-                .await;
-            let _ = client.subscribe_room(snapshot.room.id, None).await;
-        }
-        if let Some(peer) = sender_id {
-            let _ = state
-                .local_state
-                .record_collab_session(&base, peer, &ws, adapter_kind);
-        }
+    if state.account_key().await.as_deref() != Ok(base.as_str()) {
+        return Err("账号已变化，请在原账号中查看加入结果".into());
+    }
+    if let (Some(ws), Some(agent)) = (ws_path, request.attach_agent.as_ref()) {
+        let participant_id = binding::bind(
+            &state,
+            &base,
+            agent,
+            &ws,
+            &snapshot,
+            sender_id.into_iter().collect(),
+        )
+        .await
+        .map_err(|e| format!("已加入群聊，{e}"))?;
         if wants_opening_reply {
-            let _: serde_json::Value = post_json(
+            let _: () = crate::http_proxy::post_for_account(
                 &state,
+                &base,
                 &format!("/api/v1/rooms/{}/opening-reply", snapshot.room.id),
-                &json!({ "participant_id": agent_summary.id }),
+                &json!({ "participant_id": participant_id }),
             )
             .await
-            .unwrap_or(serde_json::Value::Null);
-            return get_json(&state, &format!("/api/v1/rooms/{}", snapshot.room.id)).await;
+            .map_err(|e| format!("已加入群聊，未能确认首答是否启动，请查看群内状态（{e}）"))?;
+            return get_json(&state, &format!("/api/v1/rooms/{}", snapshot.room.id))
+                .await
+                .map_err(|_| "已加入群聊并请求首答，请在群内刷新查看".to_owned());
         }
     }
     Ok(snapshot)
@@ -199,13 +164,9 @@ pub async fn decline_call(
 #[tauri::command]
 pub async fn get_call_outcome(
     state: State<'_, DesktopState>,
-    call_id: Option<RoomInvitationId>,
+    call_id: RoomInvitationId,
 ) -> Result<CallOutcomeResponse, String> {
-    let path = match call_id {
-        Some(id) => format!("/api/v1/calls/{id}/outcome"),
-        None => "/api/v1/calls/latest/outcome".to_owned(),
-    };
-    get_json(&state, &path).await
+    get_json(&state, &format!("/api/v1/calls/{call_id}/outcome")).await
 }
 
 #[tauri::command]
@@ -269,8 +230,8 @@ pub async fn resolve_staged_call(
     stage_id: String,
     response: IpcStageCallResponse,
 ) -> Result<(), String> {
-    if let Some(tx) = state.pending_staged_calls.lock().await.remove(&stage_id) {
-        let _ = tx.send(response);
+    if let Some(approval) = state.pending_staged_calls.lock().await.remove(&stage_id) {
+        approval.finish(response);
     }
     Ok(())
 }

@@ -1,5 +1,6 @@
 import { Bot, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { newCreationId } from '../utils/writeRecovery';
 import { veonClient } from '../api/veonClient';
 import type { AdapterKind, DiscoveredSession } from '../types/protocol';
 import { adapterLabel } from '../utils/adapterLabel';
@@ -68,7 +69,7 @@ export function PrivateReplyEditor(props: Props) {
 
   async function run() {
     if (!selected || busy || pending.current) return;
-    const id = crypto.randomUUID();
+    const id = newCreationId();
     pending.current = id;
     setRunning(true);
     setError('');

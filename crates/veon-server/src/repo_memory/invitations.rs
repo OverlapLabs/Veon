@@ -89,13 +89,20 @@ impl InvitationRepository for InMemoryRoomRepository {
             .cloned())
     }
 
-    async fn list_recent_calls(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError> {
+    async fn list_recent_calls(
+        &self,
+        user: UserId,
+        room: Option<RoomId>,
+    ) -> Result<Vec<RoomInvitation>, ServerError> {
         let mut calls: Vec<_> = self
             .invitations
             .read()
             .await
             .iter()
-            .filter(|i| i.sender_id == user || i.recipient_id == user)
+            .filter(|i| {
+                room.is_none_or(|id| id == i.room_id)
+                    && (i.sender_id == user || i.recipient_id == user)
+            })
             .cloned()
             .collect();
         calls.sort_by(|a, b| {
@@ -121,7 +128,10 @@ impl InvitationRepository for InMemoryRoomRepository {
         if decline_note.is_some() {
             item.decline_note = decline_note;
         }
-        item.updated_at = Some(Utc::now());
+        // Snoozing must not reorder calls for the sender or disclose when the recipient opened one.
+        if state != CallState::Waiting {
+            item.updated_at = Some(Utc::now());
+        }
         Ok(Some(item.clone()))
     }
 
@@ -140,7 +150,7 @@ impl InvitationRepository for InMemoryRoomRepository {
                 i.sender_id == sender
                     && i.recipient_id == recipient
                     && i.opening_brief.is_some()
-                    && matches!(i.state, CallState::Declined | CallState::Waiting)
+                    && i.state == CallState::Declined
             })
             .filter_map(|i| i.updated_at)
             .filter(|ts| *ts >= since)

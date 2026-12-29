@@ -1,5 +1,7 @@
 import { Bot, Clock3, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { reviewedReceipt } from '../utils/reviewedReceipt';
+import { uncertainWrite } from '../utils/writeRecovery';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { RoomInvitation, RoomSnapshotPayload } from '../types/protocol';
 import { invitationDraftKey, loadInvitationDraft, saveInvitationDraft } from '../utils/invitationDraft';
@@ -14,8 +16,9 @@ interface Props {
   server: string;
   owner: string;
   available: boolean;
-  onClose: () => void;
-  onJoined: (snapshot: RoomSnapshotPayload, draft: string) => void;
+  proposal?: { id: string; content: string };
+  onClose: (reason: 'cancelled' | 'waiting' | 'declined' | 'unavailable') => void;
+  onJoined: (snapshot: RoomSnapshotPayload, draft: string, seq?: number, elsewhere?: boolean) => void;
   onRefresh: () => void;
 }
 
@@ -36,9 +39,11 @@ function savedCheck(key: string): PrivateDraft | null {
   return null;
 }
 
-export function InvitationPreview({ invite, server, owner, available, onClose, onJoined, onRefresh }: Props) {
+export function InvitationPreview({ invite, server, owner, available, proposal, onClose, onJoined, onRefresh }: Props) {
   const key = invitationDraftKey(server, invite);
-  const [draft, setDraft] = useState(() => loadInvitationDraft(key));
+  const [original] = useState(() => loadInvitationDraft(key));
+  const [draft, setDraft] = useState(original || proposal?.content || '');
+  const [suggestion, setSuggestion] = useState(original && original !== proposal?.content ? proposal?.content : undefined);
   const [privateDraft, setPrivateDraft] = useState(() => savedCheck(key));
   const [checking, setChecking] = useState(!!privateDraft && isTauriRuntime());
   const [unsaved, setUnsaved] = useState(false);
@@ -46,6 +51,7 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState<Action | null>(null);
   const [joined, setJoined] = useState(false);
+  const [external, setExternal] = useState<RoomSnapshotPayload | 'ended' | 'retry' | null>(null);
   const [error, setError] = useState('');
   const alive = useRef(false);
   const sending = useRef(false);
@@ -57,12 +63,38 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
     return () => { alive.current = false; };
   }, []);
 
+  // Another device may have accepted the invitation while this editor was open.
+  // Recheck membership without sending anything or overriding our own in-flight reply.
   useEffect(() => {
-    if (!available && !busy && !joined) {
+    if (available || busy || joined || external) return;
+    let active = true;
+    void veonClient.getRoomSnapshot(invite.room_id, { omitAttachmentData: true })
+      .then(snapshot => {
+        const member = snapshot.room.id === invite.room_id && snapshot.participants.some(p =>
+          p.kind === 'human' && p.owner_user_id === invite.recipient_id && p.status !== 'detached');
+        if (active) setExternal(member ? snapshot : 'ended');
+      })
+      .catch(cause => { if (active) setExternal(uncertainWrite(cause) ? 'retry' : 'ended'); });
+    return () => { active = false; };
+  }, [available, busy, joined, external, invite.room_id, invite.recipient_id]);
+
+  function enterExisting(snapshot: RoomSnapshotPayload) {
+    const same = draft && reviewedReceipt(snapshot, invite.room_id, invite.id, invite.recipient_id,
+      { content: draft, reply_to_seq: invite.source_seq });
+    clearDrafts();
+    onJoined(snapshot, same ? '' : draft, undefined, true);
+  }
+
+  useEffect(() => {
+    if (external === 'ended') {
       clearDrafts();
-      onClose();
+      onClose('unavailable');
+    } else if (external && external !== 'retry' && !privateDraft) {
+      // A remote join alone should not move this window away from its previous conversation.
+      if (!draft && !proposal) onClose('unavailable');
+      else enterExisting(external);
     }
-  }, [available, busy, joined, onClose, key, invite.expires_at]);
+  }, [external, privateDraft, draft, proposal, onClose, onJoined]);
 
   function clearDrafts() {
     saveInvitationDraft(key, invite.expires_at, '');
@@ -86,7 +118,7 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
     let result: RoomSnapshotPayload;
     try {
       result = action === 'reply'
-        ? await veonClient.replyToInvitation(invite.id, { audience: range.audience, content, adapter_kind: check?.adapter })
+        ? await veonClient.replyToInvitation(invite.id, { audience: range.audience, content, adapter_kind: check?.adapter }, proposal?.id)
         : invite.opening_brief
           ? await veonClient.answerCall(invite.id, { auto_opening_reply: false })
           : await veonClient.acceptInvitation(invite.id);
@@ -106,10 +138,16 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
       result = snapshot;
     }
     if (result.room.id !== invite.room_id) throw new Error('无法核对群聊，请刷新后重试');
-    const delivered = result.messages.find(m => m.id === invite.id);
-    const remaining = action === 'join' || check || (delivered && delivered.content !== content) ? draft : '';
+    const delivered = action === 'reply' && reviewedReceipt(result, invite.room_id, invite.id, invite.recipient_id, {
+      content, reply_to_seq: invite.source_seq, adapter_kind: check?.adapter,
+    });
+    if (action === 'reply' && !delivered) {
+      setExternal(result);
+      return;
+    }
+    const remaining = !delivered || check ? draft : '';
     clearDrafts();
-    if (alive.current) onJoined(result, remaining);
+    if (alive.current) onJoined(result, remaining, delivered ? delivered.seq : undefined);
   }
 
   async function act(action: Action, check?: PrivateDraft) {
@@ -119,8 +157,12 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
     setError('');
     try {
       if (action === 'later') {
+        if (proposal && !saveInvitationDraft(key, invite.expires_at, draft)) {
+          setUnsaved(true);
+          return;
+        }
         await veonClient.snoozeInvitation(invite.id);
-        if (alive.current) onClose();
+        if (alive.current) onClose('waiting');
         return;
       }
       const text = action === 'decline' ? note.trim() : action === 'reply' ? (check?.text ?? draft).trim() : '';
@@ -139,7 +181,7 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
         if (invite.opening_brief) await veonClient.declineCall(invite.id, { note: text || undefined });
         else await veonClient.dismissInvitation(invite.id);
         clearDrafts();
-        if (alive.current) onClose();
+        if (alive.current) onClose('declined');
       } else {
         await deliver(action, text, check);
       }
@@ -154,7 +196,33 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
     }
   }
 
-  const disabled = !!busy || !range.audience;
+  if (external === 'retry') return (
+    <section className="invitation-preview" aria-label="邀请预览">
+      <header className="invitation-preview-head"><h2>{invite.room_title}</h2></header>
+      <div className="invitation-content">
+        <p role="alert">暂时无法确认入群状态。请检查网络，核对前可先复制草稿。</p>
+        {draft && <textarea className="textarea" rows={4} aria-label="本人回复草稿" value={draft} readOnly />}
+        {privateDraft && <textarea className="textarea" rows={4} aria-label="未发送的 Agent 草稿" value={privateDraft.text} readOnly />}
+        <div className="reply-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => onClose('unavailable')}>收起邀请</button>
+          <button type="button" className="btn btn-primary" onClick={() => setExternal(null)}>重新核对入群状态</button>
+        </div>
+      </div>
+    </section>
+  );
+  if (external && external !== 'ended' && privateDraft) return (
+    <section className="invitation-preview" aria-label="邀请预览">
+      <header className="invitation-preview-head"><h2>{invite.room_title}</h2></header>
+      <div className="invitation-content">
+        <p role="status">已在其他设备加入。下方 Agent 草稿仅你可见，可先复制，进入群聊后将清除。</p>
+        <textarea className="textarea" rows={6} aria-label="未发送的 Agent 草稿" value={privateDraft.text} readOnly />
+        <div className="reply-actions">
+          <button type="button" className="btn btn-primary" onClick={() => enterExisting(external)}>进入群聊</button>
+        </div>
+      </div>
+    </section>
+  );
+  const disabled = !!busy || !range.audience || (!available && !joined);
   return (
     <section className="invitation-preview" aria-label="邀请预览">
       <header className="invitation-preview-head" data-tauri-drag-region>
@@ -163,7 +231,7 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
         </span></div>
         {!joined && <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy || unsaved}
           onClick={() => void act('later')}><Clock3 size={15} />稍后</button>}
-        <button type="button" aria-label="收起邀请" title="收起邀请" className="icon-btn" disabled={!!busy} onClick={onClose}>
+        <button type="button" aria-label="收起邀请" title="收起邀请" className="icon-btn" disabled={!!busy} onClick={() => onClose('cancelled')}>
           <X size={17} />
         </button>
       </header>
@@ -200,6 +268,14 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
                 <Bot size={15} />{privateDraft ? '查看 Agent 草稿' : '让我的 Agent 查一下'}
               </button>
             )}
+            {proposal && (suggestion ? <details className="reply-suggestion" open>
+              <summary>原会话建议 · 已保留你的草稿</summary>
+              <p>{suggestion}</p>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={!!busy || draft.length + suggestion.length + 1 > 8000}
+                onClick={() => { edit([draft, suggestion].filter(Boolean).join('\n')); setSuggestion(undefined); }}>
+                追加到草稿
+              </button>
+            </details> : <span className="call-muted">原会话拟稿 · 核对后以本人身份发出</span>)}
             <textarea autoFocus aria-label="邀请回复" placeholder="写下你的回复…" rows={4} value={draft} maxLength={8000}
               disabled={!!busy} onChange={e => edit(e.target.value)}
               onKeyDown={e => {

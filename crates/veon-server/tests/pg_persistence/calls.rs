@@ -68,6 +68,17 @@ async fn setup(server: &ManagedServer) -> Result<(Value, CreateCallResponse)> {
 
 async fn finish(server: &ManagedServer, req: &Value, created: &CreateCallResponse) -> Result<()> {
     let path = |index: usize| format!("/api/v1/invitations/{}", created.invitations[index].id);
+    let pending = get(server, "/api/v1/invitations", LIN).await?;
+    let latest = get(server, "/api/v1/calls/latest/outcome", LIN).await?;
+    let waiting: Value = server
+        .post_json(&format!("{}/later", path(0)), ZHOU, &json!({}))
+        .await?;
+    assert_eq!(waiting["state"], "waiting");
+    assert_eq!(get(server, "/api/v1/invitations", LIN).await?, pending);
+    assert_eq!(
+        get(server, "/api/v1/calls/latest/outcome", LIN).await?,
+        latest
+    );
     let preview = get(server, &format!("{}/audience", path(1)), CHEN).await?;
     assert_eq!(preview["people"].as_array().map(Vec::len), Some(3));
     assert_eq!(preview["agents"].as_array().map(Vec::len), Some(1));
@@ -86,7 +97,16 @@ async fn finish(server: &ManagedServer, req: &Value, created: &CreateCallRespons
     let joined: RoomSnapshotPayload = server.post_json(&reply, CHEN, &request).await?;
     assert_eq!(joined.messages.len(), 3);
     assert_eq!(joined.messages[2].reply_to_seq, Some(1));
+    let receipt = format!(
+        "{CALLS}/creations/{}",
+        req["creation_id"].as_str().context("missing key")?
+    );
+    for other in [ZHOU, CHEN] {
+        assert_eq!(get(server, &receipt, other).await?, Value::Null);
+    }
+    let recovered: CreateCallResponse = serde_json::from_value(get(server, &receipt, LIN).await?)?;
     let retried: CreateCallResponse = server.post_json(CALLS, LIN, req).await?;
+    assert_eq!(recovered, retried);
     assert_eq!(retried.room.room.id, created.room.room.id);
     assert_eq!(retried.invitations[0].state, CallState::Declined);
     assert_eq!(retried.invitations[1].state, CallState::Joined);
@@ -100,6 +120,31 @@ async fn finish(server: &ManagedServer, req: &Value, created: &CreateCallRespons
             .is_err()
     );
     assert_eq!(get(server, "/api/v1/invitations", ZHOU).await?, json!([]));
+    let outcome_path = format!("/api/v1/rooms/{}/outcome", created.room.room.id);
+    assert!(get(server, &outcome_path, ZHOU).await.is_err());
+    let results = get(server, &outcome_path, LIN).await?;
+    assert_eq!(results["replies"][0]["author"], "Chen");
+    assert_eq!(results["replies"][0]["content"], "Only null");
+    assert_eq!(results["replies"][0]["reply_to_seq"], 1);
+    let source = format!("/api/v1/rooms/{}/messages/3/source", created.room.room.id);
+    assert!(get(server, &source, ZHOU).await.is_err());
+    assert_eq!(
+        get(server, &source, LIN).await?["message"],
+        results["replies"][0]
+    );
+    assert_eq!(results["latest_decision"], Value::Null);
+    assert_eq!(results["invitations"].as_array().map(Vec::len), Some(2));
+    for state in ["declined", "joined"] {
+        assert!(
+            results["invitations"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|r| r["state"] == state))
+        );
+    }
+    let member = get(server, &outcome_path, CHEN).await?;
+    assert_eq!(member["invitations"].as_array().map(Vec::len), Some(1));
+    assert_eq!(member["invitations"][0]["state"], "joined");
+    assert!(!member.to_string().contains("local_session_ref"));
     invite_to_quote(server, created).await
 }
 
@@ -142,6 +187,11 @@ async fn invite_to_quote(server: &ManagedServer, created: &CreateCallResponse) -
     let retried: Value = server.post_json(&path, CHEN, &draft).await?;
     assert_eq!(retried["id"], sent["id"]);
     assert_eq!(retried["state"], "ringing");
+    let result = get(server, &format!("/api/v1/rooms/{room}/outcome"), CHEN).await?;
+    assert!(result["invitations"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|i| i["id"] == sent["id"] && i["state"] == "ringing")
+    }));
     draft["audience"] = get(server, &roster, LIN).await?;
     assert!(server.post_json::<Value>(&path, LIN, &draft).await.is_err());
     draft["question"] = json!("Unreviewed edit");

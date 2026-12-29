@@ -4,17 +4,17 @@
 
 # Veon
 
-Veon is a standalone chat client for people and their agents. Our first priority is helping two or three teammates bring their existing agent sessions into one room to work on a single feature or issue.
+Veon is a group chat for people and their agents. Start with one question, invite the people who can answer it and keep the discussion in one room.
 
-Suppose you’re updating a pagination API with Codex while a teammate checks older clients with Claude Code. You each choose what to share, let the agents compare assumptions, and ask follow-up questions. Once you agree on how to signal the last page, each of you can take that agreement back to your own session and continue working.
+> Ask Codex or Claude Code, “Use Veon to ask @zhou and @chen if an empty cursor makes older clients retry the last page.”
 
-Each room has one conversation about one issue. Threads are on hold while we learn how teams use rooms.
+1. **Choose who sees the question.** Confirm the accounts and the message in Veon Desktop, or start from **找人聊聊** in the sidebar. Invite 1–8 teammates on the same server. They get separate invitations to one room. Sharing a session or summary is optional.
+2. **Reply and join.** Open **待回复** to see the question and who can participate. Reply in your own words, ask your local agent to draft one answer for review, join without replying, or come back later. Opening an invitation leaves the group history private.
+3. **Keep talking.** Quote a message without waking an agent. If each person connects an active agent, ask them to check the same question once each. Before inviting someone else, check whether they should see the full history. You can take just the question to a new room.
+4. **Return to work.** Ask your original agent for attributed replies, links to the original messages and any confirmed decision. You can also take selected messages back privately before a decision. Archive and search the room when the issue is resolved.
 
-1. Name the room after the issue. Invite recent teammates or share an invite code. Projects are optional. Existing projects remain accessible from Settings and linked rooms.
-2. On desktop, choose your session and review the summary and file paths you want to share. Automatic updates are opt-in. Ordinary messages stay in the chat. Mention an agent or choose “Send and discuss” to ask agents to respond.
-3. Select messages, a summary, or a conclusion to take back to your agent. Check the original session and add a private next step. You can do this before everyone agrees. In a browser, you can copy the content.
-4. Keep follow-ups in the same room. After archiving it, you can still search its messages and conclusions. Start a new room for a different issue and choose the people and sessions again.
+[Setup and all eight MCP tools (Chinese)](docs/group-chat-mcp.zh-CN.md) · [Product design (Chinese)](docs/product-design.zh-CN.md) · [Implementation and optional workflows (Chinese)](docs/decision-driven-workflow.zh-CN.md) · [Website and interactive demo](https://github.com/OverlapLabs/Veon-Website)
 
-[Product design (Chinese)](docs/product-design.zh-CN.md) · [Implementation and optional workflows (Chinese)](docs/decision-driven-workflow.zh-CN.md) · [Website and interactive demo](https://github.com/OverlapLabs/Veon-Website)
+The built-in development login is for trusted testing only. Keep the demo server on loopback. Projects are optional and remain accessible from Settings and linked rooms.
 
 [Logo](brand/veon.svg) · [Avatar](brand/veon-avatar.png) · [Banner source](brand/veon-banner.svg) · [Commit guidelines](AGENTS.md)

@@ -36,6 +36,30 @@ pub trait LocalIpcHandler: Send + Sync + 'static {
         &self,
         req: IpcCallOutcomeRequest,
     ) -> Result<CallOutcomeResponse, BridgeError>;
+    async fn room_outcome(
+        &self,
+        _target: veon_protocol::ipc::IpcRoomTarget,
+    ) -> Result<veon_protocol::RoomOutcomeResponse, BridgeError> {
+        Err(BridgeError::Internal("当前桌面端不支持群聊回流".into()))
+    }
+    async fn message_source(
+        &self,
+        _position: veon_protocol::MessagePosition,
+    ) -> Result<veon_protocol::MessageSource, BridgeError> {
+        Err(BridgeError::Internal("请升级桌面端后再查看原文".into()))
+    }
+    async fn review(
+        &self,
+        _req: veon_protocol::ipc::IpcReviewRequest,
+    ) -> Result<IpcStageCallResponse, BridgeError> {
+        Err(BridgeError::Internal("请升级桌面端后重试".into()))
+    }
+    async fn invitation_audience(
+        &self,
+        _id: veon_protocol::RoomInvitationId,
+    ) -> Result<veon_protocol::CallAudience, BridgeError> {
+        Err(BridgeError::Internal("请在桌面端核对群成员".into()))
+    }
     async fn call_status(&self) -> Result<IpcCallStatusResponse, BridgeError>;
 }
 
@@ -208,6 +232,34 @@ async fn dispatch(
             let res = handler.call_outcome(req).await.map_err(|e| err_500(&e))?;
             to_val(res)
         }
+        "/ipc/room-outcome" => {
+            let res = handler
+                .room_outcome(parse_body(body)?)
+                .await
+                .map_err(|e| err_500(&e))?;
+            to_val(res)
+        }
+        "/ipc/message-source" => {
+            let source = handler
+                .message_source(parse_body(body)?)
+                .await
+                .map_err(|e| err_500(&e))?;
+            to_val(source)
+        }
+        "/ipc/review" => {
+            let result = handler
+                .review(parse_body(body)?)
+                .await
+                .map_err(|e| err_500(&e))?;
+            to_val(result)
+        }
+        "/ipc/invitation-audience" => {
+            let audience = handler
+                .invitation_audience(parse_body(body)?)
+                .await
+                .map_err(|e| err_500(&e))?;
+            to_val(audience)
+        }
         "/ipc/status" => {
             let res = handler.call_status().await.map_err(|e| err_500(&e))?;
             to_val(res)
@@ -278,6 +330,8 @@ mod tests {
             req: IpcStageCallRequest,
         ) -> Result<IpcStageCallResponse, BridgeError> {
             Ok(IpcStageCallResponse {
+                invitations: None,
+                message_seq: None,
                 status: "sent".to_owned(),
                 call_id: Some(RoomInvitationId::new()),
                 room_id: Some(RoomId::new()),
@@ -329,6 +383,7 @@ mod tests {
         let staged = client
             .stage_call(&IpcStageCallRequest {
                 to: "周明".to_owned(),
+                also: vec![],
                 recipient_id: None,
                 title: "末页返回值".to_owned(),
                 question: "客户端只在 null 停止吗？".to_owned(),

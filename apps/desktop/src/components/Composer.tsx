@@ -232,11 +232,11 @@ export function Composer({
   const reply = draft.replyTarget;
   const inferred = !isSpeaking && shortAnswer(draft, answerCandidate);
   const quote = reply ?? (inferred ? {
-    senderName: inferred.sender.display_name, seq: inferred.message.seq, excerpt: inferred.question.content,
+    quoteOnly: true, senderName: inferred.sender.display_name, seq: inferred.message.seq, excerpt: inferred.question.content,
     question: { seq: inferred.question.seq, text: inferred.question.content },
   } : null);
   const replies = useMemo(() => {
-    if (!reply || !participants.some((p) => p.id === reply.senderId && p.kind === 'agent' && p.status === 'live')) return [];
+    if (!reply || reply.quoteOnly || !participants.some((p) => p.id === reply.senderId && p.kind === 'agent' && p.status === 'live')) return [];
     return replyOptions(reply.question?.text ?? reply.excerpt);
   }, [reply, participants]);
   const bareReply = !!reply && text.trim() === '@' + reply.senderName && !attachments.length;
@@ -601,7 +601,7 @@ export function Composer({
     await onStopTurn({ participantId: current.participant_id, turnRunId: 'turn_run_id' in current ? current.turn_run_id : current.id });
   };
 
-  const submitDraft = async (mode: 'plain' | 'answer' | 'discuss' | 'interrupt_and_ask') => {
+  const submitDraft = async (mode: 'plain' | 'answer' | 'ask_again' | 'discuss' | 'interrupt_and_ask') => {
     if (busy || processingImages || isArchived || bareReply) return;
     const targetRoomId = room.id;
     const curDraft = draftRef.current;
@@ -619,9 +619,10 @@ export function Composer({
     setBusy(true);
     try {
       const resolvedIds = selectedMentionIds(curDraft, participants, targetRoomId);
-      const implicit = mode === 'answer' && shortAnswer(curDraft, answerCandidate);
-      if (mode === 'answer' && !implicit) throw new Error('原问题已变化，请重新核对');
-      if (implicit) resolvedIds.push(implicit.sender.id);
+      const answering = mode === 'answer' || mode === 'ask_again';
+      const implicit = answering && shortAnswer(curDraft, answerCandidate);
+      if (answering && !implicit) throw new Error('原问题已变化，请重新核对');
+      if (implicit && mode === 'ask_again') resolvedIds.push(implicit.sender.id);
       const replyToSeq = curDraft.replyTarget?.seq ?? (implicit ? implicit.message.seq : null);
       if (mode === 'interrupt_and_ask') await stopCurrent();
       await onSendMessage(trimmed, resolvedIds, curDraft.attachments, replyToSeq);
@@ -826,7 +827,10 @@ export function Composer({
 
   const disabled = busy || processingImages || aligning;
   const sendActions = [
-    ...(inferred ? [{ title: '仅发送', icon: ArrowUp, run: () => submitDraft('plain') }] : []),
+    ...(inferred ? [
+      { title: '回复并请 @' + inferred.sender.display_name + ' 继续', icon: Play, run: () => submitDraft('ask_again') },
+      { title: '不引用，仅发送', icon: ArrowUp, run: () => submitDraft('plain') },
+    ] : []),
     ...(!inferred && intent.showSecondaryDiscussSend ? [{ title: '发送并讨论', icon: Play, run: () => submitDraft('discuss') }] : []),
     ...(intent.showInterruptAndAsk ? [{ title: '打断并追问', icon: Zap, run: () => submitDraft('interrupt_and_ask') }] : []),
     ...(intent.canHandOffToNext ? [{ title: '让下一位回答', icon: SkipForward, run: () => stop(true) }] : []),

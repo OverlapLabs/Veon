@@ -2,14 +2,40 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { button, workspace } from './workspace.mjs';
 
+test('a disabled directory still allows a reviewed question for a recent teammate', async t => {
+  const { login, api } = await workspace(t, { allowDirectoryLookup: false });
+  const { room } = await api('lin', '/rooms', { title: '联调' });
+  const lin = await login('lin');
+  await button(lin, '找人聊聊').click();
+  const card = lin.getByRole('dialog', { name: '发起群聊' });
+  await card.getByText(/服务器已关闭通讯录/).waitFor();
+  assert.equal(await card.getByPlaceholder('搜索队友或别名').isEnabled(), false);
+  await card.getByLabel('开场问题').fill('想找周明核对一下。');
+  assert.equal(await button(card, /发送邀请/).isEnabled(), false);
+  await button(card, '关闭').click();
+  await lin.locator('#room-item-' + room.id).click();
+  await lin.locator('.room-header h2').filter({ hasText: room.title }).waitFor();
+  await button(lin, '邀请入群').click();
+  const add = lin.getByRole('dialog', { name: '带问题邀请' });
+  await add.getByText(/服务器已关闭通讯录/).waitFor();
+  await add.getByText('从最近合作中选择').click();
+  await button(add, /周明.*分页讨论/).click();
+  await add.getByLabel('对方加入前能看到的问题').fill('一起核对下旧版？');
+  await button(add, '邀请到本群').click();
+  await add.waitFor({ state: 'hidden' });
+  const [invitation] = await api('zhou', '/invitations');
+  assert.equal(invitation.room_id, room.id);
+  assert.equal(invitation.opening_brief.question, '一起核对下旧版？');
+});
+
 test('teammates can dispatch a Veon Call, preview a request, reply once on admission and resume a snoozed draft', async (t) => {
   const { login, api, reconnect } = await workspace(t);
   const lin = await login('lin');
   const zhou = await login('zhou');
 
   // 1. Lin opens the Call Dispatch Card and calls Zhou directly without needing a shared room picker.
-  await button(lin, '呼叫队友').click();
-  const dispatch = lin.getByRole('dialog', { name: '发起呼叫' });
+  await button(lin, '找人聊聊').click();
+  const dispatch = lin.getByRole('dialog', { name: '发起群聊' });
   await dispatch.waitFor();
   await dispatch.getByRole('radio', { name: /周明/ }).click();
   await dispatch.getByLabel('群名').fill('末页分页对齐');
@@ -20,7 +46,7 @@ test('teammates can dispatch a Veon Call, preview a request, reply once on admis
   await search.fill('@zhou');
   await dispatch.getByRole('radio', { checked: true, name: /@zhou/ }).waitFor();
   await dispatch.getByLabel('开场问题').fill('后端末页返空串，客户端只在 null 停止吗？');
-  await button(dispatch, /发出/).click();
+  await button(dispatch, /发送邀请/).click();
   await dispatch.waitFor({ state: 'detached' });
 
   // Lin sees the new room with the OpeningCardMessage and an outgoing call row.
@@ -77,13 +103,13 @@ test('teammates can dispatch a Veon Call, preview a request, reply once on admis
   assert.equal(outcome.replies[0].reply_to_seq, 1);
 
   // 5. Lin calls Zhou on a second issue; Snoozing preserves the invitation. Declining remains a separate decision.
-  await button(lin, '呼叫队友').click();
-  const second = lin.getByRole('dialog', { name: '发起呼叫' });
+  await button(lin, '找人聊聊').click();
+  const second = lin.getByRole('dialog', { name: '发起群聊' });
   await second.waitFor();
   await second.getByRole('radio', { name: /周明/ }).click();
   await second.getByLabel('群名').fill('登录态过期');
   await second.getByLabel('开场问题').fill('刷新 token 失败是否要清本地会话？');
-  await button(second, /发出/).click();
+  await button(second, /发送邀请/).click();
   await second.waitFor({ state: 'detached' });
 
   const secondCard = zhou.getByRole('button', { name: /登录态过期/ });
@@ -102,16 +128,85 @@ test('teammates can dispatch a Veon Call, preview a request, reply once on admis
   await secondCard.waitFor({ state: 'detached' });
 
   // Calling Zhou again within the cooldown window shows the rate-limit error inside the dispatch card.
-  await button(lin, '呼叫队友').click();
-  const third = lin.getByRole('dialog', { name: '发起呼叫' });
+  await button(lin, '找人聊聊').click();
+  const third = lin.getByRole('dialog', { name: '发起群聊' });
   await third.waitFor();
   await third.getByRole('radio', { name: /周明/ }).click();
   await third.getByLabel('群名').fill('第三次呼叫');
   await third.getByLabel('开场问题').fill('应该被限频拦截');
-  await button(third, /发出/).click();
-  await third.locator('.form-error').filter({ hasText: /暂缓呼叫/ }).waitFor();
+  await button(third, /发送邀请/).click();
+  await third.locator('.form-error').filter({ hasText: /邀请频率过高/ }).waitFor();
   await button(third, /取消/).click();
   await third.waitFor({ state: 'detached' });
+});
+
+test('accepting elsewhere keeps this device’s unsent reply in the exact room', async t => {
+  const { login, api, snapshot } = await workspace(t);
+  const first = await login('zhou');
+  const second = await login('zhou');
+  const recipient_id = (await snapshot()).participants.find(p => p.display_name === '周明').owner_user_id;
+  const { call } = await api('lin', '/calls', {
+    title: '两台设备', recipient_id, opening_brief: { question: '客户端如何判断？' },
+  });
+  for (const device of [first, second]) {
+    await device.getByRole('button', { name: /两台设备/ }).click();
+    await device.getByLabel('邀请回复').fill(device === first ? '我还在查。' : '旧版看 null。');
+  }
+  await button(second, '回复并加入').click();
+  await first.locator('.room-header h2').filter({ hasText: '两台设备' }).waitFor();
+  await first.getByRole('log').getByText('旧版看 null。', { exact:true }).waitFor();
+  assert.equal(await first.getByLabel('群聊消息', { exact:true }).inputValue(), '我还在查。');
+  const confirmed = await api('lin', '/rooms/' + call.room_id);
+  assert.deepEqual(confirmed.messages.filter(m => m.kind === 'chat').map(m => m.content), ['旧版看 null。']);
+});
+
+test('a failed membership lookup after remote admission preserves the draft until a read-only retry', async t => {
+  const { login, api, snapshot } = await workspace(t);
+  const page = await login('zhou');
+  const recipient_id = (await snapshot()).participants.find(p => p.display_name === '周明').owner_user_id;
+  const { call } = await api('lin', '/calls', {
+    title: '核对入群状态', recipient_id, opening_brief: { question: '哪些版本？' },
+  });
+  await page.getByRole('button', { name: /核对入群状态/ }).click();
+  await page.getByLabel('邀请回复').fill('还在检查。');
+  const route = '**/rooms/' + call.room_id + '?omit_attachment_data=true';
+  await page.route(route, request => request.abort());
+  await api('zhou', '/invitations/' + call.id + '/answer', {});
+  await page.getByText(/暂时无法确认入群状态/).waitFor();
+  assert.equal(await page.getByLabel('本人回复草稿').inputValue(), '还在检查。');
+  await page.unroute(route);
+  await button(page, '重新核对入群状态').click();
+  await page.locator('.room-header h2').filter({ hasText: '核对入群状态' }).waitFor();
+  assert.equal(await page.getByLabel('群聊消息', { exact:true }).inputValue(), '还在检查。');
+  assert.deepEqual((await api('lin', '/rooms/' + call.room_id)).messages.map(m => m.kind), ['opening_card']);
+});
+
+test('a remote admission keeps an Agent draft private and separate from human text', async t => {
+  const { installLocalCheck } = await import('./privateCheck.mjs');
+  const { login, api, snapshot } = await workspace(t);
+  const page = await login('zhou');
+  const recipient_id = (await snapshot()).participants.find(p => p.display_name === '周明').owner_user_id;
+  const { call } = await api('lin', '/calls', {
+    title: '另一台设备已加入', recipient_id, opening_brief: { question: '哪个版本？' },
+  });
+  await page.getByRole('button', { name: /另一台设备已加入/ }).click();
+  const preview = page.getByRole('region', { name: '邀请预览' });
+  await preview.getByText('群内 · 林夕').waitFor();
+  await installLocalCheck(page, api, 'zhou');
+  await preview.getByLabel('邀请回复').fill('我来确认版本。');
+  await button(preview, '让我的 Agent 查一下').click();
+  await button(preview, '只读核对一次').click();
+  await page.evaluate(() => window.completeDraft('Agent 私下查到的版本'));
+  await preview.getByLabel('Agent 回复草稿').waitFor();
+  await page.evaluate(() => { delete window.__TAURI_INTERNALS__; });
+  await api('zhou', '/invitations/' + call.id + '/answer', {});
+  assert.equal(await preview.getByLabel('未发送的 Agent 草稿').inputValue(), 'Agent 私下查到的版本');
+  await button(preview, '进入群聊').click();
+  await page.locator('.room-header h2').filter({ hasText: '另一台设备已加入' }).waitFor();
+  assert.equal(await page.getByLabel('群聊消息', { exact:true }).inputValue(), '我来确认版本。');
+  const remote = await api('lin', '/rooms/' + call.room_id);
+  assert.deepEqual(remote.messages.map(m => m.kind), ['opening_card']);
+  assert.doesNotMatch(JSON.stringify(remote), /私下查到|我来确认/);
 });
 
 test('a stopped private check never joins, and approval sends only the edited one-time answer', async (t) => {
@@ -222,8 +317,10 @@ test('a lost group dispatch reuses a single opening, and either teammate can ans
   const lin = await login('lin');
   const zhou = await login('zhou');
   const chen = await login('chen');
-  await button(lin, '呼叫队友').click();
-  const dispatch = lin.getByRole('dialog', { name: '发起呼叫' });
+  // A LAN preview over HTTP has getRandomValues but may not have randomUUID.
+  await lin.evaluate(() => { Object.defineProperty(crypto, 'randomUUID', { value: undefined }); });
+  await button(lin, '找人聊聊').click();
+  const dispatch = lin.getByRole('dialog', { name: '发起群聊' });
   await dispatch.getByRole('radio', { name: /周明/ }).click();
   await button(dispatch, '再加一人').click();
   await dispatch.getByRole('radio', { name: /周明/ }).click();
@@ -239,13 +336,16 @@ test('a lost group dispatch reuses a single opening, and either teammate can ans
     await route.fetch();
     await route.abort();
   });
-  const send = button(dispatch, /发给 2 人/);
-  await send.click();
-  await dispatch.locator('.form-error').waitFor();
-  await send.click();
+  const reads = [];
+  await lin.route('**/api/v1/calls/creations/*', async route => {
+    reads.push([route.request().method(), route.request().url().split('/').at(-1)]);
+    await route.continue();
+  });
+  await button(dispatch, /发给 2 人/).click();
   await dispatch.waitFor({ state: 'hidden' });
-  assert.ok(keys[0]);
-  assert.deepEqual(keys, [keys[0], keys[0]]);
+  assert.match(keys[0], /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  assert.equal(keys.length, 1);
+  assert.deepEqual(reads, [['GET', keys[0]]]);
   const rooms = (await api('lin', '/rooms')).rooms.filter(r => r.title === '同题一次讨论');
   assert.equal(rooms.length, 1);
   const row = lin.locator('.room-item').filter({ hasText: '同题一次讨论' });
@@ -325,10 +425,10 @@ test('a reviewed invitation can quote one message or start fresh without the old
   await dialog.getByRole('radio', { name: /陈晨/ }).click();
   await question.fill('再单独聊下重试上限');
   await button(dialog, '只带问题另开小群').click();
-  const fresh = lin.getByRole('dialog', { name: '发起呼叫' });
+  const fresh = lin.getByRole('dialog', { name: '发起群聊' });
   await fresh.getByRole('radio', { checked: true, name: /陈晨/ }).waitFor();
   assert.equal(await fresh.getByLabel('开场问题').inputValue(), '再单独聊下重试上限');
-  await button(fresh, /发出/).click();
+  await button(fresh, /发送邀请/).click();
   await fresh.waitFor({ state: 'detached' });
   const [next] = await api('chen', '/invitations');
   assert.notEqual(next.room_id, offer.room_id);
@@ -336,4 +436,28 @@ test('a reviewed invitation can quote one message or start fresh without the old
   assert.deepEqual(created.messages.map(m => m.kind), ['opening_card']);
   assert.deepEqual(created.contexts, []);
   assert.doesNotMatch(JSON.stringify(created), /已有群内细节|这个后续/);
+});
+
+test('starting a group only needs a question and never copies a partial secret into the automatic title', async t => {
+  const { login, api } = await workspace(t);
+  const lin = await login('lin');
+  await button(lin,'邀请入群').click();
+  const add = lin.getByRole('dialog',{name:'带问题邀请'});
+  await add.getByText(/邀请到「分页讨论」/).waitFor();
+  await button(add,'关闭').click();
+  await button(lin,'找人聊聊').click();
+  const card = lin.getByRole('dialog',{name:'发起群聊'});
+  await card.getByPlaceholder('搜索队友或别名').fill('@zhou');
+  await card.getByRole('radio',{checked:true,name:/周明/}).waitFor();
+  await card.getByLabel('开场问题').fill('sk-abcdefghijklmnopqrstuvwxyz 还有几次重试？');
+  await button(card,/发送邀请/).click();
+  await card.getByText(/已遮盖敏感信息/).waitFor();
+  assert.deepEqual(await api('zhou','/invitations'),[]);
+  await card.getByLabel('开场问题').fill('还有几次重试？');
+  await button(card,/发送邀请/).click();
+  await card.waitFor({state:'hidden'});
+  const [offer] = await api('zhou','/invitations');
+  assert.equal(offer.room_title,'还有几次重试？');
+  assert.equal(offer.opening_brief.question,offer.room_title);
+  assert.doesNotMatch(JSON.stringify(offer), /sk-abc/);
 });

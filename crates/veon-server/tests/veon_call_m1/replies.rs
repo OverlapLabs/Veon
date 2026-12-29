@@ -236,3 +236,92 @@ async fn redeeming_a_code_completes_the_personal_offer_without_sending_a_reply()
     assert_eq!(server.get("/api/v1/invitations", LIN).await?.1, json!([]));
     Ok(())
 }
+
+#[tokio::test]
+async fn joining_validates_the_inviter_and_opening_request_before_admission() -> Result<()> {
+    let (server, created, _) = offered().await?;
+    let room = created.call.room_id;
+    let answer = format!("/api/v1/invitations/{}/answer", created.call.id);
+    let passive =
+        json!({"display_name":"Reader","adapter_kind":"codex","capability_mode":"passive"});
+    let automatic = json!({"attach_agent":passive,"auto_opening_reply":true});
+    assert_eq!(
+        server.post(&answer, ZHOU, &automatic).await?.0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut inviter = created.room.participants[0].clone();
+    inviter.status = veon_protocol::ParticipantStatus::Detached;
+    let handle = server
+        .state
+        .rooms
+        .get_room(room)
+        .await?
+        .ok_or_else(|| anyhow!("missing room"))?;
+    handle.upsert_participant(inviter).await?;
+    assert_eq!(
+        server.post(&answer, ZHOU, &json!({})).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(handle.snapshot(None).await?.participants.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_opening_trigger_rejects_a_passive_agent() -> Result<()> {
+    let (server, created, _) = offered().await?;
+    let room = created.call.room_id;
+    let agent = json!({"display_name":"Reader","adapter_kind":"codex","capability_mode":"passive"});
+    let (status, p) = server
+        .post(&format!("/api/v1/rooms/{room}/participants"), LIN, &agent)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let path = format!("/api/v1/rooms/{room}/opening-reply");
+    let (status, result) = server
+        .post(&path, LIN, &json!({"participant_id":p["id"]}))
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(result["code"], "agent_offline");
+    Ok(())
+}
+
+#[tokio::test]
+async fn message_sources_are_member_only_and_resolve_beyond_recent_excerpts() -> Result<()> {
+    let (server, created, _) = offered().await?;
+    let room = created.call.room_id;
+    let path = |seq| format!("/api/v1/rooms/{room}/messages/{seq}/source");
+    let actor = server
+        .state
+        .rooms
+        .get_room(room)
+        .await?
+        .ok_or_else(|| anyhow!("missing room"))?;
+    let long = "只认 null。".repeat(140);
+    let speaker = created.room.participants[0].id;
+    let first = actor
+        .send_human_message(speaker, long.clone(), vec![], vec![])
+        .await?;
+    for _ in 0..14 {
+        actor
+            .send_human_message(speaker, "Later".into(), vec![], vec![])
+            .await?;
+    }
+    assert_eq!(
+        server.get(&path(first.seq), ZHOU).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    let answer = format!("/api/v1/invitations/{}/answer", created.call.id);
+    assert_eq!(
+        server.post(&answer, ZHOU, &json!({})).await?.0,
+        StatusCode::OK
+    );
+    let (status, source) = server.get(&path(first.seq), ZHOU).await?;
+    assert_eq!(status, StatusCode::OK, "{source}");
+    assert_eq!(source["message"]["content"], long);
+    assert_eq!(source["message"]["author"], "Lin");
+    assert_eq!(source["message"]["seq"], first.seq);
+    assert_eq!(source["room_id"], room.to_string());
+    assert!(!source.to_string().contains("Later"));
+    assert!(source.get("participants").is_none());
+    assert_eq!(server.get(&path(99), ZHOU).await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}

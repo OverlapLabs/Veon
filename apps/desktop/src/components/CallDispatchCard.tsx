@@ -1,14 +1,17 @@
-import { Bot, ChevronDown, ChevronRight, PhoneCall, X } from 'lucide-react';
+import { Bot, ChevronDown, ChevronRight, MessagesSquare, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { newCreationId } from '../utils/writeRecovery';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
-  CreateCallResponse,
+  DesktopDispatch,
   CreateCallRequest,
   DiscoveredSession,
   SessionAttachMode,
   StagedCallEventPayload,
 } from '../types/protocol';
-import { sessionKey } from '../utils/sessionTree';
+import type { ContactPreferences } from '../store/useTrustedContacts';
+import { sameContact } from '../utils/directQuestion';
+import { isInternalVeonSession, sessionKey } from '../utils/sessionTree';
 import type { NewDiscussion } from './InviteWithQuestionDialog';
 import { CallSessionPicker } from './CallSessionPicker';
 import { reviewedSummary } from '../utils/callSharing';
@@ -20,17 +23,19 @@ import { useEditorDialog } from './useEditorDialog';
 interface Props {
   suspended: boolean;
   owner: string;
+  contacts: ContactPreferences;
   staged?: StagedCallEventPayload | null;
   seed?: NewDiscussion;
   localSessions: DiscoveredSession[];
   defaultAttachMode: SessionAttachMode;
-  onSent: (created: CreateCallResponse) => void;
+  onSent: (created: DesktopDispatch) => void;
   onClose: () => void;
 }
 
 export function CallDispatchCard({
   suspended,
   owner,
+  contacts,
   staged,
   seed,
   localSessions,
@@ -40,20 +45,25 @@ export function CallDispatchCard({
 }: Props) {
   const dialog = useEditorDialog(suspended);
   const desktop = isTauriRuntime();
+  const review = staged?.review.action === 'new' ? staged.review : null;
+  const available = useMemo(() => localSessions.filter(s =>
+    s.capability_mode === 'active' && !!s.workspace_path && !isInternalVeonSession(s)), [localSessions]);
+  const matching = available.filter(s => s.session_id === review?.recommended_session_id);
   const [choices, setChoices] = useState(() => [
-    choice(staged?.request.to ?? seed?.to, staged?.request.recipient_id ?? seed?.recipientId),
-    ...(staged?.request.also ?? []).map(name => choice(name)),
+    choice(review?.request.to ?? seed?.to, review?.request.recipient_id ?? seed?.recipientId),
+    ...(review?.request.also ?? []).map(name => choice(name)),
   ]);
   const recipients = resolvedRecipients(choices);
   const recipient = recipients[0];
   const submitted = useRef<{ body: string; id: string } | null>(null);
   const [aliasEditing, setAliasEditing] = useState(false);
-  const [title, setTitle] = useState(staged?.request.title ?? Array.from(seed?.question.replace(/\s+/g, ' ') ?? '').slice(0, 22).join(''));
-  const [question, setQuestion] = useState(staged?.request.question ?? seed?.question ?? '');
-  const [evidenceText, setEvidenceText] = useState((staged?.request.evidence ?? []).join('\n'));
-  const [askText, setAskText] = useState((staged?.request.ask ?? []).join('\n'));
+  const [title, setTitle] = useState(review?.request.title ?? '');
+  const [question, setQuestion] = useState(review?.request.question ?? seed?.question ?? '');
+  const suggestedTitle = Array.from(question.trim().replace(/\s+/g, ' ')).slice(0, 22).join('');
+  const [evidenceText, setEvidenceText] = useState((review?.request.evidence ?? []).join('\n'));
+  const [askText, setAskText] = useState((review?.request.ask ?? []).join('\n'));
   const [showDetails, setShowDetails] = useState(
-    Boolean(staged?.request.evidence.length || staged?.request.ask.length),
+    Boolean(review?.request.evidence.length || review?.request.ask.length),
   );
   const [sessionId, setSessionId] = useState('');
   const [summary, setSummary] = useState<string | null>(null);
@@ -63,7 +73,7 @@ export function CallDispatchCard({
   const resolvedRef = useRef(false);
 
   const selectedSession = useMemo(() =>
-    localSessions.find(s => sessionKey(s) === sessionId) ?? null, [localSessions, sessionId]);
+    available.find(s => sessionKey(s) === sessionId) ?? null, [available, sessionId]);
   const summaryVersion = useRef(0);
   function resetSharing() {
     summaryVersion.current++;
@@ -90,7 +100,7 @@ export function CallDispatchCard({
       resolvedRef.current = true;
       void veonClient.resolveStagedCall(staged.stage_id, {
         status: 'cancelled',
-        message: '已取消呼叫',
+        message: '已取消发起群聊',
       });
     }
     onClose();
@@ -98,14 +108,18 @@ export function CallDispatchCard({
 
   async function submit() {
     if (sending) return;
-    const cleanTitle = title.trim();
+    const cleanTitle = title.trim() || suggestedTitle;
     const cleanQuestion = question.trim();
     if (!recipient) {
       setError('请确认队友账号');
       return;
     }
+    if (sessionId && !selectedSession) {
+      setError('原会话已不可用，请重新选择或只发送问题');
+      return;
+    }
     if (!cleanTitle || !cleanQuestion) {
-      setError('请填写群名与开场问题');
+      setError('请填写开场问题');
       return;
     }
     setSending(true);
@@ -117,7 +131,7 @@ export function CallDispatchCard({
       const fields = [cleanTitle, cleanQuestion, evidenceText, askText, summary ?? ''];
       const reviewed = await Promise.all(fields.map(text => veonClient.scrubOutboundPreview(text)));
       if (reviewed.some(r => r.findings.length)) {
-        setTitle(reviewed[0].redacted_text);
+        setTitle(title.trim() ? reviewed[0].redacted_text : '');
         setQuestion(reviewed[1].redacted_text);
         setEvidenceText(reviewed[2].redacted_text);
         setAskText(reviewed[3].redacted_text);
@@ -154,19 +168,23 @@ export function CallDispatchCard({
         sender_context: selectedSession ? reviewedSummary(summary, cleanQuestion) : undefined,
       };
       const body = JSON.stringify(request);
-      if (submitted.current?.body !== body) submitted.current = { body, id: crypto.randomUUID() };
+      if (submitted.current?.body !== body) submitted.current = { body, id: newCreationId() };
       const created = await veonClient.createCall(
-        { ...request, creation_id: submitted.current.id }, selectedSession?.workspace_path,
+        { ...request, creation_id: submitted.current.id }, selectedSession?.workspace_path, staged?.stage_id,
       );
 
       if (staged && !resolvedRef.current) {
         resolvedRef.current = true;
-        await veonClient.resolveStagedCall(staged.stage_id, {
+        void veonClient.resolveStagedCall(staged.stage_id, {
           status: 'sent',
           call_id: created.call.id,
+          invitations: (created.invitations ?? [created.call]).map(i => ({
+            call_id: i.id, recipient_id: i.recipient_id,
+            display_name: recipients.find(p => p.user_id === i.recipient_id)?.display_name ?? '',
+          })),
           room_id: created.room.room.id,
           state: created.call.state,
-          message: '已邀请 ' + recipients.map(p => p.display_name).join('、'),
+          message: ['已邀请 ' + recipients.map(p => p.display_name).join('、'), created.agent_warning].filter(Boolean).join('。'),
         });
       }
       onSent(created);
@@ -192,6 +210,7 @@ export function CallDispatchCard({
     }
   }
 
+  if (suspended) return null;
   return (
     <dialog
       ref={dialog}
@@ -206,8 +225,8 @@ export function CallDispatchCard({
       <div className="modal-card">
         <div className="modal-head">
           <div className="call-head-title">
-            <PhoneCall size={15} />
-            <h3 id="call-dispatch-title">发起呼叫</h3>
+            <MessagesSquare size={15} />
+            <h3 id="call-dispatch-title">发起群聊</h3>
           </div>
           <button
             type="button"
@@ -227,18 +246,6 @@ export function CallDispatchCard({
             onEdit={() => { resetSharing(); setSessionId(''); setError(''); }} onError={setError} />
 
           <div className="call-field">
-            <label htmlFor="call-title">群名</label>
-            <input
-              id="call-title"
-              className="input"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="列表末页返回值对齐"
-              autoFocus={!staged}
-            />
-          </div>
-
-          <div className="call-field">
             <label htmlFor="call-question">开场问题</label>
             <textarea
               id="call-question"
@@ -247,6 +254,21 @@ export function CallDispatchCard({
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="后端末页返回空串，客户端只在 null 停止吗？"
+            />
+          </div>
+
+          <div className="call-field">
+            <div className="call-field-row">
+              <label htmlFor="call-title">群名</label>
+              {!title.trim() && <small className="call-muted">默认使用问题开头</small>}
+            </div>
+            <input
+              id="call-title"
+              className="input"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={suggestedTitle || '也可以单独填写'}
+              autoFocus={!!staged}
             />
           </div>
 
@@ -291,8 +313,8 @@ export function CallDispatchCard({
             <div className="call-session-box">
               <div className="call-session-row">
                 <Bot size={14} />
-                <CallSessionPicker sessions={localSessions} value={sessionId}
-                  suggested={staged?.matched_session} onChange={key => { resetSharing(); setSessionId(key); }}
+                <CallSessionPicker sessions={available} value={sessionId}
+                  suggested={matching.length === 1 ? matching[0] : null} onChange={key => { resetSharing(); setSessionId(key); }}
                   label="带上会话" empty="仅发送开场，不接入 Agent" />
                 {selectedSession && summary === null && (
                   <button type="button" className="btn btn-ghost btn-xs"
@@ -315,6 +337,20 @@ export function CallDispatchCard({
             </div>
           )}
 
+          {!staged && !seed && recipient && recipients.length === 1 && (
+            <label className="trust-person">
+              <input type="checkbox" checked={contacts.people.some(p => sameContact(p, recipient))}
+                onChange={e => {
+                  if (e.nativeEvent.isTrusted && !contacts.configure(recipient, e.target.checked)) setError('无法更新本机授权');
+                }} />
+              <span>在本机允许给 @{recipient.handle} 直发本人原话
+                <small className="call-muted">仅限侧栏手写文字，Agent 拟稿仍需确认。勾选即生效。</small>
+              </span>
+            </label>
+          )}
+          {!selectedSession && <small className="call-muted">
+            {evidenceText.trim() || askText.trim() ? '将公开群名、问题和填写的补充内容' : '只发群名和问题，不带入私人会话'}
+          </small>}
           {error && <div className="form-error">{error}</div>}
         </div>
 
@@ -330,10 +366,10 @@ export function CallDispatchCard({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={sending || loadingSummary || !recipient || !title.trim() || !question.trim()}
+            disabled={sending || loadingSummary || !recipient || !question.trim()}
             onClick={() => void submit()}
           >
-            {sending ? '发出中…' : recipients.length > 1 ? '发给 ' + recipients.length + ' 人' : '发出'} <kbd>↵</kbd>
+            {sending ? '发送中…' : recipients.length > 1 ? '发给 ' + recipients.length + ' 人' : '发送邀请'} <kbd>↵</kbd>
           </button>
         </div>
       </div>

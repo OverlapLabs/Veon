@@ -11,6 +11,7 @@ import { useEditorDialog } from './useEditorDialog';
 export interface InviteDraft {
   room: RoomSummary;
   source?: RoomMessage;
+  stageId?: string;
   to?: string;
   question?: string;
 }
@@ -62,7 +63,7 @@ export function InviteWithQuestionDialog({ draft, userId, recent, onSent, onClos
       const invite = await veonClient.inviteTeammate(room.id, {
         recipient_id: recipientId, shared_room_id: peer?.sharedRoomId, question: text,
         source_seq: source?.seq, audience: range.audience,
-      });
+      }, draft.stageId);
       onSent(invite);
     } catch (cause) {
       void range.refresh();

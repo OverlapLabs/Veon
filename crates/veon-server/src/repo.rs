@@ -179,7 +179,11 @@ pub trait InvitationRepository: Send + Sync {
         &self,
         id: RoomInvitationId,
     ) -> Result<Option<RoomInvitation>, ServerError>;
-    async fn list_recent_calls(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError>;
+    async fn list_recent_calls(
+        &self,
+        user: UserId,
+        room: Option<RoomId>,
+    ) -> Result<Vec<RoomInvitation>, ServerError>;
     async fn update_invitation_state(
         &self,
         id: RoomInvitationId,

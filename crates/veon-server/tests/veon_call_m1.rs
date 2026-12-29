@@ -348,16 +348,31 @@ async fn waiting_is_private_repeatable_and_can_be_accepted_later() -> Result<()>
         server.post(&path, LIN, &json!({})).await?.0,
         StatusCode::FORBIDDEN
     );
+    let another = json!({
+        "recipient_id":dir["people"][0]["user_id"], "title":"second",
+        "opening_brief":sample_brief()
+    });
+    assert_eq!(
+        server.post("/api/v1/calls", LIN, &another).await?.0,
+        StatusCode::OK
+    );
+    let latest = server.get("/api/v1/calls/latest/outcome", LIN).await?.1;
+    let pending = server.get("/api/v1/invitations", LIN).await?.1;
     let (_, waiting) = server.post(&path, ZHOU, &json!({})).await?;
     assert_eq!(waiting["state"], "waiting");
     assert_eq!(server.post(&path, ZHOU, &json!({})).await?.1, waiting);
     assert_eq!(
-        server.get("/api/v1/calls/latest/outcome", LIN).await?.1["state"],
-        "ringing"
+        server.get("/api/v1/calls/latest/outcome", LIN).await?.1,
+        latest
+    );
+    assert_eq!(server.get("/api/v1/invitations", LIN).await?.1, pending);
+    assert_eq!(
+        server.get("/api/v1/invitations", ZHOU).await?.1[1]["state"],
+        "waiting"
     );
     assert_eq!(
-        server.get("/api/v1/invitations", ZHOU).await?.1[0]["state"],
-        "waiting"
+        server.post("/api/v1/calls", LIN, &another).await?.0,
+        StatusCode::OK
     );
     let answer = format!("/api/v1/invitations/{id}/answer");
     assert_eq!(

@@ -1,10 +1,16 @@
 use std::collections::HashMap;
 
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::HeaderMap,
+};
 use chrono::{Duration, Utc};
+use std::sync::Arc;
 use veon_protocol::{
     AgentActionItem, CallOpeningBrief, CallOutcomeDecision, CallOutcomeResponse, CallReply,
-    MessageKind, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId,
-    RoomInvitation, RoomSnapshotPayload, UserId,
+    MessageKind, MessagePosition, MessageSource, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, RoomId, RoomInvitation, RoomMessage, RoomSnapshotPayload, UserId,
 };
 
 use crate::error::ServerError;
@@ -21,12 +27,12 @@ pub(in crate::http_rooms) async fn check_cooldown(
 ) -> Result<(), ServerError> {
     let window = Duration::minutes(CALL_COOLDOWN_MINUTES);
     let since = Utc::now() - window;
-    if let Some(last) = repo.recent_cooldown(sender, recipient, since).await? {
-        let elapsed = Utc::now() - last;
-        let remain = (window - elapsed).num_seconds().max(1);
-        return Err(ServerError::RateLimited(format!(
-            "对方近期已暂缓呼叫，请 {remain} 秒后再试。"
-        )));
+    if repo
+        .recent_cooldown(sender, recipient, since)
+        .await?
+        .is_some()
+    {
+        return Err(ServerError::RateLimited("邀请频率过高，请稍后再试".into()));
     }
     Ok(())
 }
@@ -80,16 +86,60 @@ pub(super) async fn build_outcome(
         .iter()
         .map(|r| format!("#{} {} · {}", r.seq, r.author, r.content))
         .collect();
-    if let Some(d) = snap
+    let (decision, confirmed) = decision(&snap, viewer);
+    if let Some(at) = confirmed {
+        outcome.updated_at = outcome.updated_at.max(at);
+    }
+    outcome.latest_decision = decision;
+    Ok(outcome)
+}
+
+pub(super) fn discussion(
+    snap: &RoomSnapshotPayload,
+    viewer: UserId,
+    audience: veon_protocol::CallAudience,
+    invitations: Vec<RoomInvitation>,
+) -> veon_protocol::RoomOutcomeResponse {
+    let (latest_decision, confirmed) = decision(snap, viewer);
+    let replies = discussion_replies(snap);
+    let updated_at = replies
+        .last()
+        .map(|r| r.created_at)
+        .into_iter()
+        .chain(confirmed)
+        .chain(invitations.iter().filter_map(|i| i.updated_at))
+        .fold(snap.room.updated_at, std::cmp::max);
+    veon_protocol::RoomOutcomeResponse {
+        room_id: snap.room.id,
+        room_title: snap.room.title.clone(),
+        room_state: snap.room.state,
+        opening: snap
+            .messages
+            .iter()
+            .find(|m| m.kind == MessageKind::OpeningCard)
+            .map(|m| m.content.clone()),
+        audience,
+        invitations,
+        latest_decision,
+        replies,
+        updated_at,
+    }
+}
+
+fn decision(
+    snap: &RoomSnapshotPayload,
+    viewer: UserId,
+) -> (Option<CallOutcomeDecision>, Option<chrono::DateTime<Utc>>) {
+    let Some(d) = snap
         .decisions
         .iter()
         .rev()
         .find(|d| d.status.is_effective_baseline())
-    {
-        if let Some(confirmed) = d.confirmed_at {
-            outcome.updated_at = outcome.updated_at.max(confirmed);
-        }
-        outcome.latest_decision = Some(CallOutcomeDecision {
+    else {
+        return (None, None);
+    };
+    (
+        Some(CallOutcomeDecision {
             decision_id: d.id,
             version: d.version,
             title: d.title.clone(),
@@ -100,9 +150,9 @@ pub(super) async fn build_outcome(
                 .map(|r| format!("{}（{}）", r.option, r.reason))
                 .collect(),
             my_next_steps: personal_steps(&d.agent_actions, viewer),
-        });
-    }
-    Ok(outcome)
+        }),
+        d.confirmed_at,
+    )
 }
 
 fn personal_steps(actions: &[AgentActionItem], viewer: UserId) -> Vec<String> {
@@ -124,20 +174,64 @@ fn discussion_replies(snap: &RoomSnapshotPayload) -> Vec<CallReply> {
         })
         .filter_map(|m| {
             let author = authors.get(&m.sender_participant_id?)?;
-            Some(CallReply {
-                seq: m.seq,
-                author: author.display_name.clone(),
-                kind: author.kind,
-                owner_user_id: author.owner_user_id,
-                content: truncate_chars(m.content.trim(), 500),
-                reply_to_seq: m.reply_to_seq,
-                created_at: m.created_at,
-            })
+            Some(quote(m, author, truncate_chars(m.content.trim(), 500)))
         })
         .take(12)
         .collect();
     replies.reverse();
     replies
+}
+
+fn quote(m: &RoomMessage, author: &ParticipantSummary, content: String) -> CallReply {
+    CallReply {
+        seq: m.seq,
+        author: author.display_name.clone(),
+        kind: author.kind,
+        owner_user_id: author.owner_user_id,
+        content,
+        reply_to_seq: m.reply_to_seq,
+        created_at: m.created_at,
+    }
+}
+
+// Resolve a citation again on each read. No files, private bindings, adjacent
+// messages or decision drafts are included, even for the author.
+pub(super) async fn source(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(pos): Path<MessagePosition>,
+) -> Result<Json<MessageSource>, ServerError> {
+    let user = crate::http::authenticate_headers(&state, &headers).await?;
+    let snapshot = super::require_room(&state, pos.room_id)
+        .await?
+        .snapshot_query(crate::actor::SnapshotQuery {
+            after_seq: Some(pos.seq.saturating_sub(1)),
+            limit: Some(1),
+            omit_attachment_data: true,
+            ..Default::default()
+        })
+        .await?;
+    crate::http_rooms::invitations::member(&snapshot.participants, user.user_id)?;
+    let missing = || ServerError::NotFound("消息不可用".into());
+    let message = snapshot
+        .messages
+        .iter()
+        .find(|m| {
+            m.seq == pos.seq
+                && m.room_id == pos.room_id
+                && !m.is_interrupted
+                && matches!(m.kind, MessageKind::Chat | MessageKind::OpeningCard)
+        })
+        .ok_or_else(missing)?;
+    let author = snapshot
+        .participants
+        .iter()
+        .find(|p| Some(p.id) == message.sender_participant_id)
+        .ok_or_else(missing)?;
+    Ok(Json(MessageSource {
+        room_id: pos.room_id,
+        message: quote(message, author, message.content.clone()),
+    }))
 }
 
 fn format_action_step(item: &AgentActionItem) -> String {

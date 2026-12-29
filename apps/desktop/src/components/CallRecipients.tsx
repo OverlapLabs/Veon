@@ -1,5 +1,6 @@
 import { Plus, X } from 'lucide-react';
 import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
+import { newCreationId } from '../utils/writeRecovery';
 import type { DirectoryPerson } from '../types/protocol';
 import { CallRecipientPicker } from './CallRecipientPicker';
 
@@ -11,7 +12,7 @@ export interface RecipientChoice {
 }
 
 export function choice(query = '', expectedId?: string | null): RecipientChoice {
-  return { key: crypto.randomUUID(), query, expectedId, person: null };
+  return { key: newCreationId(), query, expectedId, person: null };
 }
 
 export function resolvedRecipients(choices: RecipientChoice[]): DirectoryPerson[] {
