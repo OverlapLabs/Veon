@@ -27,9 +27,18 @@ pub(super) async fn create_discussion(
     pool: &sqlx::PgPool,
     change: DiscussionCreation<'_>,
 ) -> Result<RoomId, ServerError> {
+    let mut tx = pool.begin().await?;
+    let id = insert_discussion(&mut tx, change).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+pub(super) async fn insert_discussion(
+    conn: &mut sqlx::PgConnection,
+    change: DiscussionCreation<'_>,
+) -> Result<RoomId, ServerError> {
     change.validate()?;
     let room = change.room;
-    let mut tx = pool.begin().await?;
     let saved = sqlx::query(
         "INSERT INTO rooms (id, title, mode, state, default_turn_limit, created_by,
             dri_user_id, governance_policy, project_id, created_at, updated_at, creation_id)
@@ -48,21 +57,20 @@ pub(super) async fn create_discussion(
     .bind(room.created_at)
     .bind(room.updated_at)
     .bind(change.creation_id.map(RoomCreationId::as_uuid))
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
     let id = if saved.rows_affected() == 1 {
-        save_participant(&mut *tx, change.creator).await?;
+        save_participant(&mut *conn, change.creator).await?;
         room.id
     } else {
         // A concurrent creator may have committed while the INSERT waited. Read its ID
         // in a new statement without touching the existing membership or room state.
         let conflict = || ServerError::Conflict("未能核对创建结果，请刷新群聊列表。".into());
         let key = change.creation_id.ok_or_else(conflict)?;
-        created_room(&mut *tx, room.created_by, key)
+        created_room(&mut *conn, room.created_by, key)
             .await?
             .ok_or_else(conflict)?
     };
-    tx.commit().await?;
     Ok(id)
 }
 

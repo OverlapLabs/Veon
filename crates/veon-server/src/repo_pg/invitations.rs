@@ -46,6 +46,39 @@ fn decode(row: &PgRow) -> Result<RoomInvitation, ServerError> {
     })
 }
 
+pub(super) async fn insert_invitation(
+    conn: &mut sqlx::PgConnection,
+    candidate: RoomInvitation,
+) -> Result<RoomInvitation, ServerError> {
+    let updated_at = candidate.updated_at.unwrap_or_else(Utc::now);
+    let row = sqlx::query(
+        "WITH active AS (SELECT id FROM rooms WHERE id=$2 AND archived_at IS NULL FOR UPDATE)
+             INSERT INTO room_invitations AS i
+                 (id, room_id, room_title, sender_id, sender_name, recipient_id, expires_at,
+                  state, sender_agent_label, opening_brief, decline_note, updated_at)
+             SELECT $1, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 FROM active
+             ON CONFLICT (room_id, sender_id, recipient_id) WHERE state IN ('ringing', 'waiting')
+             DO UPDATE SET id = i.id
+             RETURNING *",
+    )
+    .bind(candidate.id.as_uuid())
+    .bind(candidate.room_id.as_uuid())
+    .bind(candidate.room_title)
+    .bind(candidate.sender_id.as_uuid())
+    .bind(candidate.sender_name)
+    .bind(candidate.recipient_id.as_uuid())
+    .bind(candidate.expires_at)
+    .bind(candidate.state.as_str())
+    .bind(candidate.sender_agent_label)
+    .bind(candidate.opening_brief.map(Json))
+    .bind(candidate.decline_note)
+    .bind(updated_at)
+    .fetch_optional(conn)
+    .await?
+    .ok_or(OrchestratorError::RoomArchived)?;
+    decode(&row)
+}
+
 #[async_trait]
 impl InvitationRepository for PgRoomRepository {
     async fn invite_teammate(
@@ -62,34 +95,9 @@ impl InvitationRepository for PgRoomRepository {
         .bind(candidate.recipient_id.as_uuid())
         .execute(&mut *tx)
         .await?;
-        let updated_at = candidate.updated_at.unwrap_or_else(Utc::now);
-        let row = sqlx::query(
-            "WITH active AS (SELECT id FROM rooms WHERE id=$2 AND archived_at IS NULL FOR UPDATE)
-             INSERT INTO room_invitations AS i
-                 (id, room_id, room_title, sender_id, sender_name, recipient_id, expires_at,
-                  state, sender_agent_label, opening_brief, decline_note, updated_at)
-             SELECT $1, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 FROM active
-             ON CONFLICT (room_id, sender_id, recipient_id) WHERE state IN ('ringing', 'waiting')
-             DO UPDATE SET id = i.id
-             RETURNING *",
-        )
-        .bind(candidate.id.as_uuid())
-        .bind(candidate.room_id.as_uuid())
-        .bind(candidate.room_title)
-        .bind(candidate.sender_id.as_uuid())
-        .bind(candidate.sender_name)
-        .bind(candidate.recipient_id.as_uuid())
-        .bind(candidate.expires_at)
-        .bind(candidate.state.as_str())
-        .bind(candidate.sender_agent_label)
-        .bind(candidate.opening_brief.map(Json))
-        .bind(candidate.decline_note)
-        .bind(updated_at)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(OrchestratorError::RoomArchived)?;
+        let invite = insert_invitation(&mut tx, candidate).await?;
         tx.commit().await?;
-        decode(&row)
+        Ok(invite)
     }
 
     async fn invitations(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError> {
