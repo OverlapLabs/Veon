@@ -15,9 +15,9 @@ Veon 是让人和 Agent 一起讨论的群聊工具。说清找谁、聊什么�
 
 ## Grok Build
 
-- **从 Agents Window 发起群聊。** 在「设置 → 本地 Agent → 本地 MCP」配置 Veon。
-- **在群内答题。** 打开「设置 → 本地 Agent → Grok SDK」，输入[用户 API Key](https://grok.com/dashboard/api-keys)，点「临时授权」。Veon 在内存中保留密钥，清除授权或退出应用时移除。安装包内的[官方 SDK Bridge](https://docs.grok.com/build/agents-window/sdk/bridge) 会在所选工作区另开只读讨论，无需安装 CLI。文件工具在本机运行，模型推理由 Grok Build 托管，按账号统计用量。
-- **沿用已有终端会话。** [安装 Grok CLI](https://docs.grok.com/build/overview) 并运行 `grok login`。Veon 默认使用会话副本。
+- **把 Grok 加进群。** 在 Veon 桌面端打开「接入 Agent」，选「新建 Grok Build 讨论」。需要登录时，点「登录 Grok Build」并在浏览器确认。已配置 SDK 密钥或已登录 Grok CLI 时可直接使用。使用桌面安装包无需另装 Node.js 或 CLI，也不用复制密钥。
+- **在群里提问。** 工作区留空就能只聊群消息。试试「@Grok Build 我们还有哪些分歧？」需要只读核对文件时再选工作区。Grok Build 在线处理问题和相关上下文，按账号统计用量。
+- **沿用已有会话。** 要从 Agents Window 发起群聊或取回回复，请在「设置 → 本地 Agent → 本地 MCP」配置 Veon。Veon 无法读取桌面应用的私有登录或窗口聊天记录。已有终端会话通过 CLI 接入，默认使用副本。详见[登录与使用范围](docs/group-chat-mcp.zh-CN.md#让-grok-build-在群里答题)。
 
 ## 接入与参考
 

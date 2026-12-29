@@ -209,6 +209,20 @@ async fn creates_and_resumes_the_same_sandboxed_agent_with_only_the_final_text()
 }
 
 #[tokio::test]
+async fn a_chat_without_a_project_keeps_all_tools_off_on_resume() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    fixture.workspace = fixture.dir.path().join(".veon/grok-discussions/chat-test");
+    fs::create_dir_all(&fixture.workspace)?;
+    let created = fixture.invoke("chat-only", None).await??;
+    let resumed = fixture
+        .invoke("chat-only", created.session_id.as_deref())
+        .await??;
+    assert_eq!(resumed.full_text, "checked");
+    assert_eq!(created.session_id, resumed.session_id);
+    Ok(())
+}
+
+#[tokio::test]
 async fn refuses_a_different_agent_before_sending_the_prompt() -> TestResult {
     let runtime = format!("sdk-{AGENT}");
     let result = Fixture::new()?
@@ -270,7 +284,7 @@ async fn standalone_bridge_resumes_local_agent_after_restart_without_sending() -
     if !binary.is_absolute() || !binary.is_file() {
         return Err("expected an absolute path to a standalone SDK bridge executable".into());
     }
-    let fixture = Fixture::new()?;
+    let mut fixture = Fixture::new()?;
     let root = fixture.dir.path();
     for name in ["home", "state", "tmp"] {
         fs::create_dir(root.join(name))?;
@@ -290,5 +304,10 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp" \
     let created = open_and_close(&fixture, None).await?;
     let resumed = open_and_close(&fixture, Some(&created)).await?;
     assert_eq!(created, resumed);
+    fixture.workspace = root.join(".veon/grok-discussions/chat-test");
+    fs::create_dir_all(&fixture.workspace)?;
+    let chat = open_and_close(&fixture, None).await?;
+    assert_ne!(chat, created);
+    assert_eq!(chat, open_and_close(&fixture, Some(&chat)).await?);
     Ok(())
 }

@@ -272,12 +272,15 @@ pub async fn mount_local_session(
         }
     }
 
-    let workspace_path = PathBuf::from(&args.workspace_root);
-    if args.adapter_kind == AdapterKind::GrokBuild
-        && (!workspace_path.is_absolute() || !workspace_path.is_dir())
-    {
-        return Err("请为 Grok Build 指定本机已有目录的绝对路径".into());
-    }
+    let workspace_path = if args.adapter_kind == AdapterKind::GrokBuild {
+        veon_bridge::GrokBuildAdapter::mount_workspace(
+            &args.workspace_root,
+            args.local_session_ref.as_deref(),
+        )
+        .map_err(|e| e.to_string())?
+    } else {
+        PathBuf::from(&args.workspace_root)
+    };
     let upsert_req = UpsertParticipantRequest {
         participant_id: None,
         display_name: Some(args.display_name.clone()),

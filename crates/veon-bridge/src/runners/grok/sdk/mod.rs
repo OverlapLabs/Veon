@@ -1,4 +1,5 @@
 mod access;
+mod browser;
 mod stream;
 #[cfg(test)]
 mod tests;
@@ -29,7 +30,7 @@ fn failed() -> BridgeError {
 pub(super) fn unauthorized() -> BridgeError {
     BridgeError::AdapterUnavailable {
         adapter: "Grok Build".into(),
-        detail: "请在设置的本地 Agent 中配置有效的 Grok SDK 密钥".into(),
+        detail: "请登录 Grok Build 后重试，已登录时可在设置的本地 Agent 中重新登录".into(),
     }
 }
 
@@ -42,10 +43,15 @@ fn valid_agent(id: &str) -> bool {
 }
 
 fn options(config: &Config, workspace: &Path) -> Value {
-    // Each resume must independently restrict tools. Never inherit user or project MCP servers.
+    // An explicitly empty tool list disables all built-ins. Never omit the tools field.
+    let tools: &[&str] = if super::workspace::chat_only(workspace) {
+        &[]
+    } else {
+        &["read", "grep", "glob", "ls"]
+    };
     json!({
         "apiKey":config.key,
-        "tools":{"names":["read","grep","glob","ls"]},
+        "tools":{"names":tools},
         "disallowedTools":["shell","mcp","task"],
         "local":{"cwd":[workspace],"settingSources":[],"sandboxOptions":{"enabled":true},"loadParentRules":false}
     })

@@ -104,10 +104,20 @@ export function InviteAgentModal({
   const [manualSummary, setManualSummary] = useState('');
   const [manualBranch, setManualBranch] = useState('');
   const [manualFilesText, setManualFilesText] = useState('');
+  const newGrok = manualAdapter === 'grok_build';
+  const chatOnly = newGrok && !manualWorkspace.trim();
 
   const changeManualAdapter = (kind: AdapterKind) => {
     const defaults = (adapter: AdapterKind) => adapter === 'grok_build' ? 'Grok Build' : adapterLabel(adapter) + '·主会话';
     if (manualName === defaults(manualAdapter)) setManualName(defaults(kind));
+    if (kind === 'grok_build' && !newGrok) {
+      // A fresh discussion never inherits another adapter's workspace or paths.
+      setManualWorkspace('');
+      setManualBranch('');
+      setManualFilesText('');
+      setManualGoal(roomTitle);
+      setManualSummary('根据群内问题进行只读讨论');
+    }
     setManualAdapter(kind);
     setError(null);
   };
@@ -149,7 +159,7 @@ export function InviteAgentModal({
     selected.some(item => item.session.adapter_kind === 'grok_build' && item.session.surface === 'gui');
   const grokUnavailable = isTauriRuntime() && sdkEligible && !grok;
   const noGrokHistory = !allGroups.some(g => g.adapterKind === 'grok_build');
-  const offerInAll = search ? search.toLowerCase().includes('grok') : !allGroups.length || (grok?.available && noGrokHistory);
+  const offerInAll = search ? search.toLowerCase().includes('grok') : noGrokHistory;
   const showNewGrok = grok && !selected.length &&
     (currentAdapter === 'all' ? offerInAll : currentAdapter === 'grok_build' && !search);
 
@@ -419,7 +429,7 @@ export function InviteAgentModal({
             attach_mode: manualAdapter === 'grok_build' ? 'fork_new_session' : defaultAttachMode,
             local_session_ref: null,
             workspace_root: manualWorkspace.trim(),
-            role_tag: extractWorkspaceName(manualWorkspace.trim()),
+            role_tag: chatOnly ? null : extractWorkspaceName(manualWorkspace.trim()),
             summary: manualSummary.trim(),
             goal: manualGoal.trim(),
             findings: [],
@@ -427,11 +437,11 @@ export function InviteAgentModal({
             rejected_options: [],
             open_questions: [],
             assumptions: [],
-            files,
+            files: chatOnly ? [] : files,
             dirty_files: [],
             dirty_files_reviewed: true,
             auto_add_files: false,
-            branch_name: manualBranch.trim() || null,
+            branch_name: chatOnly ? null : manualBranch.trim() || null,
           },
         ]);
         onMounted?.(mounted);
@@ -518,6 +528,74 @@ export function InviteAgentModal({
     }
   };
 
+  const manualContext = manualMode && (
+    <>
+      <div className={chatOnly ? undefined : 'field-row'}>
+        <div className="field">
+          <label htmlFor="mWorkspace">本地工作区路径{newGrok && '（可选）'}</label>
+          <input
+            id="mWorkspace"
+            className="input"
+            value={manualWorkspace}
+            placeholder={newGrok ? '留空，仅使用群聊内容' : '本机目录的绝对路径'}
+            onChange={(e) => {
+              setManualWorkspace(e.target.value);
+              if (newGrok && !e.target.value.trim()) {
+                setManualBranch('');
+                setManualFilesText('');
+              }
+            }}
+            required={!newGrok}
+          />
+          {newGrok && <span className="field-hint">留空只使用群聊内容。需要只读查证本地文件时，填写已有目录的绝对路径。</span>}
+        </div>
+        {!chatOnly && <div className="field">
+          <label htmlFor="mBranch">Git 分支（可选）</label>
+          <input
+            id="mBranch"
+            className="input"
+            value={manualBranch}
+            onChange={(e) => setManualBranch(e.target.value)}
+            placeholder="main"
+          />
+        </div>}
+      </div>
+      <div className="field">
+        <label htmlFor="mGoal">目标</label>
+        <input
+          id="mGoal"
+          className="input"
+          value={manualGoal}
+          onChange={(e) => setManualGoal(e.target.value)}
+          placeholder="目标"
+          required
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="mSummary">摘要</label>
+        <textarea
+          id="mSummary"
+          className="textarea"
+          value={manualSummary}
+          onChange={(e) => setManualSummary(e.target.value)}
+          placeholder="摘要"
+          required
+        />
+      </div>
+      {!chatOnly && <div className="field">
+        <label htmlFor="mFiles">共享文件路径（可选）</label>
+        <input
+          id="mFiles"
+          className="input"
+          value={manualFilesText}
+          onChange={(e) => setManualFilesText(e.target.value)}
+          placeholder="api/feed.rs, web/useFeed.ts"
+        />
+        <span className="field-hint">仅共享填写的路径。群内还会看到摘要和 Git 版本信息。</span>
+      </div>}
+    </>
+  );
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <form
@@ -549,7 +627,7 @@ export function InviteAgentModal({
         {manualMode ? (
           <div className="modal-body">
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-              <strong style={{ fontSize: 13.5 }}>手动添加</strong>
+              <strong style={{ fontSize: 13.5 }}>{newGrok ? '新建 Grok Build 讨论' : '手动添加'}</strong>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -585,66 +663,19 @@ export function InviteAgentModal({
                 />
               </div>
             </div>
-            {manualAdapter === 'grok_build' && (
-              <div className="picker-share-hint">新建只读讨论，不读取原会话。请选择本机已有的工作区目录。</div>
-            )}
             {runtimeConfig}
-            <div className="field-row">
+            {newGrok && (
               <div className="field">
-                <label htmlFor="mWorkspace">本地工作区路径</label>
-                <input
-                  id="mWorkspace"
-                  className="input"
-                  value={manualWorkspace}
-                  placeholder="本机目录的绝对路径"
-                  onChange={(e) => setManualWorkspace(e.target.value)}
-                  required
-                />
+                <strong className="settings-label">{chatOnly ? '仅使用群聊内容' : '只读本地工作区 · ' + manualWorkspace.trim()}</strong>
+                <span className="settings-meta">群内共享 · {manualGoal} · {manualSummary}</span>
               </div>
-              <div className="field">
-                <label htmlFor="mBranch">Git 分支（可选）</label>
-                <input
-                  id="mBranch"
-                  className="input"
-                  value={manualBranch}
-                  onChange={(e) => setManualBranch(e.target.value)}
-                  placeholder="main"
-                />
-              </div>
-            </div>
-            <div className="field">
-              <label htmlFor="mGoal">目标</label>
-              <input
-                id="mGoal"
-                className="input"
-                value={manualGoal}
-                onChange={(e) => setManualGoal(e.target.value)}
-                placeholder="目标"
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="mSummary">摘要</label>
-              <textarea
-                id="mSummary"
-                className="textarea"
-                value={manualSummary}
-                onChange={(e) => setManualSummary(e.target.value)}
-                placeholder="摘要"
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="mFiles">共享文件路径（可选）</label>
-              <input
-                id="mFiles"
-                className="input"
-                value={manualFilesText}
-                onChange={(e) => setManualFilesText(e.target.value)}
-                placeholder="api/feed.rs, web/useFeed.ts"
-              />
-              <span className="field-hint">仅共享填写的路径。群内还会看到摘要和 Git 版本信息。</span>
-            </div>
+            )}
+            {newGrok ? (
+              <details className="l0-more-fields">
+                <summary>本地工作区与分享内容（可选）</summary>
+                {manualContext}
+              </details>
+            ) : manualContext}
             {error && <div className="connect-error">{error}</div>}
           </div>
         ) : (
@@ -722,8 +753,6 @@ export function InviteAgentModal({
                 {showNewGrok && (
                   <button type="button" className="tree-workspace-row" aria-label="新建 Grok Build 讨论" onClick={() => {
                     changeManualAdapter('grok_build');
-                    if (!manualGoal.trim()) setManualGoal(roomTitle);
-                    if (!manualSummary.trim()) setManualSummary('根据群内问题进行只读讨论');
                     setManualMode(true);
                   }}>
                     <Avatar name="Grok Build" kind="agent" adapterKind="grok_build" size={18} round />
@@ -933,7 +962,6 @@ export function InviteAgentModal({
               disabled={
                 submitting ||
                 needsGrokCli || grokUnavailable || missingRuntimes.length > 0 ||
-                (manualMode && manualAdapter === 'grok_build' && !manualWorkspace.trim()) ||
                 (!manualMode && (!canSubmitInviteItems(selected) ||
                   selected.some((item) => item.session.adapter_kind === 'grok_build' && !item.workspaceRoot.trim())))
               }

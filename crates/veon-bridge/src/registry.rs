@@ -37,7 +37,10 @@ impl AdapterRegistry {
     }
 
     pub fn with_default_adapters(home_dir: PathBuf) -> Self {
-        let mut registry = Self::new();
+        let mut registry = Self {
+            grok_sdk: GrokSdkAccess::with_home(&home_dir),
+            ..Self::new()
+        };
         registry.register(Arc::new(AntigravityAdapter::with_home(home_dir.clone())));
         registry.register(Arc::new(CodexAdapter::with_home(home_dir.clone())));
         registry.register(Arc::new(ClaudeCodeAdapter::with_home(home_dir.clone())));

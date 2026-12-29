@@ -1,5 +1,6 @@
 mod cli;
 mod sdk;
+mod workspace;
 
 pub use sdk::{GrokSdkAccess, GrokSdkStatus};
 #[cfg(test)]
@@ -17,7 +18,6 @@ use veon_protocol::{
 
 use self::cli::Target;
 use super::process::{finish_stream_state, resolve_binary_with_home};
-use super::prompt::prepare_turn_prompt;
 use crate::adapter::{LocalHandoffStatus, LocalHandoffTarget};
 use crate::discovery::grok::{discover_grok_sessions, handoff_target, session_uuid};
 use crate::l0_summary::{L0_SUMMARY_TIMEOUT, build_self_summary_prompt, parse_and_merge_agent_l0};
@@ -36,7 +36,8 @@ pub struct GrokBuildAdapter {
 
 impl GrokBuildAdapter {
     pub fn with_home(home: PathBuf) -> Self {
-        Self::with_sdk(home, GrokSdkAccess::default())
+        let sdk = GrokSdkAccess::with_home(&home);
+        Self::with_sdk(home, sdk)
     }
 
     pub(crate) fn with_sdk(home: PathBuf, sdk: GrokSdkAccess) -> Self {
@@ -122,7 +123,7 @@ impl GrokBuildAdapter {
         let state = tokio::select! {
             biased;
             ()=cancel.cancelled()=>return Err(BridgeError::Cancelled("Grok Build 只读核对已停止".into())),
-            result=target.run(&binary,workspace,prompt,true,Some(&events))=>result?,
+            result=target.run(&binary,workspace,prompt,!workspace::chat_only(workspace),Some(&events))=>result?,
         };
         finish_stream_state(state, &events, review).await
     }
@@ -253,11 +254,16 @@ impl AgentAdapter for GrokBuildAdapter {
         cancel: CancellationToken,
     ) -> Result<(), BridgeError> {
         let policy = ReadOnlySandboxPolicy::new(workspace.to_owned())?;
-        let prepared = prepare_turn_prompt(req, policy.workspace_root())?;
+        if workspace::chat_only(workspace) && !workspace::chat_only(policy.workspace_root()) {
+            return Err(BridgeError::SessionNotFound(
+                "群聊目录已变化，请重新接入".into(),
+            ));
+        }
+        let prompt = workspace::prompt(req, policy.workspace_root())?;
         self.run(
             req,
             policy.workspace_root(),
-            &prepared.prompt,
+            &prompt,
             events,
             cancel,
             OutboundReviewPolicy::AutoBlock,

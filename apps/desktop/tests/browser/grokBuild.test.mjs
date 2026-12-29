@@ -3,10 +3,15 @@ import assert from 'node:assert/strict';
 import { button, workspace } from './workspace.mjs';
 
 async function installGrok(page, options = {}) {
-  await page.evaluate(({ cli = false, environment = false, installed = true, empty = false, windowPath = null }) => {
+  await page.evaluate(({ cli = false, environment = false, installed = true, empty = false, windowPath = null,
+    browser = true, saved = false, expired = false }) => {
     let temporary = false;
-    const sdk = () => ({ installed, authorized: temporary || environment,
-      source: temporary ? 'session' : environment ? 'environment' : null });
+    const sdk = () => ({ installed, authorized: temporary || environment || (saved && !expired),
+      browser_available: browser, browser_connected: saved,
+      source: temporary ? 'session' : environment ? 'environment' : saved && !expired ? 'browser' : null });
+    window.browserLogins = 0;
+    window.cancellations = 0;
+    window.logouts = 0;
     const id = '01923f95-0ffc-7763-93c6-c63e19a449f8';
     const sessions = ['gui', 'cli'].map((surface) => ({
       surface, adapter_kind: 'grok_build', capability_mode: 'active', preview: '',
@@ -32,6 +37,27 @@ async function installGrok(page, options = {}) {
         }
         if (command === 'get_grok_sdk_status') {
           if (window.failStatus) throw new Error('Unable to read SDK status');
+          return sdk();
+        }
+        if (command === 'login_grok_build') {
+          window.browserLogins++;
+          return new Promise((resolve, reject) => {
+            window.finishLogin = success => {
+              if (!success) return reject(new Error('Private details: fake-account@example.invalid'));
+              saved = true;
+              expired = false;
+              resolve(sdk());
+            };
+          });
+        }
+        if (command === 'cancel_grok_login') {
+          window.cancellations++;
+          window.finishLogin(false);
+          return;
+        }
+        if (command === 'logout_grok_build') {
+          window.logouts++;
+          saved = false;
           return sdk();
         }
         if (command === 'set_grok_sdk_key') {
@@ -77,6 +103,8 @@ test('Grok Build window needs an explicit workspace and starts a separate discus
   await dialog.getByRole('tab', {name: /Grok Build/}).click();
   await dialog.getByText('窗口讨论', {exact: true}).click();
   await dialog.getByText(/新开只读讨论/).waitFor();
+  await dialog.getByText('可直接使用', {exact:true}).waitFor();
+  assert.equal(await button(dialog, '登录 Grok Build').count(), 0);
   const submit = dialog.locator('button[type="submit"]');
   assert.ok(await submit.isDisabled());
   assert.equal(await button(dialog, '总结后预览').count(), 0);
@@ -124,6 +152,7 @@ test('SDK authorization refreshes both catalogs, preserves the window selection,
   await terminal.waitFor();
   assert.ok(await terminal.isDisabled());
   await dialog.getByText('窗口讨论', {exact: true}).click();
+  await dialog.getByText('高级', {exact:true}).click();
   const field = dialog.getByLabel('Grok 用户 API Key');
   const submit = dialog.locator('button[type="submit"]');
   await dialog.getByLabel('Grok Build 本地工作区路径').fill('/work/Window');
@@ -165,9 +194,11 @@ test('a new SDK discussion needs no history or CLI and never resumes another con
   await button(page, '接入 Agent').first().click();
   const dialog = page.getByRole('dialog');
   await button(dialog, '新建 Grok Build 讨论').click();
-  await dialog.getByText('已配置 · 环境变量').waitFor();
+  await dialog.getByText('可直接使用', {exact:true}).waitFor();
+  assert.equal(await button(dialog, '登录 Grok Build').count(), 0);
   assert.equal(await dialog.locator('#mName').inputValue(), 'Grok Build');
-  assert.ok(await button(dialog, '确认接入').isDisabled());
+  assert.ok(await button(dialog, '确认接入').isEnabled());
+  await dialog.getByText(/本地工作区与分享内容/).click();
   await dialog.locator('#mWorkspace').fill('/work/Window');
   await button(dialog, '确认接入').click();
   await dialog.waitFor({state: 'hidden'});
@@ -175,6 +206,8 @@ test('a new SDK discussion needs no history or CLI and never resumes another con
   assert.equal(mount.adapter_kind, 'grok_build');
   assert.equal(mount.local_session_ref, null);
   assert.equal(mount.attach_mode, 'fork_new_session');
+  assert.equal(mount.workspace_root, '/work/Window');
+  assert.equal(mount.role_tag, 'Window');
   assert.deepEqual(mount.files, []);
 });
 
@@ -218,10 +251,12 @@ test('SDK settings allow an environment override while leaving MCP and CLI indep
   await button(dialog, '取消').click();
   await button(page, '设置').click();
   await page.getByRole('button', {name: /本地 Agent/}).click();
-  const panel = page.getByRole('region', {name:'Grok Build SDK'});
+  const panel = page.getByRole('region', {name:'Grok Build 连接'});
+  await panel.getByText('可直接使用', {exact:true}).waitFor();
+  assert.ok(await panel.getByLabel('grok CLI 路径').isHidden());
+  await panel.getByText('高级', {exact:true}).click();
   await panel.getByText('已配置 · 环境变量').waitFor();
   assert.equal(await button(panel, '清除临时授权').count(), 0);
-  assert.ok(await panel.getByLabel('grok CLI 路径').isHidden());
   await button(panel, '更换密钥').click();
   await panel.getByText('https://grok.com/dashboard/api-keys').waitFor();
   await panel.getByLabel('Grok 用户 API Key').fill('fake-test-key');
@@ -229,7 +264,6 @@ test('SDK settings allow an environment override while leaving MCP and CLI indep
   await panel.getByText('已配置 · 本次运行').waitFor();
   await button(panel, '清除临时授权').click();
   await panel.getByText('已配置 · 环境变量').waitFor();
-  await panel.getByText(/高级 · Grok CLI/).click();
   await panel.getByLabel('grok CLI 路径').waitFor();
   const host = page.locator('.mcp-reg-row').filter({hasText: 'Agents Window'});
   await host.getByText(/与 Cursor 共用/).waitFor();
@@ -237,4 +271,128 @@ test('SDK settings allow an environment override while leaving MCP and CLI indep
   await button(host, '已配置').waitFor();
   assert.deepEqual(await page.evaluate(() => window.registrations), ['grok_build']);
   await button(page.locator('.mcp-reg-row').filter({hasText: 'config.toml'}), '一键配置').waitFor();
+});
+
+async function openSettings(page) {
+  await button(page, '设置').click();
+  await page.getByRole('button', {name: /本地 Agent/}).click();
+  return page.getByRole('region', {name: 'Grok Build 连接'});
+}
+
+test('browser login needs one approval and a fresh Grok discussion defaults to group context only', async t => {
+  const {login} = await workspace(t);
+  const page = await login('zhou');
+  await installGrok(page, {empty: true});
+  await button(page, '接入 Agent').first().click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog, '新建 Grok Build 讨论').click();
+  const connect = button(dialog, '登录 Grok Build');
+  await connect.waitFor();
+  assert.ok(await dialog.getByLabel('Grok 用户 API Key').isHidden());
+  assert.ok(await dialog.getByLabel('grok CLI 路径').isHidden());
+  assert.ok(await button(dialog, '确认接入').isDisabled());
+  assert.ok(await dialog.locator('#mWorkspace').isHidden());
+  assert.equal(await dialog.locator('#mWorkspace').inputValue(), '');
+  assert.equal(await dialog.locator('#mGoal').inputValue(), '分页讨论');
+  await connect.evaluate(el => { el.click(); el.click(); });
+  await dialog.getByText('等待浏览器授权').waitFor();
+  assert.equal(await page.evaluate(() => window.browserLogins), 1);
+  await page.evaluate(() => window.finishLogin(true));
+  await dialog.getByText('账户已连接').waitFor();
+  await button(dialog, '确认接入').click();
+  await dialog.waitFor({state: 'hidden'});
+  const mount = await page.evaluate(() => window.mount);
+  assert.equal(mount.adapter_kind, 'grok_build');
+  assert.equal(mount.local_session_ref, null);
+  assert.equal(mount.workspace_root, '');
+  assert.equal(mount.role_tag, null);
+  assert.equal(mount.branch_name, null);
+  assert.deepEqual(mount.files, []);
+  assert.deepEqual(mount.dirty_files, []);
+  const panel = await openSettings(page);
+  await panel.getByText('账户已连接').waitFor();
+  await button(panel, '退出登录').click();
+  await button(panel, '登录 Grok Build').waitFor();
+  assert.equal(await page.evaluate(() => window.logouts), 1);
+});
+
+test('pending login can be cancelled, retried after provider errors, and stopped on picker close', async t => {
+  const {login} = await workspace(t);
+  const page = await login('lin');
+  await installGrok(page);
+  await button(page, '接入 Agent').first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('窗口讨论', {exact: true}).click();
+  const connect = button(dialog, '登录 Grok Build');
+  await connect.click();
+  await button(dialog, '取消登录').click();
+  await connect.waitFor();
+  assert.equal(await dialog.getByRole('alert').count(), 0);
+  await connect.click();
+  await button(dialog, '取消登录').waitFor();
+  await page.evaluate(() => window.finishLogin(false));
+  await dialog.getByRole('alert').filter({hasText: /登录未完成/}).waitFor();
+  assert.ok(!(await dialog.textContent()).includes('@example.invalid'));
+  await connect.click();
+  await button(dialog, '取消登录').waitFor();
+  await button(dialog, '取消').click();
+  await page.waitForFunction(() => window.cancellations === 2);
+  assert.equal(await page.evaluate(() => window.browserLogins), 3);
+});
+
+test('saved accounts can sign in again, and logging out does not clear environment access', async t => {
+  const {login} = await workspace(t);
+  const page = await login('lin');
+  await installGrok(page, {saved: true, expired: true});
+  const panel = await openSettings(page);
+  await panel.getByText('登录已失效').waitFor();
+  await button(panel, '重新登录').click();
+  await button(panel, '取消登录').waitFor();
+  await page.evaluate(() => window.finishLogin(true));
+  await panel.getByText('账户已连接').waitFor();
+  assert.equal(await page.evaluate(() => window.browserLogins), 1);
+  await button(page, '返回群聊').click();
+  await installGrok(page, {environment: true, saved: true});
+  const reopened = await openSettings(page);
+  await reopened.getByText(/当前优先使用环境密钥/).waitFor();
+  await button(reopened, '退出登录').click();
+  await reopened.getByText('可直接使用', {exact:true}).waitFor();
+  assert.equal(await page.evaluate(() => window.browserLogins), 0);
+});
+
+test('missing browser component keeps manual authorization available under advanced options', async t => {
+  const {login} = await workspace(t);
+  const page = await login('zhou');
+  await installGrok(page, {browser:false});
+  const panel = await openSettings(page);
+  await panel.getByText('缺少登录组件').waitFor();
+  assert.equal(await button(panel, '登录 Grok Build').count(), 0);
+  await panel.getByText('高级', {exact:true}).click();
+  await panel.getByLabel('Grok 用户 API Key').waitFor();
+});
+
+test('switching to Grok and removing a workspace clears previously entered file sharing', async t => {
+  const {login} = await workspace(t);
+  const page = await login('lin');
+  await installGrok(page, {saved: true});
+  await button(page, '接入 Agent').first().click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog, '手动添加').click();
+  await dialog.locator('#mWorkspace').fill('/work/Other');
+  await dialog.locator('#mAdapter').selectOption('grok_build');
+  await dialog.getByText('账户已连接').waitFor();
+  await dialog.getByText(/本地工作区与分享内容/).click();
+  assert.equal(await dialog.locator('#mWorkspace').inputValue(), '');
+  await dialog.locator('#mWorkspace').fill('/work/Project');
+  await dialog.locator('#mBranch').fill('private');
+  await dialog.locator('#mFiles').fill('file.rs');
+  await dialog.locator('#mWorkspace').fill(' ');
+  assert.ok(await dialog.locator('#mBranch').isHidden());
+  await button(dialog, '确认接入').click();
+  await dialog.waitFor({state: 'hidden'});
+  const mount = await page.evaluate(() => window.mount);
+  assert.equal(mount.workspace_root, '');
+  assert.equal(mount.branch_name, null);
+  assert.equal(mount.role_tag, null);
+  assert.deepEqual(mount.files, []);
 });

@@ -15,9 +15,9 @@ Veon is a group chat for people and their agents. Start with one question, invit
 
 ## Grok Build
 
-- **Start chats from the Agents Window.** Register Veon under **设置 → 本地 Agent → 本地 MCP**.
-- **Answer in a room.** Under **设置 → 本地 Agent → Grok SDK**, enter a [user API key](https://grok.com/dashboard/api-keys) and select **临时授权**. Veon keeps this key in memory until you clear it or quit. The bundled [SDK Bridge](https://docs.grok.com/build/agents-window/sdk/bridge) starts a separate read-only discussion in the chosen workspace without requiring the CLI. File tools run locally. Grok Build hosts inference and meters usage.
-- **Reuse an existing terminal session.** Install [Grok CLI](https://docs.grok.com/build/overview) and run `grok login`. Veon forks that session by default.
+- **Add Grok to a room.** In Veon Desktop, open **接入 Agent** and choose **新建 Grok Build 讨论**. If prompted, select **登录 Grok Build** and approve in your browser. You can also use a configured SDK key or a signed-in Grok CLI. The desktop package lets you get started without installing Node.js or a CLI or pasting a key.
+- **Ask a question.** Leave the workspace blank for chat only. Try “@Grok Build What do we still disagree on?” Choose a workspace for read-only file checks. Grok Build processes the question and relevant context online and meters usage.
+- **Use an existing session.** To start chats or retrieve answers from the Agents Window, register Veon under **设置 → 本地 Agent → 本地 MCP**. Veon cannot read the app's private login or window history. Existing terminal sessions use the CLI and fork by default. See [sign-in and access details (Chinese)](docs/group-chat-mcp.zh-CN.md#让-grok-build-在群里答题).
 
 ## Setup and reference
 

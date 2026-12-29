@@ -20,7 +20,7 @@ pub fn run_doctor() -> Result<()> {
     let codex_db = cfg.home_dir.join(".codex").join("state_5.sqlite");
     let claude_dir = cfg.home_dir.join(".claude").join("projects");
 
-    let sdk = GrokSdkAccess::default().status();
+    let sdk = GrokSdkAccess::with_home(&cfg.home_dir).status();
     println!("Veon Local Bridge Doctor");
     println!("========================");
     println!(
@@ -39,14 +39,15 @@ pub fn run_doctor() -> Result<()> {
         claude_dir.exists()
     );
     println!(
-        "Grok Build  : bin={:?} | sessions_dir={} | window_dir={} | sdk_installed={} | sdk_configured={}",
+        "Grok Build  : bin={:?} | sessions_dir={} | window_dir={} | sdk_installed={} | sdk_configured={} | browser_login={}",
         grok.resolve_grok_binary(),
         cfg.home_dir.join(".grok/sessions").is_dir(),
         cfg.home_dir
             .join(".grok/agent-host-daemon/sessions")
             .is_dir(),
         sdk.installed,
-        sdk.authorized
+        sdk.authorized,
+        sdk.browser.browser_available
     );
     Ok(())
 }

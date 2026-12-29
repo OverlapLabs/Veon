@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -6,35 +6,49 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::time::timeout;
 
+use super::browser::{Browser, Grant};
 use super::transport::Bridge;
 use super::{Config, failed, unauthorized};
 use crate::BridgeError;
 
-/// Shared only with adapters created by this registry. Never serialize or log the key.
+/// Shared by a registry and its adapters. Never expose credentials to IPC or logs.
 #[derive(Clone, Default)]
 pub struct GrokSdkAccess {
     session: Arc<RwLock<Option<String>>>,
+    browser: Browser,
 }
 
 #[derive(Serialize)]
 pub struct GrokSdkStatus {
     pub installed: bool,
+    #[serde(flatten)]
+    pub browser: BrowserStatus,
     pub authorized: bool,
     pub source: Option<&'static str>,
 }
 
+#[derive(Serialize)]
+pub struct BrowserStatus {
+    pub browser_available: bool,
+    pub browser_connected: bool,
+}
+
 fn binary() -> Option<PathBuf> {
+    executable("VEON_GROK_SDK_BIN", "cursor-sdk-bridge")
+}
+
+fn login_helper() -> Option<PathBuf> {
+    executable("VEON_GROK_LOGIN_BIN", "veon-grok-login")
+}
+
+fn executable(env: &str, name: &str) -> Option<PathBuf> {
     // Do not search PATH or the project directory for a program receiving the API key.
-    let path = match std::env::var_os("VEON_GROK_SDK_BIN") {
+    let path = match std::env::var_os(env) {
         Some(value) => PathBuf::from(value),
         None => std::env::current_exe()
             .ok()?
             .parent()?
-            .join(if cfg!(windows) {
-                "cursor-sdk-bridge.exe"
-            } else {
-                "cursor-sdk-bridge"
-            }),
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
     };
     if !path.is_absolute() || !path.is_file() {
         return None;
@@ -49,12 +63,36 @@ fn binary() -> Option<PathBuf> {
     Some(path)
 }
 
-fn valid(key: &str) -> bool {
+pub(super) fn valid(key: &str) -> bool {
     !key.is_empty() && key.len() <= 4096 && key.bytes().all(|b| b.is_ascii_graphic())
 }
 
 impl GrokSdkAccess {
-    fn key(&self) -> Option<(String, &'static str)> {
+    pub fn with_home(home: &Path) -> Self {
+        Self {
+            browser: Browser::new(home),
+            ..Self::default()
+        }
+    }
+
+    pub async fn login(&self) -> Result<GrokSdkStatus, BridgeError> {
+        let helper = login_helper()
+            .filter(|_| binary().is_some())
+            .ok_or_else(failed)?;
+        self.browser.login(&helper).await?;
+        Ok(self.status())
+    }
+
+    pub fn cancel_login(&self) {
+        self.browser.cancel();
+    }
+
+    pub fn logout(&self) -> Result<GrokSdkStatus, BridgeError> {
+        self.browser.logout()?;
+        Ok(self.status())
+    }
+
+    fn key(&self, grant: Option<Grant>) -> Option<(String, &'static str)> {
         if let Some(key) = self.session.read().ok()?.as_ref() {
             return Some((key.clone(), "session"));
         }
@@ -63,12 +101,19 @@ impl GrokSdkAccess {
             .filter_map(|name| std::env::var(name).ok())
             .find(|key| valid(key))
             .map(|key| (key, "environment"))
+            .or_else(|| grant.filter(Grant::current).map(|g| (g.key, "browser")))
     }
 
     pub fn status(&self) -> GrokSdkStatus {
-        let source = self.key().map(|(_, source)| source);
+        let grant = self.browser.load();
+        let browser_connected = grant.is_some();
+        let source = self.key(grant).map(|(_, source)| source);
         GrokSdkStatus {
             installed: binary().is_some(),
+            browser: BrowserStatus {
+                browser_available: login_helper().is_some(),
+                browser_connected,
+            },
             authorized: source.is_some(),
             source,
         }
@@ -77,7 +122,7 @@ impl GrokSdkAccess {
     pub(in crate::runners::grok) fn config(&self) -> Option<Config> {
         Some(Config {
             binary: binary()?,
-            key: self.key()?.0,
+            key: self.key(self.browser.load())?.0,
         })
     }
 

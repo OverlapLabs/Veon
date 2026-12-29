@@ -29,7 +29,9 @@ pub(super) fn build_mount_context(
     workspace_path: &std::path::Path,
     args: MountSessionArgs,
 ) -> PublishContextRequest {
-    let git = if args.head_commit.is_none() || args.repo_identifier.is_none() {
+    let chat_only = args.adapter_kind == veon_protocol::AdapterKind::GrokBuild
+        && args.workspace_root.trim().is_empty();
+    let git = if !chat_only && (args.head_commit.is_none() || args.repo_identifier.is_none()) {
         Some(capture_workspace_git_state(workspace_path))
     } else {
         None

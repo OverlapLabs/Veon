@@ -87,10 +87,12 @@ class Handler(BaseHTTPRequestHandler):
             model = {"id": "auto-smart", "params": [{"id": "optimize_for", "value": "balanced"}]}
             assert options["model"] == (model if MODE == "ok" else {"id": "auto"})
             assert sorted(options["disallowedTools"]) == ["mcp", "shell", "task"]
-            assert sorted(options["tools"]["names"]) == ["glob", "grep", "ls", "read"]
+            tools = [] if MODE == "chat-only" else ["glob", "grep", "ls", "read"]
+            assert sorted(options["tools"]["names"]) == tools
             assert not any(options.get(k) for k in ("cloud", "agents", "mcpServers"))
             local = options["local"]
-            assert [Path(p).resolve() for p in local["cwd"]] == [ROOT / "workspace"]
+            folder = ".veon/grok-discussions/chat-test" if MODE == "chat-only" else "workspace"
+            assert [Path(p).resolve() for p in local["cwd"]] == [ROOT / folder]
             assert local["sandboxOptions"]["enabled"] is True
             assert not local.get("customTools") and not local.get("dirs")
             if method == "ResumeAgent":

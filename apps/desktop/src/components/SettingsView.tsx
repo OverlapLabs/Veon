@@ -88,6 +88,43 @@ export function SettingsView({
       ? cliStatuses.map((s) => s.adapter_kind)
       : agentGroups.map((g) => g.adapterKind);
 
+  const grok = orderedAdapters.find(kind => kind === 'grok_build');
+  const others = orderedAdapters.filter(kind => kind !== 'grok_build');
+  function renderAgent(kind: AdapterKind) {
+    const group = groupByAdapter.get(kind);
+    const cli = cliStatuses.find((s) => s.adapter_kind === kind);
+    const label = group?.label ?? adapterLabel(kind);
+    return (
+      <div key={kind} className="settings-agent-item">
+        <div className="settings-agent-row">
+          <div className="settings-agent-identity">
+            <Avatar name={label} kind="agent" adapterKind={kind} size={30} round />
+            <div>
+              <strong>{label}</strong>
+              <span>
+                {group
+                  ? `${group.workspaces.filter(ws => ws.path).length} 个本地工作区 · ${group.totalCount} 个会话`
+                  : '暂未扫描到会话'}
+              </span>
+            </div>
+          </div>
+          <span
+            className={`settings-agent-state${cli && !cli.available ? ' missing' : ''}`}
+          >
+            {cli && !cli.available ? (kind === 'grok_build' ? '未连接' : `缺少 ${cli.cli_name}`) : '可接入'}
+          </span>
+        </div>
+        {cli && (kind === 'antigravity' || kind === 'grok_build' || !cli.available) && (
+          <AdapterCliConfigBox
+            status={cli}
+            onSavePath={onConfigureCliPath}
+            onRecheck={onRefreshSessions}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <section className="full-pane settings-pane">
       <div className="settings-layout">
@@ -220,6 +257,8 @@ export function SettingsView({
                 </div>
               </div>
 
+              {grok && <div className="settings-card">{renderAgent(grok)}</div>}
+
               {isTauriRuntime() && mcpStatuses.length > 0 && (
                 <div className="settings-card">
                   <div className="settings-card-title-row">
@@ -258,46 +297,13 @@ export function SettingsView({
                 </div>
               )}
 
-              <div className="settings-card">
-                {orderedAdapters.length === 0 ? (
+              {others.length > 0 ? (
+                <div className="settings-card">{others.map(renderAgent)}</div>
+              ) : !grok && (
+                <div className="settings-card">
                   <div className="settings-empty-copy">暂无本地会话，点击右上角刷新后重试。</div>
-                ) : (
-                  orderedAdapters.map((kind) => {
-                    const group = groupByAdapter.get(kind);
-                    const cli = cliStatuses.find((s) => s.adapter_kind === kind);
-                    const label = group?.label ?? adapterLabel(kind);
-                    return (
-                      <div key={kind} className="settings-agent-item">
-                        <div className="settings-agent-row">
-                          <div className="settings-agent-identity">
-                            <Avatar name={label} kind="agent" adapterKind={kind} size={30} round />
-                            <div>
-                              <strong>{label}</strong>
-                              <span>
-                                {group
-                                  ? `${group.workspaces.filter(ws => ws.path).length} 个本地工作区 · ${group.totalCount} 个会话`
-                                  : '暂未扫描到会话'}
-                              </span>
-                            </div>
-                          </div>
-                          <span
-                            className={`settings-agent-state${cli && !cli.available ? ' missing' : ''}`}
-                          >
-                            {cli && !cli.available ? (kind === 'grok_build' ? '待配置' : `缺少 ${cli.cli_name}`) : '可接入'}
-                          </span>
-                        </div>
-                        {cli && (kind === 'antigravity' || kind === 'grok_build' || !cli.available) && (
-                          <AdapterCliConfigBox
-                            status={cli}
-                            onSavePath={onConfigureCliPath}
-                            onRecheck={onRefreshSessions}
-                          />
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
