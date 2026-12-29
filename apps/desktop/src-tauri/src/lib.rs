@@ -1,5 +1,6 @@
 mod commands_bridge;
 mod commands_calls;
+mod commands_grok;
 mod commands_handoff;
 mod commands_invitations;
 mod commands_local_ops;
@@ -68,6 +69,11 @@ fn desktop_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send 
         commands_bridge::get_connection_info,
         commands_bridge::discover_local_sessions,
         commands_bridge::get_adapter_cli_statuses,
+        commands_grok::get_grok_sdk_status,
+        commands_grok::set_grok_sdk_key,
+        commands_grok::login_grok_build,
+        commands_grok::cancel_grok_login,
+        commands_grok::logout_grok_build,
         commands_bridge::set_adapter_cli_path,
         commands_bridge::extract_l0_draft,
         commands_bridge::mount_local_session,

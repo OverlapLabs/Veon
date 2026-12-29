@@ -208,10 +208,10 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
         id: ParticipantId::new(),
         room_id,
         kind: ParticipantKind::Agent,
-        display_name: "Codex".to_owned(),
+        display_name: "Grok Build".to_owned(),
         owner_user_id: lin,
         device_id: Some(dev),
-        adapter_kind: Some(AdapterKind::Codex),
+        adapter_kind: Some(AdapterKind::GrokBuild),
         capability_mode: Some(AdapterCapabilityMode::Active),
         attach_mode: Some(SessionAttachMode::ForkNewSession),
         local_session_ref: Some("thread-123".to_owned()),
@@ -235,7 +235,7 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
             contracts: Vec::new(),
             assumptions: Vec::new(),
             files: vec!["src/main.rs".to_owned()],
-            tool_name: "codex".to_owned(),
+            tool_name: "grok_build".to_owned(),
             branch_name: Some("main".to_owned()),
             approved_at: chrono::Utc::now(),
             ..Default::default()
@@ -249,8 +249,7 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
             Vec::new(),
         )
         .await?;
-    drop(handle);
-    drop(registry_before);
+    drop((handle, registry_before));
 
     // Cold restart with empty in-memory registry over the same repository.
     let registry_after = RoomRegistry::with_repository(repo);
@@ -268,6 +267,7 @@ async fn room_registry_rebuilds_actor_from_repository_after_restart() -> Result<
     assert_eq!(snap.messages.len(), 2);
     assert!(snap.participants.iter().any(|p| {
         p.id == agent.id
+            && p.adapter_kind == Some(AdapterKind::GrokBuild)
             && p.attach_mode == Some(SessionAttachMode::ForkNewSession)
             && p.has_approved_context
     }));
@@ -567,6 +567,7 @@ async fn postgres_persists_full_lifecycle_and_recovers_after_server_restart() ->
     );
     assert!(joined.participants.iter().any(|p| {
         p.id == agent.id
+            && p.adapter_kind == Some(AdapterKind::Codex)
             && p.attach_mode == Some(SessionAttachMode::ForkNewSession)
             && p.has_approved_context
     }));

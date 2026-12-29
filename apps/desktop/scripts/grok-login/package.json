@@ -1,0 +1,17 @@
+{
+  "name": "veon-grok-login",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cursor/sdk": "1.7.0",
+    "zod": "4.6.7"
+  },
+  "optionalDependencies": {
+    "@oven/bun-darwin-aarch64": "1.4.4",
+    "@oven/bun-darwin-x64": "1.4.4",
+    "@oven/bun-linux-aarch64": "1.4.4",
+    "@oven/bun-linux-x64": "1.4.4",
+    "@oven/bun-windows-x64": "1.4.4"
+  }
+}

@@ -190,6 +190,7 @@ impl RoomActor {
         }
         let label = match kind {
             AdapterKind::ClaudeCode => "Claude Code",
+            AdapterKind::GrokBuild => "Grok Build",
             AdapterKind::Codex => "Codex",
             AdapterKind::Cursor => "Cursor",
             AdapterKind::Antigravity => "Antigravity",

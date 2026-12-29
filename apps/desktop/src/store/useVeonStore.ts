@@ -617,13 +617,15 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
     const request = ++sessionScan.current;
     setDiscovering(true);
     try {
-      const [found, statuses] = await Promise.all([
+      const [found, statuses] = await Promise.allSettled([
         veonClient.discoverLocalSessions(),
-        veonClient.getAdapterCliStatuses().catch(() => [] as AdapterCliStatus[]),
+        veonClient.getAdapterCliStatuses(),
       ]);
       if (request !== sessionScan.current) return;
-      setLocalSessions(found);
-      setCliStatuses(statuses);
+      // A failed history scan must not leave old authorization active after a key change.
+      setCliStatuses(statuses.status === 'fulfilled' ? statuses.value : []);
+      if (found.status === 'rejected') throw found.reason;
+      setLocalSessions(found.value);
     } catch (err) {
       if (request !== sessionScan.current) return;
       showToast('error', `扫描本地会话失败：${String(err)}`);

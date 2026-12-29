@@ -88,6 +88,43 @@ export function SettingsView({
       ? cliStatuses.map((s) => s.adapter_kind)
       : agentGroups.map((g) => g.adapterKind);
 
+  const grok = orderedAdapters.find(kind => kind === 'grok_build');
+  const others = orderedAdapters.filter(kind => kind !== 'grok_build');
+  function renderAgent(kind: AdapterKind) {
+    const group = groupByAdapter.get(kind);
+    const cli = cliStatuses.find((s) => s.adapter_kind === kind);
+    const label = group?.label ?? adapterLabel(kind);
+    return (
+      <div key={kind} className="settings-agent-item">
+        <div className="settings-agent-row">
+          <div className="settings-agent-identity">
+            <Avatar name={label} kind="agent" adapterKind={kind} size={30} round />
+            <div>
+              <strong>{label}</strong>
+              <span>
+                {group
+                  ? `${group.workspaces.filter(ws => ws.path).length} 个本地工作区 · ${group.totalCount} 个会话`
+                  : '暂未扫描到会话'}
+              </span>
+            </div>
+          </div>
+          <span
+            className={`settings-agent-state${cli && !cli.available ? ' missing' : ''}`}
+          >
+            {cli && !cli.available ? (kind === 'grok_build' ? '未连接' : `缺少 ${cli.cli_name}`) : '可接入'}
+          </span>
+        </div>
+        {cli && (kind === 'antigravity' || kind === 'grok_build' || !cli.available) && (
+          <AdapterCliConfigBox
+            status={cli}
+            onSavePath={onConfigureCliPath}
+            onRecheck={onRefreshSessions}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <section className="full-pane settings-pane">
       <div className="settings-layout">
@@ -220,21 +257,29 @@ export function SettingsView({
                 </div>
               </div>
 
+              {grok && <div className="settings-card">{renderAgent(grok)}</div>}
+
               {isTauriRuntime() && mcpStatuses.length > 0 && (
                 <div className="settings-card">
                   <div className="settings-card-title-row">
-                    <div className="settings-label">本地 MCP（Codex / Claude Code）</div>
+                    <div className="settings-label">本地 MCP</div>
                   </div>
                   {mcpStatuses.map((item) => (
                     <div key={item.client} className="settings-row mcp-reg-row">
                       <div>
                         <div className="settings-label">{item.label}</div>
                         <div className="settings-meta mono">{item.config_path}</div>
+                        {item.client === 'grok_build' && (
+                          <div className="settings-meta">与 Cursor 共用，Grok CLI 默认也会读取</div>
+                        )}
+                        {item.client === 'grok_cli' && (
+                          <div className="settings-meta">终端已有 Veon 工具时无需重复配置</div>
+                        )}
                       </div>
                       <button
                         type="button"
                         className={`btn btn-sm ${item.registered ? 'btn-secondary' : 'btn-primary'}`}
-                        disabled={mcpBusy === item.client}
+                        disabled={Boolean(mcpBusy)}
                         onClick={() => void registerMcp(item.client)}
                       >
                         {item.registered ? <Check size={13} /> : <Plug size={13} />}
@@ -252,46 +297,13 @@ export function SettingsView({
                 </div>
               )}
 
-              <div className="settings-card">
-                {orderedAdapters.length === 0 ? (
+              {others.length > 0 ? (
+                <div className="settings-card">{others.map(renderAgent)}</div>
+              ) : !grok && (
+                <div className="settings-card">
                   <div className="settings-empty-copy">暂无本地会话，点击右上角刷新后重试。</div>
-                ) : (
-                  orderedAdapters.map((kind) => {
-                    const group = groupByAdapter.get(kind);
-                    const cli = cliStatuses.find((s) => s.adapter_kind === kind);
-                    const label = group?.label ?? adapterLabel(kind);
-                    return (
-                      <div key={kind} className="settings-agent-item">
-                        <div className="settings-agent-row">
-                          <div className="settings-agent-identity">
-                            <Avatar name={label} kind="agent" adapterKind={kind} size={30} round />
-                            <div>
-                              <strong>{label}</strong>
-                              <span>
-                                {group
-                                  ? `${group.workspaces.length} 个本地工作区 · ${group.totalCount} 个会话`
-                                  : '暂未扫描到会话'}
-                              </span>
-                            </div>
-                          </div>
-                          <span
-                            className={`settings-agent-state${cli && !cli.available ? ' missing' : ''}`}
-                          >
-                            {cli ? (cli.available ? '可接入' : `缺少 ${cli.cli_name}`) : '可接入'}
-                          </span>
-                        </div>
-                        {cli && (kind === 'antigravity' || !cli.available) && (
-                          <AdapterCliConfigBox
-                            status={cli}
-                            onSavePath={onConfigureCliPath}
-                            onRecheck={onRefreshSessions}
-                          />
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+                </div>
+              )}
             </div>
           )}
 

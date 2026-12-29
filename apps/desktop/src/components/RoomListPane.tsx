@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Archive,
+  Copy,
+  MessageSquare,
   ChevronDown,
   MessageSquarePlus,
   SquarePen,
@@ -13,6 +15,7 @@ import {
 import type { RoomInvitation, RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import veonLogo from '../assets/veon.svg';
 import { GroupAvatar, formatShortTime } from './Avatar';
+import { ContextMenu, useContextTarget, type MenuAction } from './ContextMenu';
 import { RoomHistoryResults } from './RoomHistoryResults';
 import { computeRoomAttention, attentionSummary } from '../utils/attention';
 import { unreadMentionsMe } from '../utils/round';
@@ -30,9 +33,11 @@ interface RoomListPaneProps {
   activeRoomId: string | null;
   currentUserId: string;
   unreadByRoom: UnreadByRoom;
+  hasDraft: (roomId: string) => boolean;
   dismissedAttentionKeys?: ReadonlySet<string>;
   onSelectRoom: (roomId: string) => void;
   onOpenHistory: (snapshot: RoomSnapshotPayload, messageId: string) => void;
+  onArchiveRoom: (roomId: string) => void;
   onUnarchiveRoom: (roomId: string) => void;
   onOpenCallModal: () => void;
   onOpenCreateModal: () => void;
@@ -61,9 +66,11 @@ export function RoomListPane({
   activeRoomId,
   currentUserId,
   unreadByRoom,
+  hasDraft,
   dismissedAttentionKeys,
   onSelectRoom,
   onOpenHistory,
+  onArchiveRoom,
   onUnarchiveRoom,
   onOpenCallModal,
   onOpenCreateModal,
@@ -97,6 +104,7 @@ export function RoomListPane({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const firstMatch = useRef(false);
   const resultsId = useId();
+  const roomMenu = useContextTarget();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const roomItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -204,6 +212,16 @@ export function RoomListPane({
     const badge = stateBadge(room.state);
     const title = room.title;
     const isArchived = room.state === 'archived';
+    const anchor = roomMenu.target?.id === room.id ? roomMenu.target : null;
+    const actions: MenuAction[] = [
+      { label: '打开群聊', icon: MessageSquare, run: () => selectRoom(room) },
+      { label: '复制群名', icon: Copy, copy: room.title },
+    ];
+    if (room.created_by === currentUserId) {
+      actions.push(isArchived
+        ? { label: '取消归档', icon: RotateCcw, run: () => onUnarchiveRoom(room.id) }
+        : { label: '归档群聊', icon: Archive, confirm: '确认归档此群', run: () => onArchiveRoom(room.id) });
+    }
     const canRestore = isArchived && room.created_by === currentUserId;
     const isHighlighted = highlightedRoom?.id === room.id;
     const agentCount =
@@ -219,6 +237,7 @@ export function RoomListPane({
     return (
       <div key={room.id} className={`room-item-wrap${isArchived ? ' archived' : ''}`}>
         <button
+          {...roomMenu.bind(room.id)}
           id={`room-item-${room.id}`}
           ref={(el) => {
             roomItemRefs.current[room.id] = el;
@@ -236,6 +255,9 @@ export function RoomListPane({
           <span className="room-item-body">
             <span className="room-item-head">
               <span className="room-item-title" title={room.title}>{title}</span>
+              {!isArchived && room.id !== activeRoomId && hasDraft(room.id) && (
+                <span className="room-item-draft" title="本机有未发送的草稿">草稿</span>
+              )}
               <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
             </span>
             <span className="room-item-sub">
@@ -252,6 +274,7 @@ export function RoomListPane({
             </span>
           </span>
         </button>
+        {anchor && <ContextMenu anchor={anchor} dismiss={roomMenu.dismiss} actions={actions} label="群聊操作" />}
         {canRestore && (
           <button
             type="button"

@@ -58,6 +58,7 @@ interface PendingMention {
 }
 
 interface ComposerProps {
+  onEnterRoom: (roomId: string, input: HTMLTextAreaElement) => void;
   snapshot: RoomSnapshotPayload;
   answerCandidate: ReturnType<typeof singleQuestion>;
   streaming: StreamingTurnState | null;
@@ -172,6 +173,7 @@ function computeMentionInsertion(
 }
 
 export function Composer({
+  onEnterRoom,
   snapshot,
   answerCandidate,
   streaming,
@@ -319,6 +321,10 @@ export function Composer({
   useEffect(() => {
     if (reply) focusAndPlaceCaret(draftRef.current.text.length);
   }, [reply, focusAndPlaceCaret]);
+
+  useLayoutEffect(() => {
+    if (textareaRef.current) onEnterRoom(room.id, textareaRef.current);
+  }, [onEnterRoom, room.id]);
 
   // Reset transient popover/drag state on room switch while preserving each room's stored draft.
   useEffect(() => {
@@ -1085,7 +1091,7 @@ export function Composer({
                 ? '输入补充信息（不打断），或点击「打断并追问」…'
                 : hasActiveLiveAgent
                   ? '发消息，@ Agent 让它回答'
-                  : '发消息，@ 成员或 Agent'
+                  : '发消息，@ 提及队友'
             }
           />
         </div>
@@ -1155,7 +1161,10 @@ export function Composer({
             ) : (
               <button type="button" className={plain ? 'btn btn-primary composer-send' : 'btn btn-primary btn-sm align-action'}
                 disabled={disabled || !canSubmit} title={sending + ' (Enter)'} aria-label={sending}
-                onClick={() => void submit()}>
+                onClick={() => {
+                  textareaRef.current?.focus({ preventScroll: true });
+                  void submit();
+                }}>
                 <ArrowUp size={plain ? 18 : 15} strokeWidth={2.3} />{!plain && <span>{sending}</span>}
               </button>
             )}

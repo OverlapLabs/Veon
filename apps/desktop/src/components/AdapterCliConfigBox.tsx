@@ -2,15 +2,26 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, RefreshCw, Terminal } from 'lucide-react';
 import type { AdapterCliStatus, AdapterKind } from '../types/protocol';
 import { adapterLabel } from './Avatar';
+import { GrokSdkConfig } from './GrokSdkConfig';
 
 interface AdapterCliConfigBoxProps {
   status: AdapterCliStatus;
   compact?: boolean;
   onSavePath: (adapterKind: AdapterKind, binaryPath: string | null) => Promise<AdapterCliStatus>;
-  onRecheck?: () => void;
+  onRecheck: () => void;
 }
 
-export function AdapterCliConfigBox({
+export function AdapterCliConfigBox(props: AdapterCliConfigBoxProps) {
+  if (props.status.adapter_kind !== 'grok_build') return <CliPathConfig {...props} />;
+  const cli = { ...props.status, available: Boolean(props.status.resolved_path) };
+  return (
+    <GrokSdkConfig status={props.status} compact={props.compact} onRecheck={props.onRecheck}>
+      <CliPathConfig {...props} status={cli} />
+    </GrokSdkConfig>
+  );
+}
+
+function CliPathConfig({
   status,
   compact = false,
   onSavePath,
@@ -41,7 +52,8 @@ export function AdapterCliConfigBox({
     setError(null);
     try {
       const updated = await onSavePath(status.adapter_kind, trimmed);
-      if (updated.available) {
+      if (updated.adapter_kind === 'grok_build') onRecheck();
+      if (updated.adapter_kind === 'grok_build' ? updated.resolved_path : updated.available) {
         setExpanded(false);
       }
     } catch (err) {
@@ -56,6 +68,7 @@ export function AdapterCliConfigBox({
     setError(null);
     try {
       await onSavePath(status.adapter_kind, null);
+      if (status.adapter_kind === 'grok_build') onRecheck();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -76,13 +89,14 @@ export function AdapterCliConfigBox({
         <div className="cli-config-summary-main">
           <Terminal size={13} />
           <span className={`cli-status-badge${status.available ? '' : ' missing'}`}>
-            {status.available ? `${status.cli_name} 已就绪` : `需要 ${status.cli_name} CLI`}
+            {status.available ? `${status.cli_name} 已就绪` : status.adapter_kind === 'grok_build'
+              ? '未检测到 Grok CLI' : `需要 ${status.cli_name} CLI`}
           </span>
           {status.resolved_path ? (
             <span className="cli-resolved-path mono" title={status.resolved_path}>
               {status.resolved_path}
             </span>
-          ) : (
+          ) : status.adapter_kind !== 'grok_build' && (
             <span className="cli-missing-hint">
               接入 {adapterLabel(status.adapter_kind)} 需提供本地 {status.cli_name} 路径或先安装
             </span>
@@ -129,6 +143,9 @@ export function AdapterCliConfigBox({
             )}
           </div>
 
+          {status.adapter_kind === 'grok_build' && (
+            <div className="settings-meta">使用终端版 grok，安装后运行 grok login。仅在窗口里使用 MCP 无需安装。</div>
+          )}
           {status.install_hint && (
             <div className="cli-install-row">
               <code className="cli-install-cmd">{status.install_hint}</code>

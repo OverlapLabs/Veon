@@ -34,7 +34,7 @@ type Action = 'reply' | 'join' | 'later' | 'decline';
 function savedCheck(key: string): PrivateDraft | null {
   try {
     const draft = JSON.parse(loadInvitationDraft(key + '.check') || 'null');
-    if (['claude_code', 'codex'].includes(draft?.adapter) && typeof draft.text === 'string') return draft;
+    if (['claude_code', 'codex', 'grok_build'].includes(draft?.adapter) && typeof draft.text === 'string') return draft;
   } catch { /* Ignore malformed drafts. */ }
   return null;
 }
@@ -279,7 +279,7 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
             <textarea autoFocus aria-label="邀请回复" placeholder="写下你的回复…" rows={4} value={draft} maxLength={8000}
               disabled={!!busy} onChange={e => edit(e.target.value)}
               onKeyDown={e => {
-                if (e.nativeEvent.isComposing) return;
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter' && hasModKey(e) && !disabled) {
                   e.preventDefault();
                   void act('reply');
@@ -293,7 +293,10 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
                   onClick={() => void act('join')}>先加入看看</button>
               </>}
               <button type="button" className="btn btn-primary" title={MOD_LABEL + '↵'} disabled={disabled || !draft.trim()}
-                onClick={() => void act('reply')}>{busy === 'reply' ? '发送中…' : joined ? '重试发送' : '回复并加入'}</button>
+                onClick={() => void act('reply')}>
+                {busy === 'reply' ? '发送中…' : joined ? '重试发送' : '回复并加入'}
+                <kbd aria-hidden="true">{MOD_LABEL}↵</kbd>
+              </button>
             </div>
           </div>
         )}

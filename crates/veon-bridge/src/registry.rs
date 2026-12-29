@@ -10,7 +10,9 @@ use crate::discovery::DiscoveryConfig;
 use crate::error::BridgeError;
 use crate::extractor::ContextPacketDraft;
 use crate::l0_summary::{L0ExtractionMode, refresh_draft_layer1_git};
-use crate::runners::{AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter};
+use crate::runners::{
+    AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, GrokBuildAdapter, GrokSdkAccess,
+};
 use crate::session::DiscoveredSession;
 use crate::state::LocalStateStore;
 
@@ -21,6 +23,7 @@ use crate::state::LocalStateStore;
 #[derive(Clone, Default)]
 pub struct AdapterRegistry {
     adapters: HashMap<AdapterKind, Arc<dyn AgentAdapter>>,
+    grok_sdk: GrokSdkAccess,
 }
 
 impl AdapterRegistry {
@@ -34,11 +37,22 @@ impl AdapterRegistry {
     }
 
     pub fn with_default_adapters(home_dir: PathBuf) -> Self {
-        let mut registry = Self::new();
+        let mut registry = Self {
+            grok_sdk: GrokSdkAccess::with_home(&home_dir),
+            ..Self::new()
+        };
         registry.register(Arc::new(AntigravityAdapter::with_home(home_dir.clone())));
         registry.register(Arc::new(CodexAdapter::with_home(home_dir.clone())));
-        registry.register(Arc::new(ClaudeCodeAdapter::with_home(home_dir)));
+        registry.register(Arc::new(ClaudeCodeAdapter::with_home(home_dir.clone())));
+        registry.register(Arc::new(GrokBuildAdapter::with_sdk(
+            home_dir,
+            registry.grok_sdk.clone(),
+        )));
         registry
+    }
+
+    pub fn grok_sdk(&self) -> &GrokSdkAccess {
+        &self.grok_sdk
     }
 
     pub fn register(&mut self, adapter: Arc<dyn AgentAdapter>) {
@@ -138,6 +152,7 @@ impl AdapterRegistry {
             AdapterKind::Antigravity,
             AdapterKind::Codex,
             AdapterKind::ClaudeCode,
+            AdapterKind::GrokBuild,
             AdapterKind::Cursor,
             AdapterKind::OpenCode,
             AdapterKind::Custom,

@@ -177,9 +177,23 @@ pub async fn match_call_sessions(
     sender_id: Option<UserId>,
 ) -> Result<SessionMatchResult, String> {
     let config = DiscoveryConfig::from_system().map_err(|e| e.to_string())?;
-    let sessions = discover_all_sessions(&config)
+    let mut sessions = discover_all_sessions(&config)
         .await
         .map_err(|e| e.to_string())?;
+    let statuses = state.registry.cli_statuses();
+    sessions.retain(|s| {
+        !statuses.iter().any(|cli| {
+            cli.adapter_kind == s.adapter_kind
+                && (!cli.available
+                    || (s.adapter_kind == veon_protocol::AdapterKind::GrokBuild
+                        && veon_bridge::GrokBuildAdapter::check_source(
+                            cli,
+                            Some(&s.session_id),
+                            s.recommended_attach_mode,
+                        )
+                        .is_err()))
+        })
+    });
     let (peer_workspaces, preferred_adapter) = if let Ok(base) = state.account_key().await {
         let ws = sender_id
             .and_then(|peer| state.local_state.list_peer_workspaces(&base, peer).ok())

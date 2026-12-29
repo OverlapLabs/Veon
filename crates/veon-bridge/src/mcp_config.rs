@@ -16,33 +16,64 @@ pub struct McpClientRegistrationStatus {
     pub daemon_command: String,
 }
 
-/// Inspects Claude Code and Codex local MCP configs across macOS, Windows, and Linux.
+struct Client {
+    id: &'static str,
+    label: &'static str,
+    file: &'static str,
+}
+
+const CLIENTS: &[Client] = &[
+    Client {
+        id: "claude_code",
+        label: "Claude Code",
+        file: ".claude.json",
+    },
+    Client {
+        id: "codex",
+        label: "Codex",
+        file: ".codex/config.toml",
+    },
+    Client {
+        id: "grok_build",
+        label: "Grok Build · Agents Window",
+        file: ".cursor/mcp.json",
+    },
+    Client {
+        id: "grok_cli",
+        label: "Grok Build · CLI",
+        file: ".grok/config.toml",
+    },
+];
+
+impl Client {
+    fn status(&self, home: &Path, command: &str) -> McpClientRegistrationStatus {
+        let path = home.join(self.file);
+        let registered = if path.extension().is_some_and(|ext| ext == "json") {
+            is_json_registered(&path)
+        } else {
+            is_toml_registered(&path)
+        };
+        McpClientRegistrationStatus {
+            client: self.id.to_owned(),
+            label: self.label.to_owned(),
+            config_path: path,
+            registered,
+            daemon_command: command.to_owned(),
+        }
+    }
+}
+
 pub fn inspect_mcp_registrations(
     home_dir: &Path,
     daemon_command: &str,
 ) -> Vec<McpClientRegistrationStatus> {
-    let claude_path = home_dir.join(".claude.json");
-    let codex_path = home_dir.join(".codex").join("config.toml");
-
-    vec![
-        McpClientRegistrationStatus {
-            client: "claude_code".to_owned(),
-            label: "Claude Code".to_owned(),
-            registered: is_claude_registered(&claude_path),
-            config_path: claude_path,
-            daemon_command: daemon_command.to_owned(),
-        },
-        McpClientRegistrationStatus {
-            client: "codex".to_owned(),
-            label: "Codex".to_owned(),
-            registered: is_codex_registered(&codex_path),
-            config_path: codex_path,
-            daemon_command: daemon_command.to_owned(),
-        },
-    ]
+    CLIENTS
+        .iter()
+        .map(|client| client.status(home_dir, daemon_command))
+        .collect()
 }
 
-/// Idempotently registers `veon-daemon mcp` into Claude Code (`~/.claude.json`) or Codex (`~/.codex/config.toml`).
+/// Only update the selected host, even when another host also reads its config.
 pub fn register_mcp_client(
     home_dir: &Path,
     client: &str,
@@ -54,33 +85,20 @@ pub fn register_mcp_client(
             "veon-daemon command path cannot be empty".to_owned(),
         ));
     }
-    match client {
-        "claude_code" => {
-            let path = home_dir.join(".claude.json");
-            register_claude_json(&path, cmd)?;
-            Ok(McpClientRegistrationStatus {
-                client: "claude_code".to_owned(),
-                label: "Claude Code".to_owned(),
-                config_path: path,
-                registered: true,
-                daemon_command: cmd.to_owned(),
-            })
-        }
-        "codex" => {
-            let path = home_dir.join(".codex").join("config.toml");
-            register_codex_toml(&path, cmd)?;
-            Ok(McpClientRegistrationStatus {
-                client: "codex".to_owned(),
-                label: "Codex".to_owned(),
-                config_path: path,
-                registered: true,
-                daemon_command: cmd.to_owned(),
-            })
-        }
-        other => Err(BridgeError::Internal(format!(
-            "unsupported MCP client: {other}"
-        ))),
+    let spec = CLIENTS
+        .iter()
+        .find(|c| c.id == client)
+        .ok_or_else(|| BridgeError::Internal(format!("unsupported MCP client: {client}")))?;
+    let path = home_dir.join(spec.file);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
+    if path.extension().is_some_and(|ext| ext == "json") {
+        register_json(&path, cmd)?;
+    } else {
+        register_toml(&path, cmd)?;
+    }
+    Ok(spec.status(home_dir, cmd))
 }
 
 /// Resolves `veon-daemon` executable path cross-platform (`.exe` on Windows).
@@ -119,7 +137,7 @@ pub fn resolve_veon_daemon_command() -> String {
     bin_name.to_owned()
 }
 
-fn is_claude_registered(path: &Path) -> bool {
+fn is_json_registered(path: &Path) -> bool {
     let Ok(raw) = fs::read_to_string(path) else {
         return false;
     };
@@ -129,18 +147,18 @@ fn is_claude_registered(path: &Path) -> bool {
     val.get("mcpServers").and_then(|s| s.get("veon")).is_some()
 }
 
-fn register_claude_json(path: &Path, daemon_command: &str) -> Result<(), BridgeError> {
+fn register_json(path: &Path, daemon_command: &str) -> Result<(), BridgeError> {
     let mut root: Value = if path.exists() {
         let raw = fs::read_to_string(path)?;
         backup_file(path, &raw)?;
         serde_json::from_str(&raw)
-            .map_err(|e| BridgeError::Internal(format!("invalid ~/.claude.json: {e}")))?
+            .map_err(|e| BridgeError::Internal(format!("invalid MCP config: {e}")))?
     } else {
         json!({})
     };
     let Some(obj) = root.as_object_mut() else {
         return Err(BridgeError::Internal(
-            "~/.claude.json root must be a JSON object".to_owned(),
+            "MCP config root must be a JSON object".to_owned(),
         ));
     };
     let servers = obj
@@ -148,7 +166,7 @@ fn register_claude_json(path: &Path, daemon_command: &str) -> Result<(), BridgeE
         .or_insert_with(|| Value::Object(Map::new()));
     let Some(map) = servers.as_object_mut() else {
         return Err(BridgeError::Internal(
-            "mcpServers in ~/.claude.json must be an object".to_owned(),
+            "mcpServers in MCP config must be an object".to_owned(),
         ));
     };
     map.insert(
@@ -159,69 +177,47 @@ fn register_claude_json(path: &Path, daemon_command: &str) -> Result<(), BridgeE
         }),
     );
     let formatted = serde_json::to_string_pretty(&root)
-        .map_err(|e| BridgeError::Internal(format!("serialize ~/.claude.json failed: {e}")))?;
+        .map_err(|e| BridgeError::Internal(format!("serialize MCP config failed: {e}")))?;
     Ok(private_file::replace(path, &formatted)?)
 }
 
-fn is_codex_registered(path: &Path) -> bool {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return false;
-    };
-    raw.lines().any(|line| line.trim() == "[mcp_servers.veon]")
+fn is_toml_registered(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| raw.parse::<toml_edit::DocumentMut>().ok())
+        .is_some_and(|doc| doc.get("mcp_servers").and_then(|s| s.get("veon")).is_some())
 }
 
-fn register_codex_toml(path: &Path, daemon_command: &str) -> Result<(), BridgeError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let existing = if path.exists() {
-        let raw = fs::read_to_string(path)?;
-        backup_file(path, &raw)?;
-        raw
+fn register_toml(path: &Path, daemon_command: &str) -> Result<(), BridgeError> {
+    use toml_edit::{Array, DocumentMut, Item, Table, value};
+
+    let raw = if path.try_exists()? {
+        fs::read_to_string(path)?
     } else {
         String::new()
     };
-
-    let escaped = daemon_command.replace('\\', "\\\\").replace('"', "\\\"");
-    // Allow 120 s for review, up to 25 s for an in-flight write and time for lookup.
-    let section = format!(
-        "[mcp_servers.veon]\ncommand = \"{escaped}\"\nargs = [\"mcp\"]\ntool_timeout_sec = 180\n"
-    );
-    let updated = replace_or_append_toml_section(&existing, "[mcp_servers.veon]", &section);
-    Ok(private_file::replace(path, &updated)?)
-}
-
-fn replace_or_append_toml_section(content: &str, header: &str, replacement: &str) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let Some(start) = lines.iter().position(|l| l.trim() == header) else {
-        let mut out = content.to_owned();
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(replacement);
-        return out;
-    };
-    let end = lines[start + 1..]
-        .iter()
-        .position(|l| l.trim_start().starts_with('['))
-        .map_or(lines.len(), |offset| start + 1 + offset);
-    let mut out = String::new();
-    for line in &lines[..start] {
-        out.push_str(line);
-        out.push('\n');
+    // Do not include parser diagnostics with lines of the user's config in errors.
+    let mut doc = raw
+        .parse::<DocumentMut>()
+        .map_err(|_| BridgeError::Internal(format!("Invalid TOML in {}", path.display())))?;
+    let servers = doc.entry("mcp_servers").or_insert_with(|| {
+        let mut table = Table::new();
+        table.set_implicit(true);
+        Item::Table(table)
+    });
+    let servers = servers
+        .as_table_like_mut()
+        .ok_or_else(|| BridgeError::Internal("mcp_servers must be a table".into()))?;
+    let mut veon = Table::new();
+    veon.insert("command", value(daemon_command));
+    veon.insert("args", value(Array::from_iter(["mcp"])));
+    // Allow time for desktop review and a pending write.
+    veon.insert("tool_timeout_sec", value(180));
+    servers.insert("veon", Item::Table(veon));
+    if path.try_exists()? {
+        backup_file(path, &raw)?;
     }
-    out.push_str(replacement);
-    if end < lines.len() {
-        out.push('\n');
-        for line in &lines[end..] {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    out
+    Ok(private_file::replace(path, &doc.to_string())?)
 }
 
 fn backup_file(path: &Path, raw: &str) -> Result<(), BridgeError> {
@@ -237,7 +233,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn registers_claude_and_codex_idempotently() -> Result<(), BridgeError> {
+    fn registers_supported_clients_idempotently() -> Result<(), BridgeError> {
         let dir = tempdir()?;
         let home = dir.path();
         let before = inspect_mcp_registrations(home, "veon-daemon");
@@ -246,6 +242,8 @@ mod tests {
         register_mcp_client(home, "claude_code", "/usr/local/bin/veon-daemon")?;
         register_mcp_client(home, "codex", r"C:\Users\dev\veon-daemon.exe")?;
 
+        register_mcp_client(home, "grok_build", "/opt/Veon App/daemon")?;
+        register_mcp_client(home, "grok_cli", "/opt/Veon App/daemon")?;
         let after = inspect_mcp_registrations(home, "veon-daemon");
         assert!(after.iter().all(|c| c.registered));
 
@@ -255,6 +253,40 @@ mod tests {
         assert_eq!(toml.matches("[mcp_servers.veon]").count(), 1);
         assert_eq!(toml.matches("tool_timeout_sec = 180").count(), 1);
         assert!(toml.contains("/opt/veon-daemon"));
+        Ok(())
+    }
+
+    #[test]
+    fn grok_hosts_preserve_other_servers_and_reject_invalid_configs() -> Result<(), BridgeError> {
+        let dir = tempdir()?;
+        let home = dir.path();
+        for (client, file, other) in [
+            (
+                "grok_build",
+                ".cursor/mcp.json",
+                r#"{"mcpServers":{"other":{"command":"external"}}}"#,
+            ),
+            (
+                "grok_cli",
+                ".grok/config.toml",
+                "[mcp_servers.other]\ncommand = \"external\"\n",
+            ),
+        ] {
+            let path = home.join(file);
+            let initial = register_mcp_client(home, client, "daemon")?;
+            assert_eq!(initial.config_path, path);
+            fs::write(&path, other)?;
+            for _ in 0..2 {
+                assert!(register_mcp_client(home, client, "/opt/Veon App/daemon")?.registered);
+            }
+            let raw = fs::read_to_string(&path)?;
+            assert!(raw.contains("external"));
+            assert_eq!(raw.matches("/opt/Veon App/daemon").count(), 1);
+            assert_eq!(fs::read_to_string(path.with_extension("veon.bak"))?, other);
+            fs::write(&path, "[broken")?;
+            assert!(register_mcp_client(home, client, "daemon").is_err());
+            assert_eq!(fs::read_to_string(path)?, "[broken");
+        }
         Ok(())
     }
 
@@ -269,7 +301,7 @@ mod tests {
                 "[mcp_servers.veon]\ncommand = \"veon-daemon\"\nargs = [\"mcp\"]\n{other_server}"
             ),
         )?;
-        register_codex_toml(&path, "/opt/veon-daemon")?;
+        register_toml(&path, "/opt/veon-daemon")?;
         let upgraded = fs::read_to_string(path)?;
         assert!(upgraded.contains("tool_timeout_sec = 180"));
         assert!(upgraded.ends_with(other_server));

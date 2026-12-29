@@ -319,6 +319,7 @@ impl LocalStateStore {
 pub(crate) const fn adapter_kind_str(kind: AdapterKind) -> &'static str {
     match kind {
         AdapterKind::ClaudeCode => "claude_code",
+        AdapterKind::GrokBuild => "grok_build",
         AdapterKind::Codex => "codex",
         AdapterKind::Cursor => "cursor",
         AdapterKind::Antigravity => "antigravity",
@@ -330,6 +331,7 @@ pub(crate) const fn adapter_kind_str(kind: AdapterKind) -> &'static str {
 fn parse_adapter_kind(raw: &str) -> Option<AdapterKind> {
     match raw {
         "claude_code" => Some(AdapterKind::ClaudeCode),
+        "grok_build" => Some(AdapterKind::GrokBuild),
         "codex" => Some(AdapterKind::Codex),
         "cursor" => Some(AdapterKind::Cursor),
         "antigravity" => Some(AdapterKind::Antigravity),

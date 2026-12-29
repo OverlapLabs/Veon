@@ -10,6 +10,7 @@ import { PairCheckDialog, checkCandidates } from './components/PairCheckDialog';
 import { ContinueDiscussionDialog } from './components/ContinueDiscussionDialog';
 import { CheckMessageDialog } from './components/CheckMessageDialog';
 import { Composer } from './components/Composer';
+import { GrokCliAvailable, requiresGrokCli } from './components/GrokRuntime';
 import { ConnectScreen } from './components/ConnectScreen';
 import type { DecisionDraftModalSeed } from './components/DecisionDraftModal';
 import type { SummarySeed } from './components/DiscussionSummaryDialog';
@@ -99,6 +100,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
   const [decisionFocus, setDecisionFocus] = useState<DecisionFocus | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const focusAfterEntry = useRef<string | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{ roomId: string; messageId: string } | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | 'new-topic' | null>(null);
   const [pairMessage, setPairMessage] = useState<RoomMessage | null>(null);
@@ -177,6 +179,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   }, []);
 
   const currentUser = store.currentUser;
+  const grokRuntime = store.cliStatuses.find(status => status.adapter_kind === 'grok_build');
+  const grokCli = Boolean(grokRuntime?.resolved_path);
+  const usableSessions = useMemo(() => grokCli ? store.localSessions
+    : store.localSessions.filter(session => !requiresGrokCli(session)), [grokCli, store.localSessions]);
   const suspended = !store.connection?.connected || !currentUser;
   const contacts = useTrustedContacts(store.connection?.server_url, currentUser?.user_id);
   const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
@@ -448,6 +454,29 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setDraftModalSeed({ roomId: activeSnapshot.room.id, anchors: messages, autoSynthesize: true });
   };
 
+  function startChat() {
+    setCallModal({ staged: null });
+    void store.refreshLocalSessions();
+  }
+
+  function previewInvitation(invite: RoomInvitation) {
+    setDrawerOpen(false);
+    setPendingMention(null);
+    setSelectedAgentId(null);
+    setPreview(invite);
+  }
+
+  // Only a local send or admission requests focus. A refresh, search or remote join must not take it.
+  const focusOnEntry = useCallback((roomId: string, input: HTMLTextAreaElement) => {
+    const requested = focusAfterEntry.current;
+    focusAfterEntry.current = null;
+    if (requested !== roomId) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, []);
+
+  const freshInvites = store.invitations.incoming.filter(invite => invite.state !== 'waiting');
+  const nextInvitation = freshInvites.length === 1 ? freshInvites[0] : undefined;
   const screen = !store.connection?.connected || !currentUser ? <ConnectScreen onConnect={store.connect} /> : (
     <div className={`workspace-shell${section === 'chats' ? '' : ' secondary-screen'}${isTauriRuntime() && navigator.platform.startsWith('Mac') ? ' mac-overlay' : ''}`}>
       <div className="window-drag-strip" data-tauri-drag-region />
@@ -469,12 +498,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               <IncomingCallDock
                 invitations={store.invitations}
                 selectedId={preview?.id}
-                onPreview={(invite) => {
-                  setDrawerOpen(false);
-                  setPendingMention(null);
-                  setSelectedAgentId(null);
-                  setPreview(invite);
-                }}
+                onPreview={previewInvitation}
               />
               {!!contacts.people.length && <DirectQuestion key={contacts.key} contacts={contacts}
                 onReview={seed => setCallModal({ staged: null, seed })}
@@ -484,6 +508,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   setSelectedAgentId(null);
                   reloadRooms();
                   void store.invitations.refresh();
+                  focusAfterEntry.current = created.room.room.id;
                   void store.openRoom(created.room.room.id, created.room);
                   store.showToast('success', '已发出邀请');
                 }} />}
@@ -506,6 +531,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             activeRoomId={preview ? null : store.activeRoomId}
             currentUserId={currentUser.user_id}
             unreadByRoom={store.unreadByRoom}
+            hasDraft={(id) => {
+              const draft = store.draftsByRoom[id];
+              return !!(draft?.text.trim() || draft?.attachments.length || draft?.replyTarget);
+            }}
             dismissedAttentionKeys={dismissedAttentionKeys}
             onSelectRoom={(id) => {
               setPreview(null);
@@ -521,11 +550,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               setHistoryTarget({ roomId: snapshot.room.id, messageId });
               void store.openRoom(snapshot.room.id, snapshot);
             }}
+            onArchiveRoom={(id) => void store.archiveRoom(id)}
             onUnarchiveRoom={(id) => void store.unarchiveRoom(id)}
-            onOpenCallModal={() => {
-              setCallModal({ staged: null });
-              void store.refreshLocalSessions();
-            }}
+            onOpenCallModal={startChat}
             onOpenCreateModal={() => setRoomModal('create')}
             onOpenJoinModal={() => setRoomModal('join')}
           />
@@ -556,6 +583,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   }));
                   if (elsewhere) store.showToast('info', draft
                     ? '已在其他设备加入，本机草稿已保留在输入框' : '已在其他设备加入群聊');
+                  if (!elsewhere) focusAfterEntry.current = snap.room.id;
                   void store.openRoom(snap.room.id, snap);
                   reloadRooms();
                 }} />
@@ -592,6 +620,11 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 <MessageFeed
                   snapshot={activeSnapshot}
                   historyTarget={historyTarget}
+                  onRevealSource={(messageId, loaded) => {
+                    setSelectedAgentId(null);
+                    setHistoryTarget({ roomId: activeSnapshot.room.id, messageId });
+                    if (loaded) void store.openRoom(activeSnapshot.room.id, loaded);
+                  }}
                   unread={store.unreadByRoom[activeSnapshot.room.id]}
                   onRead={store.markRead}
                   loadingOlderMessages={store.activeLoadingOlder}
@@ -657,12 +690,13 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 />
 
                 <Composer
+                  onEnterRoom={focusOnEntry}
                   snapshot={activeSnapshot}
                   answerCandidate={answerCandidate}
                   mountedSessionKeys={mountedSessionKeys}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
-                  localSessions={store.localSessions}
+                  localSessions={usableSessions}
                   decisionTarget={decisionAgent.target}
                   draft={store.activeDraft}
                   pendingMention={pendingMention}
@@ -723,23 +757,25 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 <div className="empty-icon-circle">
                   <MessageSquarePlus size={26} />
                 </div>
-                <h3>开始群聊</h3>
-                <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => setRoomModal('create')}
-                  >
-                    新建群聊
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setRoomModal('join')}
-                  >
-                    加入群聊
-                  </button>
-                </div>
+                {nextInvitation ? (
+                  <>
+                    <h3>{nextInvitation.sender_name} 邀请你一起聊</h3>
+                    <button type="button" className="btn btn-primary" onClick={() => previewInvitation(nextInvitation)}>
+                      查看邀请
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={startChat}>找队友聊聊</button>
+                  </>
+                ) : (
+                  <>
+                    <h3>{freshInvites.length > 1 ? '从左侧选择一条邀请，或发起新聊天' : '想和谁聊聊？'}</h3>
+                    <div className="chat-start-actions">
+                      <button type="button" className="btn btn-primary" onClick={startChat}>找队友聊聊</button>
+                      <button type="button" className="btn btn-secondary" onClick={() => setRoomModal('join')}>
+                        邀请码加入
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </main>
@@ -926,7 +962,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   // Editors stay in this identity-keyed workspace. During reconnect they keep
   // their form state but return no DOM, so the login screen has no private fields.
   return (
-    <>
+    <GrokCliAvailable.Provider value={grokCli}>
       {screen}
       <Suspense fallback={null}>
         {!suspended && review.pending?.review.action === 'invite' && (
@@ -979,7 +1015,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             suspended={suspended}
             seed={callModal.seed}
             staged={callModal.staged}
-            localSessions={store.localSessions}
+            localSessions={usableSessions.filter(session => session.adapter_kind === 'grok_build'
+              ? grokRuntime?.available
+              : !store.cliStatuses.some(cli => cli.adapter_kind === session.adapter_kind && !cli.available))}
             defaultAttachMode={store.defaultAttachMode}
             onSent={(created) => {
               closeCall();
@@ -989,6 +1027,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               void store.refreshRooms().catch(() => {});
               void store.invitations.refresh();
               setPreview(null);
+              focusAfterEntry.current = created.room.room.id;
               void store.openRoom(created.room.room.id, created.room);
               if (created.agent_warning) store.showToast('info', '邀请已发出。' + created.agent_warning);
               else store.showToast('success', `已发出邀请 · ${created.room.room.title}`);
@@ -1096,6 +1135,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           />
         )}
       </Suspense>
-    </>
+    </GrokCliAvailable.Provider>
   );
 }

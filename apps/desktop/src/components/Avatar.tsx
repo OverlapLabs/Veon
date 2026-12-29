@@ -2,6 +2,7 @@ import { adapterLabel } from '../utils/adapterLabel';
 import antigravityIcon from '../assets/agents/antigravity.svg';
 import claudeIcon from '../assets/agents/claudecode.svg';
 import codexIcon from '../assets/agents/codex.svg';
+import grokIcon from '../assets/agents/grok.svg';
 import cursorIcon from '../assets/agents/cursor.svg';
 import veonIcon from '../assets/veon.svg';
 import type { AdapterKind, ParticipantSummary } from '../types/protocol';
@@ -10,6 +11,7 @@ const AGENT_ICONS: Partial<Record<AdapterKind, string>> = {
   antigravity: antigravityIcon,
   claude_code: claudeIcon,
   codex: codexIcon,
+  grok_build: grokIcon,
   cursor: cursorIcon,
 };
 

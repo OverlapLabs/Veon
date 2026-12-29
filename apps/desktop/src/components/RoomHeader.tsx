@@ -220,7 +220,7 @@ function RoomHeaderContent({
           )
         ) : (
           <>
-            <button type="button" className="btn btn-primary btn-sm"
+            <button type="button" className="btn btn-secondary btn-sm"
               onClick={onInviteWithQuestion} title="带问题邀请到本群" aria-label="邀请入群">
               <UserPlus size={14} />
               <span>邀请入群</span>

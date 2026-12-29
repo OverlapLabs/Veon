@@ -1,6 +1,7 @@
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+pub mod grok;
 
 use std::path::PathBuf;
 
@@ -53,7 +54,7 @@ fn metadata_row<T>(row: rusqlite::Result<T>) -> Result<Option<T>, BridgeError> {
     }
 }
 
-/// Discovers local sessions across Antigravity (GUI + CLI), Codex (GUI + CLI), and Claude Code.
+/// Discovers local sessions across Antigravity (GUI + CLI), Codex (GUI + CLI), Claude Code, and Grok Build.
 ///
 /// Missing tools or unreadable individual databases are logged and skipped rather than failing
 /// discovery for other installed tools.
@@ -77,6 +78,10 @@ pub async fn discover_all_sessions(
             Err(err) => warn!(error = %err, "claude code discovery skipped"),
         }
 
+        sessions.extend(grok::discover_grok_sessions(
+            &cfg.home_dir,
+            cfg.max_per_adapter,
+        ));
         sessions.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
         Ok(sessions)
     })

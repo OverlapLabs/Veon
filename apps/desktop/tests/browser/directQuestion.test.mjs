@@ -10,6 +10,8 @@ test('trusted text is opt-in, revalidates a single account, and falls back to re
   await button(lin,'找人聊聊').click();
   const card = lin.getByRole('dialog', {name:'发起群聊'});
   await card.getByRole('radio', {name:/@zhou/}).click();
+  assert.equal(await card.getByRole('checkbox').count(), 0);
+  await button(card, /更多选项/).click();
   await card.getByRole('checkbox',{name:/允许给 @zhou 直发本人原话/}).check();
   await button(card,'关闭').click();
   await reconnect(lin,'lin');

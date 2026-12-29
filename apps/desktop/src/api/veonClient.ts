@@ -34,6 +34,7 @@ import type {
   DirectoryPeopleResponse,
   DiscoveredSession,
   GitCodeState,
+  GrokSdkStatus,
   HealthResponse,
   IpcStageCallResponse,
   JoinRoomRequest,
@@ -153,6 +154,9 @@ async function browserFetch<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) throw Object.assign(new Error(httpErrorMessage(res.status, text)), { status: res.status });
   return JSON.parse(text) as T;
 }
+
+// Both the picker and settings can open the same native browser flow.
+let grokLogin: Promise<GrokSdkStatus> | undefined;
 
 export const veonClient = {
   async checkHealth(serverUrl: string): Promise<HealthResponse> {
@@ -1008,6 +1012,45 @@ export const veonClient = {
       return invoke<AdapterCliStatus[]>('get_adapter_cli_statuses');
     }
     return [];
+  },
+
+  async getGrokSdkStatus(): Promise<GrokSdkStatus> {
+    if (!isTauriRuntime()) throw new Error('请在桌面端管理 Grok SDK');
+    return invoke<GrokSdkStatus>('get_grok_sdk_status');
+  },
+
+  async loginGrokBuild(): Promise<GrokSdkStatus> {
+    if (!isTauriRuntime()) throw new Error('请在桌面端登录 Grok Build');
+    if (grokLogin) return grokLogin;
+    const request = invoke<GrokSdkStatus>('login_grok_build');
+    grokLogin = request;
+    try {
+      return await request;
+    } finally {
+      if (grokLogin === request) grokLogin = undefined;
+    }
+  },
+
+  async cancelGrokLogin(): Promise<void> {
+    if (!isTauriRuntime() || !grokLogin) return;
+    const request = grokLogin;
+    await invoke<void>('cancel_grok_login');
+    if (grokLogin === request) grokLogin = undefined;
+  },
+
+  async logoutGrokBuild(): Promise<GrokSdkStatus> {
+    if (!isTauriRuntime()) throw new Error('请在桌面端退出 Grok Build');
+    return invoke<GrokSdkStatus>('logout_grok_build');
+  },
+
+  async setGrokSdkKey(apiKey: string | null): Promise<GrokSdkStatus> {
+    if (!isTauriRuntime()) throw new Error('请在桌面端管理 Grok SDK');
+    // Keep the credential in local IPC only. Never forward native error details to the UI.
+    try {
+      return await invoke<GrokSdkStatus>('set_grok_sdk_key', { apiKey });
+    } catch {
+      throw new Error('更新 Grok SDK 授权失败');
+    }
   },
 
   async setAdapterCliPath(

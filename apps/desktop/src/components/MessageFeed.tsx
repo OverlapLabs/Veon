@@ -53,6 +53,8 @@ import { handoffSignoffs } from '../utils/handoffSignoffs';
 import { PinnedSignals } from './PinnedSignals';
 import { activePin, currentQueue, draftHistory, latestBoundary, roomHistory } from '../utils/round';
 import { DecisionProgress } from './DecisionProgress';
+import { useContextTarget } from './ContextMenu';
+import { MessageReference, useReferenceJump, type RevealSource } from './MessageReference';
 import { MessageActions, SelectionBar } from './MessageActions';
 import { AgentReplyCard } from './AgentReplyCard';
 import {
@@ -79,6 +81,7 @@ export interface StopTurnTarget {
 
 interface MessageFeedProps {
   snapshot: RoomSnapshotPayload;
+  onRevealSource: RevealSource;
   historyTarget: { roomId: string; messageId: string } | null;
   unread?: ReadonlySet<string>;
   onRead: (roomId: string, messages: RoomMessage[]) => void;
@@ -214,6 +217,7 @@ function preservedReasonLabel(reason: TurnAbortReason): string {
 export function MessageFeed({
   snapshot,
   historyTarget,
+  onRevealSource,
   unread,
   onRead,
   loadingOlderMessages = false,
@@ -378,6 +382,8 @@ export function MessageFeed({
   const filterLabel = selectedAgent ? decisionAgentName(selectedAgent, participants) : '';
 
   const historyKey = [room.id, selectedAgentId, latestSealingCheckpoint?.id].join('/');
+  const references = useReferenceJump(historyKey, historyTarget, onRevealSource);
+  const messagesBySeq = useMemo(() => new Map(messages.map(m => [m.seq, m])), [messages]);
   const showHistoricalRounds = expandedHistory === historyKey;
   useEffect(() => setExpandedHistory(null), [historyKey]);
 
@@ -391,6 +397,7 @@ export function MessageFeed({
     [scopedMessages, latestSealingCheckpoint]);
   const visibleMessages = showHistoricalRounds ? scopedMessages : history.current;
 
+  const messageMenu = useContextTarget();
   const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
   useEffect(() => setSelectedIds(null), [historyKey]);
   const selectedMessages = selectedIds ? visibleMessages.filter((m) => selectedIds.has(m.id)) : [];
@@ -450,15 +457,15 @@ export function MessageFeed({
   const canCollapseHistory = showHistoricalRounds && historyCount > 0;
   const returnLabel = canCollapseHistory ? '收起历史消息并回到底部' : '回到底部';
 
-  // Build anchored timeline so replies, preserved turns, working turns, and queued turns
-  // stay directly beneath their triggering message across multi-hop causal chains with zero jump.
+  // A quote is a link, not a thread. Keep ordinary replies in server sequence order.
+  // Only live Agent turns keep their original slot when the final answer replaces the working card.
   const timelineItems = useMemo<TimelineItem[]>(() => {
     const visibleSeqSet = new Set(visibleMessages.map((m) => m.seq));
     const rootMessages: RoomMessage[] = [];
     const repliesBySeq = new Map<number, RoomMessage[]>();
 
     for (const msg of visibleMessages) {
-      const anchorSeq = msg.reply_to_seq;
+      const anchorSeq = msg.turn_run_id ? msg.reply_to_seq : null;
       if (
         anchorSeq !== null &&
         anchorSeq !== undefined &&
@@ -545,6 +552,7 @@ export function MessageFeed({
 
       const isCompact =
         !isAnchored &&
+        !msg.reply_to_seq &&
         prevItemWasMessage &&
         prevNonAnchoredMsg !== null &&
         msg.kind === 'chat' &&
@@ -1331,11 +1339,16 @@ export function MessageFeed({
       ? () => onReplyToAgent(sender, msg) : undefined;
     const quote = selectable && !choosing && !isArchived ? () => onReplyToAgent(sender, msg, true) : undefined;
     const useAgentReplyCard = isAgent && selectable;
+    const refSeq = msg.kind === 'chat' && !isAnchored && msg.reply_to_seq && msg.reply_to_seq < msg.seq
+      ? msg.reply_to_seq : null;
+    const source = refSeq ? messagesBySeq.get(refSeq) : undefined;
+    const sourceSender = source?.sender_participant_id ? participantById.get(source.sender_participant_id) : undefined;
 
     return (
       <article
         key={timelineKey}
         data-timeline-key={timelineKey}
+        {...(selectable && !choosing ? messageMenu.bind(msg.id) : {})}
         onClick={choosing ? (event) => {
           if (!(event.target as Element).closest('button, a, input, summary, label') && !window.getSelection()?.toString()) {
             toggleMessage(msg.id);
@@ -1369,6 +1382,9 @@ export function MessageFeed({
             </div>
           )}
 
+          {refSeq !== null && (
+            <MessageReference reply={msg} source={source} author={sourceSender?.display_name} navigation={references} />
+          )}
           {msg.kind === 'opening_card' ? (
             <OpeningCardMessage content={msg.content} participantNames={participantNames} />
           ) : msg.kind === 'decision' ? (
@@ -1487,7 +1503,7 @@ export function MessageFeed({
                   onInvite={isArchived || !quote ? undefined : () => onInvite(msg)}
                   onPair={isArchived || !onPair ? undefined : () => onPair(msg)}
                   onCheck={isArchived ? undefined : () => onCheck(msg)}
-                  onReply={pendingReply ? undefined : reply} onQuote={quote} quoteInMenu={!!reply}
+                  menu={messageMenu} pendingReply={pendingReply} onReply={reply} onQuote={quote} quoteInMenu={!!reply}
                   onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
               )}
             </div>

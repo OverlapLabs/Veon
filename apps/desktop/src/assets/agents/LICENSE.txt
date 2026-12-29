@@ -1,4 +1,4 @@
-Codex, Cursor, Antigravity and Claude Code SVG marks from @lobehub/icons-static-svg 1.107.0
+Codex, Cursor, Grok, Antigravity and Claude Code SVG marks from @lobehub/icons-static-svg 1.107.0
 https://github.com/lobehub/lobe-icons
 
 MIT License

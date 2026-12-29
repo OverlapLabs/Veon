@@ -23,13 +23,14 @@ export function resolvedRecipients(choices: RecipientChoice[]): DirectoryPerson[
 interface Props {
   choices: RecipientChoice[];
   setChoices: Dispatch<SetStateAction<RecipientChoice[]>>;
+  onChosen: () => void;
   onEdit: () => void;
   onError: (message: string) => void;
   aliasEditing: boolean;
   setAliasEditing: Dispatch<SetStateAction<boolean>>;
 }
 
-export function CallRecipients({ choices, setChoices, onEdit, onError, aliasEditing, setAliasEditing }: Props) {
+export function CallRecipients({ choices, setChoices, onChosen, onEdit, onError, aliasEditing, setAliasEditing }: Props) {
   const [editing, setEditing] = useState(choices[0].key);
   const matched = useCallback((key: string, person: DirectoryPerson | null) => {
     setChoices(prev => prev.map(item => item.key === key ? { ...item, person } : item));
@@ -76,6 +77,10 @@ export function CallRecipients({ choices, setChoices, onEdit, onError, aliasEdit
       {choices.map(item => (
         <div key={item.key} hidden={item.key !== editing}>
           <CallRecipientPicker slot={item} onMatch={matched} onEdit={onEdit} onError={onError}
+            onChosen={person => {
+              const next = choices.map(other => other.key === item.key ? { ...item, person } : other);
+              if (resolvedRecipients(next).length) onChosen();
+            }}
             aliasEditing={aliasEditing && item.key === editing} setAliasEditing={setAliasEditing} />
         </div>
       ))}

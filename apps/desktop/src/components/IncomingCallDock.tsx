@@ -1,5 +1,6 @@
 import type { RoomInvitations } from '../store/useRoomInvitations';
 import type { RoomInvitation } from '../types/protocol';
+import { suggestedRoomTitle } from '../utils/callPeople';
 import { formatShortTime } from './Avatar';
 
 interface Props {
@@ -29,7 +30,9 @@ export function IncomingCallDock({ invitations, selectedId, onPreview }: Props) 
                 {invite.state === 'waiting' ? <span className="call-muted">继续回复</span>
                   : invite.updated_at && <time>{formatShortTime(invite.updated_at)}</time>}
               </span>
-              <span className="incoming-call-title">{invite.room_title}</span>
+              {suggestedRoomTitle(invite.opening_brief?.question ?? '') !== invite.room_title && (
+                <span className="incoming-call-title">{invite.room_title}</span>
+              )}
               <span className="incoming-call-question">{invite.opening_brief?.question || '邀请你加入群聊'}</span>
             </button>
           ))}

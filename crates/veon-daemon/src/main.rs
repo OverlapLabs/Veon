@@ -27,6 +27,7 @@ enum CliAdapterKind {
     Antigravity,
     Codex,
     ClaudeCode,
+    GrokBuild,
 }
 
 impl From<CliAdapterKind> for AdapterKind {
@@ -35,6 +36,7 @@ impl From<CliAdapterKind> for AdapterKind {
             CliAdapterKind::Antigravity => Self::Antigravity,
             CliAdapterKind::Codex => Self::Codex,
             CliAdapterKind::ClaudeCode => Self::ClaudeCode,
+            CliAdapterKind::GrokBuild => Self::GrokBuild,
         }
     }
 }

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use veon_bridge::{
     AdapterRegistry, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, DiscoveryConfig,
-    scrub_outbound_text,
+    GrokBuildAdapter, GrokSdkAccess, scrub_outbound_text,
 };
 use veon_protocol::AdapterKind;
 
@@ -9,6 +9,7 @@ pub fn run_doctor() -> Result<()> {
     let cfg = DiscoveryConfig::from_system()?;
     let agy = AntigravityAdapter::with_home(cfg.home_dir.clone());
     let codex = CodexAdapter::with_home(cfg.home_dir.clone());
+    let grok = GrokBuildAdapter::with_home(cfg.home_dir.clone());
     let claude = ClaudeCodeAdapter::with_home(cfg.home_dir.clone());
 
     let agy_db = cfg
@@ -19,6 +20,7 @@ pub fn run_doctor() -> Result<()> {
     let codex_db = cfg.home_dir.join(".codex").join("state_5.sqlite");
     let claude_dir = cfg.home_dir.join(".claude").join("projects");
 
+    let sdk = GrokSdkAccess::with_home(&cfg.home_dir).status();
     println!("Veon Local Bridge Doctor");
     println!("========================");
     println!(
@@ -35,6 +37,17 @@ pub fn run_doctor() -> Result<()> {
         "Claude Code : bin={:?} | projects_dir={}",
         claude.resolve_claude_binary(),
         claude_dir.exists()
+    );
+    println!(
+        "Grok Build  : bin={:?} | sessions_dir={} | window_dir={} | sdk_installed={} | sdk_configured={} | browser_login={}",
+        grok.resolve_grok_binary(),
+        cfg.home_dir.join(".grok/sessions").is_dir(),
+        cfg.home_dir
+            .join(".grok/agent-host-daemon/sessions")
+            .is_dir(),
+        sdk.installed,
+        sdk.authorized,
+        sdk.browser.browser_available
     );
     Ok(())
 }

@@ -157,7 +157,7 @@ pub trait AgentAdapter: Send + Sync {
     fn kind(&self) -> AdapterKind;
     fn capability_mode(&self) -> AdapterCapabilityMode;
 
-    /// Reports whether this adapter's local CLI binary is currently available.
+    /// Reports local runtime availability. Only `resolved_path` indicates a detected CLI.
     fn cli_status(&self) -> AdapterCliStatus {
         AdapterCliStatus {
             adapter_kind: self.kind(),
