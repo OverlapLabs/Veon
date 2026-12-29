@@ -34,7 +34,6 @@ import {
 import { sharedAttachmentCache } from '../utils/attachmentCache';
 import {
   loadWorkspaceCache,
-  sanitizeRoomSnapshotForCache,
   saveWorkspaceCache,
   type CachedRoomEntry,
 } from '../utils/workspaceCache';
@@ -237,7 +236,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
       const roomEntries: Record<string, CachedRoomEntry> = {};
       for (const [id, snap] of Object.entries(snapshotsRef.current)) {
         roomEntries[id] = {
-          snapshot: sanitizeRoomSnapshotForCache(snap),
+          snapshot: snap,
           historyLoaded: historyLoadedRooms.current.has(id),
           cachedAt: roomCachedAtRef.current[id] ?? now,
         };
