@@ -26,6 +26,26 @@ pub(super) fn inbox(messages: &[RoomMessage], member: ParticipantId) -> RoomRepl
     }
 }
 
+// A paired check may target a previous page, even after both agents have read it.
+pub(super) fn turn_sources(
+    messages: &[RoomMessage],
+    delta: &[RoomMessage],
+    check: Option<i64>,
+) -> Vec<RoomMessage> {
+    let mut quoted = sources(messages, delta);
+    if let Some(seq) = check
+        && !quoted.iter().chain(delta).any(|m| m.seq == seq)
+        && let Some(source) = messages.iter().find(|m| {
+            m.seq == seq
+                && !m.is_interrupted
+                && matches!(m.kind, MessageKind::Chat | MessageKind::OpeningCard)
+        })
+    {
+        quoted.push(text_only(source));
+    }
+    quoted
+}
+
 // Resolve explicit human quotes against this room only. An Agent's automatic
 // trigger link is a display anchor, not permission to replay its earlier input.
 pub(super) fn sources(messages: &[RoomMessage], delta: &[RoomMessage]) -> Vec<RoomMessage> {

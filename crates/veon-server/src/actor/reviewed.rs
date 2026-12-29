@@ -1,7 +1,7 @@
 use veon_protocol::{
-    AdapterCapabilityMode, AdapterKind, EngineInput, MessageId, MessageKind, OrchestratorError,
-    ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, ReviewedReplyRequest,
-    RoomMessage, RoomState, UserId,
+    AdapterCapabilityMode, AdapterKind, EngineEffect, EngineInput, MessageId, MessageKind,
+    OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary,
+    ReviewedReplyRequest, RoomEngine, RoomMessage, RoomState, UserId,
 };
 
 use super::command::{AppendMessageInput, RoomCommand};
@@ -44,13 +44,17 @@ impl RoomActor {
             .ok_or_else(|| ServerError::Forbidden("请先加入群聊".into()))?
             .clone();
         let content = request.content.trim();
+        let mentions = request.check_with.map(Vec::from).unwrap_or_default();
         if let Some(previous) = self.messages.iter().find(|m| m.id == id) {
             let same = self.participants.iter().any(|p| {
                 Some(p.id) == previous.sender_participant_id
                     && p.owner_user_id == owner
                     && p.adapter_kind == request.adapter_kind
             });
-            if same && previous.content == content && previous.reply_to_seq == request.reply_to_seq
+            if same
+                && previous.content == content
+                && previous.reply_to_seq == request.reply_to_seq
+                && previous.mentions == mentions
             {
                 return Ok(previous.clone());
             }
@@ -83,6 +87,7 @@ impl RoomActor {
         }) {
             return Err(ServerError::Conflict("群聊成员已变更，请重新核对".into()));
         }
+        let planned = self.plan_check(owner, &request)?;
         let sender = if let Some(kind) = request.adapter_kind {
             self.reviewed_author(&human, kind).await?
         } else {
@@ -95,7 +100,7 @@ impl RoomActor {
             content: content.into(),
             attachments: vec![],
             referenced_files: vec![],
-            mentions: vec![],
+            mentions,
             turn_run_id: None,
             reply_to_seq: request.reply_to_seq,
             turn_input_seq: None,
@@ -104,9 +109,63 @@ impl RoomActor {
         });
         message.id = id;
         let message = self.persist_and_emit_message(message).await?;
-        self.dispatch_engine_input(EngineInput::HumanMessage { mentions: vec![] })
-            .await?;
+        if let Some((engine, effects)) = planned {
+            let prev_queue = self.queued_turn_snapshots();
+            let prev_active = self.sorted_active_turn_ids();
+            self.engine = engine;
+            self.last_trigger_seq = message.reply_to_seq;
+            if let Some(seq) = message.reply_to_seq {
+                for id in &message.mentions {
+                    self.queued_trigger_seqs.insert(*id, seq);
+                }
+            }
+            self.finish_engine_effects(effects, &prev_queue, &prev_active)
+                .await;
+        } else {
+            self.dispatch_engine_input(EngineInput::HumanMessage { mentions: vec![] })
+                .await?;
+        }
         Ok(message)
+    }
+
+    // Check eligibility before appending anything. Commit the planned turn state only
+    // after the durable request exists, so retries cannot grant another floor.
+    fn plan_check(
+        &self,
+        owner: UserId,
+        request: &ReviewedReplyRequest,
+    ) -> Result<Option<(RoomEngine, Vec<EngineEffect>)>, ServerError> {
+        let Some(ids) = request.check_with else {
+            return Ok(None);
+        };
+        if request.adapter_kind.is_some() || request.reply_to_seq.is_none() {
+            return Err(ServerError::InvalidPayload(
+                "双方核对需要本人选择一条群消息".into(),
+            ));
+        }
+        for (index, id) in ids.into_iter().enumerate() {
+            let valid = self.participants.iter().any(|p| {
+                p.id == id
+                    && p.kind == ParticipantKind::Agent
+                    && p.status == ParticipantStatus::Live
+                    && p.capability_mode == Some(AdapterCapabilityMode::Active)
+                    && p.device_id.is_some()
+                    && (p.owner_user_id == owner) == (index == 0)
+                    && request.audience.agents.iter().any(|a| {
+                        a.participant_id == id
+                            && a.owner_user_id == p.owner_user_id
+                            && a.display_name == p.display_name
+                    })
+            });
+            if !valid {
+                return Err(ServerError::Conflict(
+                    "请选择自己和另一位群成员已接入的在线 Agent".into(),
+                ));
+            }
+        }
+        let mut engine = self.engine.clone();
+        let effects = engine.handle(EngineInput::CheckPair(ids))?;
+        Ok(Some((engine, effects)))
     }
 
     // A detached, passive author preserves attribution in the log without opening a

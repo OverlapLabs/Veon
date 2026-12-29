@@ -123,6 +123,11 @@ pub(super) async fn respond(
 ) -> Result<Json<RoomSnapshotPayload>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
     validate_text(&req)?;
+    if req.check_with.is_some() {
+        return Err(ServerError::InvalidPayload(
+            "加入群聊后才能发起双方核对".into(),
+        ));
+    }
     let _guard = state.rooms.membership.lock().await;
     let repo = state.rooms.repository();
     let invite = repo

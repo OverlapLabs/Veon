@@ -132,3 +132,57 @@ async fn rechecks_audience_before_adding_recipient_and_never_wakes_an_agent() ->
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn pair_checks_require_two_owners_and_retry_without_starting_another_turn() -> Result<()> {
+    let (server, created, audience) = offered().await?;
+    let room = created.call.room_id;
+    let reply = format!("/api/v1/invitations/{}/reply", created.call.id);
+    let invalid = json!({"audience":audience, "content":"pair", "check_with":[
+        veon_protocol::ParticipantId::new(),veon_protocol::ParticipantId::new()]});
+    assert_eq!(
+        server.post(&reply, ZHOU, &invalid).await?.0,
+        StatusCode::BAD_REQUEST
+    );
+    let welcome = json!({"audience":audience, "content":"one reply"});
+    assert_eq!(server.post(&reply, ZHOU, &welcome).await?.0, StatusCode::OK);
+    let mut ids = vec![];
+    for (name, owner) in [("Server", LIN), ("Client", ZHOU), ("Extra", LIN)] {
+        let agent = json!({"display_name":name,"adapter_kind":"codex","device_id":veon_protocol::DeviceId::new(),
+            "capability_mode":"active","status":"live"});
+        let (status, body) = server
+            .post(&format!("/api/v1/rooms/{room}/participants"), owner, &agent)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        ids.push(body["id"].clone());
+    }
+    let (_, roster) = server
+        .get(&format!("/api/v1/rooms/{room}/audience"), LIN)
+        .await?;
+    let mut request = json!({"audience":roster, "content":"Please both verify once", "reply_to_seq":1,
+        "check_with":[ids[0],ids[2]]});
+    let path = format!("/api/v1/rooms/{room}/reviewed-replies/{}", MessageId::new());
+    assert_eq!(
+        server.post(&path, LIN, &request).await?.0,
+        StatusCode::CONFLICT
+    );
+    request["check_with"] = json!([ids[0], ids[1]]);
+    assert_eq!(
+        server.post(&path, ZHOU, &request).await?.0,
+        StatusCode::CONFLICT
+    );
+    let (status, body) = server.post(&path, LIN, &request).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["active_turns"][0]["turn"]["participant_id"], ids[0]);
+    assert_eq!(body["active_turns"][0]["trigger_seq"], 1);
+    assert_eq!(body["queued_turns"][0]["participant_id"], ids[1]);
+    assert_eq!(body["queued_turns"][0]["trigger_seq"], 1);
+    let (status, replayed) = server.post(&path, LIN, &request).await?;
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["messages"], body["messages"]);
+    assert_eq!(
+        replayed["active_turns"][0]["turn"],
+        body["active_turns"][0]["turn"]
+    );
+    Ok(())
+}
