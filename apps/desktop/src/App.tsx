@@ -1,3 +1,5 @@
+import { DirectQuestion } from './components/DirectQuestion';
+import { useTrustedContacts } from './store/useTrustedContacts';
 import { useDesktopReview } from './store/useDesktopReview';
 import { decisionAgentFor } from './utils/decisionAgent';
 import type { DecisionFocus, InspectDecision } from './utils/assignmentState';
@@ -201,6 +203,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
 
   const currentUser = store.currentUser;
   const suspended = !store.connection?.connected || !currentUser;
+  const contacts = useTrustedContacts(store.connection?.server_url, currentUser?.user_id);
   const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
   const activeSnapshot = preview ? null : store.activeSnapshot;
   const review = useDesktopReview({
@@ -513,16 +516,29 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
         <>
           <RoomListPane
             outgoing={store.invitations.outgoing}
-            invitations={<IncomingCallDock
-              invitations={store.invitations}
-              selectedId={preview?.id}
-              onPreview={(invite) => {
-                setDrawerOpen(false);
-                setPendingMention(null);
-                setSelectedAgentId(null);
-                setPreview(invite);
-              }}
-            />}
+            invitations={<>
+              <IncomingCallDock
+                invitations={store.invitations}
+                selectedId={preview?.id}
+                onPreview={(invite) => {
+                  setDrawerOpen(false);
+                  setPendingMention(null);
+                  setSelectedAgentId(null);
+                  setPreview(invite);
+                }}
+              />
+              {!!contacts.people.length && <DirectQuestion key={contacts.key} contacts={contacts}
+                onReview={seed => setCallModal({ staged: null, seed })}
+                onSent={created => {
+                  setPreview(null);
+                  setDrawerOpen(false);
+                  setSelectedAgentId(null);
+                  reloadRooms();
+                  void store.invitations.refresh();
+                  void store.openRoom(created.room.room.id, created.room);
+                  store.showToast('success', '已发出邀请');
+                }} />}
+            </>}
             account={<RoomAccount
               displayName={currentUser.display_name}
               connectionStatus={store.connection.status}
@@ -1090,7 +1106,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
 
         {callModal && (
           <CallDispatchCard
-            key={callModal.staged?.stage_id ?? 'manual'}
+            key={callModal.staged?.stage_id ?? 'manual'} contacts={contacts}
             owner={currentUser?.display_name ?? ''}
             suspended={suspended}
             seed={callModal.seed}

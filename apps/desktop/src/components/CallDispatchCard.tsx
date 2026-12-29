@@ -8,6 +8,8 @@ import type {
   SessionAttachMode,
   StagedCallEventPayload,
 } from '../types/protocol';
+import type { ContactPreferences } from '../store/useTrustedContacts';
+import { sameContact } from '../utils/directQuestion';
 import { sessionKey } from '../utils/sessionTree';
 import type { NewDiscussion } from './InviteWithQuestionDialog';
 import { CallSessionPicker } from './CallSessionPicker';
@@ -20,6 +22,7 @@ import { useEditorDialog } from './useEditorDialog';
 interface Props {
   suspended: boolean;
   owner: string;
+  contacts: ContactPreferences;
   staged?: StagedCallEventPayload | null;
   seed?: NewDiscussion;
   localSessions: DiscoveredSession[];
@@ -31,6 +34,7 @@ interface Props {
 export function CallDispatchCard({
   suspended,
   owner,
+  contacts,
   staged,
   seed,
   localSessions,
@@ -247,13 +251,16 @@ export function CallDispatchCard({
           </div>
 
           <div className="call-field">
-            <label htmlFor="call-title">群名</label>
+            <div className="call-field-row">
+              <label htmlFor="call-title">群名</label>
+              {!title.trim() && <small className="call-muted">默认使用问题开头</small>}
+            </div>
             <input
               id="call-title"
               className="input"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder={suggestedTitle || '留空时使用问题开头'}
+              placeholder={suggestedTitle || '也可以单独填写'}
               autoFocus={!!staged}
             />
           </div>
@@ -323,6 +330,17 @@ export function CallDispatchCard({
             </div>
           )}
 
+          {!staged && !seed && recipient && recipients.length === 1 && (
+            <label className="trust-person">
+              <input type="checkbox" checked={contacts.people.some(p => sameContact(p, recipient))}
+                onChange={e => {
+                  if (e.nativeEvent.isTrusted && !contacts.configure(recipient, e.target.checked)) setError('无法更新本机授权');
+                }} />
+              <span>在本机允许给 @{recipient.handle} 直发本人原话
+                <small className="call-muted">仅限侧栏手写文字，Agent 拟稿仍需确认。勾选即生效。</small>
+              </span>
+            </label>
+          )}
           {!selectedSession && <small className="call-muted">
             {evidenceText.trim() || askText.trim() ? '将公开群名、问题和填写的补充内容' : '只发群名和问题，不带入私人会话'}
           </small>}
