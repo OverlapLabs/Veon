@@ -17,7 +17,7 @@ interface Props {
   available: boolean;
   proposal?: { id: string; content: string };
   onClose: (reason: 'cancelled' | 'waiting' | 'declined' | 'unavailable') => void;
-  onJoined: (snapshot: RoomSnapshotPayload, draft: string, seq?: number) => void;
+  onJoined: (snapshot: RoomSnapshotPayload, draft: string, seq?: number, elsewhere?: boolean) => void;
   onRefresh: () => void;
 }
 
@@ -50,6 +50,7 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState<Action | null>(null);
   const [joined, setJoined] = useState(false);
+  const [external, setExternal] = useState<RoomSnapshotPayload | 'ended' | null>(null);
   const [error, setError] = useState('');
   const alive = useRef(false);
   const sending = useRef(false);
@@ -61,12 +62,36 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
     return () => { alive.current = false; };
   }, []);
 
+  // Another device may have accepted the invitation while this editor was open.
+  // Recheck membership without sending anything or overriding our own in-flight reply.
   useEffect(() => {
-    if (!available && !busy && !joined) {
+    if (available || busy || joined || external) return;
+    let active = true;
+    void veonClient.getRoomSnapshot(invite.room_id, { omitAttachmentData: true })
+      .then(snapshot => {
+        const member = snapshot.room.id === invite.room_id && snapshot.participants.some(p =>
+          p.kind === 'human' && p.owner_user_id === invite.recipient_id && p.status !== 'detached');
+        if (active) setExternal(member ? snapshot : 'ended');
+      })
+      .catch(() => { if (active) setExternal('ended'); });
+    return () => { active = false; };
+  }, [available, busy, joined, external, invite.room_id, invite.recipient_id]);
+
+  function enterExisting(snapshot: RoomSnapshotPayload) {
+    const same = draft && reviewedReceipt(snapshot, invite.room_id, invite.id, invite.recipient_id,
+      { content: draft, reply_to_seq: invite.source_seq });
+    clearDrafts();
+    onJoined(snapshot, same ? '' : draft, undefined, true);
+  }
+
+  useEffect(() => {
+    if (external === 'ended') {
       clearDrafts();
       onClose('unavailable');
+    } else if (external && !privateDraft) {
+      enterExisting(external);
     }
-  }, [available, busy, joined, onClose, key, invite.expires_at]);
+  }, [external, privateDraft, draft, onClose, onJoined]);
 
   function clearDrafts() {
     saveInvitationDraft(key, invite.expires_at, '');
@@ -113,6 +138,10 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
     const delivered = action === 'reply' && reviewedReceipt(result, invite.room_id, invite.id, invite.recipient_id, {
       content, reply_to_seq: invite.source_seq, adapter_kind: check?.adapter,
     });
+    if (action === 'reply' && !delivered) {
+      setExternal(result);
+      return;
+    }
     const remaining = !delivered || check ? draft : '';
     clearDrafts();
     if (alive.current) onJoined(result, remaining, delivered ? delivered.seq : undefined);
@@ -164,7 +193,19 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
     }
   }
 
-  const disabled = !!busy || !range.audience;
+  if (external && external !== 'ended' && privateDraft) return (
+    <section className="invitation-preview" aria-label="邀请预览">
+      <header className="invitation-preview-head"><h2>{invite.room_title}</h2></header>
+      <div className="invitation-content">
+        <p role="status">已在其他设备加入。下方 Agent 草稿仅你可见，可先复制，进入群聊后将清除。</p>
+        <textarea className="textarea" rows={6} aria-label="未发送的 Agent 草稿" value={privateDraft.text} readOnly />
+        <div className="reply-actions">
+          <button type="button" className="btn btn-primary" onClick={() => enterExisting(external)}>进入群聊</button>
+        </div>
+      </div>
+    </section>
+  );
+  const disabled = !!busy || !range.audience || (!available && !joined);
   return (
     <section className="invitation-preview" aria-label="邀请预览">
       <header className="invitation-preview-head" data-tauri-drag-region>

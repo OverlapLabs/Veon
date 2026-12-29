@@ -595,15 +595,19 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   });
                   setPreview(null);
                 }} onRefresh={() => void store.invitations.refresh()}
-                onJoined={(snap, draft, seq) => {
+                onJoined={(snap, draft, seq, elsewhere) => {
                   if (stagedReply) review.settle(stagedReply.id, {
                     status: seq ? 'sent' : 'joined', state: 'joined', room_id: snap.room.id, call_id: preview.id,
-                    message_seq: seq, message: seq ? '已回复并加入' : '已加入，未发送回复',
+                    message_seq: seq, message: seq ? '已回复并加入' : '已加入，本机未发送回复',
                   });
                   setPreview(null);
                   setDrawerOpen(false);
                   setSelectedAgentId(null);
-                  if (draft) store.updateRoomDraft(snap.room.id, { text: draft });
+                  if (draft) store.updateRoomDraft(snap.room.id, old => ({
+                    ...old, text: old.text && old.text !== draft ? old.text + '\n' + draft : draft,
+                  }));
+                  if (elsewhere) store.showToast('info', draft
+                    ? '已在其他设备加入，本机草稿已保留在输入框' : '已在其他设备加入群聊');
                   void store.openRoom(snap.room.id, snap);
                   reloadRooms();
                 }} />

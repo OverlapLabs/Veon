@@ -114,6 +114,54 @@ test('teammates can dispatch a Veon Call, preview a request, reply once on admis
   await third.waitFor({ state: 'detached' });
 });
 
+test('accepting elsewhere keeps this device’s unsent reply in the exact room', async t => {
+  const { login, api, snapshot } = await workspace(t);
+  const first = await login('zhou');
+  const second = await login('zhou');
+  const recipient_id = (await snapshot()).participants.find(p => p.display_name === '周明').owner_user_id;
+  const { call } = await api('lin', '/calls', {
+    title: '两台设备', recipient_id, opening_brief: { question: '客户端如何判断？' },
+  });
+  for (const device of [first, second]) {
+    await device.getByRole('button', { name: /两台设备/ }).click();
+    await device.getByLabel('邀请回复').fill(device === first ? '我还在查。' : '旧版看 null。');
+  }
+  await button(second, '回复并加入').click();
+  await first.locator('.room-header h2').filter({ hasText: '两台设备' }).waitFor();
+  await first.getByRole('log').getByText('旧版看 null。', { exact:true }).waitFor();
+  assert.equal(await first.getByLabel('群聊消息', { exact:true }).inputValue(), '我还在查。');
+  const confirmed = await api('lin', '/rooms/' + call.room_id);
+  assert.deepEqual(confirmed.messages.filter(m => m.kind === 'chat').map(m => m.content), ['旧版看 null。']);
+});
+
+test('a remote admission keeps an Agent draft private and separate from human text', async t => {
+  const { installLocalCheck } = await import('./privateCheck.mjs');
+  const { login, api, snapshot } = await workspace(t);
+  const page = await login('zhou');
+  const recipient_id = (await snapshot()).participants.find(p => p.display_name === '周明').owner_user_id;
+  const { call } = await api('lin', '/calls', {
+    title: '另一台设备已加入', recipient_id, opening_brief: { question: '哪个版本？' },
+  });
+  await page.getByRole('button', { name: /另一台设备已加入/ }).click();
+  const preview = page.getByRole('region', { name: '邀请预览' });
+  await preview.getByText('群内 · 林夕').waitFor();
+  await installLocalCheck(page, api, 'zhou');
+  await preview.getByLabel('邀请回复').fill('我来确认版本。');
+  await button(preview, '让我的 Agent 查一下').click();
+  await button(preview, '只读核对一次').click();
+  await page.evaluate(() => window.completeDraft('Agent 私下查到的版本'));
+  await preview.getByLabel('Agent 回复草稿').waitFor();
+  await page.evaluate(() => { delete window.__TAURI_INTERNALS__; });
+  await api('zhou', '/invitations/' + call.id + '/answer', {});
+  assert.equal(await preview.getByLabel('未发送的 Agent 草稿').inputValue(), 'Agent 私下查到的版本');
+  await button(preview, '进入群聊').click();
+  await page.locator('.room-header h2').filter({ hasText: '另一台设备已加入' }).waitFor();
+  assert.equal(await page.getByLabel('群聊消息', { exact:true }).inputValue(), '我来确认版本。');
+  const remote = await api('lin', '/rooms/' + call.room_id);
+  assert.deepEqual(remote.messages.map(m => m.kind), ['opening_card']);
+  assert.doesNotMatch(JSON.stringify(remote), /私下查到|我来确认/);
+});
+
 test('a stopped private check never joins, and approval sends only the edited one-time answer', async (t) => {
   const { installLocalCheck } = await import('./privateCheck.mjs');
   const { login, api, snapshot } = await workspace(t);
