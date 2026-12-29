@@ -222,3 +222,18 @@ mod tests {
         Ok(())
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoomOutcomeResponse {
+    pub room_id: RoomId,
+    pub room_title: String,
+    pub room_state: crate::RoomState,
+    pub opening: Option<String>,
+    pub audience: crate::CallAudience,
+    // Only invitations sent or received by the signed-in member.
+    pub invitations: Vec<RoomInvitation>,
+    pub latest_decision: Option<CallOutcomeDecision>,
+    pub replies: Vec<CallReply>,
+    pub updated_at: DateTime<Utc>,
+}

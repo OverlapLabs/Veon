@@ -100,6 +100,25 @@ async fn finish(server: &ManagedServer, req: &Value, created: &CreateCallRespons
             .is_err()
     );
     assert_eq!(get(server, "/api/v1/invitations", ZHOU).await?, json!([]));
+    let outcome_path = format!("/api/v1/rooms/{}/outcome", created.room.room.id);
+    assert!(get(server, &outcome_path, ZHOU).await.is_err());
+    let results = get(server, &outcome_path, LIN).await?;
+    assert_eq!(results["replies"][0]["author"], "Chen");
+    assert_eq!(results["replies"][0]["content"], "Only null");
+    assert_eq!(results["replies"][0]["reply_to_seq"], 1);
+    assert_eq!(results["latest_decision"], Value::Null);
+    assert_eq!(results["invitations"].as_array().map(Vec::len), Some(2));
+    for state in ["declined", "joined"] {
+        assert!(
+            results["invitations"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|r| r["state"] == state))
+        );
+    }
+    let member = get(server, &outcome_path, CHEN).await?;
+    assert_eq!(member["invitations"].as_array().map(Vec::len), Some(1));
+    assert_eq!(member["invitations"][0]["state"], "joined");
+    assert!(!member.to_string().contains("local_session_ref"));
     invite_to_quote(server, created).await
 }
 
@@ -142,6 +161,11 @@ async fn invite_to_quote(server: &ManagedServer, created: &CreateCallResponse) -
     let retried: Value = server.post_json(&path, CHEN, &draft).await?;
     assert_eq!(retried["id"], sent["id"]);
     assert_eq!(retried["state"], "ringing");
+    let result = get(server, &format!("/api/v1/rooms/{room}/outcome"), CHEN).await?;
+    assert!(result["invitations"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|i| i["id"] == sent["id"] && i["state"] == "ringing")
+    }));
     draft["audience"] = get(server, &roster, LIN).await?;
     assert!(server.post_json::<Value>(&path, LIN, &draft).await.is_err());
     draft["question"] = json!("Unreviewed edit");

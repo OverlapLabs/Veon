@@ -129,14 +129,19 @@ impl InvitationRepository for PgRoomRepository {
         row.as_ref().map(decode).transpose()
     }
 
-    async fn list_recent_calls(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError> {
+    async fn list_recent_calls(
+        &self,
+        user: UserId,
+        room: Option<RoomId>,
+    ) -> Result<Vec<RoomInvitation>, ServerError> {
         let rows = sqlx::query(
             "SELECT * FROM room_invitations
-             WHERE sender_id=$1 OR recipient_id=$1
+             WHERE (sender_id=$1 OR recipient_id=$1) AND ($2::uuid IS NULL OR room_id=$2)
              ORDER BY updated_at DESC, id DESC
              LIMIT 30",
         )
         .bind(user.as_uuid())
+        .bind(room.map(RoomId::as_uuid))
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(decode).collect()

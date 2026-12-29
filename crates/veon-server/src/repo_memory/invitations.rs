@@ -89,13 +89,20 @@ impl InvitationRepository for InMemoryRoomRepository {
             .cloned())
     }
 
-    async fn list_recent_calls(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError> {
+    async fn list_recent_calls(
+        &self,
+        user: UserId,
+        room: Option<RoomId>,
+    ) -> Result<Vec<RoomInvitation>, ServerError> {
         let mut calls: Vec<_> = self
             .invitations
             .read()
             .await
             .iter()
-            .filter(|i| i.sender_id == user || i.recipient_id == user)
+            .filter(|i| {
+                room.is_none_or(|id| id == i.room_id)
+                    && (i.sender_id == user || i.recipient_id == user)
+            })
             .cloned()
             .collect();
         calls.sort_by(|a, b| {

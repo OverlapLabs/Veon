@@ -80,16 +80,60 @@ pub(super) async fn build_outcome(
         .iter()
         .map(|r| format!("#{} {} · {}", r.seq, r.author, r.content))
         .collect();
-    if let Some(d) = snap
+    let (decision, confirmed) = decision(&snap, viewer);
+    if let Some(at) = confirmed {
+        outcome.updated_at = outcome.updated_at.max(at);
+    }
+    outcome.latest_decision = decision;
+    Ok(outcome)
+}
+
+pub(super) fn discussion(
+    snap: &RoomSnapshotPayload,
+    viewer: UserId,
+    audience: veon_protocol::CallAudience,
+    invitations: Vec<RoomInvitation>,
+) -> veon_protocol::RoomOutcomeResponse {
+    let (latest_decision, confirmed) = decision(snap, viewer);
+    let replies = discussion_replies(snap);
+    let updated_at = replies
+        .last()
+        .map(|r| r.created_at)
+        .into_iter()
+        .chain(confirmed)
+        .chain(invitations.iter().filter_map(|i| i.updated_at))
+        .fold(snap.room.updated_at, std::cmp::max);
+    veon_protocol::RoomOutcomeResponse {
+        room_id: snap.room.id,
+        room_title: snap.room.title.clone(),
+        room_state: snap.room.state,
+        opening: snap
+            .messages
+            .iter()
+            .find(|m| m.kind == MessageKind::OpeningCard)
+            .map(|m| m.content.clone()),
+        audience,
+        invitations,
+        latest_decision,
+        replies,
+        updated_at,
+    }
+}
+
+fn decision(
+    snap: &RoomSnapshotPayload,
+    viewer: UserId,
+) -> (Option<CallOutcomeDecision>, Option<chrono::DateTime<Utc>>) {
+    let Some(d) = snap
         .decisions
         .iter()
         .rev()
         .find(|d| d.status.is_effective_baseline())
-    {
-        if let Some(confirmed) = d.confirmed_at {
-            outcome.updated_at = outcome.updated_at.max(confirmed);
-        }
-        outcome.latest_decision = Some(CallOutcomeDecision {
+    else {
+        return (None, None);
+    };
+    (
+        Some(CallOutcomeDecision {
             decision_id: d.id,
             version: d.version,
             title: d.title.clone(),
@@ -100,9 +144,9 @@ pub(super) async fn build_outcome(
                 .map(|r| format!("{}（{}）", r.option, r.reason))
                 .collect(),
             my_next_steps: personal_steps(&d.agent_actions, viewer),
-        });
-    }
-    Ok(outcome)
+        }),
+        d.confirmed_at,
+    )
 }
 
 fn personal_steps(actions: &[AgentActionItem], viewer: UserId) -> Vec<String> {

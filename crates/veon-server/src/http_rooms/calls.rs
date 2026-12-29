@@ -58,6 +58,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
             "/api/v1/rooms/{room_id}/opening-reply",
             post(trigger_opening_reply),
         )
+        .route("/api/v1/rooms/{room_id}/outcome", get(room_outcome))
         .route("/api/v1/calls/latest/outcome", get(latest_call_outcome))
         .route("/api/v1/calls/{id}/outcome", get(call_outcome))
 }
@@ -219,6 +220,42 @@ async fn decline_call(
     Ok(Json(updated))
 }
 
+async fn room_outcome(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<RoomId>,
+) -> Result<Json<veon_protocol::RoomOutcomeResponse>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let _guard = state.rooms.membership.lock().await;
+    let audience = reviewed::audience(&state, room_id, user.user_id).await?;
+    let snapshot = require_room(&state, room_id)
+        .await?
+        .snapshot_query(crate::actor::SnapshotQuery {
+            omit_attachment_data: true,
+            ..Default::default()
+        })
+        .await?;
+    require_human_member(&snapshot.participants, user.user_id)?;
+    let mut invitations = state
+        .rooms
+        .repository()
+        .list_recent_calls(user.user_id, Some(room_id))
+        .await?;
+    for invite in &mut invitations {
+        super::invitations::hide_snooze(invite, user.user_id);
+        if invite.state.is_active_incoming() && invite.expires_at <= chrono::Utc::now() {
+            invite.state = CallState::Expired;
+        }
+    }
+    invitations.sort_by_key(|i| std::cmp::Reverse((i.updated_at, i.id)));
+    Ok(Json(outcome::discussion(
+        &snapshot,
+        user.user_id,
+        audience,
+        invitations,
+    )))
+}
+
 async fn latest_call_outcome(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -227,7 +264,7 @@ async fn latest_call_outcome(
     let latest = state
         .rooms
         .repository()
-        .list_recent_calls(user.user_id)
+        .list_recent_calls(user.user_id, None)
         .await?
         .into_iter()
         .next()
