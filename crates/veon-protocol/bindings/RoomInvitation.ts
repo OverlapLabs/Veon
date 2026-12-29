@@ -5,4 +5,4 @@ import type { RoomId } from "./RoomId";
 import type { RoomInvitationId } from "./RoomInvitationId";
 import type { UserId } from "./UserId";
 
-export type RoomInvitation = { id: RoomInvitationId, room_id: RoomId, room_title: string, sender_id: UserId, sender_name: string, recipient_id: UserId, expires_at: string, state: CallState, sender_agent_label?: string, opening_brief?: CallOpeningBrief, decline_note?: string, updated_at?: string, };
+export type RoomInvitation = { id: RoomInvitationId, room_id: RoomId, room_title: string, sender_id: UserId, sender_name: string, recipient_id: UserId, expires_at: string, state: CallState, sender_agent_label?: string, opening_brief?: CallOpeningBrief, source_seq?: number, decline_note?: string, updated_at?: string, };

@@ -41,6 +41,7 @@ fn decode(row: &PgRow) -> Result<RoomInvitation, ServerError> {
         state: parse_call_state(&state_raw)?,
         sender_agent_label: row.try_get("sender_agent_label")?,
         opening_brief: opening_brief.map(|j| j.0),
+        source_seq: row.try_get("source_seq")?,
         decline_note: row.try_get("decline_note")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -55,8 +56,8 @@ pub(super) async fn insert_invitation(
         "WITH active AS (SELECT id FROM rooms WHERE id=$2 AND archived_at IS NULL FOR UPDATE)
              INSERT INTO room_invitations AS i
                  (id, room_id, room_title, sender_id, sender_name, recipient_id, expires_at,
-                  state, sender_agent_label, opening_brief, decline_note, updated_at)
-             SELECT $1, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 FROM active
+                  state, sender_agent_label, opening_brief, decline_note, updated_at, source_seq)
+             SELECT $1, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 FROM active
              ON CONFLICT (room_id, sender_id, recipient_id) WHERE state IN ('ringing', 'waiting')
              DO UPDATE SET id = i.id
              RETURNING *",
@@ -73,6 +74,7 @@ pub(super) async fn insert_invitation(
     .bind(candidate.opening_brief.map(Json))
     .bind(candidate.decline_note)
     .bind(updated_at)
+    .bind(candidate.source_seq)
     .fetch_optional(conn)
     .await?
     .ok_or(OrchestratorError::RoomArchived)?;

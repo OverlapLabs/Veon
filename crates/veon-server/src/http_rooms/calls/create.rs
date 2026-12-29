@@ -135,6 +135,7 @@ async fn dispatch(
             state: CallState::Ringing,
             sender_agent_label: label.clone(),
             opening_brief: Some(brief.clone()),
+            source_seq: Some(1),
             decline_note: None,
             updated_at: Some(now),
         })

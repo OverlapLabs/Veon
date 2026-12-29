@@ -7,11 +7,17 @@ use axum::{
 use chrono::{Duration, Utc};
 use std::sync::Arc;
 use veon_protocol::{
-    CallState, CallStateChangedPayload, InviteTeammateRequest, ParticipantKind, ParticipantStatus,
-    ParticipantSummary, RoomId, RoomInvitation, RoomInvitationId, RoomSnapshotPayload, UserId,
+    CallOpeningBrief, CallState, CallStateChangedPayload, InviteTeammateRequest, MessageKind,
+    ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomInvitation,
+    RoomInvitationId, RoomSnapshotPayload, UserId,
 };
 
-use super::{join::admit, require_room};
+use super::{
+    calls::{outcome::check_cooldown, reviewed},
+    join::admit,
+    require_room,
+};
+use crate::actor::SnapshotQuery;
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
 
@@ -80,10 +86,38 @@ async fn offer(
     } else {
         return Err(ServerError::Forbidden("teammates must share a room".into()));
     }
+    let brief = reviewed_question(&state, room_id, &req).await?;
+    let repo = state.rooms.repository();
+    if let Some(mut existing) = repo
+        .invitations(user.user_id)
+        .await?
+        .into_iter()
+        .find(|i| i.room_id == room_id && i.recipient_id == req.recipient_id)
+    {
+        if existing.source_seq != req.source_seq || existing.opening_brief != brief {
+            return Err(ServerError::Conflict("已发出邀请，请先撤回旧邀请".into()));
+        }
+        hide_snooze(&mut existing, user.user_id);
+        return Ok(Json(existing));
+    }
+    if !repo
+        .invitation_audience(room_id, Some(req.recipient_id))
+        .await?
+        .is_empty()
+    {
+        return Err(ServerError::Conflict("已有群成员邀请了对方".into()));
+    }
+    if let Some(expected) = &req.audience {
+        reviewed::check_audience(
+            expected,
+            &reviewed::audience(&state, room_id, user.user_id).await?,
+        )?;
+    }
+    if brief.is_some() {
+        check_cooldown(repo.as_ref(), user.user_id, req.recipient_id).await?;
+    }
     let now = Utc::now();
-    let invite = state
-        .rooms
-        .repository()
+    let invite = repo
         .invite_teammate(RoomInvitation {
             id: RoomInvitationId::new(),
             room_id,
@@ -94,13 +128,58 @@ async fn offer(
             expires_at: now + Duration::days(1),
             state: CallState::Ringing,
             sender_agent_label: None,
-            opening_brief: None,
+            opening_brief: brief,
+            source_seq: req.source_seq,
             decline_note: None,
             updated_at: Some(now),
         })
         .await?;
     notify(&state, [invite.sender_id, invite.recipient_id]);
     Ok(Json(invite))
+}
+
+async fn reviewed_question(
+    state: &AppState,
+    room_id: RoomId,
+    req: &InviteTeammateRequest,
+) -> Result<Option<CallOpeningBrief>, ServerError> {
+    let Some(question) = req.question.as_deref().map(str::trim) else {
+        if req.source_seq.is_some() {
+            return Err(ServerError::InvalidPayload("请先核对准备分享的问题".into()));
+        }
+        return Ok(None);
+    };
+    if question.is_empty()
+        || question.chars().count() > 300
+        || question.contains('\0')
+        || req.audience.is_none()
+    {
+        return Err(ServerError::InvalidPayload(
+            "请核对群成员并填写 1 至 300 字的问题".into(),
+        ));
+    }
+    if let Some(seq) = req.source_seq {
+        let snapshot = require_room(state, room_id)
+            .await?
+            .snapshot_query(SnapshotQuery {
+                after_seq: Some(seq.saturating_sub(1)),
+                limit: Some(1),
+                omit_attachment_data: true,
+                ..Default::default()
+            })
+            .await?;
+        if !snapshot.messages.iter().any(|m| {
+            m.seq == seq
+                && !m.is_interrupted
+                && matches!(m.kind, MessageKind::Chat | MessageKind::OpeningCard)
+        }) {
+            return Err(ServerError::InvalidPayload("无法引用这条消息".into()));
+        }
+    }
+    Ok(Some(CallOpeningBrief {
+        question: question.to_owned(),
+        ..Default::default()
+    }))
 }
 
 pub(super) async fn find(

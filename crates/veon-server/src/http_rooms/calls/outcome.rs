@@ -14,7 +14,7 @@ use crate::repo::RoomRepository;
 
 const CALL_COOLDOWN_MINUTES: i64 = 10;
 
-pub(super) async fn check_cooldown(
+pub(in crate::http_rooms) async fn check_cooldown(
     repo: &dyn RoomRepository,
     sender: UserId,
     recipient: UserId,

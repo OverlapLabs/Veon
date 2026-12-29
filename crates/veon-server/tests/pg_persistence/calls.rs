@@ -100,6 +100,67 @@ async fn finish(server: &ManagedServer, req: &Value, created: &CreateCallRespons
             .is_err()
     );
     assert_eq!(get(server, "/api/v1/invitations", ZHOU).await?, json!([]));
+    invite_to_quote(server, created).await
+}
+
+async fn invite_to_quote(server: &ManagedServer, created: &CreateCallResponse) -> Result<()> {
+    let room = created.room.room.id;
+    let roster = format!("/api/v1/rooms/{room}/audience");
+    let path = format!("/api/v1/rooms/{room}/invitations");
+    let mut draft = json!({
+        "recipient_id":created.call.recipient_id, "question":"Which client versions?",
+        "source_seq":3, "audience":get(server, &roster, CHEN).await?
+    });
+    for (key, value) in [
+        ("source_seq", json!(2)),
+        ("source_seq", json!(97)),
+        ("audience", Value::Null),
+        ("audience", json!({"people":[],"agents":[]})),
+        ("question", json!("   ")),
+        ("question", json!("a".repeat(301))),
+    ] {
+        let mut invalid = draft.clone();
+        invalid[key] = value;
+        assert!(
+            server
+                .post_json::<Value>(&path, CHEN, &invalid)
+                .await
+                .is_err()
+        );
+    }
+    assert!(server.post_json::<Value>(&path, LIN, &draft).await.is_err());
+    let sent: Value = server.post_json(&path, CHEN, &draft).await?;
+    assert_eq!(sent["source_seq"], 3);
+    assert_eq!(sent["opening_brief"]["question"], "Which client versions?");
+    assert!(!sent.to_string().contains("Only null"));
+    assert!(server.get_snapshot(room, ZHOU).await.is_err());
+    let id = sent["id"].as_str().context("missing id")?;
+    let invite = format!("/api/v1/invitations/{id}");
+    let _: Value = server
+        .post_json(&format!("{invite}/later"), ZHOU, &json!({}))
+        .await?;
+    let retried: Value = server.post_json(&path, CHEN, &draft).await?;
+    assert_eq!(retried["id"], sent["id"]);
+    assert_eq!(retried["state"], "ringing");
+    draft["audience"] = get(server, &roster, LIN).await?;
+    assert!(server.post_json::<Value>(&path, LIN, &draft).await.is_err());
+    draft["question"] = json!("Unreviewed edit");
+    assert!(
+        server
+            .post_json::<Value>(&path, CHEN, &draft)
+            .await
+            .is_err()
+    );
+    let reply: RoomSnapshotPayload = server
+        .post_json(
+            &format!("{invite}/reply"),
+            ZHOU,
+            &json!({"audience":draft["audience"],"content":"v1","reply_to_seq":1}),
+        )
+        .await?;
+    assert_eq!(reply.room.id, room);
+    assert_eq!(reply.messages.len(), 4);
+    assert_eq!(reply.messages[3].reply_to_seq, Some(3));
     Ok(())
 }
 

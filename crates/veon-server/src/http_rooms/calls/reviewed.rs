@@ -4,8 +4,8 @@ use axum::http::HeaderMap;
 use std::sync::Arc;
 use veon_protocol::{
     CallAudience, CallAudienceAgent, CallAudiencePerson, CallState, CallStateChangedPayload,
-    MessageId, MessageKind, ParticipantKind, ParticipantStatus, ReviewedReplyRequest, RoomId,
-    RoomInvitation, RoomInvitationId, RoomSnapshotPayload, UserId,
+    MessageId, ParticipantKind, ParticipantStatus, ReviewedReplyRequest, RoomId, RoomInvitation,
+    RoomInvitationId, RoomSnapshotPayload, UserId,
 };
 
 use crate::actor::SnapshotQuery;
@@ -38,7 +38,7 @@ pub(super) async fn members(
     Ok(Json(audience(&state, room, user.user_id).await?))
 }
 
-pub(super) async fn audience(
+pub(in crate::http_rooms) async fn audience(
     state: &AppState,
     room: RoomId,
     member: UserId,
@@ -86,7 +86,7 @@ pub(super) async fn audience(
     Ok(CallAudience { people, agents })
 }
 
-pub(super) fn check_audience(
+pub(in crate::http_rooms) fn check_audience(
     expected: &CallAudience,
     actual: &CallAudience,
 ) -> Result<(), ServerError> {
@@ -164,16 +164,7 @@ pub(super) async fn respond(
             &audience(&state, invite.room_id, invite.sender_id).await?,
         )?;
     }
-    req.reply_to_seq = invite.opening_brief.as_ref().and_then(|brief| {
-        snapshot
-            .messages
-            .iter()
-            .find(|m| {
-                m.kind == MessageKind::OpeningCard
-                    && m.content == super::outcome::format_opening_card(brief)
-            })
-            .map(|m| m.seq)
-    });
+    req.reply_to_seq = invite.source_seq;
     if !member {
         let _ = admit(&state, user.clone(), invite.room_id, None).await?;
     }

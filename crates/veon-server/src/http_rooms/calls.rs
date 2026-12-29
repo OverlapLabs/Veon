@@ -1,7 +1,7 @@
 mod create;
 use create::create_call;
-mod outcome;
-mod reviewed;
+pub(super) mod outcome;
+pub(super) mod reviewed;
 
 use std::sync::Arc;
 
