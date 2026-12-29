@@ -89,9 +89,11 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
       clearDrafts();
       onClose('unavailable');
     } else if (external && !privateDraft) {
-      enterExisting(external);
+      // A remote join alone should not move this window away from its previous conversation.
+      if (!draft && !proposal) onClose('unavailable');
+      else enterExisting(external);
     }
-  }, [external, privateDraft, draft, onClose, onJoined]);
+  }, [external, privateDraft, draft, proposal, onClose, onJoined]);
 
   function clearDrafts() {
     saveInvitationDraft(key, invite.expires_at, '');
