@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { useState } from 'react';
+import { newCreationId } from '../utils/writeRecovery';
 import { reviewedReceipt } from '../utils/reviewedReceipt';
 import { veonClient } from '../api/veonClient';
 import type { ParticipantSummary, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
@@ -33,7 +34,7 @@ export function PairCheckDialog({ message, snapshot, userId, suspended, onClose,
   const [right, setRight] = useState(() => others.length === 1 ? others[0].id : '');
   const first = mine.find(p => p.id === left);
   const second = others.find(p => p.id === right);
-  const [id] = useState(() => crypto.randomUUID());
+  const [id] = useState(newCreationId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const blocked = room.state === 'archived' || !!snapshot.active_turn || !!snapshot.active_turns?.length;

@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { useState } from 'react';
+import { newCreationId } from '../utils/writeRecovery';
 import { reviewedReceipt } from '../utils/reviewedReceipt';
 import { veonClient } from '../api/veonClient';
 import type { RoomMessage, RoomSnapshotPayload } from '../types/protocol';
@@ -22,7 +23,7 @@ interface Props {
 export function CheckMessageDialog({ message, snapshot, userId, owner, suspended, onClose, onSent }: Props) {
   const dialog = useEditorDialog(suspended);
   const [draft, setDraft] = useState<PrivateDraft | null>(null);
-  const [messageId] = useState(() => crypto.randomUUID());
+  const [messageId] = useState(newCreationId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const close = useDiscardChanges(dialog, !!draft, busy, onClose);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { newCreationId } from '../utils/writeRecovery';
 import { veonClient } from '../api/veonClient';
 import type { ContactPreferences } from '../store/useTrustedContacts';
 import type { CreateCallResponse } from '../types/protocol';
@@ -43,7 +44,7 @@ export function DirectQuestion({ contacts, onSent, onReview }: Props) {
 
   async function send() {
     if (!contact || !text.trim() || sending.current) return;
-    const request = directQuestion(contact, text, attempt.current ??= crypto.randomUUID());
+    const request = directQuestion(contact, text, attempt.current ??= newCreationId());
     if (!typed.current || !request) return review();
     setError('');
     setBusy(true);

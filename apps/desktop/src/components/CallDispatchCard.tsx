@@ -1,5 +1,6 @@
 import { Bot, ChevronDown, ChevronRight, MessagesSquare, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { newCreationId } from '../utils/writeRecovery';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   DesktopDispatch,
@@ -167,7 +168,7 @@ export function CallDispatchCard({
         sender_context: selectedSession ? reviewedSummary(summary, cleanQuestion) : undefined,
       };
       const body = JSON.stringify(request);
-      if (submitted.current?.body !== body) submitted.current = { body, id: crypto.randomUUID() };
+      if (submitted.current?.body !== body) submitted.current = { body, id: newCreationId() };
       const created = await veonClient.createCall(
         { ...request, creation_id: submitted.current.id }, selectedSession?.workspace_path, staged?.stage_id,
       );

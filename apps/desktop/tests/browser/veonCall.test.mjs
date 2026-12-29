@@ -270,6 +270,8 @@ test('a lost group dispatch reuses a single opening, and either teammate can ans
   const lin = await login('lin');
   const zhou = await login('zhou');
   const chen = await login('chen');
+  // A LAN preview over HTTP has getRandomValues but may not have randomUUID.
+  await lin.evaluate(() => { Object.defineProperty(crypto, 'randomUUID', { value: undefined }); });
   await button(lin, '找人聊聊').click();
   const dispatch = lin.getByRole('dialog', { name: '发起群聊' });
   await dispatch.getByRole('radio', { name: /周明/ }).click();
@@ -294,7 +296,7 @@ test('a lost group dispatch reuses a single opening, and either teammate can ans
   });
   await button(dispatch, /发给 2 人/).click();
   await dispatch.waitFor({ state: 'hidden' });
-  assert.ok(keys[0]);
+  assert.match(keys[0], /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
   assert.equal(keys.length, 1);
   assert.deepEqual(reads, [['GET', keys[0]]]);
   const rooms = (await api('lin', '/rooms')).rooms.filter(r => r.title === '同题一次讨论');
