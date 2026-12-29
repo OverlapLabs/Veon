@@ -297,6 +297,7 @@ test('a reviewed invitation can quote one message or start fresh without the old
   const dialog = lin.getByRole('dialog', { name: '带问题邀请' });
   const question = dialog.getByLabel('对方加入前能看到的问题');
   assert.equal(await question.inputValue(), source.content);
+  assert.ok(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth));
   await dialog.getByRole('radio', { name: /周明/ }).click();
   await dialog.getByText('这位队友已在群里').waitFor();
   assert.equal(await button(dialog, '邀请到本群').isEnabled(), false);

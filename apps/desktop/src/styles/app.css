@@ -7673,8 +7673,19 @@ ul.evidence-list {
   overflow-wrap: anywhere;
 }
 
-.call-dispatch-dialog .modal-card {
+.call-dispatch-dialog {
   width: min(520px, calc(100vw - 32px));
+}
+
+.call-dispatch-dialog .modal-head h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 4.5em;
+  overflow-y: auto;
+}
+
+.call-dispatch-dialog .modal-head .icon-btn {
+  flex-shrink: 0;
 }
 
 .call-head-title {
