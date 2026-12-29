@@ -1,5 +1,5 @@
-import { Bot, ChevronDown, ChevronRight, PhoneCall, Tag, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Bot, ChevronDown, ChevronRight, PhoneCall, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   CreateCallResponse,
@@ -12,8 +12,8 @@ import { sessionKey } from '../utils/sessionTree';
 import { CallSessionPicker } from './CallSessionPicker';
 import { reviewedSummary } from '../utils/callSharing';
 import { hasModKey, MOD_LABEL } from '../utils/shortcuts';
-import { Avatar, adapterLabel } from './Avatar';
-import { exactRecipient } from '../utils/callPeople';
+import { adapterLabel } from './Avatar';
+import { CallRecipientPicker } from './CallRecipientPicker';
 import { useEditorDialog } from './useEditorDialog';
 
 interface Props {
@@ -35,13 +35,8 @@ export function CallDispatchCard({
 }: Props) {
   const dialog = useEditorDialog(suspended);
   const desktop = isTauriRuntime();
-  const [people, setPeople] = useState<DirectoryPerson[]>([]);
-  const [aliases, setAliases] = useState<Record<string, string[]>>({});
-  const [loadingPeople, setLoadingPeople] = useState(true);
-  const [query, setQuery] = useState(staged?.request.to ?? '');
-  const [recipientId, setRecipientId] = useState('');
-  const [directoryError, setDirectoryError] = useState('');
-  const [retry, setRetry] = useState(0);
+  const [recipient, setRecipient] = useState<DirectoryPerson | null>(null);
+  const [aliasEditing, setAliasEditing] = useState(false);
   const [title, setTitle] = useState(staged?.request.title ?? '');
   const [question, setQuestion] = useState(staged?.request.question ?? '');
   const [evidenceText, setEvidenceText] = useState((staged?.request.evidence ?? []).join('\n'));
@@ -52,37 +47,9 @@ export function CallDispatchCard({
   const [sessionId, setSessionId] = useState('');
   const [summary, setSummary] = useState<string | null>(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
-  const [aliasEditing, setAliasEditing] = useState(false);
-  const [aliasInput, setAliasInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const resolvedRef = useRef(false);
-
-  useEffect(() => {
-    let active = true;
-    setLoadingPeople(true);
-    setDirectoryError('');
-    const timer = window.setTimeout(() => {
-      void Promise.all([veonClient.listPeople(query), veonClient.listContactAliases()])
-        .then(([dir, aliasMap]) => {
-          if (!active) return;
-          setPeople(dir.people);
-          setAliases(aliasMap);
-          const hint = query === staged?.request.to ? staged.request.recipient_id : null;
-          setRecipientId(exactRecipient(query, dir.people, aliasMap, hint)?.user_id ?? '');
-        })
-        .catch((err) => {
-          if (active) setDirectoryError(String(err));
-        })
-        .finally(() => {
-          if (active) setLoadingPeople(false);
-        });
-    }, query ? 140 : 0);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [query, retry, staged]);
 
   const selectedSession = useMemo(() =>
     localSessions.find(s => sessionKey(s) === sessionId) ?? null, [localSessions, sessionId]);
@@ -107,8 +74,6 @@ export function CallDispatchCard({
     }
   }
 
-  const recipient = people.find((p) => p.user_id === recipientId) ?? null;
-
   function resolveCancelled() {
     if (staged && !resolvedRef.current) {
       resolvedRef.current = true;
@@ -120,22 +85,11 @@ export function CallDispatchCard({
     onClose();
   }
 
-  async function saveAlias() {
-    if (!recipient) return;
-    const next = aliasInput
-      .split(/[,，\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    await veonClient.saveContactAliases(recipient.user_id, next);
-    setAliases((prev) => ({ ...prev, [recipient.user_id]: next }));
-    setAliasEditing(false);
-  }
-
   async function submit() {
     if (sending) return;
     const cleanTitle = title.trim();
     const cleanQuestion = question.trim();
-    if (loadingPeople || !recipient) {
+    if (!recipient) {
       setError('请确认队友账号');
       return;
     }
@@ -173,7 +127,7 @@ export function CallDispatchCard({
       const created = await veonClient.createCall(
         {
           title: cleanTitle,
-          recipient_id: recipientId,
+          recipient_id: recipient.user_id,
           sender_agent_label: senderAgentLabel,
           opening_brief: { question: cleanQuestion, evidence, ask },
           sender_agent: selectedSession
@@ -253,88 +207,9 @@ export function CallDispatchCard({
         </div>
 
         <div className="modal-body call-dispatch-body">
-          <div className="call-field">
-            <div className="call-field-row">
-              <label htmlFor="call-recipient-search">呼叫</label>
-              {recipient && desktop && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-xs"
-                  onClick={() => {
-                    setAliasInput((aliases[recipient.user_id] ?? []).join(' '));
-                    setAliasEditing((v) => !v);
-                  }}
-                >
-                  <Tag size={12} /> 别名
-                </button>
-              )}
-            </div>
-            {recipient && aliasEditing && (
-              <div className="call-alias-row">
-                <input
-                  className="input"
-                  value={aliasInput}
-                  onChange={(e) => setAliasInput(e.target.value)}
-                  placeholder="小周 客户端"
-                  aria-label="本地别名"
-                />
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void saveAlias().catch((err) => setError(String(err)))}>
-                  保存
-                </button>
-              </div>
-            )}
-            <input
-              id="call-recipient-search"
-              className="input"
-              value={query}
-              onChange={(e) => {
-                resetSharing();
-                setSessionId('');
-                setRecipientId('');
-                setPeople([]);
-                setQuery(e.target.value);
-                setLoadingPeople(true);
-                setAliasEditing(false);
-                setError('');
-              }}
-              placeholder="搜索队友或别名"
-            />
-            {directoryError && <div className="form-error">{directoryError}</div>}
-            {!recipientId && people.length > 1 && query.trim() && (
-              <span className="call-muted">有多位匹配，请按账号选择队友</span>
-            )}
-            <div className="call-people-pills" role="radiogroup" aria-label="队友列表">
-              {loadingPeople ? (
-                <span className="call-muted">加载中…</span>
-              ) : directoryError ? (
-                <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRetry(retry + 1)}>
-                  查找失败，重试
-                </button>
-              ) : people.length === 0 ? (
-                <span className="call-muted">暂无可呼叫队友</span>
-              ) : (
-                people.map((p) => {
-                  const selected = p.user_id === recipientId;
-                  const personAliases = aliases[p.user_id] ?? [];
-                  return (
-                    <button
-                      key={p.user_id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`call-person-chip${selected ? ' selected' : ''}`}
-                      onClick={() => { resetSharing(); setSessionId(''); setRecipientId(p.user_id); setAliasEditing(false); setError(''); }}
-                    >
-                      <Avatar name={p.display_name} kind="human" size={20} round />
-                      <span>{p.display_name} · @{p.handle}</span>
-                      {personAliases[0] && <small>{personAliases[0]}</small>}
-                      <i className={`status-dot${p.online ? '' : ' offline'}`} />
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
+          <CallRecipientPicker staged={staged} recipient={recipient} onMatch={setRecipient}
+            aliasEditing={aliasEditing} setAliasEditing={setAliasEditing}
+            onEdit={() => { resetSharing(); setSessionId(''); setError(''); }} onError={setError} />
 
           <div className="call-field">
             <label htmlFor="call-title">群名</label>
@@ -440,7 +315,7 @@ export function CallDispatchCard({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={sending || loadingPeople || loadingSummary || !recipient || !title.trim() || !question.trim()}
+            disabled={sending || loadingSummary || !recipient || !title.trim() || !question.trim()}
             onClick={() => void submit()}
           >
             {sending ? '发出中…' : '发出'} <kbd>↵</kbd>
