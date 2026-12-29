@@ -90,6 +90,7 @@ pub fn run() {
             commands_invitations::list_invitations,
             commands_invitations::invite_teammate,
             commands_invitations::accept_invitation,
+            commands_invitations::snooze_invitation,
             commands_invitations::dismiss_invitation,
             commands_calls::list_people,
             commands_calls::create_call,

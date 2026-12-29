@@ -20,6 +20,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/api/v1/invitations", get(list))
         .route("/api/v1/rooms/{room_id}/invitations", post(offer))
         .route("/api/v1/invitations/{id}/accept", post(accept))
+        .route("/api/v1/invitations/{id}/later", post(later))
         .route("/api/v1/invitations/{id}", delete(dismiss))
 }
 
@@ -39,9 +40,11 @@ async fn list(
     headers: HeaderMap,
 ) -> Result<Json<Vec<RoomInvitation>>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
-    Ok(Json(
-        state.rooms.repository().invitations(user.user_id).await?,
-    ))
+    let mut invites = state.rooms.repository().invitations(user.user_id).await?;
+    for invite in &mut invites {
+        hide_snooze(invite, user.user_id);
+    }
+    Ok(Json(invites))
 }
 
 async fn offer(
@@ -129,6 +132,39 @@ pub(super) fn notify_call_state(
     for user in users {
         let _ = state.rooms.call_events.send((user, payload.clone()));
     }
+}
+
+pub(super) fn hide_snooze(invite: &mut RoomInvitation, viewer: UserId) {
+    if invite.sender_id == viewer && invite.state == CallState::Waiting {
+        invite.state = CallState::Ringing;
+        invite.updated_at = Some(invite.expires_at - Duration::days(1));
+    }
+}
+
+async fn later(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<RoomInvitationId>,
+) -> Result<Json<RoomInvitation>, ServerError> {
+    let user = authenticate_headers(&state, &headers).await?;
+    let _membership = state.rooms.membership.lock().await;
+    let current = find(&state, user.user_id, id).await?;
+    if current.recipient_id != user.user_id {
+        return Err(ServerError::Forbidden(
+            "only the recipient can snooze".into(),
+        ));
+    }
+    if current.state == CallState::Waiting {
+        return Ok(Json(current));
+    }
+    let waiting = state
+        .rooms
+        .repository()
+        .update_invitation_state(id, CallState::Waiting, None)
+        .await?
+        .ok_or_else(|| ServerError::NotFound("invitation not available".into()))?;
+    notify(&state, [user.user_id]);
+    Ok(Json(waiting))
 }
 
 async fn accept(

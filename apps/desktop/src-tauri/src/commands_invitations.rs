@@ -42,3 +42,11 @@ pub async fn dismiss_invitation(
 ) -> Result<(), String> {
     delete_json(&state, &format!("/api/v1/invitations/{id}")).await
 }
+
+#[tauri::command]
+pub async fn snooze_invitation(
+    state: State<'_, DesktopState>,
+    id: veon_protocol::RoomInvitationId,
+) -> Result<veon_protocol::RoomInvitation, String> {
+    crate::http_proxy::post_empty(&state, &format!("/api/v1/invitations/{id}/later")).await
+}

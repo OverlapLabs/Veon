@@ -34,8 +34,9 @@ pub(super) async fn check_cooldown(
 pub(super) async fn build_outcome(
     state: &AppState,
     viewer: UserId,
-    invite: RoomInvitation,
+    mut invite: RoomInvitation,
 ) -> Result<CallOutcomeResponse, ServerError> {
+    crate::http_rooms::invitations::hide_snooze(&mut invite, viewer);
     let mut outcome = CallOutcomeResponse {
         call_id: invite.id,
         room_id: invite.room_id,

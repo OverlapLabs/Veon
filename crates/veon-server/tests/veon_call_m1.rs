@@ -326,3 +326,42 @@ async fn directory_matches_beyond_the_first_page_and_resolves_stable_ids() -> Re
     assert_eq!(own["people"], json!([]));
     Ok(())
 }
+
+#[tokio::test]
+async fn waiting_is_private_repeatable_and_can_be_accepted_later() -> Result<()> {
+    let server = CallTestServer::start(true).await?;
+    server.get("/api/v1/rooms", ZHOU).await?;
+    let (_, dir) = server.get("/api/v1/people", LIN).await?;
+    let (_,created)=server.post("/api/v1/calls", LIN, &json!({
+       "recipient_id":dir["people"][0]["user_id"],"title":"quiet", "opening_brief":sample_brief()
+    })).await?;
+    let id = created["call"]["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("missing id"))?;
+    let path = format!("/api/v1/invitations/{id}/later");
+    assert_eq!(
+        server.post(&path, LIN, &json!({})).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    let (_, waiting) = server.post(&path, ZHOU, &json!({})).await?;
+    assert_eq!(waiting["state"], "waiting");
+    assert_eq!(server.post(&path, ZHOU, &json!({})).await?.1, waiting);
+    assert_eq!(
+        server.get("/api/v1/calls/latest/outcome", LIN).await?.1["state"],
+        "ringing"
+    );
+    assert_eq!(
+        server.get("/api/v1/invitations", ZHOU).await?.1[0]["state"],
+        "waiting"
+    );
+    let answer = format!("/api/v1/invitations/{id}/answer");
+    assert_eq!(
+        server.post(&answer, ZHOU, &json!({})).await?.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        server.get("/api/v1/calls/latest/outcome", LIN).await?.1["state"],
+        "joined"
+    );
+    Ok(())
+}

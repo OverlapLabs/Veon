@@ -408,6 +408,11 @@ export const veonClient = {
       : browserFetch(`/api/v1/rooms/${roomId}/invitations`, { method: 'POST', body: JSON.stringify(request) });
   },
 
+  async snoozeInvitation(id: string): Promise<RoomInvitation> {
+    return isTauriRuntime() ? invoke('snooze_invitation', { id })
+      : browserFetch(`/api/v1/invitations/${id}/later`, { method: 'POST' });
+  },
+
   async acceptInvitation(id: string): Promise<RoomSnapshotPayload> {
     return isTauriRuntime() ? invoke('accept_invitation', { id })
       : browserFetch(`/api/v1/invitations/${id}/accept`, { method: 'POST' });

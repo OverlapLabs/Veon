@@ -38,6 +38,8 @@ function IncomingCallCard({
   const desktop = isTauriRuntime();
   const [candidates, setCandidates] = useState<ScoredSession[]>([]);
   const [selectedIdx, setSelectedIdx] = useState<number>(-1);
+  const [resumed, setResumed] = useState(false);
+  const sleeping = invite.state === 'waiting' && !resumed;
   const [declining, setDeclining] = useState(false);
   const [declineNote, setDeclineNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -95,6 +97,20 @@ function IncomingCallCard({
     }
   }
 
+  async function snooze() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await veonClient.snoozeInvitation(invite.id);
+      setResumed(false);
+      onDeclined();
+    } catch (err) {
+      onError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submitDecline() {
     if (busy) return;
     setBusy(true);
@@ -109,7 +125,7 @@ function IncomingCallCard({
   }
 
   useEffect(() => {
-    if (!isPrimary) return;
+    if (!isPrimary || sleeping) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableElement(e.target) || e.isComposing || busy) return;
       if (hasModKey(e) && e.key === 'Enter') {
@@ -153,7 +169,7 @@ function IncomingCallCard({
         <div className="incoming-call-question">{invite.opening_brief.question}</div>
       )}
 
-      {desktop && candidates.length > 0 && (
+      {!sleeping && desktop && candidates.length > 0 && (
         <div className="incoming-call-match">
           <div className="incoming-call-match-row">
             {current ? (
@@ -188,7 +204,11 @@ function IncomingCallCard({
           </div>
       )}
 
-      {declining ? (
+      {sleeping ? (
+        <button type="button" className="btn btn-secondary btn-xs" onClick={() => setResumed(true)}>
+          继续回复
+        </button>
+      ) : declining ? (
         <div className="incoming-call-decline">
           <input
             className="input"
@@ -254,13 +274,16 @@ function IncomingCallCard({
               {busy ? '接入中…' : '进群'}
             </button>
           )}
+          <button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={() => void snooze()}>
+            稍后
+          </button>
           <button
             type="button"
             className="btn btn-ghost btn-xs"
             disabled={busy}
             onClick={() => setDeclining(true)}
           >
-            稍后
+            不参与
           </button>
         </div>
       )}
@@ -330,7 +353,7 @@ export function IncomingCallDock({
       {incomingCalls.length > 0 && (
         <div className="call-dock-section">
           <div className="room-group-heading call-group-label">
-            <span>待接入</span>
+            <span>待回复</span>
             <span className="room-group-count">{incomingCalls.length}</span>
           </div>
           {incomingCalls.map((invite, idx) => (

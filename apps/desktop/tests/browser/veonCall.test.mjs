@@ -54,7 +54,7 @@ test('teammates can dispatch a Veon Call, dock inline from the sidebar, view the
   assert.equal(outcome.state, 'joined');
   assert.equal(outcome.room_title, '末页分页对齐');
 
-  // 5. Lin calls Zhou on a second issue; Zhou clicks 稍后 with a note -> triggers 10-min cooldown.
+  // 5. Lin calls Zhou on a second issue; Snoozing preserves the invitation. Declining remains a separate decision.
   await button(lin, '呼叫队友').click();
   const second = lin.getByRole('dialog', { name: '发起呼叫' });
   await second.waitFor();
@@ -67,6 +67,11 @@ test('teammates can dispatch a Veon Call, dock inline from the sidebar, view the
   const secondCard = zhou.getByRole('region', { name: '呼叫：登录态过期' });
   await secondCard.waitFor();
   await button(secondCard, '稍后').click();
+  await button(secondCard, '继续回复').waitFor();
+  assert.equal((await api('zhou', '/invitations'))[0].state, 'waiting');
+  assert.equal((await api('lin', '/invitations'))[0].state, 'ringing');
+  await button(secondCard, '继续回复').click();
+  await button(secondCard, '不参与').click();
   await secondCard.getByPlaceholder('说明（可选）').fill('正在发版');
   await button(secondCard, '确定').click();
   await secondCard.waitFor({ state: 'detached' });
