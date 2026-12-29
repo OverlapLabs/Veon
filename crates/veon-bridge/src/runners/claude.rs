@@ -93,15 +93,8 @@ impl ClaudeCodeAdapter {
             args.push("--effort".to_owned());
             args.push(effort.to_owned());
         }
-        args.extend([
-            "-p".to_owned(),
-            prompt.to_owned(),
-            "--permission-mode".to_owned(),
-            "plan".to_owned(),
-            "--output-format".to_owned(),
-            "stream-json".to_owned(),
-            "--verbose".to_owned(),
-        ]);
+        args.extend(super::private_claude::READ_ONLY_OPTIONS.map(str::to_owned));
+        args.extend(["-p".to_owned(), prompt.to_owned()]);
         args
     }
 
@@ -376,6 +369,20 @@ mod tests {
         let forked = ClaudeCodeAdapter::build_read_only_args(&req, "check cache");
         assert!(forked.contains(&"--resume".to_owned()));
         assert!(forked.contains(&"--fork-session".to_owned()));
+        for args in [&in_place, &forked] {
+            for flag in ["--disable-slash-commands", "--strict-mcp-config"] {
+                assert_eq!(args.iter().filter(|arg| *arg == flag).count(), 1);
+            }
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["--tools", "Read,Grep,Glob"])
+            );
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["--permission-mode", "plan"])
+            );
+            assert!(!args.contains(&"--no-session-persistence".to_owned()));
+        }
 
         let followup = ClaudeCodeAdapter::build_decision_followup_args("claude-42", "confirmed");
         assert_eq!(followup[0..4], ["--resume", "claude-42", "-p", "confirmed"]);
