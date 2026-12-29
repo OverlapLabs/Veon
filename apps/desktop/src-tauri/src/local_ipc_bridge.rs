@@ -144,6 +144,7 @@ impl LocalIpcHandler for DesktopIpcBridge {
         } else {
             self.pending_staged_calls.lock().await.remove(&stage_id);
             Ok(IpcStageCallResponse {
+                invitations: None,
                 status: "timeout".to_owned(),
                 call_id: None,
                 room_id: None,

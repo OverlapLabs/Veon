@@ -33,6 +33,8 @@ pub struct IpcFindPeopleResponse {
 #[ts(export)]
 pub struct IpcStageCallRequest {
     pub to: String,
+    #[serde(default)]
+    pub also: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recipient_id: Option<UserId>,
@@ -52,8 +54,19 @@ pub struct IpcStageCallRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct IpcInvitationReceipt {
+    pub call_id: RoomInvitationId,
+    pub recipient_id: UserId,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct IpcStageCallResponse {
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub invitations: Option<Vec<IpcInvitationReceipt>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub call_id: Option<RoomInvitationId>,

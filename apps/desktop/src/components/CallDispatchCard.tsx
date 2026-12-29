@@ -164,6 +164,10 @@ export function CallDispatchCard({
         await veonClient.resolveStagedCall(staged.stage_id, {
           status: 'sent',
           call_id: created.call.id,
+          invitations: (created.invitations ?? [created.call]).map(i => ({
+            call_id: i.id, recipient_id: i.recipient_id,
+            display_name: recipients.find(p => p.user_id === i.recipient_id)?.display_name ?? '',
+          })),
           room_id: created.room.room.id,
           state: created.call.state,
           message: '已邀请 ' + recipients.map(p => p.display_name).join('、'),

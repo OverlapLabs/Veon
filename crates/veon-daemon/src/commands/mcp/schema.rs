@@ -14,18 +14,19 @@ pub(super) fn tool_definitions() -> Value {
         },
         {
             "name": "veon_call",
-            "description": "Stage a Veon Call to a teammate in Veon Desktop with an opening question, local evidence, and decisions to make. Opens a one-key confirmation card on the user's machine before sending.",
+            "description": "Start one new group discussion with 1–8 teammates. Ask for the question if missing. Share only the reviewed question by default. Never include private chat or source code. The user confirms the recipients and text in Veon Desktop.",
             "inputSchema": {
                 "type": "object",
-                "required": ["to", "title", "question"],
+                "required": ["to", "question"],
                 "properties": {
                     "to": { "type": "string", "description": "Teammate name, handle, or alias." },
+                    "also": { "type":"array", "maxItems":7, "items":{"type":"string", "minLength":1}, "description":"Additional recipients by name, @handle or alias. All see the same discussion." },
                     "recipient_id": { "type": "string", "description": "Optional exact user_id from veon_find_people." },
-                    "title": { "type": "string", "description": "Short issue title for the room." },
+                    "title": { "type": "string", "description": "Optional room title, derived from the question if omitted." },
                     "question": { "type": "string", "description": "Concrete opening question for the teammate and their agent." },
                     "evidence": { "type": "array", "items": { "type": "string" }, "description": "Concise scrubbed facts found on this side (no secrets or full source)." },
                     "ask": { "type": "array", "items": { "type": "string" }, "description": "Options or points that need a human decision." },
-                    "cwd": { "type": "string", "description": "Current workspace path to bind the active session." },
+                    "cwd": { "type": "string", "description": "Optional local workspace hint, never published or attached automatically." },
                     "session_id": { "type": "string", "description": "Optional current local agent session ID." }
                 }
             }

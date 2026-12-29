@@ -35,6 +35,7 @@ impl LocalIpcHandler for TestDesktop {
         req: IpcStageCallRequest,
     ) -> Result<IpcStageCallResponse, BridgeError> {
         Ok(IpcStageCallResponse {
+            invitations: None,
             status: "sent".to_owned(),
             call_id: Some(RoomInvitationId::new()),
             room_id: Some(RoomId::new()),

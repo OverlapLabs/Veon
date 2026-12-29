@@ -278,6 +278,7 @@ mod tests {
             req: IpcStageCallRequest,
         ) -> Result<IpcStageCallResponse, BridgeError> {
             Ok(IpcStageCallResponse {
+                invitations: None,
                 status: "sent".to_owned(),
                 call_id: Some(RoomInvitationId::new()),
                 room_id: Some(RoomId::new()),
@@ -329,6 +330,7 @@ mod tests {
         let staged = client
             .stage_call(&IpcStageCallRequest {
                 to: "周明".to_owned(),
+                also: vec![],
                 recipient_id: None,
                 title: "末页返回值".to_owned(),
                 question: "客户端只在 null 停止吗？".to_owned(),

@@ -414,6 +414,6 @@ export type { IpcStageCallResponse } from '../../../../crates/veon-protocol/bind
 
 export interface StagedCallEventPayload {
   stage_id: string;
-  request: IpcStageCallRequest & { also?: string[] };
+  request: IpcStageCallRequest;
   matched_session: DiscoveredSession | null;
 }
