@@ -14,6 +14,7 @@ import {
   type ExecutionFeedbackSeed,
 } from './components/ExecutionFeedbackDialog';
 import { RoomAccount } from './components/RoomAccount';
+import { InvitationPreview } from './components/InvitationPreview';
 import { IncomingCallDock } from './components/IncomingCallDock';
 import { recentTeammates } from './utils/teammates';
 import { hasModKey, isEditableElement } from './utils/shortcuts';
@@ -81,6 +82,7 @@ import type {
   ParticipantSummary,
   ProjectSnapshot,
   RoomMessage,
+  RoomInvitation,
   StagedCallEventPayload,
 } from './types/protocol';
 
@@ -102,6 +104,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{ roomId: string; messageId: string } | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | 'new-topic' | null>(null);
+  const [preview, setPreview] = useState<RoomInvitation | null>(null);
   const [callModal, setCallModal] = useState<{ staged: StagedCallEventPayload | null } | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [inviteModal, setInviteModal] = useState<{
@@ -133,8 +136,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
 
   const navigationUnread = useMemo(
     () => Object.entries(store.unreadByRoom).reduce((sum, [id, messages]) =>
-      section === 'chats' && store.activeSnapshot?.room.id === id ? sum : sum + messages.size, 0),
-    [store.unreadByRoom, section, store.activeSnapshot?.room.id],
+      section === 'chats' && !preview && store.activeSnapshot?.room.id === id ? sum : sum + messages.size, 0),
+    [store.unreadByRoom, section, preview, store.activeSnapshot?.room.id],
   );
 
   const projectNameById = useMemo(() => {
@@ -199,7 +202,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const currentUser = store.currentUser;
   const suspended = !store.connection?.connected || !currentUser;
   const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
-  const activeSnapshot = store.activeSnapshot;
+  const activeSnapshot = preview ? null : store.activeSnapshot;
 
   useEffect(() => {
     if (suspended || section !== 'chats' || !activeSnapshot || callModal || roomModal || draftModalSeed || takeaway) {
@@ -474,14 +477,15 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           <RoomListPane
             invitations={<IncomingCallDock
               invitations={store.invitations}
-              defaultAttachMode={store.defaultAttachMode}
-              onJoined={(snap) => {
+              selectedId={preview?.id}
+              onPreview={(invite) => {
                 setDrawerOpen(false);
+                setPendingMention(null);
                 setSelectedAgentId(null);
-                void store.openRoom(snap.room.id, snap);
-                store.showToast('success', '已加入「' + snap.room.title + '」');
+                setPreview(invite);
               }}
               onOpenRoom={(roomId) => {
+              setPreview(null);
                 setPendingMention(null);
                 setSelectedAgentId(null);
                 void store.openRoom(roomId);
@@ -504,16 +508,18 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             onReload={reloadRooms}
             snapshots={store.snapshots}
             projectNameById={projectNameById}
-            activeRoomId={store.activeRoomId}
+            activeRoomId={preview ? null : store.activeRoomId}
             currentUserId={currentUser.user_id}
             unreadByRoom={store.unreadByRoom}
             dismissedAttentionKeys={dismissedAttentionKeys}
             onSelectRoom={(id) => {
+              setPreview(null);
               setPendingMention(null);
               setSelectedAgentId(null);
               void store.openRoom(id);
             }}
             onOpenHistory={(snapshot, messageId) => {
+              setPreview(null);
               setPendingMention(null);
               setSelectedAgentId(null);
               setDrawerOpen(false);
@@ -530,7 +536,19 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           />
 
           <main className="chat-main">
-            {activeSnapshot && decisionAgent ? (
+            {preview ? (
+              <InvitationPreview key={preview.id} invite={preview} server={store.connection.server_url ?? ''}
+                available={store.invitations.incoming.some(i => i.id === preview.id)}
+                onClose={() => setPreview(null)} onRefresh={() => void store.invitations.refresh()}
+                onJoined={(snap, draft) => {
+                  setPreview(null);
+                  setDrawerOpen(false);
+                  setSelectedAgentId(null);
+                  if (draft) store.updateRoomDraft(snap.room.id, { text: draft });
+                  void store.openRoom(snap.room.id, snap);
+                  reloadRooms();
+                }} />
+            ) : activeSnapshot && decisionAgent ? (
               <>
                 <RoomHeader
                   snapshot={activeSnapshot}
@@ -855,6 +873,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             onToast={store.showToast}
             onOpenRoom={(roomId, initial) => {
               setSection('chats');
+              setPreview(null);
               void store.openRoom(roomId, initial);
             }}
           />
@@ -981,6 +1000,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               setSection('chats');
               void store.refreshRooms().catch(() => {});
               void store.invitations.refresh();
+              setPreview(null);
               void store.openRoom(created.room.room.id, created.room);
               store.showToast('success', `已呼叫 · ${created.room.room.title}`);
             }}

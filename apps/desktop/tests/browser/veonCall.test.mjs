@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { button, workspace } from './workspace.mjs';
 
-test('teammates can dispatch a Veon Call, dock inline from the sidebar, view the opening card, and enforce decline cooldown', async (t) => {
-  const { login, api } = await workspace(t);
+test('teammates can dispatch a Veon Call, preview a request, reply once on admission and resume a snoozed draft', async (t) => {
+  const { login, api, reconnect } = await workspace(t);
   const lin = await login('lin');
   const zhou = await login('zhou');
 
@@ -28,13 +28,28 @@ test('teammates can dispatch a Veon Call, dock inline from the sidebar, view the
   await lin.locator('.opening-brief-card').getByText('后端末页返空串，客户端只在 null 停止吗？').waitFor();
   await lin.locator('.outgoing-call-row').filter({ hasText: '末页分页对齐' }).waitFor();
 
-  // 2. Zhou sees the inline IncomingCallCard under 待接入 without opening a separate modal.
-  const callCard = zhou.getByRole('region', { name: '呼叫：末页分页对齐' });
-  await callCard.waitFor();
-  await callCard.getByText('后端末页返空串，客户端只在 null 停止吗？').waitFor();
-
-  // 3. Zhou clicks 进群 and docks straight into the room with the opening brief visible.
-  await button(callCard, '进群').click();
+  const callCard = zhou.getByRole('button', { name: /林夕.*末页分页对齐/ });
+  await callCard.click();
+  const preview = zhou.getByRole('region', { name: '邀请预览' });
+  await preview.getByText('后端末页返空串，客户端只在 null 停止吗？').waitFor();
+  await preview.getByText('群内 · 林夕').waitFor();
+  await preview.getByText('受邀 · 你').waitFor();
+  assert.equal((await api('zhou', '/rooms')).rooms.length, 1);
+  assert.equal((await api('lin', '/invitations'))[0].state, 'ringing');
+  const draft = preview.getByLabel('邀请回复');
+  await draft.fill('sk-abcdefghijklmnopqrstuvwxyz');
+  await button(preview, '回复并加入').click();
+  await preview.getByText(/已遮盖敏感信息/).waitFor();
+  assert.equal(await draft.inputValue(), '[REDACTED_API_KEY]');
+  assert.equal((await api('zhou', '/rooms')).rooms.length, 1);
+  let attempts = 0;
+  await zhou.route('**/invitations/*/reply', async route => {
+    attempts++;
+    await route.fetch();
+    await route.abort();
+  });
+  await draft.fill('旧版只认 null，我去确认一下版本。');
+  await button(preview, '回复并加入').click();
   await zhou.locator('.room-header h2').filter({ hasText: '末页分页对齐' }).waitFor();
   await zhou.locator('.opening-brief-card').getByText('后端末页返空串，客户端只在 null 停止吗？').waitFor();
   await callCard.waitFor({ state: 'detached' });
@@ -53,6 +68,12 @@ test('teammates can dispatch a Veon Call, dock inline from the sidebar, view the
   const outcome = await api('lin', '/calls/latest/outcome');
   assert.equal(outcome.state, 'joined');
   assert.equal(outcome.room_title, '末页分页对齐');
+  await lin.getByRole('log').getByText('旧版只认 null，我去确认一下版本。', { exact: true }).waitFor();
+  assert.equal(attempts, 1);
+  assert.equal(outcome.replies.length, 1);
+  assert.equal(outcome.replies[0].author, '周明');
+  assert.equal(outcome.replies[0].kind, 'human');
+  assert.equal(outcome.replies[0].reply_to_seq, 1);
 
   // 5. Lin calls Zhou on a second issue; Snoozing preserves the invitation. Declining remains a separate decision.
   await button(lin, '呼叫队友').click();
@@ -64,16 +85,19 @@ test('teammates can dispatch a Veon Call, dock inline from the sidebar, view the
   await button(second, /发出/).click();
   await second.waitFor({ state: 'detached' });
 
-  const secondCard = zhou.getByRole('region', { name: '呼叫：登录态过期' });
-  await secondCard.waitFor();
-  await button(secondCard, '稍后').click();
-  await button(secondCard, '继续回复').waitFor();
+  const secondCard = zhou.getByRole('button', { name: /登录态过期/ });
+  await secondCard.click();
+  await draft.fill('本机草稿，仅周明可见');
+  await button(preview, '稍后').click();
+  await secondCard.getByText('继续回复').waitFor();
   assert.equal((await api('zhou', '/invitations'))[0].state, 'waiting');
   assert.equal((await api('lin', '/invitations'))[0].state, 'ringing');
-  await button(secondCard, '继续回复').click();
-  await button(secondCard, '不参与').click();
-  await secondCard.getByPlaceholder('说明（可选）').fill('正在发版');
-  await button(secondCard, '确定').click();
+  await reconnect(zhou, 'zhou');
+  await secondCard.click();
+  assert.equal(await draft.inputValue(), '本机草稿，仅周明可见');
+  await button(preview, '不参与').click();
+  await preview.getByPlaceholder('说明（可选）').fill('正在发版');
+  await button(preview, '确认不参与').click();
   await secondCard.waitFor({ state: 'detached' });
 
   // Calling Zhou again within the cooldown window shows the rate-limit error inside the dispatch card.
