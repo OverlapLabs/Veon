@@ -27,7 +27,6 @@ import { hasModKey, isEditableElement } from './utils/shortcuts';
 import { MessageFeed } from './components/MessageFeed';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
-import { RoomRuleEdits } from './components/RoomRuleEdits';
 import type { TakeawaySeed } from './components/TakeawayDialog';
 import {
   computeRoomAttention,
@@ -89,9 +88,7 @@ import type {
 
 export function App() {
   const session = useWorkspaceConnection();
-  return <RoomRuleEdits key={session.scope}>
-    <Workspace session={session} />
-  </RoomRuleEdits>;
+  return <Workspace key={session.scope} session={session} />;
 }
 
 function Workspace({ session }: { session: WorkspaceConnection }) {
