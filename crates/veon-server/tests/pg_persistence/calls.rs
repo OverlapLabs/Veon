@@ -68,6 +68,17 @@ async fn setup(server: &ManagedServer) -> Result<(Value, CreateCallResponse)> {
 
 async fn finish(server: &ManagedServer, req: &Value, created: &CreateCallResponse) -> Result<()> {
     let path = |index: usize| format!("/api/v1/invitations/{}", created.invitations[index].id);
+    let pending = get(server, "/api/v1/invitations", LIN).await?;
+    let latest = get(server, "/api/v1/calls/latest/outcome", LIN).await?;
+    let waiting: Value = server
+        .post_json(&format!("{}/later", path(0)), ZHOU, &json!({}))
+        .await?;
+    assert_eq!(waiting["state"], "waiting");
+    assert_eq!(get(server, "/api/v1/invitations", LIN).await?, pending);
+    assert_eq!(
+        get(server, "/api/v1/calls/latest/outcome", LIN).await?,
+        latest
+    );
     let preview = get(server, &format!("{}/audience", path(1)), CHEN).await?;
     assert_eq!(preview["people"].as_array().map(Vec::len), Some(3));
     assert_eq!(preview["agents"].as_array().map(Vec::len), Some(1));

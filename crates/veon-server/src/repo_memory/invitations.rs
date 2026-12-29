@@ -128,7 +128,10 @@ impl InvitationRepository for InMemoryRoomRepository {
         if decline_note.is_some() {
             item.decline_note = decline_note;
         }
-        item.updated_at = Some(Utc::now());
+        // Snoozing must not reorder calls for the sender or disclose when the recipient opened one.
+        if state != CallState::Waiting {
+            item.updated_at = Some(Utc::now());
+        }
         Ok(Some(item.clone()))
     }
 
@@ -147,7 +150,7 @@ impl InvitationRepository for InMemoryRoomRepository {
                 i.sender_id == sender
                     && i.recipient_id == recipient
                     && i.opening_brief.is_some()
-                    && matches!(i.state, CallState::Declined | CallState::Waiting)
+                    && i.state == CallState::Declined
             })
             .filter_map(|i| i.updated_at)
             .filter(|ts| *ts >= since)

@@ -21,12 +21,12 @@ pub(in crate::http_rooms) async fn check_cooldown(
 ) -> Result<(), ServerError> {
     let window = Duration::minutes(CALL_COOLDOWN_MINUTES);
     let since = Utc::now() - window;
-    if let Some(last) = repo.recent_cooldown(sender, recipient, since).await? {
-        let elapsed = Utc::now() - last;
-        let remain = (window - elapsed).num_seconds().max(1);
-        return Err(ServerError::RateLimited(format!(
-            "对方近期已暂缓呼叫，请 {remain} 秒后再试。"
-        )));
+    if repo
+        .recent_cooldown(sender, recipient, since)
+        .await?
+        .is_some()
+    {
+        return Err(ServerError::RateLimited("邀请频率过高，请稍后再试".into()));
     }
     Ok(())
 }

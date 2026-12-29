@@ -109,7 +109,7 @@ test('teammates can dispatch a Veon Call, preview a request, reply once on admis
   await third.getByLabel('群名').fill('第三次呼叫');
   await third.getByLabel('开场问题').fill('应该被限频拦截');
   await button(third, /发送邀请/).click();
-  await third.locator('.form-error').filter({ hasText: /暂缓呼叫/ }).waitFor();
+  await third.locator('.form-error').filter({ hasText: /邀请频率过高/ }).waitFor();
   await button(third, /取消/).click();
   await third.waitFor({ state: 'detached' });
 });

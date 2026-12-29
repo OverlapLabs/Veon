@@ -157,7 +157,7 @@ impl InvitationRepository for PgRoomRepository {
             "UPDATE room_invitations
              SET state=$2,
                  decline_note=COALESCE($3, decline_note),
-                 updated_at=NOW()
+                 updated_at=CASE WHEN $2='waiting' THEN updated_at ELSE NOW() END
              WHERE id=$1
              RETURNING *",
         )
@@ -178,7 +178,7 @@ impl InvitationRepository for PgRoomRepository {
         let ts: Option<DateTime<Utc>> = sqlx::query_scalar(
             "SELECT MAX(updated_at) FROM room_invitations
              WHERE sender_id=$1 AND recipient_id=$2
-               AND opening_brief IS NOT NULL AND state IN ('declined', 'waiting')
+               AND opening_brief IS NOT NULL AND state='declined'
                AND updated_at >= $3",
         )
         .bind(sender.as_uuid())
