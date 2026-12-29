@@ -38,7 +38,8 @@ import {
   suggestAgentMentionName,
 } from '../utils/sessionTree';
 import { AdapterCliConfigBox } from './AdapterCliConfigBox';
-import { Avatar } from './Avatar';
+import { Avatar, adapterLabel } from './Avatar';
+import { requiresGrokCli } from './GrokRuntime';
 import { InviteSelectedCard, type SelectedInviteItem } from './InviteSelectedCard';
 
 interface InviteAgentModalProps {
@@ -98,11 +99,18 @@ export function InviteAgentModal({
   // Manual fallback fields (useful in browser preview or custom adapters)
   const [manualAdapter, setManualAdapter] = useState<AdapterKind>('codex');
   const [manualName, setManualName] = useState('Codex·主会话');
-  const [manualWorkspace, setManualWorkspace] = useState('/Users/james/repo/Veon/Veon');
+  const [manualWorkspace, setManualWorkspace] = useState('');
   const [manualGoal, setManualGoal] = useState('');
   const [manualSummary, setManualSummary] = useState('');
   const [manualBranch, setManualBranch] = useState('');
   const [manualFilesText, setManualFilesText] = useState('');
+
+  const changeManualAdapter = (kind: AdapterKind) => {
+    const defaults = (adapter: AdapterKind) => adapter === 'grok_build' ? 'Grok Build' : adapterLabel(adapter) + '·主会话';
+    if (manualName === defaults(manualAdapter)) setManualName(defaults(kind));
+    setManualAdapter(kind);
+    setError(null);
+  };
 
   const existingNames = useMemo(() => {
     const names = new Set<string>();
@@ -134,6 +142,16 @@ export function InviteAgentModal({
     () => new Map(cliStatuses.map((status) => [status.adapter_kind, status])),
     [cliStatuses],
   );
+  const grok = cliByAdapter.get('grok_build');
+  const needsGrokCli = !manualMode && !grok?.resolved_path &&
+    selected.some(item => requiresGrokCli(item.session));
+  const sdkEligible = manualMode ? manualAdapter === 'grok_build' :
+    selected.some(item => item.session.adapter_kind === 'grok_build' && item.session.surface === 'gui');
+  const grokUnavailable = isTauriRuntime() && sdkEligible && !grok;
+  const noGrokHistory = !allGroups.some(g => g.adapterKind === 'grok_build');
+  const offerInAll = search ? search.toLowerCase().includes('grok') : !allGroups.length || (grok?.available && noGrokHistory);
+  const showNewGrok = grok && !selected.length &&
+    (currentAdapter === 'all' ? offerInAll : currentAdapter === 'grok_build' && !search);
 
   const relevantCliStatuses = useMemo(() => {
     const kinds = new Set<AdapterKind>();
@@ -155,14 +173,27 @@ export function InviteAgentModal({
   const visibleCliStatuses = useMemo(
     () =>
       relevantCliStatuses.filter(
-        (st) => !st.available || st.adapter_kind === 'antigravity',
+        (st) => !st.available || st.adapter_kind === 'antigravity' || (st.adapter_kind === 'grok_build' && sdkEligible),
       ),
-    [relevantCliStatuses],
+    [relevantCliStatuses, sdkEligible],
   );
 
-  const missingRequiredClis = useMemo(
+  const missingRuntimes = useMemo(
     () => (isTauriRuntime() ? relevantCliStatuses.filter((st) => !st.available) : []),
     [relevantCliStatuses],
+  );
+  const runtimeConfig = grokUnavailable ? (
+    <div className="cli-config-row">
+      <span className="settings-meta">{discovering ? '正在检测 Grok Build…' : '暂时无法读取 Grok Build 状态'}</span>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={discovering} onClick={onRefreshSessions}>重新检测</button>
+    </div>
+  ) : isTauriRuntime() && visibleCliStatuses.length > 0 && (
+    <div className="picker-cli-stack">
+      {visibleCliStatuses.map(status => (
+        <AdapterCliConfigBox key={status.adapter_kind} status={status} compact
+          onSavePath={onConfigureCliPath} onRecheck={onRefreshSessions} />
+      ))}
+    </div>
   );
 
   const loadSessionDraft = (
@@ -359,13 +390,16 @@ export function InviteAgentModal({
     e.preventDefault();
     setError(null);
 
+    if (grokUnavailable) return;
+    if (needsGrokCli) {
+      setError('接入 Grok 原终端会话需要 CLI，请改用窗口会话或新建讨论。');
+      return;
+    }
+    if (missingRuntimes.length > 0) {
+      setError('请先配置 ' + missingRuntimes.map(c => adapterLabel(c.adapter_kind)).join('、'));
+      return;
+    }
     if (manualMode) {
-      if (missingRequiredClis.length > 0) {
-        setError(
-          `请先安装或配置 ${missingRequiredClis.map((c) => c.cli_name).join('、')} CLI 后再接入`,
-        );
-        return;
-      }
       if (!manualName.trim() || !manualGoal.trim() || !manualSummary.trim()) {
         setError('请填写 Agent 显示名、目标与分享摘要');
         return;
@@ -382,7 +416,7 @@ export function InviteAgentModal({
             display_name: manualName.trim(),
             adapter_kind: manualAdapter,
             capability_mode: 'active',
-            attach_mode: defaultAttachMode,
+            attach_mode: manualAdapter === 'grok_build' ? 'fork_new_session' : defaultAttachMode,
             local_session_ref: null,
             workspace_root: manualWorkspace.trim(),
             role_tag: extractWorkspaceName(manualWorkspace.trim()),
@@ -436,12 +470,6 @@ export function InviteAgentModal({
     }
     if (selected.some((item) => !item.workspaceRoot.trim())) {
       setError('所选会话没有可识别的本地工作区，无法接入');
-      return;
-    }
-    if (missingRequiredClis.length > 0) {
-      setError(
-        `请先提供 ${missingRequiredClis.map((c) => c.cli_name).join('、')} CLI 路径或完成安装后再接入`,
-      );
       return;
     }
 
@@ -537,7 +565,7 @@ export function InviteAgentModal({
                   id="mAdapter"
                   className="select"
                   value={manualAdapter}
-                  onChange={(e) => setManualAdapter(e.target.value as AdapterKind)}
+                  onChange={(e) => changeManualAdapter(e.target.value as AdapterKind)}
                 >
                   <option value="antigravity">Antigravity</option>
                   <option value="codex">Codex</option>
@@ -557,6 +585,10 @@ export function InviteAgentModal({
                 />
               </div>
             </div>
+            {manualAdapter === 'grok_build' && (
+              <div className="picker-share-hint">新建只读讨论，不读取原会话。请选择本机已有的工作区目录。</div>
+            )}
+            {runtimeConfig}
             <div className="field-row">
               <div className="field">
                 <label htmlFor="mWorkspace">本地工作区路径</label>
@@ -564,6 +596,7 @@ export function InviteAgentModal({
                   id="mWorkspace"
                   className="input"
                   value={manualWorkspace}
+                  placeholder="本机目录的绝对路径"
                   onChange={(e) => setManualWorkspace(e.target.value)}
                   required
                 />
@@ -612,19 +645,6 @@ export function InviteAgentModal({
               />
               <span className="field-hint">仅共享填写的路径。群内还会看到摘要和 Git 版本信息。</span>
             </div>
-            {isTauriRuntime() && visibleCliStatuses.length > 0 && (
-              <div className="picker-cli-stack">
-                {visibleCliStatuses.map((status) => (
-                  <AdapterCliConfigBox
-                    key={status.adapter_kind}
-                    status={status}
-                    compact
-                    onSavePath={onConfigureCliPath}
-                    onRecheck={onRefreshSessions}
-                  />
-                ))}
-              </div>
-            )}
             {error && <div className="connect-error">{error}</div>}
           </div>
         ) : (
@@ -699,6 +719,18 @@ export function InviteAgentModal({
               </div>
 
               <div className="picker-tree-scroll" ref={tree} aria-busy={discovering}>
+                {showNewGrok && (
+                  <button type="button" className="tree-workspace-row" aria-label="新建 Grok Build 讨论" onClick={() => {
+                    changeManualAdapter('grok_build');
+                    if (!manualGoal.trim()) setManualGoal(roomTitle);
+                    if (!manualSummary.trim()) setManualSummary('根据群内问题进行只读讨论');
+                    setManualMode(true);
+                  }}>
+                    <Avatar name="Grok Build" kind="agent" adapterKind="grok_build" size={18} round />
+                    <span className="tree-workspace-name">新建 Grok Build 讨论</span>
+                    <Plus size={14} />
+                  </button>
+                )}
                 {visibleGroups.length === 0 ? (
                   <div className="picker-empty" role="status">
                     {discovering ? '正在扫描本地会话…' : matchCount > 0 ? (
@@ -766,12 +798,13 @@ export function InviteAgentModal({
                                   const key = sessionKey(s);
                                   const alreadyInRoom = mountedSessionKeys.has(key);
                                   const isChecked = selected.some((item) => item.key === key);
+                                  const needsCli = requiresGrokCli(s) && !grok?.resolved_path && !isChecked;
                                   return (
                                     <button
                                       key={key}
                                       type="button"
-                                      disabled={alreadyInRoom}
-                                      className={`tree-session-row${isChecked ? ' checked' : ''}${alreadyInRoom ? ' disabled' : ''}`}
+                                      disabled={alreadyInRoom || needsCli}
+                                      className={`tree-session-row${isChecked ? ' checked' : ''}${alreadyInRoom || needsCli ? ' disabled' : ''}`}
                                       onClick={() => toggleSession(s)}
                                     >
                                       <span className={`check-box${isChecked ? ' checked' : ''}`}>
@@ -790,6 +823,7 @@ export function InviteAgentModal({
                                           )}
                                           <span>{formatRelativeTime(s.updated_at)}</span>
                                           <span className="surface-tag">{s.surface.toUpperCase()}</span>
+                                          {needsCli && <span>原终端会话需要 Grok CLI</span>}
                                           {s.active_writer_detected && (
                                             <span
                                               className="meta-inline"
@@ -844,19 +878,8 @@ export function InviteAgentModal({
               </p>
 
               <div className="picker-selected-scroll">
-                {isTauriRuntime() && visibleCliStatuses.length > 0 && (
-                  <div className="picker-cli-stack">
-                    {visibleCliStatuses.map((status) => (
-                      <AdapterCliConfigBox
-                        key={status.adapter_kind}
-                        status={status}
-                        compact
-                        onSavePath={onConfigureCliPath}
-                        onRecheck={onRefreshSessions}
-                      />
-                    ))}
-                  </div>
-                )}
+                {runtimeConfig}
+                {needsGrokCli && <div className="connect-error">原终端会话需要 Grok CLI，请改用窗口会话或新建讨论。</div>}
                 {selected.length === 0 ? (
                   <div className="picker-empty" style={{ paddingTop: 72 }}>
                     <p style={{ margin: 0, fontSize: 13 }}>未选择会话</p>
@@ -909,7 +932,8 @@ export function InviteAgentModal({
               className="btn btn-primary"
               disabled={
                 submitting ||
-                missingRequiredClis.length > 0 ||
+                needsGrokCli || grokUnavailable || missingRuntimes.length > 0 ||
+                (manualMode && manualAdapter === 'grok_build' && !manualWorkspace.trim()) ||
                 (!manualMode && (!canSubmitInviteItems(selected) ||
                   selected.some((item) => item.session.adapter_kind === 'grok_build' && !item.workspaceRoot.trim())))
               }

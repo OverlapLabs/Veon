@@ -1,7 +1,7 @@
 use anyhow::Result;
 use veon_bridge::{
     AdapterRegistry, AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, DiscoveryConfig,
-    GrokBuildAdapter, scrub_outbound_text,
+    GrokBuildAdapter, GrokSdkAccess, scrub_outbound_text,
 };
 use veon_protocol::AdapterKind;
 
@@ -20,6 +20,7 @@ pub fn run_doctor() -> Result<()> {
     let codex_db = cfg.home_dir.join(".codex").join("state_5.sqlite");
     let claude_dir = cfg.home_dir.join(".claude").join("projects");
 
+    let sdk = GrokSdkAccess::default().status();
     println!("Veon Local Bridge Doctor");
     println!("========================");
     println!(
@@ -38,12 +39,14 @@ pub fn run_doctor() -> Result<()> {
         claude_dir.exists()
     );
     println!(
-        "Grok Build  : bin={:?} | sessions_dir={} | window_dir={}",
+        "Grok Build  : bin={:?} | sessions_dir={} | window_dir={} | sdk_installed={} | sdk_configured={}",
         grok.resolve_grok_binary(),
         cfg.home_dir.join(".grok/sessions").is_dir(),
         cfg.home_dir
             .join(".grok/agent-host-daemon/sessions")
-            .is_dir()
+            .is_dir(),
+        sdk.installed,
+        sdk.authorized
     );
     Ok(())
 }

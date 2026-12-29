@@ -1,4 +1,7 @@
 mod cli;
+mod sdk;
+
+pub use sdk::{GrokSdkAccess, GrokSdkStatus};
 #[cfg(test)]
 mod tests;
 
@@ -28,14 +31,42 @@ use crate::{
 pub struct GrokBuildAdapter {
     home: PathBuf,
     binary: RwLock<Option<PathBuf>>,
+    sdk: GrokSdkAccess,
 }
 
 impl GrokBuildAdapter {
     pub fn with_home(home: PathBuf) -> Self {
+        Self::with_sdk(home, GrokSdkAccess::default())
+    }
+
+    pub(crate) fn with_sdk(home: PathBuf, sdk: GrokSdkAccess) -> Self {
         Self {
             home,
+            sdk,
             binary: RwLock::new(None),
         }
+    }
+
+    /// A terminal fork or resume can only be performed by the original terminal runtime.
+    pub fn check_source(
+        status: &AdapterCliStatus,
+        id: Option<&str>,
+        mode: SessionAttachMode,
+    ) -> Result<(), BridgeError> {
+        let source = Target::select(id, mode)?;
+        if status.resolved_path.is_some() {
+            return Ok(());
+        }
+        if !matches!(source, Target::New(_)) {
+            return Err(BridgeError::AdapterUnavailable {
+                adapter: "Grok Build".into(),
+                detail: "原终端会话需要 Grok CLI，请改用窗口会话或新建讨论".into(),
+            });
+        }
+        if !status.available {
+            return Err(sdk::unauthorized());
+        }
+        Ok(())
     }
 
     fn configured(&self) -> Option<PathBuf> {
@@ -61,11 +92,7 @@ impl GrokBuildAdapter {
     }
 
     fn cli(&self) -> Result<PathBuf, BridgeError> {
-        self.resolve_grok_binary()
-            .ok_or_else(|| BridgeError::AdapterUnavailable {
-                adapter: "Grok Build".into(),
-                detail: "未找到 grok CLI，请安装终端版并运行 grok login".into(),
-            })
+        self.resolve_grok_binary().ok_or_else(missing_cli)
     }
 
     async fn run(
@@ -77,14 +104,67 @@ impl GrokBuildAdapter {
         cancel: CancellationToken,
         review: OutboundReviewPolicy,
     ) -> Result<(), BridgeError> {
-        let binary = self.cli()?;
-        let target = Target::select(req.local_session_ref.as_deref(), req.attach_mode)?;
+        let runtime = req.runtime_session_ref.as_deref();
+        let source = req.local_session_ref.as_deref();
+        let route = Route::select(source, runtime, req.attach_mode, self.sdk.config())?;
+        let target = match route {
+            Route::Sdk(config) => {
+                let state = sdk::run(&config, workspace, runtime, prompt, &events, &cancel).await?;
+                return finish_stream_state(state, &events, review).await;
+            }
+            Route::Cli(target) => target,
+        };
+        let binary = match self.resolve_grok_binary() {
+            Some(binary) => binary,
+            None if matches!(target, Target::New(_)) => return Err(sdk::unauthorized()),
+            None => return Err(missing_cli()),
+        };
         let state = tokio::select! {
             biased;
             ()=cancel.cancelled()=>return Err(BridgeError::Cancelled("Grok Build 只读核对已停止".into())),
             result=target.run(&binary,workspace,prompt,true,Some(&events))=>result?,
         };
         finish_stream_state(state, &events, review).await
+    }
+}
+
+fn missing_cli() -> BridgeError {
+    BridgeError::AdapterUnavailable {
+        adapter: "Grok Build".into(),
+        detail: "原终端会话需要 grok CLI，请安装终端版并运行 grok login".into(),
+    }
+}
+
+enum Route {
+    Cli(Target),
+    Sdk(sdk::Config),
+}
+
+impl Route {
+    fn select(
+        source: Option<&str>,
+        runtime: Option<&str>,
+        mode: SessionAttachMode,
+        sdk: Option<sdk::Config>,
+    ) -> Result<Self, BridgeError> {
+        // Only locally saved runtime IDs can resume SDK agents. Never switch backends mid-thread.
+        if let Some(id) = runtime {
+            if source != Some(id) || mode != SessionAttachMode::ContinueInPlace {
+                return Err(BridgeError::SessionNotFound(
+                    "Grok Build 群会话不匹配，请重新接入".into(),
+                ));
+            }
+            if id.starts_with("sdk-") {
+                return sdk.map(Self::Sdk).ok_or_else(sdk::unauthorized);
+            }
+        }
+        let target = Target::select(source, mode)?;
+        if matches!(target, Target::New(_))
+            && let Some(config) = sdk
+        {
+            return Ok(Self::Sdk(config));
+        }
+        Ok(Self::Cli(target))
     }
 }
 
@@ -107,7 +187,7 @@ impl AgentAdapter for GrokBuildAdapter {
         AdapterCliStatus {
             adapter_kind: self.kind(),
             cli_name: "grok".into(),
-            available: binary.is_some(),
+            available: binary.is_some() || self.sdk.config().is_some(),
             resolved_path: binary.map(|p| p.display().to_string()),
             configured_path: self.configured().map(|p| p.display().to_string()),
             install_hint: Some(install.into()),

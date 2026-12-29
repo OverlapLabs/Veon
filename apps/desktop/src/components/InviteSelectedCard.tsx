@@ -152,6 +152,9 @@ export function InviteSelectedCard({
       {grokWindow && (
         <div className="l0-share-meta">新开只读讨论，不读取窗口聊天记录。</div>
       )}
+      {grok && !grokWindow && (
+        <div className="l0-share-meta">使用 Grok CLI 接入原终端会话。使用 SDK 请选择窗口会话或新建讨论。</div>
+      )}
       {grok && !item.session.workspace_path && (
         <label className="field">
           本地工作区路径

@@ -137,6 +137,12 @@ export interface AdapterCliStatus {
   install_hint: string | null;
 }
 
+export interface GrokSdkStatus {
+  installed: boolean;
+  authorized: boolean;
+  source: 'session' | 'environment' | null;
+}
+
 export interface SecretFinding {
   rule_id: string;
   description: string;

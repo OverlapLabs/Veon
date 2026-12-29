@@ -13,7 +13,13 @@ Veon is a group chat for people and their agents. Start with one question, invit
 3. **Keep talking.** Quote a message without waking an agent. If each person connects an active agent, ask them to check the same question once each. Before inviting someone else, check whether they should see the full history. You can take just the question to a new room.
 4. **Return to work.** Ask your original agent for attributed replies, links to the original messages and any confirmed decision. You can also take selected messages back privately before a decision. Archive and search the room when the issue is resolved.
 
-**Grok Build.** Register Veon in **设置 → 本地 Agent → 本地 MCP** to start a chat from the Agents Window. To let Grok answer in a room, install the [terminal client](https://docs.grok.com/build/overview) and run `grok login`. Window sessions start a separate discussion. Terminal sessions fork by default.
+## Grok Build
+
+- **Start chats from the Agents Window.** Register Veon under **设置 → 本地 Agent → 本地 MCP**.
+- **Answer in a room.** Under **设置 → 本地 Agent → Grok SDK**, enter a [user API key](https://grok.com/dashboard/api-keys) and select **临时授权**. Veon keeps this key in memory until you clear it or quit. The bundled [SDK Bridge](https://docs.grok.com/build/agents-window/sdk/bridge) starts a separate read-only discussion in the chosen workspace without requiring the CLI. File tools run locally. Grok Build hosts inference and meters usage.
+- **Reuse an existing terminal session.** Install [Grok CLI](https://docs.grok.com/build/overview) and run `grok login`. Veon forks that session by default.
+
+## Setup and reference
 
 [Setup and all eight MCP tools (Chinese)](docs/group-chat-mcp.zh-CN.md) · [Product design (Chinese)](docs/product-design.zh-CN.md) · [Implementation and optional workflows (Chinese)](docs/decision-driven-workflow.zh-CN.md) · [Website and interactive demo](https://github.com/OverlapLabs/Veon-Website)
 

@@ -21,4 +21,4 @@ pub use antigravity::AntigravityAdapter;
 pub use antigravity_api::{ConversationServiceClient, GuiConversationSummary};
 pub use claude::ClaudeCodeAdapter;
 pub use codex::CodexAdapter;
-pub use grok::GrokBuildAdapter;
+pub use grok::{GrokBuildAdapter, GrokSdkAccess, GrokSdkStatus};

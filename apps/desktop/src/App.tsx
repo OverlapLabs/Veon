@@ -10,6 +10,7 @@ import { PairCheckDialog, checkCandidates } from './components/PairCheckDialog';
 import { ContinueDiscussionDialog } from './components/ContinueDiscussionDialog';
 import { CheckMessageDialog } from './components/CheckMessageDialog';
 import { Composer } from './components/Composer';
+import { GrokCliAvailable, requiresGrokCli } from './components/GrokRuntime';
 import { ConnectScreen } from './components/ConnectScreen';
 import type { DecisionDraftModalSeed } from './components/DecisionDraftModal';
 import type { SummarySeed } from './components/DiscussionSummaryDialog';
@@ -178,6 +179,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   }, []);
 
   const currentUser = store.currentUser;
+  const grokRuntime = store.cliStatuses.find(status => status.adapter_kind === 'grok_build');
+  const grokCli = Boolean(grokRuntime?.resolved_path);
+  const usableSessions = useMemo(() => grokCli ? store.localSessions
+    : store.localSessions.filter(session => !requiresGrokCli(session)), [grokCli, store.localSessions]);
   const suspended = !store.connection?.connected || !currentUser;
   const contacts = useTrustedContacts(store.connection?.server_url, currentUser?.user_id);
   const reloadRooms = () => { void store.refreshRooms().catch(() => {}); };
@@ -691,7 +696,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   mountedSessionKeys={mountedSessionKeys}
                   streaming={store.activeStreaming}
                   currentUserId={currentUser.user_id}
-                  localSessions={store.localSessions}
+                  localSessions={usableSessions}
                   decisionTarget={decisionAgent.target}
                   draft={store.activeDraft}
                   pendingMention={pendingMention}
@@ -957,7 +962,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   // Editors stay in this identity-keyed workspace. During reconnect they keep
   // their form state but return no DOM, so the login screen has no private fields.
   return (
-    <>
+    <GrokCliAvailable.Provider value={grokCli}>
       {screen}
       <Suspense fallback={null}>
         {!suspended && review.pending?.review.action === 'invite' && (
@@ -1010,8 +1015,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             suspended={suspended}
             seed={callModal.seed}
             staged={callModal.staged}
-            localSessions={store.localSessions.filter(session =>
-              !store.cliStatuses.some(cli => cli.adapter_kind === session.adapter_kind && !cli.available))}
+            localSessions={usableSessions.filter(session => session.adapter_kind === 'grok_build'
+              ? grokRuntime?.available
+              : !store.cliStatuses.some(cli => cli.adapter_kind === session.adapter_kind && !cli.available))}
             defaultAttachMode={store.defaultAttachMode}
             onSent={(created) => {
               closeCall();
@@ -1129,6 +1135,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           />
         )}
       </Suspense>
-    </>
+    </GrokCliAvailable.Provider>
   );
 }

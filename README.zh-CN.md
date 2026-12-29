@@ -13,7 +13,13 @@ Veon 是让人和 Agent 一起讨论的群聊工具。说清找谁、聊什么�
 3. **在原群继续。** 引用消息不唤醒 Agent。双方各自接入可用的 Agent 后，可以让它们就同一题各核对一次。补人前核对对方是否适合看到全群历史，也可以只带问题另开小群。
 4. **回到手头的工作。** 在原会话查询有署名的回复、原文链接和已确认结论。未定论时也能选几条消息，私下「带回我的 Agent」。问题解决后可归档，历史仍可检索。
 
-**Grok Build。** 在「设置 → 本地 Agent → 本地 MCP」配置后，可从 Agents Window 发起群聊。要让 Grok 在群里回复，先安装[终端版](https://docs.grok.com/build/overview)并运行 `grok login`。窗口会话会新开独立讨论，终端会话默认使用副本。
+## Grok Build
+
+- **从 Agents Window 发起群聊。** 在「设置 → 本地 Agent → 本地 MCP」配置 Veon。
+- **在群内答题。** 打开「设置 → 本地 Agent → Grok SDK」，输入[用户 API Key](https://grok.com/dashboard/api-keys)，点「临时授权」。Veon 在内存中保留密钥，清除授权或退出应用时移除。安装包内的[官方 SDK Bridge](https://docs.grok.com/build/agents-window/sdk/bridge) 会在所选工作区另开只读讨论，无需安装 CLI。文件工具在本机运行，模型推理由 Grok Build 托管，按账号统计用量。
+- **沿用已有终端会话。** [安装 Grok CLI](https://docs.grok.com/build/overview) 并运行 `grok login`。Veon 默认使用会话副本。
+
+## 接入与参考
 
 [接入步骤和 8 个 MCP 工具](docs/group-chat-mcp.zh-CN.md) · [产品设计](docs/product-design.zh-CN.md) · [现有实现与扩展机制](docs/decision-driven-workflow.zh-CN.md) · [官网与交互演示](https://github.com/OverlapLabs/Veon-Website)
 

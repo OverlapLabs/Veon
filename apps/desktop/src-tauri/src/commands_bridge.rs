@@ -250,7 +250,15 @@ pub async fn mount_local_session(
     let capability_mode = args.capability_mode.unwrap_or(adapter.capability_mode());
     if capability_mode == AdapterCapabilityMode::Active {
         let cli = adapter.cli_status();
-        if !cli.available {
+        if args.adapter_kind == AdapterKind::GrokBuild {
+            veon_bridge::GrokBuildAdapter::check_source(
+                &cli,
+                args.local_session_ref.as_deref(),
+                args.attach_mode
+                    .unwrap_or(SessionAttachMode::ForkNewSession),
+            )
+            .map_err(|err| err.to_string())?;
+        } else if !cli.available {
             return Err(match cli.install_hint {
                 Some(hint) => format!(
                     "未检测到 {} CLI，请先在设置中配置路径或安装（{}）后再接入",

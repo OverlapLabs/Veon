@@ -37,13 +37,14 @@ export const MAX_TAKEAWAY_LENGTH = 16_000;
 
 export function localTargets(
   participants: ParticipantSummary[], roomId: string, userId: string, deviceId: string | null,
+  grokCli = false,
 ) {
   if (!deviceId) return [];
   return participants.filter((p) =>
     p.room_id === roomId && p.kind === 'agent' && p.status === 'live' &&
     p.owner_user_id === userId && p.device_id === deviceId && p.capability_mode === 'active' &&
     (p.adapter_kind === 'codex' || p.adapter_kind === 'claude_code' ||
-      (p.adapter_kind === 'grok_build' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(p.local_session_ref ?? ''))) &&
+      (grokCli && p.adapter_kind === 'grok_build' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(p.local_session_ref ?? ''))) &&
     Boolean(p.local_session_ref?.trim()));
 }
 

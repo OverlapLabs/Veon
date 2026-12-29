@@ -34,6 +34,7 @@ import type {
   DirectoryPeopleResponse,
   DiscoveredSession,
   GitCodeState,
+  GrokSdkStatus,
   HealthResponse,
   IpcStageCallResponse,
   JoinRoomRequest,
@@ -1008,6 +1009,21 @@ export const veonClient = {
       return invoke<AdapterCliStatus[]>('get_adapter_cli_statuses');
     }
     return [];
+  },
+
+  async getGrokSdkStatus(): Promise<GrokSdkStatus> {
+    if (!isTauriRuntime()) throw new Error('请在桌面端管理 Grok SDK');
+    return invoke<GrokSdkStatus>('get_grok_sdk_status');
+  },
+
+  async setGrokSdkKey(apiKey: string | null): Promise<GrokSdkStatus> {
+    if (!isTauriRuntime()) throw new Error('请在桌面端管理 Grok SDK');
+    // Keep the credential in local IPC only. Never forward native error details to the UI.
+    try {
+      return await invoke<GrokSdkStatus>('set_grok_sdk_key', { apiKey });
+    } catch {
+      throw new Error('更新 Grok SDK 授权失败');
+    }
   },
 
   async setAdapterCliPath(

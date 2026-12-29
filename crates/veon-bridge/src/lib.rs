@@ -55,7 +55,7 @@ pub use mcp_config::{
 pub use registry::AdapterRegistry;
 pub use runners::{
     AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, ConversationServiceClient,
-    GrokBuildAdapter, GuiConversationSummary,
+    GrokBuildAdapter, GrokSdkAccess, GrokSdkStatus, GuiConversationSummary,
 };
 pub use sandbox::ReadOnlySandboxPolicy;
 pub use scrubber::{ScrubReport, SecretFinding, scrub_outbound_text};

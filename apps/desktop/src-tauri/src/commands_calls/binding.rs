@@ -28,15 +28,19 @@ pub(super) async fn prepare(
         .ok_or(RESELECT)?;
     let kind = request.adapter_kind.ok_or(RESELECT)?;
     let adapter = state.registry.get(kind).ok_or(RESELECT)?;
-    if adapter.capability_mode() != AdapterCapabilityMode::Active || !adapter.cli_status().available
-    {
-        return Err("请先在设置中检查 Agent 的命令行工具，或只发送问题".into());
+    let status = adapter.cli_status();
+    if adapter.capability_mode() != AdapterCapabilityMode::Active || !status.available {
+        return Err("请先在设置中检查本地 Agent 配置，或只发送问题".into());
     }
     let sessions = adapter.discover_sessions().await.map_err(|_| RESELECT)?;
     let selected = sender_session(&sessions, Some(id), None).ok_or(RESELECT)?;
     let mode = request
         .attach_mode
         .unwrap_or(selected.recommended_attach_mode);
+    if kind == veon_protocol::AdapterKind::GrokBuild {
+        veon_bridge::GrokBuildAdapter::check_source(&status, Some(id), mode)
+            .map_err(|err| err.to_string())?;
+    }
     if selected.adapter_kind != kind
         || selected.workspace_path.as_deref() != Some(path)
         || selected.capability_mode != AdapterCapabilityMode::Active

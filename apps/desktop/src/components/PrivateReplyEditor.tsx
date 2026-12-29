@@ -1,5 +1,6 @@
 import { Bot, Square } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { GrokCliAvailable } from './GrokRuntime';
 import { newCreationId } from '../utils/writeRecovery';
 import { veonClient } from '../api/veonClient';
 import type { AdapterKind, DiscoveredSession } from '../types/protocol';
@@ -36,7 +37,9 @@ function supported(s: DiscoveredSession) {
 
 export function PrivateReplyEditor(props: Props) {
   const { title, senderId, question, draft, onChange, busy, disabled } = props;
-  const [sessions, setSessions] = useState<DiscoveredSession[]>([]);
+  const [candidates, setSessions] = useState<DiscoveredSession[]>([]);
+  const grokCli = useContext(GrokCliAvailable);
+  const sessions = grokCli ? candidates : candidates.filter(s => s.adapter_kind !== 'grok_build');
   const [suggested, setSuggested] = useState<DiscoveredSession | null>(null);
   const [choice, setChoice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -124,7 +127,7 @@ export function PrivateReplyEditor(props: Props) {
         </div>
       ) : loading ? <p role="status">正在读取本机会话…</p> : !sessions.length ? (
         <div className="private-reply-choice">
-          <span>暂无可核对的 Codex、Claude Code 或 Grok Build 终端会话</span>
+          <span>暂无可核对的 Codex、Claude Code 或 Grok Build 终端会话（需 CLI）</span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAttempt(v => v + 1)}>重新查找</button>
         </div>
       ) : running ? (

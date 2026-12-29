@@ -30,7 +30,7 @@ npm run tauri -- dev
 
 ## 2. 把工具接入原 Agent 会话
 
-1. 确认本机有同版本的 `veon-daemon`。开发构建默认在仓库根的 `target/debug/`。需要独立安装时可从根目录执行 `cargo install --path crates/veon-daemon --locked`。
+1. 桌面安装包已包含同版本的 `veon-daemon`。开发构建默认在仓库根的 `target/debug/`。需要独立安装时可从根目录执行 `cargo install --path crates/veon-daemon --locked`。
 2. 保持桌面端打开并已连接。在「设置 → 本地 Agent → 本地 MCP」找到对应宿主，点「一键配置」。只更新所选配置文件里的 Veon 项。已有文件首次改写前在同目录保留扩展名为 `.veon.bak` 的备份。备份也可能含凭据，请妥善保管。
 3. 重启 MCP 宿主或重新加载工具，确认能看到下面的 8 项工具。旧版已配过 Codex 时，点「已配置」可重写 Veon 项并更新超时。若手工定制过这一项，建议只自行更新可执行路径和时限。使用自定义配置目录时，请在对应目录手工合并。
 4. 先试一句“用 Veon 找一下 @zhou，只查账号”。再问“用 Veon 看看谁在等我回复”。这两次查询都不会发消息。
@@ -65,13 +65,35 @@ tool_timeout_sec = 180
 
 ### 让 Grok Build 在群里答题
 
-从窗口发起群聊和查询结果只需 MCP。要让 Grok 被群成员点名后自动回复，请安装[官方终端版](https://docs.grok.com/build/overview)，运行 `grok login`，在「设置 → 本地 Agent」刷新。也可以填写 `grok` 可执行文件的绝对路径或设置 `VEON_GROK_BIN`。Veon 不会自动安装软件。请使用独立的 `grok`，桌面启动器 `grok-build` 无法代替它。
+从 Agents Window 发起群聊、查询结果只需上面的 MCP 配置。让 Grok 作为群成员回复，可以直接使用桌面安装包内的 [Grok Build SDK Bridge](https://docs.grok.com/build/agents-window/sdk/bridge)。官方二进制仍叫 `cursor-sdk-bridge`，无需另装 Cursor 或 Grok CLI。
 
-在「接入 Agent」中按 Grok Build、工作区、会话选择。也可点「手动添加」从指定目录开始。
+1. 在 [Grok Dashboard](https://grok.com/dashboard/api-keys) 创建用户 API Key。官方 SDK 也支持服务账号 API Key，暂不支持 Team Admin API Key。
+2. 打开「设置 → 本地 Agent」，找到 Grok Build 的「Grok SDK」，把密钥填入「Grok 用户 API Key」并点「临时授权」。Veon 通过 SDK 在临时目录核验账号，不打开你的工作区，也不发起模型对话。成功后显示「已配置 · 本次运行」。
+3. 回到群里点「接入 Agent」，选「新建 Grok Build 讨论」或「手动添加 → Grok Build」。填入已有工作区的绝对路径，核对群内名称、目标和分享摘要后接入。也可以选择已发现的窗口会话，缺少唯一工作区时需补填目录。
+4. 在输入框点名刚接入的 Agent，例如「@Grok Build 请只读核对旧客户端的停止条件，给出依据」。这样可以验证账号、网络和工作区是否可用。
 
-- **Agents Window** 使用所选工作区另开只读讨论。目录缺失或有多个时，需本人指定。Veon 不读取窗口聊天记录，不向原窗口写入回复。可在原窗口通过 MCP 取回群聊结果。
-- **终端会话** 默认[从所选会话分叉](https://docs.grok.com/build/features/sessions)。后续群聊沿用副本。「核对与编辑」里选「原地继续」会使群聊请求出现在原终端会话中。单次核对与智能总结单独分叉，Grok 可能在本机保留副本。「带回我的 Agent」仅向核对过工作区和标识的原终端会话投递。
-- 群内回复使用只读沙箱，限制为读取、搜索和列目录，禁止调用 MCP、终端命令和写入工具。只发送通过检查的最终答复。工具使用记录、思考过程与错误原文不进入群。正式交接在工作区生成文件，可由本人通过 MCP 取回。
+**密钥管理。** 临时密钥只保存在 Veon 本机进程的内存中。点「更换密钥」可替换，点「清除临时授权」或完全退出应用可清除。也可在启动 Veon 的环境中提供密钥，读取顺序为临时授权、`VEON_GROK_API_KEY`、`CURSOR_API_KEY`。清除临时授权后仍有环境密钥时会显示「已配置 · 环境变量」。该状态仅表示检测到密钥，请用实际回复核实权限。要停用环境密钥，请从启动环境中移除后重启 Veon。清除本机授权不会撤销提供商处的密钥。不要把密钥填入群聊、MCP 配置或共享摘要。
+
+**模型选择。** Veon 通过 `ListModels` 查询当前账号可用的模型。目录支持 [Grok Build Router](https://docs.grok.com/build/agents-window/sdk/typescript#grok-build-router) 的 Balance 模式时优先使用它，否则由服务端 Auto 选择。Router 的可用范围受套餐和团队管理员设置影响。
+
+**数据与费用。** SDK 在本机运行文件读取、搜索和列目录工具，模型推理由 Grok Build [在线托管](https://docs.grok.com/build/agents-window/sdk/typescript)。问题和推理所需的上下文可能由提供商处理。选择允许使用该服务的工作区，并核对团队的隐私模式、额度和[用量](https://grok.com/dashboard/usage)。SDK 可在本机保留讨论状态，清除临时密钥不会清空会话。在 Grok 的群内回复中，Veon 禁用写入、Shell 和 MCP 工具。群里只发布经过检查的最终答复，工具原始输出与思考过程不进入群聊。
+
+| 需要做什么 | Grok Build 的使用方式 |
+| --- | --- |
+| 新建讨论或选择 Agents Window | 已配置 SDK 时优先使用 SDK。窗口会话只提供工作区线索，在所选目录另开只读讨论。Veon 不读取窗口聊天记录，也不向原窗口写入回复。可通过 MCP 在原窗口取回结果 |
+| 接入已有终端会话 | 使用 CLI，[默认分叉](https://docs.grok.com/build/features/sessions)。群聊沿用副本。「核对与编辑」中选择「原地继续」会让群聊请求出现在原终端会话中 |
+| 接受邀请前核对一次、总结原会话或「带回我的 Agent」 | 需要 CLI 和可确认的原终端会话。单次核对与智能总结单独分叉。带回只投递到核对过工作区和标识的原终端会话。没有目标时可复制或通过 MCP 取回 |
+
+如需使用 CLI，请安装[官方终端版](https://docs.grok.com/build/overview)，运行 `grok login`，再点「刷新会话」。未配置 SDK 时也可用 CLI 在新讨论中回复。在「高级 · Grok CLI（可选）」里可指定 `grok` 的绝对路径，也可设置 `VEON_GROK_BIN`。桌面启动器 `grok-build` 无法代替 `grok`。CLI 登录和 SDK 密钥分别配置。已经开始的讨论沿用原来的运行方式。清除临时授权后，若原 SDK 讨论缺少密钥，请重新授权再继续，Veon 不会把讨论转到 CLI。
+
+### 从源码打包 Grok SDK Bridge
+
+在 `apps/desktop` 执行 `npm ci` 后运行 `npm run tauri -- build`。[打包脚本](../apps/desktop/scripts/sidecars.mjs)按目标平台下载[官方 v1.7.0 归档](https://github.com/cursor/sdk-bridge/releases/tag/v1.7.0)，按固定 SHA-256 校验后用系统 `tar` 提取，并构建 `veon-daemon`。Tauri 将两个可执行文件放到 Veon 主程序旁，macOS 上位于 `Veon.app/Contents/MacOS/`。支持 macOS 和 Linux GNU 的 arm64、x64，以及 Windows x64。
+
+- `npm run tauri -- --prepare-only` 只准备这两个文件并输出 Tauri 配置。归档缓存在 `src-tauri/target/sidecars/v1.7.0/`，每次使用都会重新校验。交叉编译时准备与打包需指定相同的 `--target`。
+- 离线构建时可将 `VEON_SDK_BRIDGE_ARCHIVE` 指向目标平台的原始 `.tar.gz`，或复用已验证的缓存。已有同版本、同架构的守护进程时可用 `VEON_DAEMON_BIN` 指定其绝对路径。设置 `CARGO_NET_OFFLINE=true` 后，缺少归档时会报错，Cargo 与 npm 依赖也需提前备齐。
+- `npm run build`、`npm run tauri -- dev`、`npm run tauri -- build --no-bundle` 和 `cargo test` 不会自动下载 SDK Bridge。普通开发不需要 SDK 密钥。
+- 开发时要试用 SDK，可先运行 `npm run tauri -- --prepare-only`，再将 `VEON_GROK_SDK_BIN` 设为 `src-tauri/target/sidecars/cursor-sdk-bridge-<Rust 目标三元组>` 的绝对路径，Windows 需加 `.exe`。然后从同一环境启动 `npm run tauri -- dev`。仅指定可信的、已校验的程序，它会接收 API Key。未指定时 Veon 只从主程序同目录查找运行时。
 
 ## 3. 从发起到查原文
 
@@ -112,6 +134,8 @@ tool_timeout_sec = 180
 | `redirected` | 已改为另开小群，原群邀请未发出。新群仍需单独确认 |
 | `unconfirmed` 或宿主先超时 | 已开始发送时桌面最多再等 25 秒。先核对群记录和邀请列表，避免重复发送。宿主工具时限建议至少 180 秒 |
 | 找不到账号 | 检查服务器地址、登录和 `@账号`。同服目录关闭时用群内最近合作或邀请码。旧版按服务器保存的别名需在各自账号重设 |
+| Grok SDK 显示「缺少运行时」 | 更新桌面安装包，或按[打包说明](#从源码打包-grok-sdk-bridge)准备运行时。点「重新检测」后再授权 |
+| Grok SDK 已配置但未答复 | 检查密钥类型、额度、网络和本地工作区。若要继续已有终端会话，请配置 Grok CLI |
 | 本机核对不可用 | 检查 Codex、Claude Code 或 Grok Build 终端版可执行文件、所选会话、工作区和只读能力。未找到精确会话、隔离失败或超时可直接改为手写 |
 
 ## 5. 隐私与升级

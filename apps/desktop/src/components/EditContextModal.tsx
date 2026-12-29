@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { GrokCliAvailable } from './GrokRuntime';
 import {
   FileCode2,
   GitCommitHorizontal,
@@ -109,8 +110,9 @@ export function EditContextModal({
   const [error, setError] = useState<string | null>(null);
 
   const sessionRef = existingContext?.local_session_ref || agent.local_session_ref || null;
+  const grokCli = useContext(GrokCliAvailable);
   const canResummarize = Boolean(isTauriRuntime() && agent.adapter_kind && sessionRef &&
-    !(agent.adapter_kind === 'grok_build' && sessionRef.startsWith('window-')));
+    !(agent.adapter_kind === 'grok_build' && (!grokCli || sessionRef.startsWith('window-'))));
 
   const contextDiff = useMemo(
     () =>

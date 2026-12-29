@@ -283,7 +283,7 @@ export function SettingsView({
                           <span
                             className={`settings-agent-state${cli && !cli.available ? ' missing' : ''}`}
                           >
-                            {cli ? (cli.available ? '可接入' : `缺少 ${cli.cli_name}`) : '可接入'}
+                            {cli && !cli.available ? (kind === 'grok_build' ? '待配置' : `缺少 ${cli.cli_name}`) : '可接入'}
                           </span>
                         </div>
                         {cli && (kind === 'antigravity' || kind === 'grok_build' || !cli.available) && (

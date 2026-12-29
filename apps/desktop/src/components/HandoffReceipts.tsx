@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { GrokCliAvailable } from './GrokRuntime';
 import {
   ArrowUpRight,
   Copy,
@@ -20,9 +21,9 @@ import { useHandoffAnswer } from './useHandoffAnswer';
 
 type Signoff = HandoffStrategy | 'ack_only' | 'send';
 
-async function sendAssignment(props: Props, participantId: string): Promise<LocalDelivery> {
+async function sendAssignment(props: Props, participantId: string, grokCli: boolean): Promise<LocalDelivery> {
   const { decision, snapshot, deviceId, currentUserId } = props;
-  const agent = localTargets(snapshot.participants, snapshot.room.id, currentUserId, deviceId)
+  const agent = localTargets(snapshot.participants, snapshot.room.id, currentUserId, deviceId, grokCli)
     .find((p) => p.id === participantId);
   const choice = assignmentChoices(decision, snapshot.participants, currentUserId).find((c) => c.targetId === participantId);
   if (!agent?.local_session_ref || !choice) return 'manual';
@@ -96,9 +97,11 @@ export function HandoffReceipts(props: Props) {
     }
   };
 
+  const grokCli = useContext(GrokCliAvailable);
   const canDeliver = desktop && canSign && !selected.delivery
-    && localTargets(participants, room.id, currentUserId, props.deviceId).some((p) => p.id === selected.targetId);
-  const strategy: Signoff = advanced ? strategyByKey[key] ?? 'ack_only' : canDeliver ? 'send' : 'ack_only';
+    && localTargets(participants, room.id, currentUserId, props.deviceId, grokCli).some((p) => p.id === selected.targetId);
+  const preferred = advanced ? strategyByKey[key] ?? 'ack_only' : 'send';
+  const strategy: Signoff = preferred === 'send' && !canDeliver ? 'ack_only' : preferred;
 
   const handleAdoptHandoff = async (decision: DecisionRecord, ack: DecisionAck, copyOnly = false) => {
     const participantId = ack.participant_id;
@@ -134,7 +137,7 @@ export function HandoffReceipts(props: Props) {
           reset_runtime_session: strategy === 'fork_new_session',
         });
         if (strategy === 'send') {
-          delivery = await sendAssignment(props, participantId);
+          delivery = await sendAssignment(props, participantId, grokCli);
           detail = '本人已采纳分工。';
         } else {
           copied = await copyInstruction(key, res.resume_instruction);

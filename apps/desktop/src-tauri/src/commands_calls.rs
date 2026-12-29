@@ -182,9 +182,17 @@ pub async fn match_call_sessions(
         .map_err(|e| e.to_string())?;
     let statuses = state.registry.cli_statuses();
     sessions.retain(|s| {
-        !statuses
-            .iter()
-            .any(|cli| cli.adapter_kind == s.adapter_kind && !cli.available)
+        !statuses.iter().any(|cli| {
+            cli.adapter_kind == s.adapter_kind
+                && (!cli.available
+                    || (s.adapter_kind == veon_protocol::AdapterKind::GrokBuild
+                        && veon_bridge::GrokBuildAdapter::check_source(
+                            cli,
+                            Some(&s.session_id),
+                            s.recommended_attach_mode,
+                        )
+                        .is_err()))
+        })
     });
     let (peer_workspaces, preferred_adapter) = if let Ok(base) = state.account_key().await {
         let ws = sender_id

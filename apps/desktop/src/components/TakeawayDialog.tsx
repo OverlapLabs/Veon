@@ -1,5 +1,6 @@
 import { ChevronRight, Copy, LockKeyhole, Send, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import { GrokCliAvailable } from './GrokRuntime';
 import { deliverHandoff } from '../api/deliverHandoff';
 import { useEditorDialog } from './useEditorDialog';
 import { activeDelivery, fromReceipt, nextAttempt, type LastAttempt } from '../utils/localDelivery';
@@ -53,7 +54,8 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
     d.status === decision.status && d.draft_revision === decision.draft_revision && d.title === decision.title && d.content === decision.content &&
     JSON.stringify(d.rejected_options) === JSON.stringify(decision.rejected_options) &&
     JSON.stringify(d.agent_actions) === JSON.stringify(decision.agent_actions)));
-  const local = localTargets(participants, seed.roomId, userId, desktop ? deviceId : null);
+  const grokCli = useContext(GrokCliAvailable);
+  const local = localTargets(participants, seed.roomId, userId, desktop ? deviceId : null, grokCli);
   const candidates = local.filter((p) => !choice?.targetId || p.id === choice.targetId);
   const [sources, setSources] = useState(seed.sources);
   const [destination, setDestination] = useState(candidates.length === 1 ? candidates[0] : null);
@@ -263,7 +265,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
             </div>
           ) : (
             <p className="discussion-hint">
-              {desktop ? '暂无可直发的原会话。可先复制，或在本群接入自己的 Codex、Claude Code 或 Grok Build 终端会话。'
+              {desktop ? '暂无可直发的原会话。可先复制，或接入自己的 Codex、Claude Code 或 Grok Build 终端会话（需 CLI）。'
                 : '浏览器可复制到自己的会话。使用桌面端可直接发送。'}
             </p>
           )}
