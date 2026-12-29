@@ -1,5 +1,6 @@
 import { browserDecisionDraft } from '../utils/browserDecisionDraft';
 import { httpErrorMessage } from './httpErrorMessage';
+import { uncertainWrite } from '../utils/writeRecovery';
 import { discussionSummary } from '../utils/discussionSummary';
 import { browserRoadmapPatch } from '../utils/roadmapPatch';
 import { invoke } from '@tauri-apps/api/core';
@@ -476,10 +477,27 @@ export const veonClient = {
         workspaceRoot: workspaceRoot ?? null,
       });
     }
-    return browserFetch<CreateCallResponse>('/api/v1/calls', {
-      method: 'POST',
-      body: JSON.stringify(request),
-    });
+    const { token, serverUrl } = browserState;
+    const sameAccount = () => browserState.serverUrl === serverUrl && browserState.token === token;
+    const changed = '账号已变化，请在原账号中查看邀请结果';
+    try {
+      const response = await browserFetch<CreateCallResponse>('/api/v1/calls', {
+        method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(15000),
+      });
+      if (!sameAccount()) throw new Error(changed);
+      return response;
+    } catch (error) {
+      if (!sameAccount()) throw new Error(changed);
+      if (!request.creation_id || !(uncertainWrite(error) || (error instanceof DOMException && error.name === 'TimeoutError'))) {
+        throw error;
+      }
+      const receipt = await browserFetch<CreateCallResponse | null>(
+        `/api/v1/calls/creations/${request.creation_id}`, { cache: 'no-store', signal: AbortSignal.timeout(6000) },
+      ).catch(() => null);
+      if (!sameAccount()) throw new Error(changed);
+      if (receipt) return receipt;
+      throw new Error('暂时无法确认是否送达。请核对群聊列表，原样重试不会重复建群。');
+    }
   },
 
   async answerCall(

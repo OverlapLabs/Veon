@@ -38,8 +38,20 @@ test('trusted text is opt-in, revalidates a single account, and falls back to re
   await panel.getByText(/账号或授权已变化/).waitFor();
   assert.deepEqual(await api('lin','/invitations'),[]);
   assert.equal(await input.inputValue(), '旧版只认 null 吗？');
+  const keys = [];
+  await lin.route('**/api/v1/calls', async route => {
+    keys.push(route.request().postDataJSON().creation_id);
+    if (keys.length > 1) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await lin.route('**/api/v1/calls/creations/*', route => route.abort(), { times: 1 });
+  await input.press('Enter');
+  await panel.getByText(/暂时无法确认是否送达/).waitFor();
+  assert.equal(await input.inputValue(), '旧版只认 null 吗？');
   await input.press('Enter');
   await lin.locator('.room-header h2').filter({ hasText: '旧版只认 null 吗？' }).waitFor();
+  assert.deepEqual(keys, [keys[0], keys[0]]);
   const offers = await api('zhou','/invitations');
   assert.equal(offers.length,1);
   assert.deepEqual(offers[0].opening_brief,{question:'旧版只认 null 吗？',evidence:[],ask:[]});

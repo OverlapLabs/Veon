@@ -239,13 +239,16 @@ test('a lost group dispatch reuses a single opening, and either teammate can ans
     await route.fetch();
     await route.abort();
   });
-  const send = button(dispatch, /发给 2 人/);
-  await send.click();
-  await dispatch.locator('.form-error').waitFor();
-  await send.click();
+  const reads = [];
+  await lin.route('**/api/v1/calls/creations/*', async route => {
+    reads.push([route.request().method(), route.request().url().split('/').at(-1)]);
+    await route.continue();
+  });
+  await button(dispatch, /发给 2 人/).click();
   await dispatch.waitFor({ state: 'hidden' });
   assert.ok(keys[0]);
-  assert.deepEqual(keys, [keys[0], keys[0]]);
+  assert.equal(keys.length, 1);
+  assert.deepEqual(reads, [['GET', keys[0]]]);
   const rooms = (await api('lin', '/rooms')).rooms.filter(r => r.title === '同题一次讨论');
   assert.equal(rooms.length, 1);
   const row = lin.locator('.room-item').filter({ hasText: '同题一次讨论' });

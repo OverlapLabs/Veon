@@ -71,13 +71,10 @@ pub async fn create_call(
         let _ = scrub_publish_context_request(ctx, ws_path.as_deref());
     }
 
-    let created: CreateCallResponse = crate::http_proxy::post_with_approval(
-        &state,
-        "/api/v1/calls",
-        &request,
-        stage_id.as_deref(),
-    )
-    .await?;
+    let created = crate::http_proxy::post_dispatch(&state, &request, stage_id.as_deref()).await?;
+    if state.account_key().await.as_deref() != Ok(base.as_str()) {
+        return Err("账号已变化，请在原账号中查看邀请结果".into());
+    }
     if let (Some(ws), Some(agent_req)) = (ws_path, request.sender_agent.as_ref())
         && let Some(adapter_kind) = agent_req.adapter_kind
         && let Some(agent_summary) =
