@@ -2,14 +2,15 @@ import { Bot, ChevronDown, ChevronRight, PhoneCall, Tag, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
-  ContextPacketDraft,
   CreateCallResponse,
   DirectoryPerson,
   DiscoveredSession,
   SessionAttachMode,
   StagedCallEventPayload,
 } from '../types/protocol';
-import { extractProjectName, sessionDisplayTitle } from '../utils/sessionTree';
+import { sessionKey } from '../utils/sessionTree';
+import { CallSessionPicker } from './CallSessionPicker';
+import { reviewedSummary } from '../utils/callSharing';
 import { hasModKey, MOD_LABEL } from '../utils/shortcuts';
 import { Avatar, adapterLabel } from './Avatar';
 import { exactRecipient } from '../utils/callPeople';
@@ -48,11 +49,9 @@ export function CallDispatchCard({
   const [showDetails, setShowDetails] = useState(
     Boolean(staged?.request.evidence.length || staged?.request.ask.length),
   );
-  const [sessionId, setSessionId] = useState(
-    staged?.matched_session?.session_id ?? (desktop ? localSessions[0]?.session_id ?? '' : ''),
-  );
-  const [l0Draft, setL0Draft] = useState<ContextPacketDraft | null>(staged?.l0_preview ?? null);
-  const [previewL0, setPreviewL0] = useState(false);
+  const [sessionId, setSessionId] = useState('');
+  const [summary, setSummary] = useState<string | null>(null);
+  const [loadingSummary, setLoadingSummary] = useState(false);
   const [aliasEditing, setAliasEditing] = useState(false);
   const [aliasInput, setAliasInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -85,38 +84,28 @@ export function CallDispatchCard({
     };
   }, [query, retry, staged]);
 
-  const selectedSession = useMemo(
-    () =>
-      (staged?.matched_session?.session_id === sessionId ? staged.matched_session : null) ??
-      localSessions.find((s) => s.session_id === sessionId) ??
-      null,
-    [localSessions, sessionId, staged?.matched_session],
-  );
-
-  useEffect(() => {
-    if (!desktop || !selectedSession) {
-      setL0Draft(null);
-      return;
+  const selectedSession = useMemo(() =>
+    localSessions.find(s => sessionKey(s) === sessionId) ?? null, [localSessions, sessionId]);
+  const summaryVersion = useRef(0);
+  function resetSharing() {
+    summaryVersion.current++;
+    setSummary(null);
+    setLoadingSummary(false);
+  }
+  async function reviewSummary() {
+    if (!selectedSession) return;
+    const version = ++summaryVersion.current;
+    setLoadingSummary(true);
+    try {
+      const draft = await veonClient.extractL0Draft(selectedSession.adapter_kind, selectedSession.session_id);
+      const preview = await veonClient.scrubOutboundPreview(draft.summary || draft.goal || '');
+      if (version === summaryVersion.current) setSummary(preview.redacted_text);
+    } catch (err) {
+      if (version === summaryVersion.current) setError(String(err));
+    } finally {
+      if (version === summaryVersion.current) setLoadingSummary(false);
     }
-    if (staged?.matched_session?.session_id === selectedSession.session_id && staged.l0_preview) {
-      setL0Draft(staged.l0_preview);
-      return;
-    }
-    let cancelled = false;
-    void veonClient
-      .extractL0Draft(selectedSession.adapter_kind, selectedSession.session_id)
-      .then((draft) => {
-        if (!cancelled) {
-          setL0Draft({ ...draft, files: [], dirty_files: [] });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setL0Draft(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [desktop, selectedSession, staged]);
+  }
 
   const recipient = people.find((p) => p.user_id === recipientId) ?? null;
 
@@ -159,10 +148,25 @@ export function CallDispatchCard({
     try {
       const evidence = evidenceText.split('\n').map((s) => s.trim()).filter(Boolean);
       const ask = askText.split('\n').map((s) => s.trim()).filter(Boolean);
-      const project = selectedSession ? extractProjectName(selectedSession.workspace_path) : '';
-      const senderAgentLabel = selectedSession
-        ? `${adapterLabel(selectedSession.adapter_kind)}${project ? ` · ${project}` : ''}`
-        : undefined;
+      const senderAgentLabel = selectedSession ? adapterLabel(selectedSession.adapter_kind) : undefined;
+      const fields = [cleanTitle, cleanQuestion, evidenceText, askText, summary ?? ''];
+      const reviewed = await Promise.all(fields.map(text => veonClient.scrubOutboundPreview(text)));
+      if (reviewed.some(r => r.findings.length)) {
+        setTitle(reviewed[0].redacted_text);
+        setQuestion(reviewed[1].redacted_text);
+        setEvidenceText(reviewed[2].redacted_text);
+        setAskText(reviewed[3].redacted_text);
+        if (summary !== null) setSummary(reviewed[4].redacted_text);
+        setShowDetails(true);
+        throw new Error('已遮盖敏感信息，请核对后再发出');
+      }
+      if (loadingSummary || (summary !== null && !summary.trim())) {
+        throw new Error('请核对或移除摘要');
+      }
+      if (Array.from(cleanQuestion).length > 300 || evidence.length > 5 || ask.length > 5 ||
+          evidence.some(v => Array.from(v).length > 200) || ask.some(v => Array.from(v).length > 160)) {
+        throw new Error('开场问题最多 300 字，证据和待判断各 5 条，每条分别最多 200 和 160 字');
+      }
       const attachMode: SessionAttachMode =
         selectedSession?.recommended_attach_mode ?? defaultAttachMode;
 
@@ -174,7 +178,7 @@ export function CallDispatchCard({
           opening_brief: { question: cleanQuestion, evidence, ask },
           sender_agent: selectedSession
             ? {
-                display_name: sessionDisplayTitle(selectedSession),
+                display_name: senderAgentLabel,
                 adapter_kind: selectedSession.adapter_kind,
                 capability_mode: selectedSession.capability_mode,
                 attach_mode: attachMode,
@@ -182,27 +186,7 @@ export function CallDispatchCard({
                 status: 'live',
               }
             : undefined,
-          sender_context:
-            selectedSession && l0Draft
-              ? {
-                  participant_id: '00000000-0000-0000-0000-000000000000',
-                  summary: l0Draft.summary || cleanQuestion,
-                  goal: l0Draft.goal || cleanTitle,
-                  findings: l0Draft.findings,
-                  contracts: l0Draft.contracts,
-                  rejected_options: l0Draft.rejected_options ?? [],
-                  open_questions: l0Draft.open_questions ?? [],
-                  assumptions: l0Draft.assumptions,
-                  files: [],
-                  dirty_files: [],
-                  tool_name: adapterLabel(selectedSession.adapter_kind),
-                  branch_name: selectedSession.git_branch ?? undefined,
-                  repo_identifier: l0Draft.repo_identifier ?? undefined,
-                  head_commit: l0Draft.head_commit ?? undefined,
-                  local_session_ref: selectedSession.session_id,
-                  source_session_updated_at: selectedSession.updated_at,
-                }
-              : undefined,
+          sender_context: selectedSession ? reviewedSummary(summary, cleanQuestion) : undefined,
         },
         selectedSession?.workspace_path,
       );
@@ -304,6 +288,8 @@ export function CallDispatchCard({
               className="input"
               value={query}
               onChange={(e) => {
+                resetSharing();
+                setSessionId('');
                 setRecipientId('');
                 setPeople([]);
                 setQuery(e.target.value);
@@ -337,7 +323,7 @@ export function CallDispatchCard({
                       role="radio"
                       aria-checked={selected}
                       className={`call-person-chip${selected ? ' selected' : ''}`}
-                      onClick={() => { setRecipientId(p.user_id); setAliasEditing(false); setError(''); }}
+                      onClick={() => { resetSharing(); setSessionId(''); setRecipientId(p.user_id); setAliasEditing(false); setError(''); }}
                     >
                       <Avatar name={p.display_name} kind="human" size={20} round />
                       <span>{p.display_name} · @{p.handle}</span>
@@ -415,32 +401,27 @@ export function CallDispatchCard({
             <div className="call-session-box">
               <div className="call-session-row">
                 <Bot size={14} />
-                <select
-                  className="select"
-                  aria-label="带上会话"
-                  value={sessionId}
-                  onChange={(e) => setSessionId(e.target.value)}
-                >
-                  <option value="">不带会话</option>
-                  {localSessions.slice(0, 20).map((s) => (
-                    <option key={s.session_id} value={s.session_id}>
-                      {adapterLabel(s.adapter_kind)} · {sessionDisplayTitle(s)}
-                    </option>
-                  ))}
-                </select>
-                {l0Draft && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => setPreviewL0((v) => !v)}
-                  >
-                    {previewL0 ? '收起摘要' : '摘要 · 0 路径'}
+                <CallSessionPicker sessions={localSessions} value={sessionId}
+                  suggested={staged?.matched_session} onChange={key => { resetSharing(); setSessionId(key); }}
+                  label="带上会话" empty="仅发送开场，不接入 Agent" />
+                {selectedSession && summary === null && (
+                  <button type="button" className="btn btn-ghost btn-xs"
+                    disabled={loadingSummary} onClick={() => void reviewSummary()}>
+                    {loadingSummary ? '提取中…' : '附上摘要'}
                   </button>
                 )}
               </div>
-              {previewL0 && l0Draft && (
-                <div className="call-l0-preview">{l0Draft.summary || l0Draft.goal}</div>
-              )}
+              {selectedSession && <small className="call-muted">
+                群内显示 {adapterLabel(selectedSession.adapter_kind)} · 可被点名查证 · {summary === null ? '不发旧摘要' : '只发下方摘要和开场'}
+              </small>}
+              {summary !== null && <div className="call-field">
+                <div className="call-field-row">
+                  <label htmlFor="call-shared-summary">将公开的摘要</label>
+                  <button type="button" className="btn btn-ghost btn-xs" onClick={resetSharing}>移除摘要</button>
+                </div>
+                <textarea id="call-shared-summary" className="textarea" rows={3} value={summary}
+                  onChange={e => setSummary(e.target.value)} />
+              </div>}
             </div>
           )}
 
@@ -459,7 +440,7 @@ export function CallDispatchCard({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={sending || loadingPeople || !recipient || !title.trim() || !question.trim()}
+            disabled={sending || loadingPeople || loadingSummary || !recipient || !title.trim() || !question.trim()}
             onClick={() => void submit()}
           >
             {sending ? '发出中…' : '发出'} <kbd>↵</kbd>

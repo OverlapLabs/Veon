@@ -8,10 +8,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{RwLock, oneshot};
 use tokio::time::timeout;
 use veon_bridge::{
-    BridgeError, ContextPacketDraft, DiscoveredSession, DiscoveryConfig, IpcCallOutcomeRequest,
-    IpcCallStatusResponse, IpcFindPeopleRequest, IpcFindPeopleResponse, IpcPerson,
-    IpcStageCallRequest, IpcStageCallResponse, LocalIpcHandler, LocalStateStore,
-    discover_all_sessions, draft_from_discovered_session, scrub_context_packet_draft,
+    BridgeError, DiscoveredSession, DiscoveryConfig, IpcCallOutcomeRequest, IpcCallStatusResponse,
+    IpcFindPeopleRequest, IpcFindPeopleResponse, IpcPerson, IpcStageCallRequest,
+    IpcStageCallResponse, LocalIpcHandler, LocalStateStore, discover_all_sessions,
+    scrub_outbound_text,
 };
 use veon_protocol::{
     CallOutcomeResponse, DirectoryPeopleResponse, ErrorPayload, RoomInvitation, RoomInvitationId,
@@ -26,7 +26,6 @@ pub struct StagedCallEventPayload {
     pub stage_id: String,
     pub request: IpcStageCallRequest,
     pub matched_session: Option<DiscoveredSession>,
-    pub l0_preview: Option<ContextPacketDraft>,
 }
 
 pub struct DesktopIpcBridge {
@@ -109,17 +108,17 @@ impl LocalIpcHandler for DesktopIpcBridge {
 
     async fn stage_call(
         &self,
-        req: IpcStageCallRequest,
+        mut req: IpcStageCallRequest,
     ) -> Result<IpcStageCallResponse, BridgeError> {
         let _ = self.credentials().await?;
         let matched_session = find_matching_sender_session(&req).await;
-        let l0_preview = matched_session.as_ref().map(|session| {
-            let mut draft = draft_from_discovered_session(session);
-            draft.files.clear();
-            draft.dirty_files.clear();
-            let _ = scrub_context_packet_draft(&mut draft, session.workspace_path.as_deref());
-            draft
-        });
+        for field in [&mut req.title, &mut req.question]
+            .into_iter()
+            .chain(req.evidence.iter_mut())
+            .chain(req.ask.iter_mut())
+        {
+            *field = scrub_outbound_text(field).redacted_text;
+        }
 
         let stage_id = RoomInvitationId::new().to_string();
         let (tx, rx) = oneshot::channel();
@@ -132,7 +131,6 @@ impl LocalIpcHandler for DesktopIpcBridge {
             stage_id: stage_id.clone(),
             request: req,
             matched_session,
-            l0_preview,
         };
         let _ = self.app.emit("veon://call-staged", &payload);
         if let Some(window) = self.app.get_webview_window("main") {
@@ -187,20 +185,10 @@ impl LocalIpcHandler for DesktopIpcBridge {
 async fn find_matching_sender_session(req: &IpcStageCallRequest) -> Option<DiscoveredSession> {
     let config = DiscoveryConfig::from_system().ok()?;
     let sessions = discover_all_sessions(&config).await.ok()?;
-    if let Some(ref sid) = req.session_id
-        && let Some(found) = sessions.iter().find(|s| s.session_id == *sid)
-    {
-        return Some(found.clone());
-    }
-    if let Some(ref cwd) = req.cwd {
-        let target = Path::new(cwd);
-        if let Some(found) = sessions.iter().find(|s| {
-            s.workspace_path
-                .as_deref()
-                .is_some_and(|ws| target.starts_with(ws) || ws.starts_with(target))
-        }) {
-            return Some(found.clone());
-        }
-    }
-    sessions.into_iter().next()
+    veon_bridge::session_matcher::sender_session(
+        &sessions,
+        req.session_id.as_deref(),
+        req.cwd.as_deref().map(Path::new),
+    )
+    .cloned()
 }

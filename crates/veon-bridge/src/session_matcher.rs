@@ -27,6 +27,7 @@ pub struct SessionMatchInput {
 pub struct ScoredSession {
     pub session: DiscoveredSession,
     pub score: f32,
+    pub relevant: bool,
     pub reasons: Vec<String>,
 }
 
@@ -58,7 +59,12 @@ pub fn match_sessions_for_call(
 
     let recommended = scored
         .first()
-        .filter(|top| top.score >= MIN_RECOMMEND_SCORE)
+        .filter(|top| top.relevant && top.score >= MIN_RECOMMEND_SCORE)
+        .filter(|top| {
+            scored
+                .get(1)
+                .is_none_or(|other| top.score - other.score >= 0.05)
+        })
         .cloned();
 
     SessionMatchResult {
@@ -111,8 +117,26 @@ fn score_one(
     ScoredSession {
         session: session.clone(),
         score: total,
+        relevant: relevance >= 0.25,
         reasons,
     }
+}
+
+/// The first/most recent session is not evidence of who invoked the tool.
+/// A supplied ID takes precedence and must not silently fall back to a directory match.
+pub fn sender_session<'a>(
+    sessions: &'a [DiscoveredSession],
+    id: Option<&str>,
+    cwd: Option<&std::path::Path>,
+) -> Option<&'a DiscoveredSession> {
+    let mut matches = sessions
+        .iter()
+        .filter(|s| match id.filter(|v| !v.trim().is_empty()) {
+            Some(id) => s.session_id == id,
+            None => cwd.is_some_and(|p| s.workspace_path.as_deref() == Some(p)),
+        });
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -309,6 +333,61 @@ mod tests {
         let top = res.recommended.as_ref();
         assert!(top.is_some());
         assert_eq!(top.map(|s| s.session.session_id.as_str()), Some("s-pager"));
+    }
+
+    #[test]
+    fn recency_alone_cannot_authorize_an_unrelated_session() {
+        let now = Utc::now();
+        let s = fake_session(
+            "s",
+            "payment",
+            "billing",
+            "/repo/mobile",
+            AdapterKind::Codex,
+            now,
+        );
+        let input = SessionMatchInput {
+            room_title: "pagination".into(),
+            peer_workspaces: vec!["/repo/mobile".into()],
+            preferred_adapter: Some(AdapterKind::Codex),
+            now: Some(now),
+            ..Default::default()
+        };
+        let result = match_sessions_for_call(&[s], &input);
+        assert!(result.recommended.is_none());
+        assert_eq!(result.candidates.len(), 1);
+    }
+
+    #[test]
+    fn ambiguous_sessions_and_unknown_ids_never_bind_silently() {
+        let now = Utc::now();
+        let sessions = ["a", "b"].map(|id| {
+            fake_session(
+                id,
+                "pagination",
+                "feat/pagination",
+                "/repo/mobile",
+                AdapterKind::Codex,
+                now,
+            )
+        });
+        let cwd = Some(std::path::Path::new("/repo/mobile"));
+        assert!(sender_session(&sessions, None, cwd).is_none());
+        assert!(sender_session(&sessions[..1], Some("missing"), cwd).is_none());
+        assert!(sender_session(&sessions, None, None).is_none());
+        assert_eq!(
+            sender_session(&sessions, Some("b"), cwd).map(|s| s.session_id.as_str()),
+            Some("b")
+        );
+        let result = match_sessions_for_call(
+            &sessions,
+            &SessionMatchInput {
+                room_title: "pagination".into(),
+                now: Some(now),
+                ..Default::default()
+            },
+        );
+        assert!(result.recommended.is_none());
     }
 
     #[test]

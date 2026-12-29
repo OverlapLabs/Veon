@@ -429,5 +429,4 @@ export interface StagedCallEventPayload {
   stage_id: string;
   request: IpcStageCallRequest;
   matched_session: DiscoveredSession | null;
-  l0_preview: ContextPacketDraft | null;
 }

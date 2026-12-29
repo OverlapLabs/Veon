@@ -3,13 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { RoomInvitations } from '../store/useRoomInvitations';
 import type {
-  ContextPacketDraft,
   RoomInvitation,
   RoomSnapshotPayload,
   ScoredSession,
   SessionAttachMode,
 } from '../types/protocol';
-import { extractProjectName, sessionDisplayTitle } from '../utils/sessionTree';
+import { extractProjectName } from '../utils/sessionTree';
 import { hasModKey, isEditableElement, MOD_LABEL } from '../utils/shortcuts';
 import { Avatar, adapterLabel, formatShortTime } from './Avatar';
 
@@ -39,8 +38,6 @@ function IncomingCallCard({
   const desktop = isTauriRuntime();
   const [candidates, setCandidates] = useState<ScoredSession[]>([]);
   const [selectedIdx, setSelectedIdx] = useState<number>(-1);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [l0Draft, setL0Draft] = useState<ContextPacketDraft | null>(null);
   const [declining, setDeclining] = useState(false);
   const [declineNote, setDeclineNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,37 +62,11 @@ function IncomingCallCard({
 
   const current = selectedIdx >= 0 ? candidates[selectedIdx] ?? null : null;
 
-  useEffect(() => {
-    if (!previewOpen || !current) {
-      setL0Draft(null);
-      return;
-    }
-    let cancelled = false;
-    void veonClient
-      .extractL0Draft(current.session.adapter_kind, current.session.session_id)
-      .then((draft) => {
-        if (!cancelled) setL0Draft({ ...draft, files: [], dirty_files: [] });
-      })
-      .catch(() => {
-        if (!cancelled) setL0Draft(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [previewOpen, current]);
-
   async function answer(withAgent: boolean) {
     if (busy) return;
     setBusy(true);
     try {
       const chosen = withAgent ? current?.session ?? null : null;
-      let draft = l0Draft;
-      if (chosen && !draft) {
-        draft = await veonClient
-          .extractL0Draft(chosen.adapter_kind, chosen.session_id)
-          .then((d) => ({ ...d, files: [], dirty_files: [] }))
-          .catch(() => null);
-      }
       const attachMode: SessionAttachMode =
         chosen?.recommended_attach_mode ?? defaultAttachMode;
       const snap = await veonClient.answerCall(
@@ -103,7 +74,7 @@ function IncomingCallCard({
         {
           attach_agent: chosen
             ? {
-                display_name: sessionDisplayTitle(chosen),
+                display_name: adapterLabel(chosen.adapter_kind),
                 adapter_kind: chosen.adapter_kind,
                 capability_mode: chosen.capability_mode,
                 attach_mode: attachMode,
@@ -111,27 +82,6 @@ function IncomingCallCard({
                 status: 'live',
               }
             : undefined,
-          initial_context:
-            chosen && draft
-              ? {
-                  participant_id: '00000000-0000-0000-0000-000000000000',
-                  summary: draft.summary || invite.room_title,
-                  goal: draft.goal || invite.room_title,
-                  findings: draft.findings,
-                  contracts: draft.contracts,
-                  rejected_options: draft.rejected_options ?? [],
-                  open_questions: draft.open_questions ?? [],
-                  assumptions: draft.assumptions,
-                  files: [],
-                  dirty_files: [],
-                  tool_name: adapterLabel(chosen.adapter_kind),
-                  branch_name: chosen.git_branch ?? undefined,
-                  repo_identifier: draft.repo_identifier ?? undefined,
-                  head_commit: draft.head_commit ?? undefined,
-                  local_session_ref: chosen.session_id,
-                  source_session_updated_at: chosen.updated_at,
-                }
-              : undefined,
           auto_opening_reply: Boolean(chosen),
         },
         chosen?.workspace_path,
@@ -176,10 +126,6 @@ function IncomingCallCard({
         });
         return;
       }
-      if (hasModKey(e) && e.key.toLowerCase() === 'p' && current) {
-        e.preventDefault();
-        setPreviewOpen((v) => !v);
-      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -213,7 +159,7 @@ function IncomingCallCard({
             {current ? (
               <>
                 <Zap size={12} />
-                <span className="incoming-call-match-name" title={sessionDisplayTitle(current.session)}>
+                <span className="incoming-call-match-name" title="只读回答，不上传已有摘要">
                   {adapterLabel(current.session.adapter_kind)}
                   {project ? ` · ${project}` : ''}
                 </span>
@@ -236,22 +182,10 @@ function IncomingCallCard({
                   {selectedIdx < 0 ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
                 </button>
               )}
-              {current && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-xs"
-                  title={`预览摘要 (${MOD_LABEL}P)`}
-                  onClick={() => setPreviewOpen((v) => !v)}
-                >
-                  摘要
-                </button>
-              )}
             </div>
           </div>
-          {previewOpen && l0Draft && (
-            <div className="call-l0-preview">{l0Draft.summary || l0Draft.goal}</div>
-          )}
-        </div>
+          {current && <span className="call-muted">接入后可被点名，不分享旧摘要</span>}
+          </div>
       )}
 
       {declining ? (

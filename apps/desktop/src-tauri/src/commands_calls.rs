@@ -51,6 +51,15 @@ pub async fn create_call(
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
 
+    let brief = &request.opening_brief;
+    if [&request.title, &brief.question]
+        .into_iter()
+        .chain(&brief.evidence)
+        .chain(&brief.ask)
+        .any(|text| !veon_bridge::scrub_outbound_text(text).is_clean())
+    {
+        return Err("开场内容包含敏感信息，请脱敏后再发".into());
+    }
     if let Some(ref mut agent) = request.sender_agent {
         agent.device_id = Some(device_id);
         if agent.capability_mode.is_none() {
