@@ -65,6 +65,9 @@ impl DesktopIpcBridge {
             DesktopReview::Reply { invitation, .. } => {
                 format!("/api/v1/invitations/{}/reply", invitation.id)
             }
+            DesktopReview::Continue { room, .. } => {
+                format!("/api/v1/rooms/{}/reviewed-replies/{stage_id}", room.id)
+            }
             DesktopReview::New { .. } => "/api/v1/calls".to_owned(),
         };
         {

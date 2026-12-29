@@ -115,3 +115,45 @@ test('a staged first reply preserves a local draft, can wait and returns its exa
   assert.equal(results[1].room_id, invitation.room_id);
   assert.equal(results[2].message_seq, undefined);
 });
+
+test('continuing a room verifies the audience, keeps the composer and retries a dropped response only once', async t => {
+  const { apiUrl, login, api, snapshot, path } = await workspace(t, { beforeLogin });
+  const lin = await login('lin');
+  const input = lin.getByLabel('群聊消息', { exact: true });
+  await input.fill('旧版问题');
+  await input.press('Enter');
+  await lin.getByRole('article').filter({ hasText: '旧版问题' }).waitFor();
+  await input.fill('留在输入框中的草稿');
+  const { room, messages } = await snapshot();
+  const user = room.created_by;
+  const source = messages.at(-1);
+  const id = await lin.evaluate(() => crypto.randomUUID());
+  await stage(lin, apiUrl, user, { action: 'continue', room, source, content: '再核对一下' }, id);
+  const card = lin.getByRole('dialog', { name: '继续群聊' });
+  await card.getByText('旧版问题').waitFor();
+  await card.getByText(/群内 · /).waitFor();
+  const { invite_token } = await api('lin', path + '/invites', {});
+  await api('chen', '/rooms/join', { invite_token });
+  const send = button(card, '发送到原群');
+  await send.click();
+  await card.getByText(/群聊成员已变更/).waitFor();
+  await card.getByText(/群内 · .*陈晨/).waitFor();
+  assert.equal((await snapshot()).messages.at(-1).id, source.id);
+  await card.getByLabel('续聊消息').fill('@Codex 核对上限');
+  await lin.route('**/reviewed-replies/*', async route => {
+    await route.fetch();
+    await route.abort();
+  });
+  await send.click();
+  await card.waitFor({ state: 'hidden' });
+  assert.equal(await input.inputValue(), '留在输入框中的草稿');
+  const after = await snapshot();
+  const sent = after.messages.at(-1);
+  assert.equal(after.messages.length, messages.length + 1);
+  assert.equal(sent.reply_to_seq, source.seq);
+  assert.equal(sent.id, id);
+  assert.deepEqual(sent.mentions, []);
+  const receipts = await lin.evaluate(() => window.receipts);
+  assert.equal(receipts[0].message_seq, sent.seq);
+  assert.equal(receipts[0].room_id, room.id);
+});

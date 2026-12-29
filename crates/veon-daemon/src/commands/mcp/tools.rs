@@ -28,6 +28,20 @@ pub(super) async fn call_tool(
             discussions.remember(&res);
             serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
         }
+        "veon_continue" | "veon.continue" => {
+            let content = required_str(args, "content")?;
+            if content.chars().count() > 8000 {
+                return Err("回复最多 8000 字".into());
+            }
+            let req = veon_protocol::ipc::IpcReviewRequest::Continue {
+                target: discussions.target(args)?,
+                content,
+                source_seq: source_seq(args)?,
+            };
+            let res = client.review(&req).await.map_err(|e| e.to_string())?;
+            discussions.remember(&res);
+            serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
+        }
         "veon_reply" | "veon.reply" | "veon_answer" => {
             let req = super::inbox::reply(client, args).await?;
             let res = client.review(&req).await.map_err(|e| e.to_string())?;
@@ -39,6 +53,16 @@ pub(super) async fn call_tool(
         "veon_status" | "veon.status" => discussions.outcome(client, args, true).await,
         other => Err(format!("unknown tool: {other}")),
     }
+}
+
+fn source_seq(args: &Value) -> Result<Option<i64>, String> {
+    args.get("source_seq")
+        .map(|raw| {
+            raw.as_i64()
+                .filter(|seq| (1..=9_007_199_254_740_991).contains(seq))
+                .ok_or_else(|| "请提供有效的群消息序号 source_seq".to_owned())
+        })
+        .transpose()
 }
 
 fn parse_stage_call_args(args: &Value) -> Result<IpcStageCallRequest, String> {

@@ -7,6 +7,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ArrowLeft, CircleAlert, CircleCheck, Info, LoaderCircle, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { isTauriRuntime, veonClient } from './api/veonClient';
 import { PairCheckDialog, checkCandidates } from './components/PairCheckDialog';
+import { ContinueDiscussionDialog } from './components/ContinueDiscussionDialog';
 import { CheckMessageDialog } from './components/CheckMessageDialog';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
@@ -216,7 +217,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
         setSyncingOffer(invitation.id);
         setPreview(invitation);
         void store.invitations.refresh().finally(() => setSyncingOffer(id => id === invitation.id ? null : id));
-      } else {
+      } else if (payload.review.action === 'new') {
         void store.refreshLocalSessions();
       }
     },
@@ -1047,6 +1048,25 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     <>
       {screen}
       <Suspense fallback={null}>
+        {!suspended && review.pending?.review.action === 'continue' && (
+          <ContinueDiscussionDialog key={review.pending.stage_id} stageId={review.pending.stage_id}
+            userId={currentUser.user_id} review={review.pending.review}
+            onClose={() => review.pending && review.settle(review.pending.stage_id, {
+              status: 'cancelled', message: '已取消续聊',
+            })}
+            onSent={(snapshot, seq) => {
+              if (!review.pending) return;
+              review.settle(review.pending.stage_id, {
+                status: 'sent', room_id: snapshot.room.id, message_seq: seq, message: '已发到原群',
+              });
+              setPreview(null);
+              setDrawerOpen(false);
+              setSelectedAgentId(null);
+              void store.openRoom(snapshot.room.id, snapshot);
+              store.showToast('success', '已发到原群');
+            }} />
+        )}
+
         {callModal && (
           <CallDispatchCard
             key={callModal.staged?.stage_id ?? 'manual'}

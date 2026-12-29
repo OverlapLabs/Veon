@@ -425,8 +425,8 @@ export const veonClient = {
       : browserFetch(`/api/v1/invitations/${id}/reply`, { method: 'POST', body: JSON.stringify(request) });
   },
 
-  async postReviewedReply(roomId: string, id: string, request: ReviewedReplyRequest): Promise<RoomSnapshotPayload> {
-    return isTauriRuntime() ? invoke('post_reviewed_reply', { roomId, id, request })
+  async postReviewedReply(roomId: string, id: string, request: ReviewedReplyRequest, stageId?: string): Promise<RoomSnapshotPayload> {
+    return isTauriRuntime() ? invoke('post_reviewed_reply', { roomId, id, request, stageId })
       : browserFetch(`/api/v1/rooms/${roomId}/reviewed-replies/${id}`, {
         method: 'POST', body: JSON.stringify(request),
       });

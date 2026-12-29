@@ -40,6 +40,16 @@ pub(super) fn tool_definitions() -> Value {
             }
         },
         {
+            "name":"veon_continue",
+            "description":"Stage a human message in an existing group for review. Use the exact room or original session. Confirm the full audience in Veon. Quoting a message never wakes an Agent.",
+            "inputSchema":{"type":"object","required":["content"],"properties":{
+                "room_id":{"type":"string","description":"Exact existing room. Never infer it from teammates alone."},
+                "session_id":{"type":"string","description":"Exact originating session if uniquely bound."},
+                "source_seq":{"type":"integer","minimum":1,"description":"Optional message number to quote in this room."},
+                "content":{"type":"string","minLength":1,"maxLength":8000}
+            }}
+        },
+        {
             "name":"veon_reply",
             "description":"Prepare an editable human reply to one pending invitation. Only the user can confirm sending and joining in the same Veon preview. If ambiguous, ask which question. Never include private context.",
             "inputSchema":{"type":"object","required":["content"],"properties":{

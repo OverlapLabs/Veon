@@ -95,6 +95,20 @@ impl LocalIpcHandler for TestDesktop {
         req: veon_protocol::ipc::IpcReviewRequest,
     ) -> Result<IpcStageCallResponse, BridgeError> {
         match req {
+            veon_protocol::ipc::IpcReviewRequest::Continue {
+                target,
+                content,
+                source_seq,
+            } => {
+                assert_eq!(content, "接着聊");
+                assert_eq!(source_seq, Some(2));
+                Ok(IpcStageCallResponse {
+                    status: "sent".into(),
+                    room_id: target.room_id,
+                    message_seq: Some(3),
+                    ..Default::default()
+                })
+            }
             veon_protocol::ipc::IpcReviewRequest::Reply {
                 call_id, content, ..
             } => {
@@ -186,7 +200,7 @@ async fn mcp_stdio_handles_initialize_list_and_call_tools() -> Result<()> {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "veon");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().map(Vec::len),
-        Some(6)
+        Some(7)
     );
     assert_eq!(lines[2]["result"]["isError"], false);
     assert!(
@@ -252,6 +266,27 @@ async fn check_inbox(client: &LocalIpcClient, id: RoomInvitationId) -> Result<()
         json!({"call_id":id,"from":"其他人","content":"可以为空"}),
     ] {
         assert!(inbox::reply(client, &invalid).await.is_err());
+    }
+    let mut context = Discussions::default();
+    let room = RoomId::new();
+    let args = json!({"room_id":room,"content":"接着聊","source_seq":2});
+    assert!(
+        call_tool("veon_continue", &args, client, &mut context)
+            .await?
+            .contains(&room.to_string())
+    );
+    for invalid in [
+        json!({"call_id":id}),
+        json!({"source_seq":-1}),
+        json!({"source_seq":"3"}),
+    ] {
+        let mut arg = invalid;
+        arg["content"] = json!("接着聊");
+        assert!(
+            call_tool("veon_continue", &arg, client, &mut context)
+                .await
+                .is_err()
+        );
     }
     let sent = call_tool(
         "veon_reply",

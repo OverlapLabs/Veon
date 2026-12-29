@@ -21,6 +21,9 @@ impl Discussions {
     }
 
     pub(super) fn target(&self, args: &Value) -> Result<IpcRoomTarget, String> {
+        if args.get("call_id").is_some() {
+            return Err("请使用 room_id 指定原群".into());
+        }
         let session_id = session(args)?;
         let room_id = if args.get("room_id").is_some() {
             Some(
@@ -33,7 +36,7 @@ impl Discussions {
         } else if self.rooms.len() == 1 {
             self.rooms.first().copied()
         } else if self.rooms.is_empty() {
-            return Err("当前会话尚未关联讨论，请指定 room_id、call_id 或原会话 session_id".into());
+            return Err("当前会话尚未关联讨论，请指定 room_id 或原会话 session_id".into());
         } else {
             let choices = self
                 .rooms

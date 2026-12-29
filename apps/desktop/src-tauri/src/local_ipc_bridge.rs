@@ -77,6 +77,65 @@ impl DesktopIpcBridge {
         })
     }
 
+    async fn discussion_source(
+        &self,
+        account: &ConnectedAccount,
+        target: &IpcRoomTarget,
+        source_seq: Option<i64>,
+    ) -> Result<
+        (
+            Box<veon_protocol::RoomSummary>,
+            Option<Box<veon_protocol::RoomMessage>>,
+        ),
+        BridgeError,
+    > {
+        let id = self.local_state.resolve_discussion(&account.key, target)?;
+        let query = source_seq.map_or_else(
+            || "limit=0".to_owned(),
+            |seq| format!("limit=1&after_seq={}", seq.saturating_sub(1)),
+        );
+        let snapshot: veon_protocol::RoomSnapshotPayload = self
+            .get_server_json(
+                account,
+                &format!("/api/v1/rooms/{id}?omit_attachment_data=true&{query}"),
+            )
+            .await?;
+        if snapshot.room.id != id
+            || snapshot.room.state == veon_protocol::RoomState::Archived
+            || !snapshot.participants.iter().any(|p| {
+                p.owner_user_id == account.user_id
+                    && p.kind == veon_protocol::ParticipantKind::Human
+                    && p.status != veon_protocol::ParticipantStatus::Detached
+            })
+        {
+            return Err(BridgeError::Internal(
+                "请先核对是否仍在该群聊，或群聊是否已归档".into(),
+            ));
+        }
+        let source = if let Some(seq) = source_seq {
+            let message = snapshot
+                .messages
+                .into_iter()
+                .find(|m| {
+                    m.seq == seq
+                        && m.room_id == id
+                        && !m.is_interrupted
+                        && matches!(
+                            m.kind,
+                            veon_protocol::MessageKind::Chat
+                                | veon_protocol::MessageKind::OpeningCard
+                        )
+                })
+                .ok_or_else(|| {
+                    BridgeError::Internal("无法引用这条消息，请核对群和消息序号".into())
+                })?;
+            Some(Box::new(message))
+        } else {
+            None
+        };
+        Ok((Box::new(snapshot.room), source))
+    }
+
     async fn get_server_json<T: serde::de::DeserializeOwned>(
         &self,
         account: &ConnectedAccount,
@@ -186,6 +245,22 @@ impl LocalIpcHandler for DesktopIpcBridge {
     ) -> Result<IpcStageCallResponse, BridgeError> {
         let account = self.connected().await?;
         match req {
+            veon_protocol::ipc::IpcReviewRequest::Continue {
+                target,
+                content,
+                source_seq,
+            } => {
+                let (room, source) = self
+                    .discussion_source(&account, &target, source_seq)
+                    .await?;
+                let review = DesktopReview::Continue {
+                    room,
+                    source,
+                    content: scrub_outbound_text(&content).redacted_text,
+                };
+                self.confirm(&account, target.session_id.as_deref(), review)
+                    .await
+            }
             veon_protocol::ipc::IpcReviewRequest::Reply {
                 call_id,
                 content,
