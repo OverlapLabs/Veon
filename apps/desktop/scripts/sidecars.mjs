@@ -5,6 +5,7 @@ import { chmod, copyFile, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { buildGrokLogin } from './build-grok-login.mjs';
 
 const workspace = fileURLToPath(new URL('../../../', import.meta.url));
 const stage = join(workspace, 'apps/desktop/src-tauri/target/sidecars');
@@ -94,8 +95,9 @@ export async function prepareSidecars(args) {
     execFileSync('tar', ['-xzf', archive, '-C', temp, bridge], { stdio: 'inherit' });
     const daemon = buildDaemon(target, args.includes('--debug') || args.includes('-d'));
     await copyFile(daemon, join(temp, 'bin', `veon-daemon${ext}`));
+    await buildGrokLogin(temp, platform, ext);
     const externalBin = [];
-    for (const name of ['cursor-sdk-bridge', 'veon-daemon']) {
+    for (const name of ['cursor-sdk-bridge', 'veon-daemon', 'veon-grok-login']) {
       const binary = join(temp, 'bin', name + ext);
       await chmod(binary, 0o755);
       await rename(binary, join(stage, `${name}-${triple}${ext}`));
