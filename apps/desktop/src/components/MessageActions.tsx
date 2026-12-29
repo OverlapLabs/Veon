@@ -1,4 +1,4 @@
-import { ArrowUpRight, CheckSquare, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { RoomMessage } from '../types/protocol';
 import { useDisclosure } from '../utils/useDisclosure';
@@ -13,9 +13,11 @@ interface MessageActionsProps extends Actions {
   message: RoomMessage;
   onSelect: () => void;
   onReply?: () => void;
+  onQuote?: () => void;
+  quoteInMenu?: boolean;
 }
 
-export function MessageActions({ message, onSelect, onReply, onTake, onSummary, onDraft }: MessageActionsProps) {
+export function MessageActions({ message, onSelect, onReply, onQuote, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
   const { rootRef, triggerRef, toggle, open, close } = useDisclosure();
   const id = useId();
   const [above, setAbove] = useState(false);
@@ -33,6 +35,7 @@ export function MessageActions({ message, onSelect, onReply, onTake, onSummary, 
   return (
     <div className="mention-actions" ref={rootRef}>
       {onReply && <button className="btn btn-ghost btn-sm" onClick={onReply}>回复</button>}
+      {onQuote && !quoteInMenu && <button type="button" className="btn btn-ghost btn-sm" onClick={onQuote}>引用回复</button>}
       <button type="button" ref={triggerRef} className="icon-btn message-more"
         title="更多操作" aria-label={`消息 #${message.seq} 更多操作`} aria-expanded={open}
         aria-controls={open ? id : undefined} onClick={openMenu}>
@@ -41,6 +44,11 @@ export function MessageActions({ message, onSelect, onReply, onTake, onSummary, 
       {open && (
         <div id={id} role="group" aria-label="消息操作"
           className={`feishu-dropdown message-menu${above ? ' above' : ''}`}>
+          {onQuote && quoteInMenu && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onQuote(); }}>
+              <CornerUpLeft size={15} />引用回复
+            </button>
+          )}
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSelect(); }}>
             <CheckSquare size={15} />多选
           </button>

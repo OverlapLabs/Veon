@@ -160,4 +160,20 @@ test('a stopped private check never joins, and approval sends only the edited on
   assert.equal(author.status, 'detached');
   assert.equal(joined.messages.at(-1).sender_participant_id, author.id);
   assert.deepEqual(joined.messages.at(-1).mentions, []);
+
+  const input = page.getByLabel('群聊消息', { exact: true });
+  for (const [source, text] of [[1, '还有另一个判断。'], [2, '补充核对重试上限。']]) {
+    const row = page.getByRole('article').filter({ hasText: source === 1 ? '末页返回空串会重试吗？' : '旧版只认 null' });
+    await row.hover();
+    await button(row, '引用回复').click();
+    assert.equal(await input.inputValue(), '');
+    await input.fill(text);
+    await input.press('Enter');
+    await page.getByRole('log').getByText(text, { exact: true }).waitFor();
+    const updated = await api('zhou', '/rooms/' + created.call.room_id);
+    assert.equal(updated.messages.at(-1).reply_to_seq, source);
+    assert.deepEqual(updated.messages.at(-1).mentions, []);
+    assert.equal(updated.active_turn, null);
+    assert.equal(await input.inputValue(), '手写草稿保留');
+  }
 });

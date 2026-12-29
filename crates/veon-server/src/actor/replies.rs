@@ -42,7 +42,7 @@ pub(super) fn sources(messages: &[RoomMessage], delta: &[RoomMessage]) -> Vec<Ro
             };
             let source = &messages[index];
             if source.room_id != current.room_id
-                || source.kind != MessageKind::Chat
+                || !matches!(source.kind, MessageKind::Chat | MessageKind::OpeningCard)
                 || source.is_interrupted
             {
                 break;
@@ -125,6 +125,22 @@ mod tests {
             turn_context: None,
             created_at: chrono::Utc::now(),
         }
+    }
+
+    #[test]
+    fn an_opening_question_can_be_quoted_across_page_boundaries() {
+        let room = RoomId::new();
+        let mut log = [
+            line(room, 1, None, "Original question"),
+            line(room, 2, Some(1), "Reply"),
+        ];
+        log[0].kind = MessageKind::OpeningCard;
+        let quoted = sources(&log, &log[1..]);
+        assert_eq!(quoted.len(), 1);
+        assert_eq!(quoted[0].kind, MessageKind::OpeningCard);
+        assert_eq!(quoted[0].referenced_files, Vec::<String>::new());
+        log[0].kind = MessageKind::ContextCard;
+        assert_eq!(sources(&log, &log[1..]), Vec::<RoomMessage>::new());
     }
 
     #[test]

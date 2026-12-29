@@ -83,6 +83,7 @@ export interface ReplyTarget {
   seq: number;
   senderId: string;
   senderName: string;
+  quoteOnly?: boolean;
   excerpt: string;
   question?: { seq: number; text: string };
   saved?: Omit<RoomDraft, 'replyTarget'>;

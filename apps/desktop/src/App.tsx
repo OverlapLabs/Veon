@@ -315,7 +315,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     });
   };
 
-  const handleReplyToMessage = (sender?: ParticipantSummary, msg?: RoomMessage) => {
+  const handleReplyToMessage = (sender?: ParticipantSummary, msg?: RoomMessage, quoteOnly = false) => {
     if (!activeSnapshot) return;
     if (!msg) {
       if (sender) triggerMentionInsert([sender]);
@@ -327,9 +327,9 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       }
       return;
     }
-    const question = originalQuestion(activeSnapshot, msg);
+    const question = quoteOnly ? msg : originalQuestion(activeSnapshot, msg);
     const author = activeSnapshot.participants.find((p) => p.id === question.sender_participant_id);
-    store.updateRoomDraft(activeSnapshot.room.id, (current) => beginReply(current, msg, author, question));
+    store.updateRoomDraft(activeSnapshot.room.id, (current) => beginReply(current, msg, author, question, quoteOnly));
   };
 
   const transferQuestion = async (item: AttentionItem, teammate: ParticipantSummary) => {
