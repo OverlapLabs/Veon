@@ -24,7 +24,7 @@ import {
   uniqueNormalizedPaths,
   type L0EditableField,
 } from '../utils/l0Auth';
-import { extractProjectName, safeSessionGoalFallback } from '../utils/sessionTree';
+import { extractWorkspaceName, safeSessionGoalFallback } from '../utils/sessionTree';
 import { Avatar, adapterLabel } from './Avatar';
 
 export interface SelectedInviteItem {
@@ -133,7 +133,7 @@ export function InviteSelectedCard({
           />
           <div className="selected-card-sub">
             {adapterLabel(item.session.adapter_kind)} ·{' '}
-            {extractProjectName(item.session.workspace_path)}
+            {extractWorkspaceName(item.session.workspace_path)}
           </div>
         </div>
         <button

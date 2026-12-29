@@ -3,16 +3,15 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
     AiProvenance, Checkpoint, CheckpointId, ContextPacket, ContextPacketId, DecisionId, DeviceId,
-    MessageAttachment, MessageId, ParticipantId, ParticipantSummary, ProjectId,
-    RoomGovernancePolicy, RoomId, RoomMessage, RoomSummary, TurnContextSummary, TurnRunId, UserId,
-    WorkItemId,
+    MessageAttachment, MessageId, ParticipantId, ParticipantSummary, RoomGovernancePolicy, RoomId,
+    RoomMessage, RoomSummary, TurnContextSummary, TurnRunId, UserId,
 };
 
 use crate::error::ServerError;
 use crate::repo_pg_codec::{
     parse_abort_reason, parse_adapter_kind, parse_attach_mode, parse_capability_mode,
     parse_checkpoint_kind, parse_message_kind, parse_participant_kind, parse_participant_status,
-    parse_room_mode, parse_room_state,
+    parse_room_state,
 };
 
 pub(crate) async fn list_rooms_for_user(
@@ -20,9 +19,9 @@ pub(crate) async fn list_rooms_for_user(
     user_id: UserId,
 ) -> Result<Vec<RoomSummary>, ServerError> {
     let rows = sqlx::query(
-        "SELECT r.id, r.title, r.mode, r.state, r.default_turn_limit,
+        "SELECT r.id, r.title, r.state, r.default_turn_limit,
                 r.created_by, r.dri_user_id, r.governance_policy,
-                r.project_id, r.work_item_id, r.created_at, r.updated_at
+                r.created_at, r.updated_at
          FROM rooms r
          WHERE EXISTS (
              SELECT 1
@@ -43,7 +42,7 @@ pub(crate) async fn list_rooms_for_user(
             Ok(RoomSummary {
                 id: RoomId::from_uuid(row.try_get("id")?),
                 title: row.try_get("title")?,
-                mode: parse_room_mode(row.try_get::<String, _>("mode")?.as_str())?,
+                mode: veon_protocol::RoomMode::Standalone,
                 state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
                 default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
                 created_by: UserId::from_uuid(row.try_get("created_by")?),
@@ -53,12 +52,6 @@ pub(crate) async fn list_rooms_for_user(
                 governance_policy: row
                     .try_get::<Json<RoomGovernancePolicy>, _>("governance_policy")?
                     .0,
-                project_id: row
-                    .try_get::<Option<Uuid>, _>("project_id")?
-                    .map(ProjectId::from_uuid),
-                work_item_id: row
-                    .try_get::<Option<Uuid>, _>("work_item_id")?
-                    .map(WorkItemId::from_uuid),
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
             })
@@ -241,11 +234,12 @@ pub(crate) async fn load_checkpoints(
     pool: &PgPool,
     room_id: RoomId,
 ) -> Result<Vec<Checkpoint>, ServerError> {
+    // Retired cross-room reviews must never enter a chat or an Agent prompt on restart.
     let rows = sqlx::query(
         "SELECT id, room_id, round_id, kind, title, summary, source_message_ids,
-                boundary_seq, resets_context, ai_provenance, resolved_at, upstream_review_for, assignment, created_at
+                boundary_seq, resets_context, ai_provenance, resolved_at, assignment, created_at
          FROM checkpoints
-         WHERE room_id = $1
+         WHERE room_id = $1 AND upstream_review_for IS NULL
          ORDER BY created_at ASC, id ASC",
     )
     .bind(room_id.as_uuid())
@@ -273,9 +267,6 @@ pub(crate) async fn load_checkpoints(
                     .try_get::<Option<Json<AiProvenance>>, _>("ai_provenance")?
                     .map(|value| value.0),
                 resolved_at: row.try_get("resolved_at")?,
-                upstream_review_for: row
-                    .try_get::<Option<Uuid>, _>("upstream_review_for")?
-                    .map(DecisionId::from_uuid),
                 created_at: row.try_get("created_at")?,
             })
         })

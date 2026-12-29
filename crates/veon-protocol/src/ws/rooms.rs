@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::{
-    ActiveTurnSnapshot, Checkpoint, ContextPacket, DecisionRecord, EvidenceRecord,
-    ParticipantSummary, QueuedAgentTurn, RoomMessage, RoomState, RoomSummary, TurnRun,
+    ActiveTurnSnapshot, Checkpoint, ContextPacket, DecisionRecord, ParticipantSummary,
+    QueuedAgentTurn, RoomMessage, RoomState, RoomSummary, TurnRun,
 };
 use crate::ids::{ParticipantId, RoomId};
 
@@ -59,12 +59,6 @@ pub struct RoomSnapshotPayload {
     pub decisions: Vec<DecisionRecord>,
     #[serde(default)]
     pub checkpoints: Vec<Checkpoint>,
-    /// Effective decisions inherited from upstream work items / linked decisions.
-    #[serde(default)]
-    pub inherited_decisions: Vec<DecisionRecord>,
-    /// Verification evidences / artifacts inherited from prerequisite work items.
-    #[serde(default)]
-    pub upstream_evidences: Vec<EvidenceRecord>,
     // Monotonic room actor state revision so clients ignore out-of-order HTTP snapshots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "number", optional)]

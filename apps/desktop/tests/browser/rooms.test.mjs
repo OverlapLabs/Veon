@@ -2,6 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { button, workspace } from './workspace.mjs';
 
+test('the Veon mark aligns with search and clears native window controls', async t => {
+  const { login } = await workspace(t);
+  const page = await login('zhou');
+  for (const mac of [false, true]) {
+    await page.locator('.workspace-shell').evaluate((el, enabled) => el.classList.toggle('mac-overlay', enabled), mac);
+    for (const width of [960, 1280]) {
+      await page.setViewportSize({ width, height: 640 });
+      const mark = await page.locator('.room-list-title-wrap img').boundingBox();
+      const search = await page.locator('.room-list-search > :first-child').boundingBox();
+      const label = await page.locator('.room-list-heading').boundingBox();
+      const write = await button(page, '找人聊聊').boundingBox();
+      assert.equal(mark.x, search.x);
+      assert.ok(mark.x <= 20 && label.x + label.width < write.x);
+      assert.ok(!mac || (mark.y >= 28 && write.y >= 28));
+      assert.ok(write.y + write.height <= search.y);
+    }
+  }
+});
+
 test('recent teammates can receive, decline and accept a separate invitation without a transferable code', async (t) => {
   const { login, path, api } = await workspace(t);
   const lin = await login('lin');
@@ -115,7 +134,8 @@ test('archiving and opening a new issue preserves the old scope without inheriti
   const target = (await api('lin','/rooms')).rooms.find((r) => r.title === '登录失效');
   const created = await api('lin','/rooms/' + target.id);
   assert.equal(created.participants.length, 1);
-  assert.equal(created.room.project_id, null);
+  assert.equal('project_id' in created.room, false);
+  assert.equal('work_item_id' in created.room, false);
   assert.deepEqual(created.messages, []);
   assert.equal((await snapshot()).room.state, 'archived');
   await page.getByLabel('搜索群聊').fill('分页');
@@ -126,21 +146,23 @@ test('archiving and opening a new issue preserves the old scope without inheriti
   assert.notEqual((await snapshot()).room.state, 'archived');
 });
 
-test('chat is the home screen, with settings and existing project access off the main path', async (t) => {
-  const { api, login, path } = await workspace(t);
-  const { snapshot: { project } } = await api('lin', '/projects', { name: '旧版客户端' });
-  await api('lin', '/projects/' + project.id + '/rooms', { room_id: path.split('/').at(-1) });
+test('chat and settings preserve drafts without calling or linking project management', async (t) => {
+  const requests = [];
+  const { login } = await workspace(t, {
+    beforeLogin: async (page) => {
+      page.on('request', request => {
+        if (new URL(request.url()).pathname.startsWith('/api/v1/projects')) requests.push(request.url());
+      });
+    },
+  });
   const page = await login('lin');
   const input = page.getByLabel('群聊消息', { exact: true });
   await input.fill('保留我的草稿');
   assert.equal(await page.locator('.left-rail').count(), 0);
-  const linked = page.getByRole('button', { name: /旧版客户端，正式结论会共享/ });
-  await linked.click();
-  await page.getByRole('menuitem', { name: '取消关联项目' }).waitFor();
-  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.room-header .room-project-trigger').count(), 0);
   await button(page, '设置').click();
-  await button(page, '查看已有项目').click();
-  await page.getByRole('complementary', { name: '项目列表' }).waitFor();
+  await button(page, '返回群聊').waitFor();
+  assert.equal(await button(page, '查看已有项目').count(), 0);
   await button(page, '返回群聊').click();
   assert.equal(await input.inputValue(), '保留我的草稿');
   await button(page, '创建或加入群聊').click();
@@ -153,8 +175,9 @@ test('chat is the home screen, with settings and existing project access off the
   assert.equal(await input.inputValue(), '');
   assert.equal(await page.locator('.room-header .room-project-trigger').count(), 0);
   assert.equal(await page.locator('.room-list-section').count(), 1);
-  await page.getByLabel('搜索群聊').fill('旧版客户端');
+  await page.getByLabel('搜索群聊').fill('分页');
   await page.getByLabel('搜索群聊').press('Enter');
-  await linked.waitFor();
+  await page.locator('.room-header h2').filter({ hasText: '分页讨论' }).waitFor();
+  assert.deepEqual(requests, []);
   assert.equal(await input.inputValue(), '保留我的草稿');
 });

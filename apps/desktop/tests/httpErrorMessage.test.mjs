@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { httpErrorMessage } from '../src/api/httpErrorMessage.ts';
 
 test('protocol conflicts display just the actionable message', () => {
-  const message = '项目已被修改，请刷新后重试。';
+  const message = '群聊已被修改，请刷新后重试。';
   const payload = JSON.stringify({ message, code:'invalid_payload', retryable:false, request_id:null });
   assert.equal(httpErrorMessage(409, payload), message);
   assert.equal(httpErrorMessage(409, JSON.stringify(message)), message);

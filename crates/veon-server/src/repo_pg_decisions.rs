@@ -1,5 +1,5 @@
 mod write;
-pub(crate) use write::{assess_decision, confirm_decision, save_draft, save_evidence};
+pub(crate) use write::{assess_decision, confirm_decision, save_draft};
 
 use std::collections::HashMap;
 
@@ -8,7 +8,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
     CheckpointId, DecisionAck, DecisionId, DecisionRecord, EvidenceId, EvidenceRecord, MessageId,
-    ParticipantId, ProjectId, RoomId, UserId,
+    ParticipantId, RoomId, UserId,
 };
 
 use crate::error::ServerError;
@@ -39,47 +39,6 @@ pub(crate) async fn load_decisions(
     decode_decisions(rows, acks)
 }
 
-pub(crate) async fn list_decisions_for_project(
-    pool: &PgPool,
-    project_id: ProjectId,
-) -> Result<Vec<DecisionRecord>, ServerError> {
-    let rows = sqlx::query(
-        "SELECT d.id, d.room_id, d.author_user_id, d.title, d.content, d.decision_kind,
-                d.source_message_ids, d.selected_proposals, d.discussion_summary,
-                d.agent_conclusions, d.referenced_files, d.version, d.status, d.rejected_options,
-                d.agent_actions, d.source_checkpoint_id, d.evidence_refs, d.evidences, d.ai_provenance,
-                d.supersedes_decision_id, d.required_approver_user_ids, d.approved_by_user_ids,
-                d.confirmed_by_user_id, d.confirmed_at, d.emergency_override, d.emergency_reason,
-                d.verification_status, d.created_at, d.draft_revision, d.discussion_review
-         FROM decisions d
-         INNER JOIN rooms r ON r.id = d.room_id
-         WHERE r.project_id = $1
-         ORDER BY d.created_at DESC, d.id DESC",
-    )
-    .bind(project_id.as_uuid())
-    .fetch_all(pool)
-    .await?;
-    let ids: Vec<Uuid> = rows.iter().filter_map(|r| r.try_get("id").ok()).collect();
-    let acks = load_acks_for_ids(pool, &ids).await?;
-    decode_decisions(rows, acks)
-}
-
-pub(crate) async fn load_decisions_by_ids(
-    pool: &PgPool,
-    ids: &[DecisionId],
-) -> Result<Vec<DecisionRecord>, ServerError> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let raw_ids: Vec<Uuid> = ids.iter().map(|id| id.as_uuid()).collect();
-    let sql = format!(
-        "SELECT {DECISION_SELECT_COLUMNS} FROM decisions WHERE id = ANY($1) ORDER BY created_at ASC, id ASC"
-    );
-    let rows = sqlx::query(&sql).bind(&raw_ids).fetch_all(pool).await?;
-    let acks = load_acks_for_ids(pool, &raw_ids).await?;
-    decode_decisions(rows, acks)
-}
-
 async fn load_acks_for_room(
     pool: &PgPool,
     room_id: RoomId,
@@ -90,24 +49,6 @@ async fn load_acks_for_room(
          WHERE d.room_id = $1 ORDER BY a.updated_at ASC, a.participant_id ASC",
     )
     .bind(room_id.as_uuid())
-    .fetch_all(pool)
-    .await?;
-    collect_acks(rows)
-}
-
-async fn load_acks_for_ids(
-    pool: &PgPool,
-    ids: &[Uuid],
-) -> Result<HashMap<Uuid, Vec<DecisionAck>>, ServerError> {
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = sqlx::query(
-        "SELECT decision_id, participant_id, status, detail, updated_at, delivery
-         FROM decision_acks WHERE decision_id = ANY($1)
-         ORDER BY updated_at ASC, participant_id ASC",
-    )
-    .bind(ids)
     .fetch_all(pool)
     .await?;
     collect_acks(rows)

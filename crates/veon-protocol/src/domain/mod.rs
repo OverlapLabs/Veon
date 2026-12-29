@@ -1,6 +1,5 @@
 mod decision;
 mod governance;
-mod project;
 mod room;
 mod turn;
 
@@ -10,7 +9,6 @@ pub use crate::attachments::{
 };
 pub use decision::*;
 pub use governance::*;
-pub use project::*;
 pub use room::*;
 pub use turn::*;
 

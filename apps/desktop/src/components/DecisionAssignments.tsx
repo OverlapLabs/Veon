@@ -4,7 +4,6 @@ import { decisionAgentName } from '../utils/decisionAgent';
 import { draftAssignee } from '../utils/draftEdits';
 
 interface Props {
-  projectLinked: boolean;
   currentUserId: string;
   actions: AgentActionItem[];
   participants: ParticipantSummary[];
@@ -16,7 +15,7 @@ interface Props {
   inferred: boolean;
 }
 
-export function DecisionAssignments({ projectLinked, currentUserId, actions, participants, targets, invited, reset, onChange, onInvite, inferred }: Props) {
+export function DecisionAssignments({ currentUserId, actions, participants, targets, invited, reset, onChange, onInvite, inferred }: Props) {
   const humans = participants.filter((p) => p.kind === 'human' && p.status !== 'detached');
   const self = humans.find((p) => p.owner_user_id === currentUserId);
   const agents = participants.filter((p) => p.kind === 'agent' && ['live', 'offline'].includes(p.status));
@@ -37,7 +36,6 @@ export function DecisionAssignments({ projectLinked, currentUserId, actions, par
           target_modules: [],
           expected_output: '',
           boundary: null,
-          track_in_roadmap: projectLinked,
         }])}>
           <Plus size={13} />添加分工
         </button>
@@ -78,7 +76,7 @@ export function DecisionAssignments({ projectLinked, currentUserId, actions, par
             {invalid && <span className="field-hint">原负责人不可用，请重新指定或改为待分配。</span>}
             <details className="assignment-terms">
               <summary>
-                交付与范围{projectLinked && a.track_in_roadmap === false && ' · 不建工单'}
+                交付与范围
                 {terms && <span title={terms}> · {terms}</span>}
               </summary>
               <div className="assignment-fields">
@@ -92,11 +90,6 @@ export function DecisionAssignments({ projectLinked, currentUserId, actions, par
                 <input className="input" value={a.boundary ?? ''} aria-label={`分工 ${i + 1} 改动边界`}
                   placeholder="改动边界，例如仅修改服务端接口"
                   onChange={(e) => update(i, { boundary: e.target.value || null })} />
-                {projectLinked && <label>
-                  <input type="checkbox" checked={a.track_in_roadmap !== false}
-                    onChange={(e) => update(i, { track_in_roadmap: e.target.checked })} />
-                  生成路线图时，为这项分工建议创建工单
-                </label>}
               </div>
             </details>
           </div>

@@ -210,7 +210,7 @@ pub(crate) async fn assess_decision(
     Ok(())
 }
 
-pub(crate) async fn save_evidence(
+async fn save_evidence(
     pool: impl sqlx::PgExecutor<'_>,
     evidence: &EvidenceRecord,
 ) -> Result<(), ServerError> {

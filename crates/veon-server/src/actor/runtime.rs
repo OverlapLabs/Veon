@@ -4,9 +4,8 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 use veon_protocol::{
-    Checkpoint, ContextPacket, DecisionRecord, EngineInput, EvidenceRecord, ParticipantId,
-    ParticipantSummary, QueuedAgentTurn, RoomEngine, RoomMessage, RoomSummary, TurnRunId,
-    WsEnvelope, WsEvent,
+    Checkpoint, ContextPacket, DecisionRecord, EngineInput, ParticipantId, ParticipantSummary,
+    QueuedAgentTurn, RoomEngine, RoomMessage, RoomSummary, TurnRunId, WsEnvelope, WsEvent,
 };
 
 use crate::actor::command::{RoomAccessMeta, RoomCommand};
@@ -31,8 +30,6 @@ pub(crate) struct RoomActor {
     pub(super) queued_trigger_seqs: HashMap<ParticipantId, i64>,
     pub(super) decisions: Vec<DecisionRecord>,
     pub(super) checkpoints: Vec<Checkpoint>,
-    pub(super) inherited_decisions: Vec<DecisionRecord>,
-    pub(super) upstream_evidences: Vec<EvidenceRecord>,
     pub(super) context_cursor_by_agent: HashMap<ParticipantId, veon_protocol::RoundContextCursor>,
     pub(super) state_version: u64,
     pub(super) events_tx: broadcast::Sender<WsEnvelope>,
@@ -161,16 +158,6 @@ impl RoomActor {
             } => {
                 let res = self.on_trigger_opening_reply(target_participant_id).await;
                 let _ = reply.send(res);
-            }
-            RoomCommand::LinkProject {
-                project_id,
-                work_item_id,
-                reply,
-            } => {
-                let _ = reply.send(self.on_link_project(project_id, work_item_id).await);
-            }
-            RoomCommand::RefreshUpstream { reply } => {
-                let _ = reply.send(self.refresh_upstream().await);
             }
             RoomCommand::CreateCheckpoint { request, reply } => {
                 let _ = reply.send(self.on_create_checkpoint(request).await);

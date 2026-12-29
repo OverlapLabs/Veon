@@ -66,7 +66,7 @@ export function reviewTerms(draft: DecisionRecord | UpsertDecisionDraftRequest) 
     draft.referenced_files,
     draft.rejected_options.map((r) => [r.option, r.reason]),
     draft.agent_actions.map((a) => [
-      a.participant_id, a.owner_user_id, a.title, a.target_modules, a.expected_output, a.boundary, a.track_in_roadmap !== false,
+      a.participant_id, a.owner_user_id, a.title, a.target_modules, a.expected_output, a.boundary,
     ]),
     draft.required_approver_user_ids,
     draft.supersedes_decision_id,

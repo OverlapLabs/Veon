@@ -26,7 +26,6 @@ import type {
   ParticipantSummary,
   RoomSnapshotPayload,
   RoomSummary,
-  WorkItem,
 } from '../types/protocol';
 import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import {
@@ -40,7 +39,6 @@ import { suggestAgentMentionName } from '../utils/sessionTree';
 import { DecisionAgentSetting } from './DecisionAgentSetting';
 import { DrawerContextTab } from './DrawerContextTab';
 import { DrawerDecisionsTab } from './DrawerDecisionsTab';
-import { DrawerGovernancePanel } from './DrawerGovernancePanel';
 
 interface RightDrawerProps {
   snapshot: RoomSnapshotPayload;
@@ -73,14 +71,12 @@ interface RightDrawerProps {
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenFeedback?: (seed: ExecutionFeedbackSeed) => void;
   deviceId: string;
-  projectWorkItems?: WorkItem[];
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
   onCheckpointSaved: (checkpoint: Checkpoint) => void;
   onRoomGovernanceUpdated: (room: RoomSummary) => RoomSummary | void;
   onRefreshStaleness: () => void;
-  onGenerateRoadmapPatch?: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
 
@@ -110,14 +106,12 @@ export function RightDrawer({
   onTakeDecision,
   onOpenFeedback,
   deviceId,
-  projectWorkItems,
   onOpenDraftModal,
   onDecisionSaved,
   onRefresh,
   onCheckpointSaved,
   onRoomGovernanceUpdated,
   onRefreshStaleness,
-  onGenerateRoadmapPatch,
   onToast,
 }: RightDrawerProps) {
   const { room, participants, contexts, decisions, checkpoints } = snapshot;
@@ -227,7 +221,7 @@ export function RightDrawer({
           title="上下文与检查点"
           onClick={() => onSelectTab('context')}
         >
-          上下文 ({contexts.length + checkpoints.length + snapshot.inherited_decisions.length + snapshot.upstream_evidences.length})
+          上下文 ({contexts.length + checkpoints.length})
           {staleCount > 0 && <span className="tab-stale-dot" title="检测到 L0 代码状态变更" />}
         </button>
         <button
@@ -305,7 +299,7 @@ export function RightDrawer({
                   </button>
                 )}
               </div>
-              {(agents.length > 0 || Boolean(room.project_id)) && (
+              {agents.length > 0 && (
                 <DecisionAgentSetting
                   snapshot={snapshot}
                   choice={decisionAgent}
@@ -528,16 +522,6 @@ export function RightDrawer({
                 },
               )}
             </div>
-            {room.project_id && (
-              <DrawerGovernancePanel key={room.id}
-                room={room}
-                humans={humans}
-                currentUserId={currentUserId}
-                isArchived={isArchived}
-                onRoomUpdated={onRoomGovernanceUpdated}
-                onToast={onToast}
-              />
-            )}
           </>
         )}
 
@@ -564,13 +548,11 @@ export function RightDrawer({
             snapshot={snapshot}
             currentUserId={currentUserId}
             deviceId={deviceId}
-            projectWorkItems={projectWorkItems}
             onTakeDecision={onTakeDecision}
             onOpenFeedback={onOpenFeedback}
             onOpenDraftModal={onOpenDraftModal}
             onDecisionSaved={onDecisionSaved}
             onRefresh={onRefresh}
-            onGenerateRoadmapPatch={onGenerateRoadmapPatch}
             onToast={onToast}
           />
         )}

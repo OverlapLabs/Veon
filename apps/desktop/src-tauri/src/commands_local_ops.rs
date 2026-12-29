@@ -9,8 +9,7 @@ use veon_bridge::writeback::{
 use veon_bridge::{
     CheckpointSynthesisInput, ContextStalenessReport, DecisionSynthesisInput,
     DeterministicLocalSynthesizer, GitCodeState, LocalParticipantBinding, LocalRunnerSynthesizer,
-    RoadmapSynthesisInput, SynthesizedCheckpoint, SynthesizedDecisionDraft,
-    SynthesizedRoadmapPatch, Synthesizer, capture_workspace_git_state,
+    SynthesizedCheckpoint, SynthesizedDecisionDraft, Synthesizer, capture_workspace_git_state,
     inspect_context_staleness_with_session, write_decision_file,
 };
 use veon_protocol::{
@@ -168,8 +167,11 @@ async fn projection_source(
         .verified_binding(&participant)
         .await
         .ok_or_else(|| "无法确认该 Agent 是本人在本机绑定的会话".to_owned())?;
-    let mut records = snapshot.decisions;
-    records.extend(snapshot.inherited_decisions);
+    let records = snapshot
+        .decisions
+        .into_iter()
+        .filter(|d| d.room_id == room_id)
+        .collect();
     Ok((binding, participant, records))
 }
 
@@ -289,20 +291,6 @@ pub async fn synthesize_checkpoint_summary(
     let synth = resolve_synthesizer(&state, room_id, participant_id).await;
     synth
         .synthesize_checkpoint_summary(&input)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn synthesize_roadmap_patch(
-    state: State<'_, DesktopState>,
-    room_id: Option<RoomId>,
-    participant_id: Option<ParticipantId>,
-    input: RoadmapSynthesisInput,
-) -> Result<SynthesizedRoadmapPatch, String> {
-    let synth = resolve_synthesizer(&state, room_id, participant_id).await;
-    synth
-        .synthesize_roadmap_patch(&input)
         .await
         .map_err(|e| e.to_string())
 }

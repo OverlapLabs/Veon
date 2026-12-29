@@ -78,7 +78,6 @@ pub(super) fn write_baseline(
 // nor any personal instructions are needed to refresh an existing index.
 struct IndexedContract {
     id: DecisionId,
-    origin: RoomId,
     confirmed: DateTime<Utc>,
     path: String,
     body: String,
@@ -111,6 +110,9 @@ impl ContractIndex {
     /// Confirmations are immutable. Do not rewrite on subsequent receipts or
     /// assessments, or publish a temporarily empty index between versions.
     pub(crate) fn observe(&mut self, record: &DecisionRecord) -> bool {
+        if record.room_id != self.room {
+            return false;
+        }
         if record.status == DecisionStatus::Superseded {
             self.retire(record.id);
             return false;
@@ -129,7 +131,6 @@ impl ContractIndex {
             record.id,
             Arc::new(IndexedContract {
                 id: record.id,
-                origin: record.room_id,
                 confirmed: record.confirmed_at.unwrap_or(record.created_at),
                 path: view.path(),
                 body: view.render(self.room),
@@ -160,13 +161,7 @@ impl ContractIndex {
         let index = dir.join("current.md");
         let mut active: Vec<_> = self.active.values().collect();
         active.sort_unstable_by_key(|d| (d.confirmed, d.id));
-        // Only compare local confirmations. Removing inherited contracts can
-        // make the newest remaining upstream confirmation older.
-        let stamp = active
-            .iter()
-            .rev()
-            .find(|d| d.origin == self.room)
-            .map_or(0, |d| d.confirmed.timestamp_micros());
+        let stamp = active.last().map_or(0, |d| d.confirmed.timestamp_micros());
         let previous = read_index(&index)?;
         if generation(&previous) > stamp && !active.is_empty() {
             return Err(BridgeError::Internal("stale decision baseline".to_owned()));

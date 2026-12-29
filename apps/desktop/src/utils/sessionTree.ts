@@ -1,10 +1,10 @@
 import type { AdapterKind, DiscoveredSession, ParticipantSummary } from '../types/protocol';
 import { adapterLabel } from './adapterLabel.ts';
 
-export interface ProjectSessionGroup {
-  projectKey: string;
-  projectName: string;
-  workspacePath: string | null;
+export interface WorkspaceSessionGroup {
+  key: string;
+  name: string;
+  path: string | null;
   latestUpdatedAt: string;
   sessions: DiscoveredSession[];
 }
@@ -13,7 +13,7 @@ export interface AgentSessionGroup {
   adapterKind: AdapterKind;
   label: string;
   totalCount: number;
-  projects: ProjectSessionGroup[];
+  workspaces: WorkspaceSessionGroup[];
 }
 
 const ADAPTER_ORDER: AdapterKind[] = [
@@ -37,7 +37,7 @@ export function isInternalVeonSession(session: DiscoveredSession): boolean {
   return false;
 }
 
-export function extractProjectName(workspacePath: string | null): string {
+export function extractWorkspaceName(workspacePath: string | null): string {
   if (!workspacePath || !workspacePath.trim()) return '未绑定工作区';
   const cleaned = workspacePath.trim().replace(/\/+$/, '');
   const parts = cleaned.split('/');
@@ -45,7 +45,7 @@ export function extractProjectName(workspacePath: string | null): string {
 }
 
 export function shortenWorkspacePath(workspacePath: string | null): string {
-  if (!workspacePath) return '无本地项目目录';
+  if (!workspacePath) return '未绑定本地工作区';
   return workspacePath.replace(/^\/Users\/[^/]+/, '~');
 }
 
@@ -93,8 +93,8 @@ function readableLabel(session: DiscoveredSession, value?: string | null): strin
 }
 
 function unnamedSession(session: DiscoveredSession): string {
-  const project = session.workspace_path?.trim() ? extractProjectName(session.workspace_path) : '未命名会话';
-  return `${adapterLabel(session.adapter_kind)}·${project}`;
+  const workspace = session.workspace_path?.trim() ? extractWorkspaceName(session.workspace_path) : '未命名会话';
+  return `${adapterLabel(session.adapter_kind)}·${workspace}`;
 }
 
 export function sessionDisplayTitle(session: DiscoveredSession): string {
@@ -131,9 +131,9 @@ export function suggestAgentMentionName(session: DiscoveredSession, existingName
 
 /**
  * Organizes discovered local sessions into the 3-level hierarchy:
- * Agent (`adapter_kind`) -> Project (`workspace_path`) -> Conversations (`updated_at` DESC).
+ * Agent (`adapter_kind`) -> Workspace (`workspace_path`) -> Conversations (`updated_at` DESC).
  */
-export function groupSessionsByAgentAndProject(
+export function groupSessionsByAgentAndWorkspace(
   sessions: DiscoveredSession[],
   options?: { query?: string; includeInternal?: boolean },
 ): AgentSessionGroup[] {
@@ -143,37 +143,37 @@ export function groupSessionsByAgentAndProject(
   const filtered = sessions.filter((s) => {
     if (!includeInternal && isInternalVeonSession(s)) return false;
     if (!q) return true;
-    const project = extractProjectName(s.workspace_path).toLowerCase();
+    const workspace = extractWorkspaceName(s.workspace_path).toLowerCase();
     return (
       sessionDisplayTitle(s).toLowerCase().includes(q) ||
       s.title.toLowerCase().includes(q) ||
       s.preview.toLowerCase().includes(q) ||
-      project.includes(q) ||
+      workspace.includes(q) ||
       (s.workspace_path ?? '').toLowerCase().includes(q) ||
       (s.git_branch ?? '').toLowerCase().includes(q) ||
       adapterLabel(s.adapter_kind).toLowerCase().includes(q)
     );
   });
 
-  const byAdapter = new Map<AdapterKind, Map<string, ProjectSessionGroup>>();
+  const byAdapter = new Map<AdapterKind, Map<string, WorkspaceSessionGroup>>();
 
   for (const session of filtered) {
-    let projectMap = byAdapter.get(session.adapter_kind);
-    if (!projectMap) {
-      projectMap = new Map();
-      byAdapter.set(session.adapter_kind, projectMap);
+    let workspaceMap = byAdapter.get(session.adapter_kind);
+    if (!workspaceMap) {
+      workspaceMap = new Map();
+      byAdapter.set(session.adapter_kind, workspaceMap);
     }
-    const projectKey = session.workspace_path?.trim() || '__unbound__';
-    let group = projectMap.get(projectKey);
+    const key = session.workspace_path?.trim() || '__unbound__';
+    let group = workspaceMap.get(key);
     if (!group) {
       group = {
-        projectKey,
-        projectName: extractProjectName(session.workspace_path),
-        workspacePath: session.workspace_path,
+        key,
+        name: extractWorkspaceName(session.workspace_path),
+        path: session.workspace_path,
         latestUpdatedAt: session.updated_at,
         sessions: [],
       };
-      projectMap.set(projectKey, group);
+      workspaceMap.set(key, group);
     }
     group.sessions.push(session);
     if (session.updated_at > group.latestUpdatedAt) {
@@ -183,25 +183,25 @@ export function groupSessionsByAgentAndProject(
 
   const result: AgentSessionGroup[] = [];
   for (const kind of ADAPTER_ORDER) {
-    const projectMap = byAdapter.get(kind);
-    if (!projectMap || projectMap.size === 0) continue;
+    const workspaceMap = byAdapter.get(kind);
+    if (!workspaceMap || workspaceMap.size === 0) continue;
 
-    const projects = Array.from(projectMap.values())
+    const workspaces = Array.from(workspaceMap.values())
       .map((g) => ({
         ...g,
         sessions: [...g.sessions].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
       }))
       .sort((a, b) => {
-        if (a.projectKey === '__unbound__') return 1;
-        if (b.projectKey === '__unbound__') return -1;
+        if (a.key === '__unbound__') return 1;
+        if (b.key === '__unbound__') return -1;
         return b.latestUpdatedAt.localeCompare(a.latestUpdatedAt);
       });
 
     result.push({
       adapterKind: kind,
       label: adapterLabel(kind),
-      totalCount: projects.reduce((sum, p) => sum + p.sessions.length, 0),
-      projects,
+      totalCount: workspaces.reduce((sum, p) => sum + p.sessions.length, 0),
+      workspaces,
     });
   }
 

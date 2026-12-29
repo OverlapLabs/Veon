@@ -87,9 +87,6 @@ function diffActionFields(prev: AgentActionItem, next: AgentActionItem): string[
   if (normalizeText(prev.boundary) !== normalizeText(next.boundary)) {
     changed.push('改动边界');
   }
-  if ((prev.track_in_roadmap !== false) !== (next.track_in_roadmap !== false)) {
-    changed.push('路线图跟踪');
-  }
   return changed;
 }
 

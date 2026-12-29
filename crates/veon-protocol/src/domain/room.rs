@@ -7,8 +7,8 @@ use crate::domain::decision::AiProvenance;
 use crate::domain::governance::RoomGovernancePolicy;
 use crate::domain::turn::{TurnAbortReason, TurnContextSummary};
 use crate::ids::{
-    CheckpointId, ContextPacketId, DecisionId, DeviceId, MessageId, ParticipantId, ProjectId,
-    RoomId, TurnRunId, UserId, WorkItemId,
+    CheckpointId, ContextPacketId, DecisionId, DeviceId, MessageId, ParticipantId, RoomId,
+    TurnRunId, UserId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -23,27 +23,34 @@ pub enum ClientCapability {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum RoomMode {
-    /// Standalone quick task room not bound to a specific work item.
     #[default]
     Standalone,
-    /// Deliverable-bound task room associated with a roadmap work item.
-    WorkItem,
 }
 
 impl<'de> Deserialize<'de> for RoomMode {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let raw = String::deserialize(deserializer)?;
-        match raw.as_str() {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
             "standalone" | "ephemeral" => Ok(Self::Standalone),
-            "work_item" | "persistent" => Ok(Self::WorkItem),
-            other => Err(serde::de::Error::unknown_variant(
-                other,
-                &["standalone", "work_item"],
-            )),
+            other => Err(serde::de::Error::unknown_variant(other, &["standalone"])),
         }
+    }
+}
+
+// Old snapshots may carry a retired mode. Only normalize it on read, never on creation.
+mod stored_mode {
+    use serde::Deserialize;
+    pub fn serialize<S: serde::Serializer>(
+        mode: impl serde::Serialize,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        mode.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        de: D,
+    ) -> Result<super::RoomMode, D::Error> {
+        String::deserialize(de)?;
+        Ok(super::RoomMode::Standalone)
     }
 }
 
@@ -114,6 +121,8 @@ pub enum ParticipantStatus {
 pub struct RoomSummary {
     pub id: RoomId,
     pub title: String,
+    #[serde(default, with = "stored_mode")]
+    #[ts(as = "RoomMode")]
     pub mode: RoomMode,
     pub state: RoomState,
     pub default_turn_limit: u8,
@@ -123,10 +132,6 @@ pub struct RoomSummary {
     pub dri_user_id: Option<UserId>,
     #[serde(default)]
     pub governance_policy: RoomGovernancePolicy,
-    #[serde(default)]
-    pub project_id: Option<ProjectId>,
-    #[serde(default)]
-    pub work_item_id: Option<WorkItemId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -257,10 +262,6 @@ pub struct Checkpoint {
     pub ai_provenance: Option<AiProvenance>,
     #[serde(default)]
     pub resolved_at: Option<DateTime<Utc>>,
-    // Server-managed link for the current review cycle. A closed cycle clears it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub upstream_review_for: Option<DecisionId>,
     pub created_at: DateTime<Utc>,
 }
 

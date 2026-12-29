@@ -27,9 +27,9 @@ fn snapshot(
     inherited.room_id = RoomId::new();
     inherited.title = "Upstream API".into();
     serde_json::from_value(json!({
-        "room":{"id":agent.room_id,"title":"Test","mode":"standalone","state":"idle",
+        "room":{"id":agent.room_id,"title":"Test","mode":"work_item","state":"idle",
             "default_turn_limit":1,"created_by":agent.owner_user_id,"created_at":Utc::now(),"updated_at":Utc::now()},
-        "participants":[agent],"contexts":[],"messages":[],"decisions":[first, separate],
+        "participants":[agent],"contexts":[],"messages":[],"decisions":[first, separate, inherited],
         "inherited_decisions":[inherited]
     }))
 }
@@ -77,7 +77,7 @@ async fn revisions_without_invites_refresh_only_the_existing_public_baseline() -
     let updated = fs::read_to_string(&index)?;
     assert!(updated.contains("Adopt cursor keys"));
     assert!(updated.contains("Keep stable ordering"));
-    assert!(updated.contains("Upstream API"));
+    assert!(!updated.contains("Upstream API"));
     assert!(!updated.contains("Original pagination"));
     assert!(!updated.contains("Implement"));
     assert!(handoff.is_file());
@@ -105,7 +105,6 @@ async fn revisions_without_invites_refresh_only_the_existing_public_baseline() -
 
     let mut withdrawn = snap;
     withdrawn.decisions[0] = next.clone();
-    withdrawn.inherited_decisions.clear();
     client
         .handle_incoming_event(WsEvent::RoomSnapshot(withdrawn), &tx)
         .await;

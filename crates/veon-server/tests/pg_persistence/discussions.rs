@@ -1,5 +1,5 @@
 use super::*;
-use veon_protocol::{ProjectId, ProjectResponse, RoomCreationId};
+use veon_protocol::RoomCreationId;
 
 const OWNER: &str = "dev:discussionowner:Owner";
 const PEER: &str = "dev:discussionpeer:Peer";
@@ -21,13 +21,9 @@ async fn lookup(
         .await?)
 }
 
-async fn exercise(server: &ManagedServer) -> Result<(ProjectId, Vec<RoomId>)> {
+async fn exercise(server: &ManagedServer) -> Result<Vec<RoomId>> {
     let key = RoomCreationId::new();
-    let project: ProjectResponse = server
-        .post_json("/api/v1/projects", OWNER, &json!({"name":"New ideas"}))
-        .await?;
-    let project_id = project.snapshot.project.id;
-    let request = json!({"title":" Same name ", "project_id":project_id, "creation_id":key});
+    let request = json!({"title":" Same name ", "creation_id":key});
     assert!(lookup(server, OWNER, key).await?.is_none());
     let (first, second): (RoomSnapshotPayload, RoomSnapshotPayload) = tokio::try_join!(
         server.post_json(ROOMS, OWNER, &request),
@@ -37,17 +33,7 @@ async fn exercise(server: &ManagedServer) -> Result<(ProjectId, Vec<RoomId>)> {
     assert_eq!(first.participants, second.participants);
     assert_eq!(first.participants.len(), 1);
     assert_eq!(first.room.title, "Same name");
-    assert_eq!(first.room.project_id, Some(project_id));
-    assert_eq!(first.room.work_item_id, None);
     let room = first.room.id;
-    let denied = server
-        .client
-        .post(server.http_url(ROOMS))
-        .bearer_auth(PEER)
-        .json(&request)
-        .send()
-        .await?;
-    assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
     assert!(lookup(server, PEER, key).await?.is_none());
     let quick = json!({"title":"Same name", "creation_id":key});
     let peer: RoomSnapshotPayload = server.post_json(ROOMS, PEER, &quick).await?;
@@ -61,8 +47,8 @@ async fn exercise(server: &ManagedServer) -> Result<(ProjectId, Vec<RoomId>)> {
         peer.room.id
     );
     for altered in [
-        quick,
-        json!({"title":"Other", "project_id":project_id,"creation_id":key}),
+        json!({"title":"Same name","default_turn_limit":6,"creation_id":key}),
+        json!({"title":"Other","creation_id":key}),
     ] {
         let conflict = server
             .client
@@ -84,12 +70,11 @@ async fn exercise(server: &ManagedServer) -> Result<(ProjectId, Vec<RoomId>)> {
     for snapshot in [stored, retry] {
         assert_eq!(snapshot.room.id, room);
         assert_eq!(snapshot.room.state, RoomState::Archived);
-        assert_eq!(snapshot.room.project_id, Some(project_id));
         assert_eq!(snapshot.participants, first.participants);
     }
     let mut ids = vec![room, peer.room.id];
     for data in [
-        json!({"title":"Same name","project_id":project_id,"creation_id":RoomCreationId::new()}),
+        json!({"title":"Same name","creation_id":RoomCreationId::new()}),
         json!({"title":"Same name"}),
         json!({"title":"Same name"}),
     ] {
@@ -98,7 +83,56 @@ async fn exercise(server: &ManagedServer) -> Result<(ProjectId, Vec<RoomId>)> {
         assert_eq!(created.participants.len(), 1);
         ids.push(created.room.id);
     }
-    Ok((project_id, ids))
+    Ok(ids)
+}
+
+#[tokio::test]
+async fn retired_routes_and_legacy_bindings_cannot_create_a_chat() -> Result<()> {
+    use reqwest::{Method, StatusCode};
+    let server = ManagedServer::start(Arc::new(InMemoryRoomRepository::new()), None).await?;
+    let id = RoomId::new();
+    for (method, suffix) in [
+        (Method::GET, String::new()),
+        (Method::POST, String::new()),
+        (Method::PATCH, format!("/{id}")),
+        (Method::POST, format!("/{id}/rooms")),
+        (Method::DELETE, format!("/{id}/rooms/{id}")),
+        (Method::POST, format!("/{id}/milestones")),
+        (Method::POST, format!("/{id}/work-items/{id}/room")),
+        (Method::POST, format!("/{id}/patches")),
+    ] {
+        let url = server.http_url(&format!("/api/v1/projects{suffix}"));
+        let response = server
+            .client
+            .request(method, url)
+            .bearer_auth(OWNER)
+            .send()
+            .await?;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    for mut body in [
+        json!({"project_id": id}),
+        json!({"work_item_id": id}),
+        json!({"mode":"work_item"}),
+        json!({"mode":"persistent"}),
+    ] {
+        let key = RoomCreationId::new();
+        body["title"] = json!("Legacy");
+        body["creation_id"] = json!(key);
+        let response = server
+            .client
+            .post(server.http_url(ROOMS))
+            .bearer_auth(OWNER)
+            .json(&body)
+            .send()
+            .await?;
+        assert!(matches!(
+            response.status(),
+            StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+        ));
+        assert!(lookup(&server, OWNER, key).await?.is_none());
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -118,7 +152,7 @@ async fn postgres_discussion_retries_and_creator_membership_are_atomic() -> Resu
         Some(pool.clone()),
     )
     .await?;
-    let (project, ids) = exercise(&server).await?;
+    let ids = exercise(&server).await?;
     let template = server.get_snapshot(ids[0], OWNER).await?;
     let mut room = template.room;
     room.id = RoomId::new();
@@ -141,8 +175,89 @@ async fn postgres_discussion_retries_and_creator_membership_are_atomic() -> Resu
         .bind(ids.into_iter().map(RoomId::as_uuid).collect::<Vec<_>>())
         .execute(&pool)
         .await?;
-    sqlx::query("DELETE FROM projects WHERE id = $1")
-        .bind(project.as_uuid())
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires VEON_TEST_DATABASE_URL"]
+async fn legacy_chat_keeps_its_history_and_membership_without_cross_room_context() -> Result<()> {
+    let pool = connect_and_migrate(&std::env::var("VEON_TEST_DATABASE_URL")?).await?;
+    let repo: Arc<dyn RoomRepository> = Arc::new(PgRoomRepository::new(pool.clone()));
+    let server = ManagedServer::start(repo.clone(), Some(pool.clone())).await?;
+    let chat: RoomSnapshotPayload = server
+        .post_json(ROOMS, OWNER, &json!({"title":"Existing"}))
+        .await?;
+    let room = chat.room.id;
+    let mut ws = connect_ws(&server.ws_url(), OWNER, DeviceId::new(), room).await?;
+    send_ws(
+        &mut ws,
+        WsEvent::MessageSend(MessageSendPayload {
+            room_id: room,
+            content: "Keep this".into(),
+            mentions: vec![],
+            attachments: vec![],
+            reply_to_seq: None,
+        }),
+    )
+    .await?;
+    wait_for_event(&mut ws, |event| match event {
+        WsEvent::MessageCreated(m) if m.content == "Keep this" => Some(()),
+        _ => None,
+    })
+    .await?;
+    drop(ws);
+    drop(server);
+    let project = uuid::Uuid::now_v7();
+    let item = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO projects(id,name,created_by) VALUES ($1,'Legacy',$2)")
+        .bind(project)
+        .bind(chat.room.created_by.as_uuid())
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO work_items(id,project_id,title,target_outcome,task_room_id)
+        VALUES ($1,$2,'Legacy','Retired',$3)",
+    )
+    .bind(item)
+    .bind(project)
+    .bind(room.as_uuid())
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE rooms SET project_id=$1, work_item_id=$2, mode='work_item' WHERE id=$3")
+        .bind(project)
+        .bind(item)
+        .bind(room.as_uuid())
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO checkpoints(id,room_id,round_id,kind,title,summary,resets_context,upstream_review_for)
+        VALUES ($1,$2,0,'blocked','Legacy','Retired',false,$3)")
+        .bind(uuid::Uuid::now_v7()).bind(room.as_uuid()).bind(uuid::Uuid::now_v7()).execute(&pool).await?;
+    let restarted = ManagedServer::start(repo, Some(pool.clone())).await?;
+    let restored = restarted.get_snapshot(room, OWNER).await?;
+    assert_eq!(restored.room.mode, RoomMode::Standalone);
+    assert!(restored.messages.iter().any(|m| m.content == "Keep this"));
+    assert_eq!(restored.checkpoints.len(), 0);
+    let url = restarted.http_url(&format!("{ROOMS}/{room}"));
+    let denied = restarted.client.get(url).bearer_auth(PEER).send().await?;
+    assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
+    let _: Value = restarted
+        .post_json(&format!("{ROOMS}/{room}/archive"), OWNER, &json!({}))
+        .await?;
+    let unchanged: bool = sqlx::query_scalar(
+        "SELECT project_id=$1 AND work_item_id=$2 AND mode='work_item' FROM rooms WHERE id=$3",
+    )
+    .bind(project)
+    .bind(item)
+    .bind(room.as_uuid())
+    .fetch_one(&pool)
+    .await?;
+    assert!(unchanged);
+    sqlx::query("DELETE FROM rooms WHERE id=$1")
+        .bind(room.as_uuid())
+        .execute(&pool)
+        .await?;
+    sqlx::query("DELETE FROM projects WHERE id=$1")
+        .bind(project)
         .execute(&pool)
         .await?;
     Ok(())

@@ -8,10 +8,10 @@ test('room entry distinguishes invalid invites, archived groups, and uncertain w
   assert.match(roomEntryError('join','orchestrator error: room is archived'), /已归档/);
   assert.match(roomEntryError('create',new TypeError('Failed to fetch')), /避免重复创建/);
   assert.match(roomEntryError('join','request failed: network'), /连接失败/);
-  assert.equal(roomEntryError('create','项目已归档'), '项目已归档');
+  assert.equal(roomEntryError('create','群聊已归档'), '群聊已归档');
 });
 
-const request = { title: '复盘', project_id: 'p', default_turn_limit: 5, mode: 'standalone' };
+const request = { title: '复盘', default_turn_limit: 5, mode: 'standalone' };
 const snapshot = { room: { id: 'r', title: request.title } };
 
 test('independent discussions may have identical names and different creation IDs', async () => {

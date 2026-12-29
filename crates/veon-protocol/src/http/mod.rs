@@ -1,11 +1,9 @@
 mod calls;
-mod projects;
 mod replies;
 mod search;
 mod workflow;
 
 pub use calls::*;
-pub use projects::*;
 pub use replies::*;
 pub use search::*;
 pub use workflow::*;
@@ -18,10 +16,7 @@ use crate::domain::{
     AdapterCapabilityMode, AdapterKind, DEFAULT_TURN_LIMIT, ParticipantStatus, RoomMode,
     RoomSummary, SessionAttachMode,
 };
-use crate::ids::{
-    DeviceId, ParticipantId, ProjectId, RoomCreationId, RoomId, RoomInvitationId, UserId,
-    WorkItemId,
-};
+use crate::ids::{DeviceId, ParticipantId, RoomCreationId, RoomId, RoomInvitationId, UserId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -40,27 +35,18 @@ pub struct PublishSummaryRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct CreateRoomRequest {
     pub title: String,
-    // Stable across retries of one discussion. Task rooms are keyed by work item.
+    // Stable across retries of one discussion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub creation_id: Option<RoomCreationId>,
-    #[serde(default = "default_room_mode")]
+    #[serde(default)]
     pub mode: RoomMode,
     #[serde(default = "default_turn_limit")]
     pub default_turn_limit: u8,
-    #[serde(default)]
-    #[ts(optional)]
-    pub project_id: Option<ProjectId>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub work_item_id: Option<WorkItemId>,
-}
-
-const fn default_room_mode() -> RoomMode {
-    RoomMode::Standalone
 }
 
 const fn default_turn_limit() -> u8 {

@@ -2,7 +2,6 @@
 import type { Checkpoint } from "./Checkpoint";
 import type { ContextPacket } from "./ContextPacket";
 import type { DecisionRecord } from "./DecisionRecord";
-import type { EvidenceRecord } from "./EvidenceRecord";
 import type { ParticipantId } from "./ParticipantId";
 import type { RoomId } from "./RoomId";
 import type { RoomMessage } from "./RoomMessage";
@@ -36,6 +35,6 @@ trigger_seq: number | null,
  */
 read_only: boolean, 
 /**
- * Five-segment context assembly for the turn.
+ * Effective decisions from this room.
  */
-baseline_decisions: Array<DecisionRecord>, upstream_evidences: Array<EvidenceRecord>, round_summary: string | null, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, quoted_messages: Array<RoomMessage>, participant_names: Array<TurnParticipantLabel>, context_cursor: RoundContextCursor | null, pair_check: boolean, state_version?: number, };
+baseline_decisions: Array<DecisionRecord>, round_summary: string | null, pinned_checkpoints: Array<Checkpoint>, code_contexts: Array<ContextPacket>, discussion_messages: Array<RoomMessage>, quoted_messages: Array<RoomMessage>, participant_names: Array<TurnParticipantLabel>, context_cursor: RoundContextCursor | null, pair_check: boolean, state_version?: number, };

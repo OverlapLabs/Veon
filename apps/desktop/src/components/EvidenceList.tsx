@@ -1,16 +1,14 @@
-import type { AgentActionItem, EvidenceRecord, ParticipantSummary, ProjectMember } from '../types/protocol';
+import type { AgentActionItem, EvidenceRecord, ParticipantSummary } from '../types/protocol';
 import { evidenceDetails } from '../utils/evidenceDetails';
-import { isVerifiedEvidence } from '../utils/workItemProgress';
 import { verification } from './DecisionProgress';
 
 interface EvidenceListProps {
   records: readonly EvidenceRecord[];
-  people: readonly ParticipantSummary[] | readonly ProjectMember[];
+  people: readonly ParticipantSummary[];
   assignments?: readonly AgentActionItem[];
-  workItem?: boolean;
 }
 
-export function EvidenceList({ records, people, assignments, workItem }: EvidenceListProps) {
+export function EvidenceList({ records, people, assignments }: EvidenceListProps) {
   const assignmentTitleById = new Map(
     (assignments ?? [])
       .filter((act): act is AgentActionItem & { id: string } => Boolean(act.id))
@@ -22,14 +20,13 @@ export function EvidenceList({ records, people, assignments, workItem }: Evidenc
       {entries.map((ev) => {
         const { label, reference } = evidenceDetails(ev, people);
         const assignmentLabel = ev.assignment_id ? assignmentTitleById.get(ev.assignment_id) : undefined;
-        const state = workItem && !isVerifiedEvidence(ev) && ev.verification_status !== 'failed'
-          ? 'pending' : ev.verification_status;
+        const state = ev.verification_status;
         const date = new Date(ev.created_at);
         return (
           <li key={ev.id}>
             <div className="evidence-meta">
               <span className={`verification-result ${state}`}>
-                {workItem ? (state === 'verified' ? '有效' : state === 'failed' ? '未通过' : '待复核') : verification[state]}
+                {verification[state]}
               </span>
               <span>{label}</span>
               {assignmentLabel && (

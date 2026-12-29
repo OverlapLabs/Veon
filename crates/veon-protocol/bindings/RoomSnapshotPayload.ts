@@ -3,7 +3,6 @@ import type { ActiveTurnSnapshot } from "./ActiveTurnSnapshot";
 import type { Checkpoint } from "./Checkpoint";
 import type { ContextPacket } from "./ContextPacket";
 import type { DecisionRecord } from "./DecisionRecord";
-import type { EvidenceRecord } from "./EvidenceRecord";
 import type { ParticipantSummary } from "./ParticipantSummary";
 import type { QueuedAgentTurn } from "./QueuedAgentTurn";
 import type { RoomMessage } from "./RoomMessage";
@@ -11,12 +10,4 @@ import type { RoomReplyInbox } from "./RoomReplyInbox";
 import type { RoomSummary } from "./RoomSummary";
 import type { TurnRun } from "./TurnRun";
 
-export type RoomSnapshotPayload = { room: RoomSummary, participants: Array<ParticipantSummary>, contexts: Array<ContextPacket>, messages: Array<RoomMessage>, has_more_messages: boolean, earliest_seq?: number | null, latest_seq?: number | null, active_turn: TurnRun | null, active_turns: Array<ActiveTurnSnapshot>, queued_turns: Array<QueuedAgentTurn>, decisions: Array<DecisionRecord>, checkpoints: Array<Checkpoint>, 
-/**
- * Effective decisions inherited from upstream work items / linked decisions.
- */
-inherited_decisions: Array<DecisionRecord>, 
-/**
- * Verification evidences / artifacts inherited from prerequisite work items.
- */
-upstream_evidences: Array<EvidenceRecord>, state_version?: number, reply_inbox?: RoomReplyInbox, };
+export type RoomSnapshotPayload = { room: RoomSummary, participants: Array<ParticipantSummary>, contexts: Array<ContextPacket>, messages: Array<RoomMessage>, has_more_messages: boolean, earliest_seq?: number | null, latest_seq?: number | null, active_turn: TurnRun | null, active_turns: Array<ActiveTurnSnapshot>, queued_turns: Array<QueuedAgentTurn>, decisions: Array<DecisionRecord>, checkpoints: Array<Checkpoint>, state_version?: number, reply_inbox?: RoomReplyInbox, };

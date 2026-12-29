@@ -34,7 +34,9 @@ test('a discussion can end privately without a decision, checkpoint or project',
   await summary.waitFor({ state: 'hidden' });
 
   const state = await snapshot();
-  assert.equal(state.room.project_id, null);
+  assert.equal('project_id' in state.room, false);
+  assert.equal('inherited_decisions' in state, false);
+  assert.equal('upstream_evidences' in state, false);
   assert.equal(state.decisions.length, 0);
   assert.equal(state.checkpoints.length, 0);
   assert.doesNotMatch(JSON.stringify(state.messages), /未定案的个人想法|仅在这里分析/);
@@ -432,7 +434,7 @@ test('personal work can stay in the room without a roadmap item or an agent invi
   const task = decisions[0].agent_actions[0];
   assert.equal(task.owner_user_id, room.created_by);
   assert.equal(task.participant_id, null);
-  assert.equal(task.track_in_roadmap, false);
+  assert.equal('track_in_roadmap' in task, false);
   assert.deepEqual(decisions[0].acks, []);
   await button(page.locator('.assignment-summary'), '更新分工').click();
   await page.getByLabel('分享进展说明').fill('已核对第一页');

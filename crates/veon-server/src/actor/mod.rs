@@ -18,7 +18,6 @@ mod runtime;
 mod snapshot;
 mod turn_context;
 mod turns;
-mod upstream;
 mod verification;
 
 pub use command::RoomCommand;
@@ -444,7 +443,6 @@ mod tests {
             target_modules: vec![format!("{}/feed", agent.display_name)],
             expected_output: "Cursor pagination".into(),
             boundary: None,
-            track_in_roadmap: None,
         }
     }
 
@@ -1235,7 +1233,8 @@ mod tests {
             .await?;
         let query = SnapshotQuery {
             inbox_for: Some(zhou.id),
-            ..SnapshotQuery::metadata_only()
+            limit: Some(0),
+            ..SnapshotQuery::default()
         };
         let snapshot = room.snapshot_query(query).await?;
         assert_eq!(snapshot.messages.len(), 0);
@@ -1266,7 +1265,7 @@ mod tests {
         let handle = registry
             .create_room(
                 "Unarchive Roundtrip".to_owned(),
-                RoomMode::WorkItem,
+                RoomMode::Standalone,
                 DEFAULT_TURN_LIMIT,
                 lin,
             )

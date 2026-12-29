@@ -11,9 +11,9 @@ use veon_protocol::{
 
 use crate::error::ServerError;
 use crate::http::{AppState, authenticate_headers};
-use crate::http_projects::save_updated_snapshot;
 use crate::http_rooms::{require_human_member, require_room, validate_agent_owner};
-use crate::work_item_verification::HUMAN_SIGNOFF;
+
+const HUMAN_SIGNOFF: &str = "human_signoff";
 
 pub(crate) async fn upsert_decision_draft(
     State(state): State<Arc<AppState>>,
@@ -74,9 +74,6 @@ pub(crate) async fn confirm_decision(
     let confirmed = handle
         .confirm_decision(user.user_id, decision_id, req)
         .await?;
-    if let Some(id) = meta.room.project_id {
-        crate::project_refresh::decision(&state, id, &confirmed).await;
-    }
     Ok(Json(confirmed))
 }
 
@@ -121,66 +118,9 @@ pub(crate) async fn verify_decision(
             ev.reference = user.signoff_reference();
         }
     }
-    let submitted = req.evidences.len();
     let verified = handle
         .verify_decision(user.user_id, decision_id, req)
         .await?;
-
-    // A room may assess new terms before its project owner adopts them. Do not
-    // change the work item's contract or evidence until the patch is reviewed.
-    if let (Some(project_id), Some(work_item_id)) = (meta.room.project_id, meta.room.work_item_id)
-        && let Some(mut project) = state
-            .rooms
-            .repository()
-            .load_project_snapshot(project_id)
-            .await?
-        && crate::project_access::can_contribute(&project.project, user.user_id)
-        && let Some(item) = project
-            .work_items
-            .iter_mut()
-            .find(|w| w.id == work_item_id && w.task_room_id == Some(room_id))
-        && item.status != veon_protocol::WorkItemStatus::Cancelled
-        && (verified.supersedes_decision_id.is_none()
-            || item.linked_decision_ids.contains(&verified.id))
-    {
-        // Earlier assessments may predate the current work item's scope or room link.
-        let mut matches_scope = false;
-        let mut needs_review = false;
-        for ev in verified.evidences.iter().rev().take(submitted).rev() {
-            // A scoped assessment may only be copied to the corresponding assignment.
-            if ev.assignment_id.is_some() && item.source_assignment_id != ev.assignment_id {
-                continue;
-            }
-            matches_scope = true;
-            needs_review |= ev.verification_status != veon_protocol::VerificationStatus::Verified;
-            if !item.verification_evidences.iter().any(|e| e.id == ev.id) {
-                item.verification_evidences
-                    .push(crate::project_contracts::verification_receipt(ev));
-            }
-        }
-        if !matches_scope {
-            return Ok(Json(verified));
-        }
-        if needs_review {
-            crate::work_item_verification::require_review(item);
-        }
-        if !item.linked_decision_ids.contains(&verified.id) {
-            item.linked_decision_ids.push(verified.id);
-        }
-        // Room assessments stand on their own. Keep a receipt pending on the
-        // project if its prerequisites did not permit accepting it yet.
-        let cascade = crate::work_item_prerequisites::Prerequisites::new(&project.work_items)
-            .invalidate(&mut project.work_items);
-        save_updated_snapshot(&state, &mut project).await?;
-        if cascade {
-            crate::project_refresh::graph(&state, &project).await;
-            return Ok(Json(verified));
-        }
-    }
-    if let Some(id) = meta.room.project_id {
-        crate::project_refresh::decision(&state, id, &verified).await;
-    }
-
     Ok(Json(verified))
 }
 

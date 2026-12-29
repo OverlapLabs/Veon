@@ -134,7 +134,7 @@ export function PrivateReplyEditor(props: Props) {
       ) : (
         <div className="private-reply-choice">
           <CallSessionPicker sessions={sessions} suggested={suggested} value={choice} onChange={setChoice}
-            label="核对所用本机会话" empty="选择 Agent、项目和会话" />
+            label="核对所用本机会话" empty="选择 Agent、本地工作区和会话" />
           <button type="button" className="btn btn-secondary" disabled={!selected || busy}
             onClick={() => void run()}>只读核对一次</button>
         </div>

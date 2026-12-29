@@ -77,12 +77,12 @@ test('only a new seal cancels unanchored work and history cannot restore a previ
 
 test('a snapshot from an older round cannot revive deferred work or stop current activity', () => {
   const live = { ...paused, checkpoints, active_turns: [{ id: 'new' }], room: { ...paused.room, state: 'agent_speaking' } };
-  const delayed = { ...paused, queued_turns: [{ state: 'deferred', trigger_seq: null }], active_turns: [], inherited_decisions: [] };
+  const delayed = { ...paused, queued_turns: [{ state: 'deferred', trigger_seq: null }], active_turns: [], messages: [] };
   const next = preserveRoundActivity(live, delayed);
   assert.deepEqual(next.queued_turns, []);
   assert.equal(next.active_turns, live.active_turns);
   assert.equal(next.room.state, 'agent_speaking');
-  assert.equal(next.inherited_decisions, delayed.inherited_decisions);
+  assert.equal(next.messages, delayed.messages);
   assert.equal(preserveRoundActivity(delayed, live), live);
 });
 

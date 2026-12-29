@@ -3,11 +3,11 @@ use tokio::sync::oneshot;
 use veon_protocol::{
     AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
     CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
-    MessageAttachment, MessageId, MessageKind, ParticipantId, ParticipantSummary, ProjectId,
-    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnActivityEntry, TurnContextPacketRef,
-    TurnContextSummary, TurnDecisionRef, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload,
-    TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId,
-    VerifyDecisionRequest, WorkItemId,
+    MessageAttachment, MessageId, MessageKind, ParticipantId, ParticipantSummary, RoomMessage,
+    RoomSnapshotPayload, RoomSummary, TurnActivityEntry, TurnContextPacketRef, TurnContextSummary,
+    TurnDecisionRef, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId,
+    TurnStatusPayload, UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId,
+    VerifyDecisionRequest,
 };
 
 use crate::error::ServerError;
@@ -29,13 +29,6 @@ pub struct SnapshotQuery {
 }
 
 impl SnapshotQuery {
-    pub(crate) fn metadata_only() -> Self {
-        Self {
-            limit: Some(0),
-            ..Self::default()
-        }
-    }
-
     pub(crate) fn select_messages(self, all: &[RoomMessage]) -> Vec<RoomMessage> {
         if self.limit == Some(0) {
             return Vec::new();
@@ -118,14 +111,6 @@ pub enum RoomCommand {
     },
     UnarchiveRoom {
         reply: Reply<RoomSummary>,
-    },
-    LinkProject {
-        project_id: Option<ProjectId>,
-        work_item_id: Option<WorkItemId>,
-        reply: Reply<RoomSummary>,
-    },
-    RefreshUpstream {
-        reply: Reply<()>,
     },
     PublishSummary {
         author: UserId,

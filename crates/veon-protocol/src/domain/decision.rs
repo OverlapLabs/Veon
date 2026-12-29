@@ -85,15 +85,6 @@ pub struct AgentActionItem {
     pub expected_output: String,
     #[serde(default)]
     pub boundary: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub track_in_roadmap: Option<bool>,
-}
-
-impl AgentActionItem {
-    pub fn is_tracked_in_roadmap(&self) -> bool {
-        self.track_in_roadmap.unwrap_or(true)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

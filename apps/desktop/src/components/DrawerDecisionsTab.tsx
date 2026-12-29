@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronRight,
   FilePenLine,
-  FolderGit2,
   GitBranchPlus,
   Plus,
   RefreshCw,
@@ -23,12 +22,10 @@ import { CopyConclusion } from './CopyConclusion';
 import { HandoffReceipts } from './HandoffReceipts';
 import type { ExecutionFeedbackSeed } from './ExecutionFeedbackDialog';
 import { handoffSignoffs, personalHandoffs } from '../utils/handoffSignoffs';
-import { WORK_ITEM_STATUS_LABEL } from '../utils/workItemStatus';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   DecisionRecord,
   RoomSnapshotPayload,
-  WorkItem,
 } from '../types/protocol';
 import { assignmentState, canReview, type DecisionFocus } from '../utils/assignmentState';
 import { DecisionProgress, handoffReceipt } from './DecisionProgress';
@@ -41,13 +38,11 @@ interface DrawerDecisionsTabProps {
   onFocusDecision: (id: string) => void;
   currentUserId: string;
   deviceId: string;
-  projectWorkItems?: WorkItem[];
   onTakeDecision: (decision: DecisionRecord, assignedId?: string) => void;
   onOpenFeedback?: (seed: ExecutionFeedbackSeed) => void;
   onOpenDraftModal: (decision?: DecisionRecord) => void;
   onDecisionSaved: (decision: DecisionRecord) => void;
   onRefresh: (snapshot: RoomSnapshotPayload) => void;
-  onGenerateRoadmapPatch?: (decision: DecisionRecord) => void;
   onToast: (kind: 'error' | 'success' | 'info', message: string) => void;
 }
 
@@ -57,13 +52,11 @@ export function DrawerDecisionsTab({
   onFocusDecision,
   currentUserId,
   deviceId,
-  projectWorkItems,
   onTakeDecision,
   onOpenFeedback,
   onOpenDraftModal,
   onDecisionSaved,
   onRefresh,
-  onGenerateRoadmapPatch,
   onToast,
 }: DrawerDecisionsTabProps) {
   const { room, participants, decisions } = snapshot;
@@ -205,7 +198,7 @@ export function DrawerDecisionsTab({
           const verifying = reviewId === d.id;
           const personal = verifying ? [] : mine;
           const allInSummary = personal.length === 1 && personal[0].actions.length === d.agent_actions.length
-            && !projectWorkItems?.length && !d.evidences.some((e) => e.assignment_id);
+            && !d.evidences.some((e) => e.assignment_id);
           const signatures = draftSignatures(snapshot, d, currentUserId);
           const { assigned } = signoffs;
           const assigneeName = (pid: string | null, owner: string | null) => {
@@ -343,23 +336,12 @@ export function DrawerDecisionsTab({
                           ? d.acks.find((a) => a.participant_id === act.participant_id)
                           : undefined;
                         const ackInfo = ack ? handoffReceipt(ack) : null;
-                        const linkedWorkItem = act.id
-                          ? projectWorkItems?.find(
-                              (w) =>
-                                w.status !== 'cancelled' &&
-                                w.source_assignment_id === act.id &&
-                                w.linked_decision_ids.includes(d.id),
-                            )
-                          : undefined;
                         const state = assignmentState(d, act, snapshot.checkpoints);
-                        const tracking = linkedWorkItem
-                          ? '工单 · ' + linkedWorkItem.title + ' · ' + WORK_ITEM_STATUS_LABEL[linkedWorkItem.status]
-                          : act.track_in_roadmap === false ? '不建工单' : room.project_id ? '未建工单' : null;
                         return (
                           <li key={act.id ?? idx}>
                             <b>{assigneeName(act.participant_id, act.owner_user_id)} · {act.title || act.expected_output}</b>
                             <div className="handoff-owner">
-                              {[isEffective && state.label, ackInfo?.label, tracking].filter(Boolean).join(' · ')}
+                              {[isEffective && state.label, ackInfo?.label].filter(Boolean).join(' · ')}
                             </div>
                             {state.blocker && <div className="handoff-attention">{state.blocker.title}</div>}
                             {act.target_modules.length > 0 && <div>{act.target_modules.join('、')}</div>}
@@ -422,7 +404,7 @@ export function DrawerDecisionsTab({
                       <span>{amendment ? '继续修订' : '修订'}</span>
                     </button>
                     {!waiting && !hasForm && (d.agent_actions.length > 0 || d.evidences.length > 0
-                      || d.verification_status !== 'unknown' || !!room.project_id) && <button
+                      || d.verification_status !== 'unknown') && <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={Boolean(busyKey)}
@@ -431,16 +413,6 @@ export function DrawerDecisionsTab({
                       <ShieldCheck size={12} />
                       <span>{!reviewer ? '报告问题' : d.verification_status === 'verified' ? '复验' : '验收'}</span>
                     </button>}
-                    {room.project_id && onGenerateRoadmapPatch && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => onGenerateRoadmapPatch(d)}
-                      >
-                        <FolderGit2 size={12} />
-                        <span>更新路线图</span>
-                      </button>
-                    )}
                   </div>
                 )}
               </div>

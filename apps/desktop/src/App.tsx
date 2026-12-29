@@ -3,8 +3,6 @@ import { useTrustedContacts } from './store/useTrustedContacts';
 import { useDesktopReview } from './store/useDesktopReview';
 import { decisionAgentFor } from './utils/decisionAgent';
 import type { DecisionFocus, InspectDecision } from './utils/assignmentState';
-import { projectAccess } from './utils/projectAccess';
-import { groupedRoomTitle } from './utils/roomList';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CircleAlert, CircleCheck, Info, LoaderCircle, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { isTauriRuntime, veonClient } from './api/veonClient';
@@ -29,8 +27,6 @@ import { hasModKey, isEditableElement } from './utils/shortcuts';
 import { MessageFeed } from './components/MessageFeed';
 import { RoomHeader } from './components/RoomHeader';
 import { RoomListPane } from './components/RoomListPane';
-import { WorkItemEdits } from './components/WorkItemEdits';
-import { RoomRuleEdits } from './components/RoomRuleEdits';
 import type { TakeawaySeed } from './components/TakeawayDialog';
 import {
   computeRoomAttention,
@@ -63,14 +59,8 @@ const EditContextModal = lazy(() =>
 const InviteAgentModal = lazy(() =>
   import('./components/InviteAgentModal').then((m) => ({ default: m.InviteAgentModal })),
 );
-const ProjectsView = lazy(() =>
-  import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView })),
-);
 const RightDrawer = lazy(() =>
   import('./components/RightDrawer').then((m) => ({ default: m.RightDrawer })),
-);
-const RoadmapPatchModal = lazy(() =>
-  import('./components/RoadmapPatchModal').then((m) => ({ default: m.RoadmapPatchModal })),
 );
 const InviteWithQuestionDialog = lazy(() =>
   import('./components/InviteWithQuestionDialog').then((m) => ({ default: m.InviteWithQuestionDialog })),
@@ -91,7 +81,6 @@ import type {
   DrawerTab,
   NavSection,
   ParticipantSummary,
-  ProjectSnapshot,
   RoomMessage,
   RoomInvitation,
   StagedCallEventPayload,
@@ -99,15 +88,12 @@ import type {
 
 export function App() {
   const session = useWorkspaceConnection();
-  return <RoomRuleEdits key={session.scope}>
-    <WorkItemEdits><Workspace session={session} /></WorkItemEdits>
-  </RoomRuleEdits>;
+  return <Workspace key={session.scope} session={session} />;
 }
 
 function Workspace({ session }: { session: WorkspaceConnection }) {
   const store = useVeonStore(session);
   const [section, setSection] = useState<NavSection>('chats');
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   // The room feed is the primary work surface. Context stays closed until the user asks for it.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('members');
@@ -139,10 +125,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     loadDismissedAttentionKeys(),
   );
   const [draftModalSeed, setDraftModalSeed] = useState<DecisionDraftModalSeed | null>(null);
-  const [roomPatchReview, setRoomPatchReview] = useState<{
-    decision: DecisionRecord;
-    projectSnapshot: ProjectSnapshot;
-  } | null>(null);
   const [pendingMention, setPendingMention] = useState<{
     seq: number;
     participants: ParticipantSummary[];
@@ -155,13 +137,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     [store.unreadByRoom, section, preview, store.activeSnapshot?.room.id],
   );
 
-  const projectNameById = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const project of store.projects) {
-      map[project.id] = project.name;
-    }
-    return map;
-  }, [store.projects]);
 
   const activeParticipants = store.activeSnapshot?.participants;
   const localBindings = useMemo(() => localSessionBindings(
@@ -282,16 +257,10 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeSnapshot, offerDraft, pairMessage, checkMessage, callModal, draftModalSeed, roomModal, section, store.activeStreaming, suspended, takeaway]);
-  const displayTitle = activeSnapshot
-    ? groupedRoomTitle(activeSnapshot.room, projectNameById[activeSnapshot.room.project_id ?? '']) : '';
+  const displayTitle = activeSnapshot?.room.title ?? '';
   const decisionAgent = activeSnapshot && decisionAgentFor(
     activeSnapshot, currentUser?.user_id ?? '', isTauriRuntime() ? store.connection?.device_id ?? null : null,
   );
-  const managedProjects = currentUser ? store.projects.filter((p) => projectAccess(p, currentUser.user_id).manage) : [];
-  const manageRoadmap = managedProjects.some((p) => p.id === activeSnapshot?.room.project_id);
-  const activeProjectWorkItems = activeSnapshot?.room.project_id
-    ? store.projectSnapshots[activeSnapshot.room.project_id]?.work_items
-    : undefined;
 
   const activeAttentionItems = useMemo(
     () =>
@@ -479,26 +448,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setDraftModalSeed({ roomId: activeSnapshot.room.id, anchors: messages, autoSynthesize: true });
   };
 
-  const openRoadmapPatchFromRoom = async (decision: DecisionRecord) => {
-    if (!currentUser) return;
-    const projectId = activeSnapshot?.room.project_id;
-    if (!projectId) {
-      store.showToast('info', '当前群聊尚未关联项目，请先在顶部关联项目后再生成路线图补丁');
-      return;
-    }
-    try {
-      const res = await veonClient.getProject(projectId);
-      const fresh = store.upsertProjectSnapshot(res.snapshot);
-      if (!projectAccess(fresh.project, currentUser.user_id).manage) {
-        store.showToast('info', '当前项目为只读，或你没有管理路线图的权限');
-        return;
-      }
-      setRoomPatchReview({ decision, projectSnapshot: fresh });
-    } catch (err) {
-      store.showToast('error', `加载关联项目失败：${String(err)}`);
-    }
-  };
-
   const screen = !store.connection?.connected || !currentUser ? <ConnectScreen onConnect={store.connect} /> : (
     <div className={`workspace-shell${section === 'chats' ? '' : ' secondary-screen'}${isTauriRuntime() && navigator.platform.startsWith('Mac') ? ' mac-overlay' : ''}`}>
       <div className="window-drag-strip" data-tauri-drag-region />
@@ -554,7 +503,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             listState={store.roomListState}
             onReload={reloadRooms}
             snapshots={store.snapshots}
-            projectNameById={projectNameById}
             activeRoomId={preview ? null : store.activeRoomId}
             currentUserId={currentUser.user_id}
             unreadByRoom={store.unreadByRoom}
@@ -618,7 +566,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   displayTitle={displayTitle}
                   openState={store.roomOpenState}
                   onRetry={() => void store.openRoom(activeSnapshot.room.id)}
-                  projects={store.projects}
                   streaming={store.activeStreaming}
                   l0SummariesByParticipant={store.activeL0Summaries}
                   currentUserId={currentUser.user_id}
@@ -631,27 +578,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onOpenContextDrawer={() => {
                     setDrawerTab('context');
                     setDrawerOpen(true);
-                  }}
-                  onLinkProject={async (projectId, expected) => {
-                    try {
-                      await store.linkRoomToProject(projectId, activeSnapshot.room.id, expected);
-                      const name = projectNameById[projectId] ?? '项目';
-                      store.showToast('success', `「${activeSnapshot.room.title}」已关联到「${name}」`);
-                    } catch (err) {
-                      store.showToast('error', `关联项目失败：${err instanceof Error ? err.message : String(err)}`);
-                    }
-                  }}
-                  onUnlinkProject={async (projectId, expected) => {
-                    try {
-                      await store.unlinkRoomFromProject(projectId, activeSnapshot.room.id, expected);
-                      store.showToast('info', `已取消「${activeSnapshot.room.title}」的项目关联`);
-                    } catch (err) {
-                      store.showToast('error', `取消项目关联失败：${err instanceof Error ? err.message : String(err)}`);
-                    }
-                  }}
-                  onOpenProject={(projectId) => {
-                    setSelectedProjectId(projectId);
-                    setSection('projects');
                   }}
                   onInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
                   onInviteWithQuestion={() => setOfferDraft({ room: activeSnapshot.room })}
@@ -856,7 +782,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 onTakeDecision={handleTakeDecision}
                 onOpenFeedback={setExecutionFeedback}
                 deviceId={store.connection?.device_id ?? ''}
-                projectWorkItems={activeProjectWorkItems}
                 onOpenDraftModal={(decision?: DecisionRecord) => {
                   if (decision) {
                     setDraftModalSeed({ roomId: decision.room_id, existingDecision: decision });
@@ -869,7 +794,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 onCheckpointSaved={store.upsertCheckpointInRoom}
                 onRoomGovernanceUpdated={store.applyRoomSummaryUpdate}
                 onRefreshStaleness={() => void store.refreshRoomStaleness(activeSnapshot.room.id)}
-                onGenerateRoadmapPatch={manageRoadmap ? (dec) => void openRoadmapPatchFromRoom(dec) : undefined}
                 onToast={store.showToast}
               />
             </Suspense>
@@ -889,7 +813,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           }
         >
           <SettingsView
-            onOpenProjects={store.projects.length || !store.projectsLoaded ? () => setSection('projects') : undefined}
             connection={store.connection}
             localSessions={store.localSessions}
             cliStatuses={store.cliStatuses}
@@ -902,45 +825,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             onChangeAttachMode={store.setDefaultAttachMode}
             onDisconnect={() => void store.disconnect().catch(() =>
               store.showToast('error', '切换账号失败，请重试。'))}
-          />
-        </Suspense>
-      )}
-
-      {section === 'projects' && (
-        <Suspense
-          fallback={
-            <main className="chat-main">
-              <div className="empty-state" role="status">
-                <LoaderCircle size={20} className="spin" aria-hidden />
-                <span>正在加载项目…</span>
-              </div>
-            </main>
-          }
-        >
-          <ProjectsView
-            currentUserId={currentUser.user_id}
-            projects={store.projects}
-            projectsLoading={store.projectsLoading}
-            projectsLoaded={store.projectsLoaded}
-            projectSnapshots={store.projectSnapshots}
-            rooms={store.rooms}
-            roomSnapshots={store.snapshots}
-            selectedProjectId={selectedProjectId}
-            onSelectProjectId={setSelectedProjectId}
-            onRefreshProjects={store.refreshProjects}
-            onProjectCreated={store.upsertProject}
-            onProjectSnapshot={store.upsertProjectSnapshot}
-            onEvictProjectSnapshot={store.evictProjectSnapshot}
-            onRoomSnapshot={store.applyRoomSnapshot}
-            onRefreshRooms={store.refreshRooms}
-            onLinkProjectRoom={store.linkRoomToProject}
-            onUnlinkProjectRoom={store.unlinkRoomFromProject}
-            onToast={store.showToast}
-            onOpenRoom={(roomId, initial) => {
-              setSection('chats');
-              setPreview(null);
-              void store.openRoom(roomId, initial);
-            }}
           />
         </Suspense>
       )}
@@ -1027,26 +911,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           />
         )}
 
-        {roomPatchReview && activeSnapshot && (
-          <RoadmapPatchModal
-            decision={roomPatchReview.decision}
-            projectSnapshot={roomPatchReview.projectSnapshot}
-            roomId={activeSnapshot.room.id}
-            localAgentId={
-              activeSnapshot.participants.find(
-                (p) =>
-                  p.kind === 'agent' &&
-                  p.status !== 'detached' &&
-                  p.owner_user_id === currentUser.user_id,
-              )?.id ?? null
-            }
-            onApplied={(nextSnap) => {
-              store.upsertProjectSnapshot(nextSnap);
-            }}
-            onToast={store.showToast}
-            onClose={() => setRoomPatchReview(null)}
-          />
-        )}
       </Suspense>
 
       {store.toast && (

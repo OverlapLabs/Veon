@@ -1,6 +1,4 @@
 import type {
-  Project,
-  ProjectSnapshot,
   RoomSnapshotPayload,
   RoomSummary,
 } from '../types/protocol';
@@ -10,7 +8,6 @@ const DB_NAME = 'veon-workspace-cache';
 const DB_VERSION = 1;
 const STORE_NAME = 'workspaces';
 export const MAX_CACHED_ROOMS = 20;
-export const MAX_CACHED_PROJECTS = 20;
 
 export interface CachedRoomEntry {
   snapshot: RoomSnapshotPayload;
@@ -18,18 +15,18 @@ export interface CachedRoomEntry {
   cachedAt: number;
 }
 
-export interface CachedProjectEntry {
-  snapshot: ProjectSnapshot;
-  cachedAt: number;
-}
-
 export interface WorkspaceCacheRecord {
   version: 1;
   updatedAt: number;
   rooms: RoomSummary[];
-  projects: Project[];
   roomSnapshots: Record<string, CachedRoomEntry>;
-  projectSnapshots: Record<string, CachedProjectEntry>;
+}
+
+// The same cache can have been written by a previous release. Only restore
+// current room fields on either side of the IndexedDB boundary.
+function cachedRoom(room: RoomSummary): RoomSummary {
+  const { id, title, state, default_turn_limit, created_by, dri_user_id, governance_policy, created_at, updated_at } = room;
+  return { id, title, mode: 'standalone', state, default_turn_limit, created_by, dri_user_id, governance_policy, created_at, updated_at };
 }
 
 export function sanitizeRoomSnapshotForCache(
@@ -59,7 +56,14 @@ export function sanitizeRoomSnapshotForCache(
       : Boolean(snapshot.has_more_messages || truncated);
 
   return {
-    ...snapshot,
+    room: cachedRoom(snapshot.room),
+    participants: snapshot.participants,
+    contexts: snapshot.contexts,
+    decisions: snapshot.decisions.filter((d) => d.room_id === snapshot.room.id),
+    checkpoints: snapshot.checkpoints.filter((cp) => cp.room_id === snapshot.room.id &&
+      !('upstream_review_for' in cp && cp.upstream_review_for)),
+    state_version: snapshot.state_version,
+    reply_inbox: snapshot.reply_inbox,
     messages,
     has_more_messages: hasMore,
     earliest_seq: earliest,
@@ -71,31 +75,24 @@ export function sanitizeRoomSnapshotForCache(
   };
 }
 
-function pruneMapByTimestamp<T extends { cachedAt: number }>(
-  entries: Record<string, T>,
-  maxEntries: number,
-  allowedIds?: Set<string>,
-): Record<string, T> {
-  const filtered = Object.entries(entries).filter(([id]) => !allowedIds || allowedIds.has(id));
-  if (filtered.length <= maxEntries) {
-    return Object.fromEntries(filtered);
-  }
-  filtered.sort((a, b) => b[1].cachedAt - a[1].cachedAt);
-  return Object.fromEntries(filtered.slice(0, maxEntries));
-}
-
 export function pruneWorkspaceCache(
   record: WorkspaceCacheRecord,
   maxRooms = MAX_CACHED_ROOMS,
-  maxProjects = MAX_CACHED_PROJECTS,
 ): WorkspaceCacheRecord {
   const allowedRoomIds = record.rooms.length > 0 ? new Set(record.rooms.map((r) => r.id)) : undefined;
-  const allowedProjectIds =
-    record.projects.length > 0 ? new Set(record.projects.map((p) => p.id)) : undefined;
+  const entries = Object.entries(record.roomSnapshots)
+    .filter(([id, entry]) => entry?.snapshot?.room?.id === id && (!allowedRoomIds || allowedRoomIds.has(id)))
+    .sort((a, b) => b[1].cachedAt - a[1].cachedAt)
+    .slice(0, maxRooms);
+  const roomSnapshots: Record<string, CachedRoomEntry> = {};
+  for (const [id, { snapshot, historyLoaded, cachedAt }] of entries) {
+    roomSnapshots[id] = { snapshot: sanitizeRoomSnapshotForCache(snapshot), historyLoaded, cachedAt };
+  }
   return {
-    ...record,
-    roomSnapshots: pruneMapByTimestamp(record.roomSnapshots, maxRooms, allowedRoomIds),
-    projectSnapshots: pruneMapByTimestamp(record.projectSnapshots, maxProjects, allowedProjectIds),
+    version: record.version,
+    updatedAt: record.updatedAt,
+    rooms: record.rooms.map(cachedRoom),
+    roomSnapshots,
   };
 }
 
@@ -132,9 +129,10 @@ export async function loadWorkspaceCache(scope: string): Promise<WorkspaceCacheR
       const req = tx.objectStore(STORE_NAME).get(scope);
       req.onsuccess = () => {
         const value = req.result as WorkspaceCacheRecord | undefined;
-        if (value && value.version === 1 && Array.isArray(value.rooms) && Array.isArray(value.projects)) {
-          resolve(value);
-        } else {
+        try {
+          resolve(value?.version === 1 ? pruneWorkspaceCache(value) : null);
+        } catch {
+          // An incompatible cache must not block a fresh room list.
           resolve(null);
         }
       };

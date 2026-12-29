@@ -61,8 +61,6 @@ function baseSnapshot(overrides = {}) {
     queued_turns: [],
     decisions: [],
     checkpoints: [],
-    inherited_decisions: [],
-    upstream_evidences: [],
     ...overrides,
   };
 }

@@ -108,4 +108,4 @@ Veon 只将经选择的开场、附件、摘要和公开消息交给群。个人
 
 同一台机器的「直发原话」默认关闭。单独授权联系人后，仅侧栏的本人手写纯文字可以直接发往一个新群。普通 MCP 宿主无法证明文本由本人输入，所有拟发消息仍要在 Veon 确认。不要把主动接入常驻 Agent 的权限等同于一次性查证。
 
-使用 PostgreSQL 时先备份，再启动新版服务端。配置 `DATABASE_URL` 后服务端会自动执行仓库 [migrations](../migrations) 至 [0027](../migrations/0027_invitation_anchors.sql)。随后升级桌面端和守护进程。目录策略 `VEON_ALLOW_DIRECTORY_LOOKUP` 默认开启，关闭时禁用同服搜索和按问题直接建群。详见[接口和恢复规则](decision-driven-workflow.zh-CN.md#23-建群邀请与工单绑定)。
+使用 PostgreSQL 时先备份，再启动新版服务端。配置 `DATABASE_URL` 后服务端会自动执行仓库 [migrations](../migrations) 至 [0027](../migrations/0027_invitation_anchors.sql)。随后升级桌面端和守护进程。目录策略 `VEON_ALLOW_DIRECTORY_LOOKUP` 默认开启，关闭时禁用同服搜索和按问题直接建群。详见[接口和恢复规则](decision-driven-workflow.zh-CN.md#23-建群与邀请)。

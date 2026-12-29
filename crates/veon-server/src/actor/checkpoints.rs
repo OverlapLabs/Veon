@@ -207,7 +207,6 @@ impl RoomActor {
             resets_context: kind.resets_context(),
             ai_provenance,
             resolved_at: None,
-            upstream_review_for: None,
             assignment: None,
             created_at: Utc::now(),
         })
@@ -291,19 +290,10 @@ impl RoomActor {
     }
 
     pub(super) fn active_decision_baseline(&self) -> Vec<DecisionRecord> {
-        let mut baseline = Vec::new();
-        for decision in &self.inherited_decisions {
-            if decision.status.is_effective_baseline() {
-                baseline.push(decision.clone());
-            }
-        }
-        for decision in &self.decisions {
-            if decision.status.is_effective_baseline()
-                && !baseline.iter().any(|existing| existing.id == decision.id)
-            {
-                baseline.push(decision.clone());
-            }
-        }
-        baseline
+        self.decisions
+            .iter()
+            .filter(|d| d.status.is_effective_baseline())
+            .cloned()
+            .collect()
     }
 }

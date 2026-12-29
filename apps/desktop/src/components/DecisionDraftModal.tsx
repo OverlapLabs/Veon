@@ -275,9 +275,9 @@ export function DecisionDraftModal({
       setSelectedFiles(synth.referenced_files);
       setRejectedOptions(synth.rejected_options);
       // Standalone conclusions never turn AI suggestions into people's tasks by default.
-      const optional = !room.project_id && !decisionId && !baseId;
+      const optional = !decisionId && !baseId;
       const actions = optional ? [] : synth.agent_actions;
-      setSuggestedActions(optional ? synth.agent_actions.map((a) => ({ ...a, track_in_roadmap: false })) : []);
+      setSuggestedActions(optional ? synth.agent_actions : []);
       changeAssignments(actions);
       setOriginal((previous) => ({ ...previous, editKey: draftEditKey({ ...synth, agent_actions: actions }) }));
       setAiProvenance(synth.ai_provenance);
@@ -578,7 +578,7 @@ export function DecisionDraftModal({
             changeAssignments([...agentActions, ...suggestedActions]);
             setSuggestedActions([]);
           }}>填入 {suggestedActions.length} 项建议分工供核对</button>}
-          <DecisionAssignments projectLinked={!!room.project_id} currentUserId={currentUserId} actions={agentActions} participants={participants}
+          <DecisionAssignments currentUserId={currentUserId} actions={agentActions} participants={participants}
             inferred={inferredSet.has('agent_actions')}
             targets={canConfirm || (canEmergencyOverride && emergencyOpen) ? targets : []}
             invited={invited} reset={inviteReset} onChange={changeAssignments}
@@ -793,7 +793,6 @@ export function DecisionDraftModal({
                 <div>
                   确认后发到群里，结束本轮讨论。
                   {request.agent_actions.length > 0 && '负责人会收到分工提醒。'}
-                  {room.project_id && '项目成员可见标题、结论、否决理由和版本信息。'}
                 </div>
               )}
               {stale ? null : issue ? (

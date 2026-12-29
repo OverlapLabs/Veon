@@ -45,7 +45,7 @@ import {
   prepareImageAttachments,
 } from '../utils/imageAttachment';
 import {
-  extractProjectName,
+  extractWorkspaceName,
   isInternalVeonSession,
   sessionDisplayTitle,
   sessionKey,
@@ -279,7 +279,7 @@ export function Composer({
       if (isInternalVeonSession(session) || mountedSessionKeys.has(sessionKey(session))) continue;
       if (filterQuery &&
           !sessionDisplayTitle(session).toLowerCase().includes(filterQuery) &&
-          !extractProjectName(session.workspace_path).toLowerCase().includes(filterQuery) &&
+          !extractWorkspaceName(session.workspace_path).toLowerCase().includes(filterQuery) &&
           !adapterLabel(session.adapter_kind).toLowerCase().includes(filterQuery)) continue;
       matches.push(session);
       if (matches.length === 4) break;
@@ -968,7 +968,7 @@ export function Composer({
                         <span className="mention-opt-name" title={sessionDisplayTitle(session)}>{sessionDisplayTitle(session)}</span>
                         <span className="mention-opt-sub">
                           {adapterLabel(session.adapter_kind)} ›{' '}
-                          {extractProjectName(session.workspace_path)}
+                          {extractWorkspaceName(session.workspace_path)}
                         </span>
                       </span>
                       <span className="invite-pill-mini">+ 邀请</span>

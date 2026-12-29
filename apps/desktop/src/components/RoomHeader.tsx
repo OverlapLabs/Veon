@@ -1,31 +1,21 @@
-import { projectAccess } from '../utils/projectAccess';
 import type { RoomOpenState } from '../utils/roomEntry';
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import {
   AlertTriangle,
   Archive,
-  ArrowUpRight,
   Bot,
-  ChevronDown,
-  FolderKanban,
   LoaderCircle,
   MessageSquarePlus,
   MoreHorizontal,
   PanelRight,
   RotateCcw,
-  Unlink,
   UserPlus,
 } from 'lucide-react';
 import type {
   BackgroundL0SummaryState,
-  Project,
-  RoomLinkReview,
   RoomSnapshotPayload,
-  RoomUnlinkReview,
   StreamingTurnState,
 } from '../types/protocol';
-import { roomUnlinkReview } from '../utils/roomLinkReview';
-import { useRoomLinkReview } from './RoomLinkDialog';
 import { useDisclosure } from '../utils/useDisclosure';
 import { Avatar, GroupAvatar } from './Avatar';
 
@@ -34,7 +24,6 @@ interface RoomHeaderProps {
   displayTitle: string;
   openState: RoomOpenState;
   onRetry: () => void;
-  projects: Project[];
   streaming: StreamingTurnState | null;
   l0SummariesByParticipant: Record<string, BackgroundL0SummaryState>;
   currentUserId: string;
@@ -42,9 +31,6 @@ interface RoomHeaderProps {
   onToggleDrawer: () => void;
   onOpenMembersDrawer: () => void;
   onOpenContextDrawer: () => void;
-  onLinkProject: (projectId: string, expected: RoomLinkReview) => Promise<void>;
-  onUnlinkProject: (projectId: string, expected: RoomUnlinkReview) => Promise<void>;
-  onOpenProject: (projectId: string | null) => void;
   onInviteTeammate: () => void;
   onInviteWithQuestion: () => void;
   onOpenInviteAgent: () => void;
@@ -115,7 +101,6 @@ function RoomHeaderContent({
   displayTitle,
   openState,
   onRetry,
-  projects,
   streaming,
   l0SummariesByParticipant,
   currentUserId,
@@ -123,9 +108,6 @@ function RoomHeaderContent({
   onToggleDrawer,
   onOpenMembersDrawer,
   onOpenContextDrawer,
-  onLinkProject,
-  onUnlinkProject,
-  onOpenProject,
   onInviteTeammate,
   onInviteWithQuestion,
   onOpenInviteAgent,
@@ -143,35 +125,7 @@ function RoomHeaderContent({
   const isArchived = room.state === 'archived';
   const isCreator = room.created_by === currentUserId;
 
-  const projectMenu = useHeaderMenu();
-  const link = useRoomLinkReview(room.id, onRetry);
   const actions = useHeaderMenu();
-  const [linkingProject, setLinkingProject] = useState(false);
-
-  const linkedProject = room.project_id
-    ? projects.find((project) => project.id === room.project_id) ?? null
-    : null;
-
-  const canRelink = !!linkedProject && projectAccess(linkedProject, currentUserId).manage;
-  const choices = canRelink ? projects.filter((p) => p.id !== room.project_id && projectAccess(p, currentUserId).manage) : [];
-
-  const changeProject = async (projectId: string | null) => {
-    if (linkingProject) return;
-    projectMenu.close();
-    if (room.project_id === projectId) return;
-    const toProject = choices.find((project) => project.id === projectId);
-    if (projectId && !toProject) return;
-    const expected = await link.review({ room, fromProject: linkedProject?.name, toProject });
-    if (!expected) return;
-    setLinkingProject(true);
-    try {
-      if (projectId) await onLinkProject(projectId, expected);
-      else if (room.project_id) await onUnlinkProject(room.project_id, roomUnlinkReview(room));
-    } finally {
-      setLinkingProject(false);
-    }
-  };
-
   const visibleRoster = [...humans, ...activeAgents].slice(0, 4);
 
   return (
@@ -186,59 +140,6 @@ function RoomHeaderContent({
       <div className="room-header-identity" data-tauri-drag-region>
         <div className="room-header-title" data-tauri-drag-region>
           <h2 data-tauri-drag-region title={room.title}>{displayTitle}</h2>
-          {room.project_id && !linkedProject && (
-            <span className="room-project-trigger linked" role="note" aria-label="已关联项目，正式决策会共享"
-              title="已关联项目。项目成员可查看正式决策，聊天内容仍限群内。">
-              <FolderKanban size={12} /><span>已关联项目</span>
-            </span>
-          )}
-          {linkedProject && <div className="room-project-picker" {...projectMenu.root}>
-            <button
-              type="button"
-              className="room-project-trigger linked"
-              {...projectMenu.trigger}
-              disabled={linkingProject}
-              aria-label={`项目：${linkedProject.name}，正式结论会共享`}
-              title={`已关联「${linkedProject.name}」。项目成员可查看正式结论，聊天内容仍限群内。`}
-            >
-              <FolderKanban size={12} />
-              <span>{linkedProject.name}</span>
-              <ChevronDown size={11} />
-            </button>
-            {projectMenu.open && (
-              <div className="feishu-dropdown room-project-menu" id={projectMenu.id} role="menu" aria-label="关联项目">
-                <button type="button" className="feishu-dropdown-item" role="menuitem" tabIndex={-1}
-                  onClick={() => projectMenu.run(() => onOpenProject(linkedProject.id))}
-                  title={`前往项目「${linkedProject.name}」`}>
-                  <ArrowUpRight size={14} />
-                  <span className="dropdown-item-text">前往项目「{linkedProject.name}」</span>
-                </button>
-                {!!choices.length && <div className="dropdown-section-label">关联已有项目</div>}
-                {choices.map((project) => (
-                  <button key={project.id} type="button" className="feishu-dropdown-item"
-                    role="menuitem" tabIndex={-1} title={project.name}
-                    onClick={() => void changeProject(project.id)}>
-                    <FolderKanban size={14} />
-                    <span className="dropdown-item-text">{project.name}</span>
-                  </button>
-                ))}
-                {room.project_id && canRelink && (
-                  <>
-                    <div className="dropdown-divider" role="separator" />
-                    <button
-                      type="button"
-                      className="feishu-dropdown-item danger"
-                      role="menuitem" tabIndex={-1}
-                      onClick={() => void changeProject(null)}
-                    >
-                      <Unlink size={14} />
-                      <span>取消关联项目</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-          </div>}
         </div>
         <div className="room-header-sub" data-tauri-drag-region>
           <i className={`status-dot${!isArchived && (streaming || liveAgents.length) ? '' : ' offline'}`} />
@@ -371,7 +272,6 @@ function RoomHeaderContent({
           )}
         </div>
       </div>
-      {link.dialog}
     </header>
   );
 }

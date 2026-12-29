@@ -37,10 +37,10 @@ function makeMessage(seq, withImage = false) {
   };
 }
 
-function makeRoomSnapshot(seqs) {
+function makeRoomSnapshot(seqs, roomId = 'r1') {
   return {
     room: {
-      id: 'r1',
+      id: roomId,
       title: 'Room 1',
       mode: 'standalone',
       state: 'idle',
@@ -48,8 +48,6 @@ function makeRoomSnapshot(seqs) {
       created_by: 'u1',
       dri_user_id: 'u1',
       governance_policy: {},
-      project_id: null,
-      work_item_id: null,
       created_at: '2026-12-28T00:00:00Z',
       updated_at: '2026-12-28T00:00:00Z',
     },
@@ -64,8 +62,6 @@ function makeRoomSnapshot(seqs) {
     queued_turns: [{ participant_id: 'a1' }],
     decisions: [],
     checkpoints: [],
-    inherited_decisions: [],
-    upstream_evidences: [],
   };
 }
 
@@ -86,7 +82,7 @@ test('sanitizeRoomSnapshotForCache strips base64, caps tail messages, updates ha
   assert.deepEqual(sanitized.queued_turns, []);
 });
 
-test('pruneWorkspaceCache evicts unlisted rooms/projects and keeps only newest LRU entries', () => {
+test('pruneWorkspaceCache discards old project data and keeps the newest listed rooms', () => {
   const record = {
     version: 1,
     updatedAt: 500,
@@ -94,9 +90,9 @@ test('pruneWorkspaceCache evicts unlisted rooms/projects and keeps only newest L
     projects: [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }],
     roomSnapshots: {
       r1: { snapshot: makeRoomSnapshot([1]), historyLoaded: true, cachedAt: 10 },
-      r2: { snapshot: makeRoomSnapshot([1]), historyLoaded: true, cachedAt: 30 },
-      r3: { snapshot: makeRoomSnapshot([1]), historyLoaded: true, cachedAt: 20 },
-      revoked: { snapshot: makeRoomSnapshot([1]), historyLoaded: true, cachedAt: 999 },
+      r2: { snapshot: makeRoomSnapshot([1], 'r2'), historyLoaded: true, cachedAt: 30 },
+      r3: { snapshot: makeRoomSnapshot([1], 'r3'), historyLoaded: true, cachedAt: 20 },
+      revoked: { snapshot: makeRoomSnapshot([1], 'revoked'), historyLoaded: true, cachedAt: 999 },
     },
     projectSnapshots: {
       p1: { snapshot: { project: { id: 'p1' } }, cachedAt: 5 },
@@ -106,7 +102,29 @@ test('pruneWorkspaceCache evicts unlisted rooms/projects and keeps only newest L
     },
   };
 
-  const pruned = pruneWorkspaceCache(record, 2, 2);
+  const pruned = pruneWorkspaceCache(record, 2);
   assert.deepEqual(Object.keys(pruned.roomSnapshots).sort(), ['r2', 'r3']);
-  assert.deepEqual(Object.keys(pruned.projectSnapshots).sort(), ['p2', 'p3']);
+  assert.equal('projects' in pruned, false);
+  assert.equal('projectSnapshots' in pruned, false);
+});
+
+test('legacy room caches restore the original title and messages without imported decisions or reviews', () => {
+  const snapshot = makeRoomSnapshot([1]);
+  Object.assign(snapshot.room, { mode: 'work_item', project_id: 'old', work_item_id: 'task' });
+  snapshot.inherited_decisions = [{ id: 'external' }];
+  snapshot.upstream_evidences = [{ id: 'receipt' }];
+  snapshot.decisions = [{ id: 'd', room_id: 'r1' }, { id: 'other', room_id: 'r2' }];
+  snapshot.checkpoints = [{ id: 'pin', room_id: 'r1' }, { room_id: 'r1', upstream_review_for: 'external' }];
+  const record = pruneWorkspaceCache({
+    version: 1, updatedAt: 5, rooms: [snapshot.room],
+    roomSnapshots: { r1: { snapshot, historyLoaded: true, cachedAt: 5 } },
+  });
+  const restored = record.roomSnapshots.r1.snapshot;
+  assert.deepEqual(record.rooms, [makeRoomSnapshot([]).room]);
+  assert.deepEqual(restored.room, record.rooms[0]);
+  assert.equal(restored.messages[0].content, 'msg-1');
+  assert.deepEqual(restored.checkpoints, [{ id: 'pin', room_id: 'r1' }]);
+  assert.deepEqual(restored.decisions, [{ id: 'd', room_id: 'r1' }]);
+  assert.equal('inherited_decisions' in restored, false);
+  assert.equal('upstream_evidences' in restored, false);
 });

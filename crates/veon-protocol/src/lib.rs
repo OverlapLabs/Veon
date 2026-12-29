@@ -31,17 +31,17 @@ mod tests {
     }
 
     #[test]
-    fn room_mode_migrates_legacy_aliases_to_standalone_and_work_item()
-    -> Result<(), serde_json::Error> {
+    fn only_standalone_chats_can_be_created() -> Result<(), serde_json::Error> {
         let legacy_ephemeral: RoomMode = serde_json::from_str("\"ephemeral\"")?;
-        let legacy_persistent: RoomMode = serde_json::from_str("\"persistent\"")?;
         assert_eq!(legacy_ephemeral, RoomMode::Standalone);
-        assert_eq!(legacy_persistent, RoomMode::WorkItem);
         assert_eq!(
             serde_json::to_string(&RoomMode::Standalone)?,
             "\"standalone\""
         );
-        assert_eq!(serde_json::to_string(&RoomMode::WorkItem)?, "\"work_item\"");
+        for mode in ["persistent", "work_item"] {
+            let request = serde_json::json!({"title":"Legacy","mode":mode});
+            assert!(serde_json::from_value::<CreateRoomRequest>(request).is_err());
+        }
         Ok(())
     }
 

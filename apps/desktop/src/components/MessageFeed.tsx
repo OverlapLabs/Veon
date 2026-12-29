@@ -276,11 +276,6 @@ export function MessageFeed({
   const firstLoadedSeq = messages[0]?.seq ?? null;
   const hasOlderOnServer = Boolean(snapshot.has_more_messages);
   const isArchived = room.state === 'archived';
-  const upstreamSummary = [
-    snapshot.inherited_decisions.length && `${snapshot.inherited_decisions.length} 条上游契约`,
-    snapshot.upstream_evidences.length && `${snapshot.upstream_evidences.length} 条验收回执`,
-  ].filter(Boolean).join(' · ');
-
   const latestSealingCheckpoint = useMemo(() => latestBoundary(checkpoints), [checkpoints]);
   const activePinnedCheckpoints = useMemo(
     () => checkpoints.filter((cp) => activePin(cp, latestSealingCheckpoint?.round_id ?? 0)),
@@ -1683,11 +1678,6 @@ export function MessageFeed({
               <p>{isArchived ? '已归档，暂无消息' : participantNames.length === 1
                 ? '可以先写下问题，或邀请队友一起讨论。'
                 : '从一个问题、复现步骤或相关链接聊起。'}</p>
-              {upstreamSummary && (
-                <button type="button" className="btn btn-ghost btn-sm upstream-shortcut" onClick={onInspectContext}>
-                  {upstreamSummary}<ChevronRight size={13} />
-                </button>
-              )}
               {!isArchived && (
                 <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenInviteTeammate}>
                   <UserPlus size={15} />邀请队友

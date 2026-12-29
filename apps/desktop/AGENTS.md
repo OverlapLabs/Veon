@@ -11,13 +11,13 @@ This file adds UI and interaction rules for `apps/desktop`. The product-level so
 ├── 进行中 / 已归档
 ├── 当前房间
 │   ├── 标题栏与消息流
-│   ├── 成员（含决策 Agent 与治理）
+│   ├── 成员（含决策 Agent）
 │   ├── 上下文（L0 与检查点）
 │   └── 结论（含交接回执）
 └── 账号、主题与设置
 
 设置
-├── 连接与账号（可查看已有项目，已关联群也保留入口）
+├── 连接与账号
 ├── 本地 Agent
 └── 外观与行为
 ```
@@ -31,7 +31,7 @@ This file adds UI and interaction rules for `apps/desktop`. The product-level so
 - Keep the room feed in the center work surface. Context drawers stay closed by default and open from the room header.
 - Use progressive disclosure for long forms, L0 details, files, and advanced controls.
 - Use section headers and disclosure controls for growing lists.
-- Keep Agent, project, and session selection in the `Agent → Project → Session` tree.
+- Keep Agent, local workspace, and session selection in the `Agent → Local workspace → Session` tree.
 - Make the mention menu support human members, mounted Agents, and quick-invite local sessions.
 - When an Agent mentions a human, pause automatic handoff and surface a clear "提到你" state.
 - Render human, Agent, and streaming messages with the same safe Markdown renderer.

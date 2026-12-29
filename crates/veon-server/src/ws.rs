@@ -189,16 +189,12 @@ async fn dispatch_bridge_or_decision_event(
         }
         WsEvent::DecisionCreate(payload) => {
             let (room, _) = require_human_in_room(state, payload.room_id, ctx.user.user_id).await?;
-            let decision = room
-                .create_decision(
-                    ctx.user.user_id,
-                    payload.content,
-                    payload.source_message_ids,
-                )
-                .await?;
-            if let Some(id) = room.access_meta().await?.room.project_id {
-                crate::project_refresh::decision(state, id, &decision).await;
-            }
+            room.create_decision(
+                ctx.user.user_id,
+                payload.content,
+                payload.source_message_ids,
+            )
+            .await?;
         }
         WsEvent::DecisionAck(payload) => {
             require_owned_bridge_agent(state, payload.room_id, payload.participant_id, ctx)

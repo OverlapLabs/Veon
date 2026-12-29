@@ -34,7 +34,6 @@ fn same_agent_actions(
                 && a.target_modules == b.target_modules
                 && a.expected_output == b.expected_output
                 && a.boundary == b.boundary
-                && a.is_tracked_in_roadmap() == b.is_tracked_in_roadmap()
         })
 }
 

@@ -44,7 +44,6 @@ function needsAttention(ack: DecisionAck) {
   return ack.status === 'failed' || ack.status === 'rejected' || ('manual' in receipt && receipt.manual);
 }
 
-// The shared project ledger contains no room membership or private receipts.
 export function DecisionProgress({ decision, signoffs }: { decision: DecisionRecord; signoffs?: HandoffSignoffs }) {
   const { status, version, verification_status: result } = decision;
   const tasks = decision.agent_actions?.filter((task) => task.id) ?? [];

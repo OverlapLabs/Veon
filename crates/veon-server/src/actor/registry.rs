@@ -26,9 +26,6 @@ pub struct RoomRegistry {
     pub(crate) invitation_changes: tokio::sync::broadcast::Sender<UserId>,
     pub(crate) call_events: tokio::sync::broadcast::Sender<(UserId, CallStateChangedPayload)>,
     rooms: Arc<RwLock<HashMap<RoomId, RoomActorHandle>>>,
-    // Link changes may touch two rooms and two projects. Serialize these
-    // infrequent changes across handlers, leaving chat and project reads free.
-    pub(crate) link_changes: Arc<tokio::sync::Mutex<()>>,
     bridge_connections: Arc<Mutex<HashMap<DeviceId, usize>>>,
     online_users: Arc<Mutex<HashMap<UserId, usize>>>,
     repo: Arc<dyn RoomRepository>,
@@ -53,7 +50,6 @@ impl RoomRegistry {
             invitation_changes: tokio::sync::broadcast::channel(128).0,
             call_events: tokio::sync::broadcast::channel(128).0,
             rooms: Arc::new(RwLock::new(HashMap::new())),
-            link_changes: Arc::new(tokio::sync::Mutex::new(())),
             bridge_connections: Arc::new(Mutex::new(HashMap::new())),
             online_users: Arc::new(Mutex::new(HashMap::new())),
             repo,
@@ -96,8 +92,6 @@ impl RoomRegistry {
             created_by,
             dri_user_id: Some(created_by),
             governance_policy: veon_protocol::RoomGovernancePolicy::default(),
-            project_id: None,
-            work_item_id: None,
             created_at: now,
             updated_at: now,
         }
