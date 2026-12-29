@@ -465,7 +465,7 @@ code {
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border-subtle);
 }
-.mac-overlay .return-bar, .mac-overlay .room-list-header { padding-left: 86px; }
+.mac-overlay .return-bar { padding-left: 86px; }
 
 .room-account {
   display: flex;
@@ -509,10 +509,16 @@ code {
 .room-list-header {
   height: var(--header-h);
   flex: none;
-  padding: 2px 14px 0 20px;
+  padding: 2px 14px 0 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+/* Keep the full top strip draggable below the native macOS window controls. */
+.mac-overlay .room-list-header {
+  height: 76px;
+  padding-top: 26px;
 }
 
 .room-list-title-wrap {

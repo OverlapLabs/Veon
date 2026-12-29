@@ -2,6 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { button, workspace } from './workspace.mjs';
 
+test('the Veon mark aligns with search and clears native window controls', async t => {
+  const { login } = await workspace(t);
+  const page = await login('zhou');
+  for (const mac of [false, true]) {
+    await page.locator('.workspace-shell').evaluate((el, enabled) => el.classList.toggle('mac-overlay', enabled), mac);
+    for (const width of [960, 1280]) {
+      await page.setViewportSize({ width, height: 640 });
+      const mark = await page.locator('.room-list-title-wrap img').boundingBox();
+      const search = await page.locator('.room-list-search > :first-child').boundingBox();
+      const label = await page.locator('.room-list-heading').boundingBox();
+      const write = await button(page, '找人聊聊').boundingBox();
+      assert.equal(mark.x, search.x);
+      assert.ok(mark.x <= 20 && label.x + label.width < write.x);
+      assert.ok(!mac || (mark.y >= 28 && write.y >= 28));
+      assert.ok(write.y + write.height <= search.y);
+    }
+  }
+});
+
 test('recent teammates can receive, decline and accept a separate invitation without a transferable code', async (t) => {
   const { login, path, api } = await workspace(t);
   const lin = await login('lin');
