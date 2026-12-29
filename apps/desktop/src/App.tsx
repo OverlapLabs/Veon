@@ -5,6 +5,7 @@ import { groupedRoomTitle } from './utils/roomList';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CircleAlert, CircleCheck, Info, LoaderCircle, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { isTauriRuntime, veonClient } from './api/veonClient';
+import { PairCheckDialog, checkCandidates } from './components/PairCheckDialog';
 import { CheckMessageDialog } from './components/CheckMessageDialog';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
@@ -105,6 +106,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{ roomId: string; messageId: string } | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | 'new-topic' | null>(null);
+  const [pairMessage, setPairMessage] = useState<RoomMessage | null>(null);
   const [checkMessage, setCheckMessage] = useState<RoomMessage | null>(null);
   const [preview, setPreview] = useState<RoomInvitation | null>(null);
   const [callModal, setCallModal] = useState<{ staged: StagedCallEventPayload | null } | null>(null);
@@ -166,6 +168,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setExecutionFeedback(null);
     setSummary(null);
     setCheckMessage(null);
+    setPairMessage(null);
     setDecisionFocus(null);
     setRoomInvite(null);
     setHistoryTarget((old) => old?.roomId === store.activeRoomId ? old : null);
@@ -208,11 +211,11 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const activeSnapshot = preview ? null : store.activeSnapshot;
 
   useEffect(() => {
-    if (suspended || section !== 'chats' || !activeSnapshot || checkMessage || callModal || roomModal || draftModalSeed || takeaway) {
+    if (suspended || section !== 'chats' || !activeSnapshot || pairMessage || checkMessage || callModal || roomModal || draftModalSeed || takeaway) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || !hasModKey(e) || isEditableElement(e.target)) return;
+      if (e.isComposing || !hasModKey(e) || (e.key !== '.' && isEditableElement(e.target))) return;
       const key = e.key.toLowerCase();
       if (key === 'd' && activeSnapshot.room.state !== 'archived') {
         e.preventDefault();
@@ -244,7 +247,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSnapshot, checkMessage, callModal, draftModalSeed, roomModal, section, store.activeStreaming, suspended, takeaway]);
+  }, [activeSnapshot, pairMessage, checkMessage, callModal, draftModalSeed, roomModal, section, store.activeStreaming, suspended, takeaway]);
   const displayTitle = activeSnapshot
     ? groupedRoomTitle(activeSnapshot.room, projectNameById[activeSnapshot.room.project_id ?? '']) : '';
   const decisionAgent = activeSnapshot && decisionAgentFor(
@@ -629,6 +632,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onTakeDecision={handleTakeDecision}
                   onOpenInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
                   onCheck={setCheckMessage}
+                  onPair={checkCandidates(activeSnapshot.participants, currentUser.user_id).available ? setPairMessage : undefined}
                   onReplyToAgent={handleReplyToMessage}
                   onSummary={openSummary}
                   onTake={(messages, onDone) => {
@@ -1038,6 +1042,15 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           />
         )}
 
+        {pairMessage && activeSnapshot?.room.id === pairMessage.room_id && currentUser && (
+          <PairCheckDialog key={pairMessage.id} message={pairMessage} snapshot={activeSnapshot}
+            userId={currentUser.user_id} suspended={suspended}
+            onClose={() => setPairMessage(null)} onSent={snap => {
+              store.applyRoomSnapshot(snap);
+              setPairMessage(null);
+              store.showToast('success', '已请求双方各核对一次');
+            }} />
+        )}
         {checkMessage && activeSnapshot?.room.id === checkMessage.room_id && currentUser && (
           <CheckMessageDialog key={checkMessage.id} message={checkMessage} snapshot={activeSnapshot}
             owner={currentUser.display_name} userId={currentUser.user_id} suspended={suspended}

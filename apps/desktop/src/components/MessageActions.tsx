@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bot, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, Bot, Users, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { RoomMessage } from '../types/protocol';
 import { isTauriRuntime } from '../api/veonClient';
@@ -16,10 +16,11 @@ interface MessageActionsProps extends Actions {
   onReply?: () => void;
   onQuote?: () => void;
   onCheck?: () => void;
+  onPair?: () => void;
   quoteInMenu?: boolean;
 }
 
-export function MessageActions({ message, onSelect, onReply, onQuote, onCheck, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
+export function MessageActions({ message, onSelect, onReply, onQuote, onCheck, onPair, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
   const { rootRef, triggerRef, toggle, open, close } = useDisclosure();
   const id = useId();
   const [above, setAbove] = useState(false);
@@ -54,6 +55,11 @@ export function MessageActions({ message, onSelect, onReply, onQuote, onCheck, q
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSelect(); }}>
             <CheckSquare size={15} />多选
           </button>
+          {onPair && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onPair(); }}>
+              <Users size={15} />让双方核对一次
+            </button>
+          )}
           {onCheck && isTauriRuntime() && (
             <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onCheck(); }}>
               <Bot size={15} />让我的 Agent 核对一次
