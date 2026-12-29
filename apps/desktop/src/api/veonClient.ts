@@ -13,6 +13,8 @@ import type {
   ApproveDecisionDraftRequest,
   ApplyRoadmapPatchRequest,
   BridgeConnectionStatus,
+  CallAudience,
+  ReviewedReplyRequest,
   CallOpeningBrief,
   CallOutcomeResponse,
   Checkpoint,
@@ -406,6 +408,37 @@ export const veonClient = {
   async inviteTeammate(roomId: string, request: InviteTeammateRequest): Promise<RoomInvitation> {
     return isTauriRuntime() ? invoke('invite_teammate', { roomId, request })
       : browserFetch(`/api/v1/rooms/${roomId}/invitations`, { method: 'POST', body: JSON.stringify(request) });
+  },
+
+  async invitationAudience(id: string): Promise<CallAudience> {
+    return isTauriRuntime() ? invoke('invitation_audience', { id })
+      : browserFetch(`/api/v1/invitations/${id}/audience`, { cache: 'no-store' });
+  },
+
+  async roomAudience(roomId: string): Promise<CallAudience> {
+    return isTauriRuntime() ? invoke('room_audience', { roomId })
+      : browserFetch(`/api/v1/rooms/${roomId}/audience`, { cache: 'no-store' });
+  },
+
+  async replyToInvitation(id: string, request: ReviewedReplyRequest): Promise<RoomSnapshotPayload> {
+    return isTauriRuntime() ? invoke('reply_to_invitation', { id, request })
+      : browserFetch(`/api/v1/invitations/${id}/reply`, { method: 'POST', body: JSON.stringify(request) });
+  },
+
+  async postReviewedReply(roomId: string, id: string, request: ReviewedReplyRequest): Promise<RoomSnapshotPayload> {
+    return isTauriRuntime() ? invoke('post_reviewed_reply', { roomId, id, request })
+      : browserFetch(`/api/v1/rooms/${roomId}/reviewed-replies/${id}`, {
+        method: 'POST', body: JSON.stringify(request),
+      });
+  },
+
+  async draftPrivateReply(id: string, adapterKind: AdapterKind, sessionId: string, question: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error('请在桌面端选择本地 Agent 核对');
+    return invoke('draft_private_reply', { id, adapterKind, sessionId, question });
+  },
+
+  async cancelPrivateReply(id: string): Promise<void> {
+    if (isTauriRuntime()) await invoke('cancel_private_reply', { id });
   },
 
   async snoozeInvitation(id: string): Promise<RoomInvitation> {

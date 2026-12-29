@@ -46,6 +46,7 @@ pub struct DesktopState {
     pub registry: AdapterRegistry,
     pub session: Arc<RwLock<Option<ActiveWorkspace>>>,
     pub pending_staged_calls: PendingStagedCalls,
+    pub private_checks: Mutex<HashMap<veon_protocol::MessageId, CancellationToken>>,
     pub ipc_guard: Arc<Mutex<Option<LocalIpcGuard>>>,
 }
 
@@ -72,6 +73,7 @@ impl DesktopState {
             registry,
             session: Arc::new(RwLock::new(None)),
             pending_staged_calls: Arc::new(Mutex::new(HashMap::new())),
+            private_checks: Mutex::new(HashMap::new()),
             ipc_guard: Arc::new(Mutex::new(None)),
         })
     }

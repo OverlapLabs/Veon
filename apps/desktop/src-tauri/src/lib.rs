@@ -4,6 +4,7 @@ mod commands_handoff;
 mod commands_invitations;
 mod commands_local_ops;
 mod commands_projects;
+mod commands_reviewed;
 mod commands_rooms;
 mod commands_search;
 mod commands_workflow;
@@ -84,6 +85,12 @@ fn desktop_commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send 
         commands_invitations::accept_invitation,
         commands_invitations::snooze_invitation,
         commands_invitations::dismiss_invitation,
+        commands_reviewed::invitation_audience,
+        commands_reviewed::room_audience,
+        commands_reviewed::reply_to_invitation,
+        commands_reviewed::post_reviewed_reply,
+        commands_reviewed::draft_private_reply,
+        commands_reviewed::cancel_private_reply,
         commands_calls::list_people,
         commands_calls::create_call,
         commands_calls::answer_call,
