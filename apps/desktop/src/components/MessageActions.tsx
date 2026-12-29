@@ -1,6 +1,7 @@
-import { ArrowUpRight, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, Bot, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { RoomMessage } from '../types/protocol';
+import { isTauriRuntime } from '../api/veonClient';
 import { useDisclosure } from '../utils/useDisclosure';
 
 interface Actions {
@@ -14,10 +15,11 @@ interface MessageActionsProps extends Actions {
   onSelect: () => void;
   onReply?: () => void;
   onQuote?: () => void;
+  onCheck?: () => void;
   quoteInMenu?: boolean;
 }
 
-export function MessageActions({ message, onSelect, onReply, onQuote, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
+export function MessageActions({ message, onSelect, onReply, onQuote, onCheck, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
   const { rootRef, triggerRef, toggle, open, close } = useDisclosure();
   const id = useId();
   const [above, setAbove] = useState(false);
@@ -27,7 +29,7 @@ export function MessageActions({ message, onSelect, onReply, onQuote, quoteInMen
     const bounds = trigger?.closest('.message-feed')?.getBoundingClientRect();
     if (trigger && bounds) {
       const { top, bottom } = trigger.getBoundingClientRect();
-      setAbove(bounds.bottom - bottom < 216 && top - bounds.top > bounds.bottom - bottom);
+      setAbove(bounds.bottom - bottom < 300 && top - bounds.top > bounds.bottom - bottom);
     }
     toggle();
   }
@@ -52,6 +54,11 @@ export function MessageActions({ message, onSelect, onReply, onQuote, quoteInMen
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSelect(); }}>
             <CheckSquare size={15} />多选
           </button>
+          {onCheck && isTauriRuntime() && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onCheck(); }}>
+              <Bot size={15} />让我的 Agent 核对一次
+            </button>
+          )}
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onTake([message]); }}>
             <ArrowUpRight size={15} />带回我的 Agent
           </button>

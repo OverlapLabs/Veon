@@ -177,3 +177,39 @@ test('a stopped private check never joins, and approval sends only the edited on
     assert.equal(await input.inputValue(), '手写草稿保留');
   }
 });
+
+test('an in-room private check answers only the selected message and preserves the main draft', async t => {
+  const { installLocalCheck } = await import('./privateCheck.mjs');
+  const { login, api, snapshot } = await workspace(t);
+  const lin = await login('lin');
+  const zhou = await login('zhou');
+  const input = lin.getByLabel('群聊消息', { exact: true });
+  await input.fill('客户端会重试吗？');
+  await input.press('Enter');
+  const row = zhou.getByRole('article').filter({ hasText: '客户端会重试吗？' });
+  await row.waitFor();
+  await input.fill('无关的下一条消息');
+  await input.press('Enter');
+  await zhou.getByRole('article').filter({ hasText: '无关的下一条消息' }).waitFor();
+  await zhou.getByLabel('群聊消息', { exact: true }).fill('我自己的草稿');
+  await installLocalCheck(zhou, api, 'zhou');
+  await row.hover();
+  await row.getByRole('button', { name: /更多操作/ }).click();
+  await button(row, '让我的 Agent 核对一次').click();
+  const dialog = zhou.getByRole('dialog', { name: '核对群消息' });
+  await button(dialog, '只读核对一次').click();
+  const question = await zhou.evaluate(() => {
+    window.completeDraft('上限是 3 次。');
+    return window.localChecks[0].question;
+  });
+  assert.equal(question, '客户端会重试吗？');
+  await button(dialog, '以周明的 Claude Code 身份回复').click();
+  await dialog.waitFor({ state: 'detached' });
+  await lin.getByRole('log').getByText('上限是 3 次。').waitFor();
+  assert.equal(await zhou.getByLabel('群聊消息', { exact: true }).inputValue(), '我自己的草稿');
+  const result = await snapshot();
+  const last = result.messages.at(-1);
+  assert.equal(last.reply_to_seq, result.messages[0].seq);
+  assert.equal(last.content, '上限是 3 次。');
+  assert.equal(result.active_turn, null);
+});

@@ -5,6 +5,7 @@ import { groupedRoomTitle } from './utils/roomList';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CircleAlert, CircleCheck, Info, LoaderCircle, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { isTauriRuntime, veonClient } from './api/veonClient';
+import { CheckMessageDialog } from './components/CheckMessageDialog';
 import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import type { DecisionDraftModalSeed } from './components/DecisionDraftModal';
@@ -104,6 +105,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{ roomId: string; messageId: string } | null>(null);
   const [roomModal, setRoomModal] = useState<'create' | 'join' | 'new-topic' | null>(null);
+  const [checkMessage, setCheckMessage] = useState<RoomMessage | null>(null);
   const [preview, setPreview] = useState<RoomInvitation | null>(null);
   const [callModal, setCallModal] = useState<{ staged: StagedCallEventPayload | null } | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
@@ -163,6 +165,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setTakeaway(null);
     setExecutionFeedback(null);
     setSummary(null);
+    setCheckMessage(null);
     setDecisionFocus(null);
     setRoomInvite(null);
     setHistoryTarget((old) => old?.roomId === store.activeRoomId ? old : null);
@@ -205,7 +208,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const activeSnapshot = preview ? null : store.activeSnapshot;
 
   useEffect(() => {
-    if (suspended || section !== 'chats' || !activeSnapshot || callModal || roomModal || draftModalSeed || takeaway) {
+    if (suspended || section !== 'chats' || !activeSnapshot || checkMessage || callModal || roomModal || draftModalSeed || takeaway) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -241,7 +244,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSnapshot, callModal, draftModalSeed, roomModal, section, store.activeStreaming, suspended, takeaway]);
+  }, [activeSnapshot, checkMessage, callModal, draftModalSeed, roomModal, section, store.activeStreaming, suspended, takeaway]);
   const displayTitle = activeSnapshot
     ? groupedRoomTitle(activeSnapshot.room, projectNameById[activeSnapshot.room.project_id ?? '']) : '';
   const decisionAgent = activeSnapshot && decisionAgentFor(
@@ -625,6 +628,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onInspectDecisions={openDecisions}
                   onTakeDecision={handleTakeDecision}
                   onOpenInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
+                  onCheck={setCheckMessage}
                   onReplyToAgent={handleReplyToMessage}
                   onSummary={openSummary}
                   onTake={(messages, onDone) => {
@@ -1034,6 +1038,15 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           />
         )}
 
+        {checkMessage && activeSnapshot?.room.id === checkMessage.room_id && currentUser && (
+          <CheckMessageDialog key={checkMessage.id} message={checkMessage} snapshot={activeSnapshot}
+            owner={currentUser.display_name} userId={currentUser.user_id} suspended={suspended}
+            onClose={() => setCheckMessage(null)} onSent={snap => {
+              store.applyRoomSnapshot(snap);
+              setCheckMessage(null);
+              store.showToast('success', '已发送这一次核对结果');
+            }} />
+        )}
         {summary && activeSnapshot && summary.roomId === activeSnapshot.room.id && (
           <DiscussionSummaryDialog seed={summary} suspended={suspended} archived={activeSnapshot.room.state === 'archived'}
             onClose={() => setSummary(null)}

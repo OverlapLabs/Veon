@@ -7616,6 +7616,14 @@ ul.evidence-list {
 
 .reply-actions .btn-ghost:first-child { margin-right: auto; }
 
+.private-source {
+  max-height: 22vh;
+  overflow: auto;
+  padding: 10px 14px;
+  border-left: 3px solid var(--border-strong);
+  background: var(--bg-subtle);
+}
+
 .private-reply {
   display: grid;
   min-width: 0;
