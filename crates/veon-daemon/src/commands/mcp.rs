@@ -325,6 +325,7 @@ mod tests {
                 decline_note: None,
                 opening_question: "返空串还是 null？".to_owned(),
                 latest_decision: None,
+                replies: vec![],
                 recent_facts: vec!["客户端只在 null 时停止".to_owned()],
                 updated_at: Utc::now(),
             })

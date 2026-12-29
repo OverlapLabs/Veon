@@ -298,6 +298,7 @@ mod tests {
                 decline_note: None,
                 opening_question: "返空串还是 null？".to_owned(),
                 latest_decision: None,
+                replies: vec![],
                 recent_facts: vec!["ListPager 仅判断 null".to_owned()],
                 updated_at: Utc::now(),
             })

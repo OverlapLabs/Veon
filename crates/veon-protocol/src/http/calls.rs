@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::domain::ParticipantKind;
 use crate::http::{PublishContextRequest, RoomInvitation, UpsertParticipantRequest};
 use crate::ids::{DecisionId, RoomCreationId, RoomId, RoomInvitationId, UserId};
 use crate::ws::RoomSnapshotPayload;
@@ -128,6 +129,20 @@ pub struct CallOutcomeDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct CallReply {
+    #[ts(type = "number")]
+    pub seq: i64,
+    pub author: String,
+    pub kind: ParticipantKind,
+    pub owner_user_id: UserId,
+    pub content: String,
+    #[ts(type = "number | null")]
+    pub reply_to_seq: Option<i64>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct CallOutcomeResponse {
     pub call_id: RoomInvitationId,
     pub room_id: RoomId,
@@ -142,6 +157,9 @@ pub struct CallOutcomeResponse {
     pub latest_decision: Option<CallOutcomeDecision>,
     #[serde(default)]
     pub recent_facts: Vec<String>,
+    // Attributed discussion, not approved decisions. Retrieve source by room and seq.
+    #[serde(default)]
+    pub replies: Vec<CallReply>,
     pub updated_at: DateTime<Utc>,
 }
 
