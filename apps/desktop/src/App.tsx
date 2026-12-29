@@ -634,10 +634,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                     setSection('projects');
                   }}
                   onInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
-                  onOpenCallModal={() => {
-                    setCallModal({ staged: null });
-                    void store.refreshLocalSessions();
-                  }}
+                  onInviteWithQuestion={() => setOfferDraft({ room: activeSnapshot.room })}
                   onOpenInviteAgent={() => openInviteAgentModal({ fromMention: false })}
                   onNewTopic={() => setRoomModal('new-topic')}
                   onArchive={() => void store.archiveRoom(activeSnapshot.room.id)}
@@ -1109,7 +1106,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
               void store.invitations.refresh();
               setPreview(null);
               void store.openRoom(created.room.room.id, created.room);
-              store.showToast('success', `已呼叫 · ${created.room.room.title}`);
+              store.showToast('success', `已发出邀请 · ${created.room.room.title}`);
             }}
             onClose={closeCall}
           />

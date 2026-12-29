@@ -85,7 +85,8 @@ fn parse_stage_call_args(args: &Value) -> Result<IpcStageCallRequest, String> {
     let title = if args.get("title").is_some() {
         required_str(args, "title")?
     } else {
-        question
+        veon_bridge::scrub_outbound_text(&question)
+            .redacted_text
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -166,6 +167,10 @@ mod tests {
         let mut args = json!({"to":"小周", "also":[" @chen ","小吴"], "question":"末页返回空串，\n旧版本会一直重试吗？"});
         let req = parse_stage_call_args(&args)?;
         assert_eq!(req.also, ["@chen", "小吴"]);
+        let redacted = parse_stage_call_args(
+            &json!({"to":"小周","question":"sk-abcdefghijklmnopqrstuvwxyz 哪个项目？"}),
+        )?;
+        assert!(!redacted.title.contains("sk-abc"));
         assert_eq!(req.title, "末页返回空串， 旧版本会一直重试吗？");
         for invalid in [
             json!([""]),

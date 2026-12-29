@@ -12,7 +12,6 @@ import {
   MessageSquarePlus,
   MoreHorizontal,
   PanelRight,
-  PhoneCall,
   RotateCcw,
   Unlink,
   UserPlus,
@@ -47,7 +46,7 @@ interface RoomHeaderProps {
   onUnlinkProject: (projectId: string, expected: RoomUnlinkReview) => Promise<void>;
   onOpenProject: (projectId: string | null) => void;
   onInviteTeammate: () => void;
-  onOpenCallModal: () => void;
+  onInviteWithQuestion: () => void;
   onOpenInviteAgent: () => void;
   onNewTopic: () => void;
   onArchive: () => void;
@@ -128,7 +127,7 @@ function RoomHeaderContent({
   onUnlinkProject,
   onOpenProject,
   onInviteTeammate,
-  onOpenCallModal,
+  onInviteWithQuestion,
   onOpenInviteAgent,
   onNewTopic,
   onArchive,
@@ -321,9 +320,9 @@ function RoomHeaderContent({
         ) : (
           <>
             <button type="button" className="btn btn-primary btn-sm"
-              onClick={onOpenCallModal} title="发起呼叫" aria-label="呼叫">
-              <PhoneCall size={14} />
-              <span>呼叫</span>
+              onClick={onInviteWithQuestion} title="带问题邀请到本群" aria-label="邀请入群">
+              <UserPlus size={14} />
+              <span>邀请入群</span>
             </button>
             <button type="button" className="btn btn-secondary btn-sm"
               onClick={onOpenInviteAgent} title="接入 Agent" aria-label="接入 Agent">

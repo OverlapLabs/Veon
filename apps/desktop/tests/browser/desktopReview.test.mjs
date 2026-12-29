@@ -31,10 +31,10 @@ test('a staged group request cannot replace another editor, expire into a send o
   const review = { action: 'new', request: {
     to: '@zhou', also: ['@chen'], title: '群聊确认', question: '哪版有重试上限？', evidence: [], ask: [],
   } };
-  const card = lin.getByRole('dialog', { name: '发起呼叫' });
+  const card = lin.getByRole('dialog', { name: '发起群聊' });
   await stage(lin, apiUrl, 'wrong', review, 'wrong');
   assert.equal(await card.count(), 0);
-  await button(lin, '呼叫队友').click();
+  await button(lin, '找人聊聊').click();
   await card.getByLabel('开场问题').fill('正在编辑的草稿');
   await stage(lin, apiUrl, me, review, 'conflict');
   assert.equal(await card.getByLabel('开场问题').inputValue(), '正在编辑的草稿');
@@ -173,7 +173,7 @@ test('inviting from an agent can leave history behind or share the exact reviewe
   await stage(lin, apiUrl, room.created_by, review, 'separate');
   await card.getByRole('radio',{ name:/@chen/,checked:true }).waitFor();
   await button(card,'只带问题另开小群').click();
-  const fresh = lin.getByRole('dialog',{ name:'发起呼叫' });
+  const fresh = lin.getByRole('dialog',{ name:'发起群聊' });
   assert.equal(await fresh.getByLabel('开场问题').inputValue(),'请核对一下末页返回值');
   await button(fresh,'关闭').click();
   assert.deepEqual(await api('chen','/invitations'),[]);

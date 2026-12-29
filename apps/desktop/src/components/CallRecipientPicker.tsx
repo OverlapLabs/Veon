@@ -101,6 +101,7 @@ export function CallRecipientPicker({
         id={'call-recipient-search-' + key}
         className="input"
         value={query}
+        autoFocus={!initial}
         onChange={(e) => {
           onEdit();
           onMatch(key, null);
@@ -123,7 +124,7 @@ export function CallRecipientPicker({
             查找失败，重试
           </button>
         ) : people.length === 0 ? (
-          <span className="call-muted">暂无可呼叫队友</span>
+          <span className="call-muted">未找到队友，请尝试账号或别名</span>
         ) : (
           people.map((p) => {
             const selected = p.user_id === recipientId;

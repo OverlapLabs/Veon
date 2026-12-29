@@ -4,7 +4,7 @@ import {
   ChevronDown,
   FolderKanban,
   MessageSquarePlus,
-  PhoneCall,
+  SquarePen,
   Plus,
   RotateCcw,
   Search,
@@ -299,17 +299,17 @@ export function RoomListPane({
             type="button"
             className="icon-btn"
             onClick={onOpenCallModal}
-            title="呼叫队友"
-            aria-label="呼叫队友"
+            title="找人聊聊"
+            aria-label="找人聊聊"
           >
-            <PhoneCall size={16} />
+            <SquarePen size={16} />
           </button>
           <div className="plus-menu-wrap" ref={menuRef}>
             <button
               type="button"
               className={`icon-btn plus-trigger${menuOpen ? ' active' : ''}`}
               onClick={() => setMenuOpen((v) => !v)}
-              title="呼叫、创建或加入群聊"
+              title="创建或加入群聊"
               aria-label="创建或加入群聊"
               aria-expanded={menuOpen}
               aria-haspopup="menu"
@@ -318,18 +318,6 @@ export function RoomListPane({
             </button>
             {menuOpen && (
               <div className="feishu-dropdown" role="menu">
-                <button
-                  type="button"
-                  className="feishu-dropdown-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenCallModal();
-                  }}
-                >
-                  <PhoneCall size={15} />
-                  <span>呼叫队友</span>
-                </button>
                 <button
                   type="button"
                   className="feishu-dropdown-item"

@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, ChevronRight, PhoneCall, X } from 'lucide-react';
+import { Bot, ChevronDown, ChevronRight, MessagesSquare, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
@@ -50,8 +50,9 @@ export function CallDispatchCard({
   const recipient = recipients[0];
   const submitted = useRef<{ body: string; id: string } | null>(null);
   const [aliasEditing, setAliasEditing] = useState(false);
-  const [title, setTitle] = useState(review?.request.title ?? Array.from(seed?.question.replace(/\s+/g, ' ') ?? '').slice(0, 22).join(''));
+  const [title, setTitle] = useState(review?.request.title ?? '');
   const [question, setQuestion] = useState(review?.request.question ?? seed?.question ?? '');
+  const suggestedTitle = Array.from(question.trim().replace(/\s+/g, ' ')).slice(0, 22).join('');
   const [evidenceText, setEvidenceText] = useState((review?.request.evidence ?? []).join('\n'));
   const [askText, setAskText] = useState((review?.request.ask ?? []).join('\n'));
   const [showDetails, setShowDetails] = useState(
@@ -92,7 +93,7 @@ export function CallDispatchCard({
       resolvedRef.current = true;
       void veonClient.resolveStagedCall(staged.stage_id, {
         status: 'cancelled',
-        message: '已取消呼叫',
+        message: '已取消发起群聊',
       });
     }
     onClose();
@@ -100,14 +101,14 @@ export function CallDispatchCard({
 
   async function submit() {
     if (sending) return;
-    const cleanTitle = title.trim();
+    const cleanTitle = title.trim() || suggestedTitle;
     const cleanQuestion = question.trim();
     if (!recipient) {
       setError('请确认队友账号');
       return;
     }
     if (!cleanTitle || !cleanQuestion) {
-      setError('请填写群名与开场问题');
+      setError('请填写开场问题');
       return;
     }
     setSending(true);
@@ -119,7 +120,7 @@ export function CallDispatchCard({
       const fields = [cleanTitle, cleanQuestion, evidenceText, askText, summary ?? ''];
       const reviewed = await Promise.all(fields.map(text => veonClient.scrubOutboundPreview(text)));
       if (reviewed.some(r => r.findings.length)) {
-        setTitle(reviewed[0].redacted_text);
+        setTitle(title.trim() ? reviewed[0].redacted_text : '');
         setQuestion(reviewed[1].redacted_text);
         setEvidenceText(reviewed[2].redacted_text);
         setAskText(reviewed[3].redacted_text);
@@ -198,6 +199,7 @@ export function CallDispatchCard({
     }
   }
 
+  if (suspended) return null;
   return (
     <dialog
       ref={dialog}
@@ -212,8 +214,8 @@ export function CallDispatchCard({
       <div className="modal-card">
         <div className="modal-head">
           <div className="call-head-title">
-            <PhoneCall size={15} />
-            <h3 id="call-dispatch-title">发起呼叫</h3>
+            <MessagesSquare size={15} />
+            <h3 id="call-dispatch-title">发起群聊</h3>
           </div>
           <button
             type="button"
@@ -233,18 +235,6 @@ export function CallDispatchCard({
             onEdit={() => { resetSharing(); setSessionId(''); setError(''); }} onError={setError} />
 
           <div className="call-field">
-            <label htmlFor="call-title">群名</label>
-            <input
-              id="call-title"
-              className="input"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="列表末页返回值对齐"
-              autoFocus={!staged}
-            />
-          </div>
-
-          <div className="call-field">
             <label htmlFor="call-question">开场问题</label>
             <textarea
               id="call-question"
@@ -253,6 +243,18 @@ export function CallDispatchCard({
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="后端末页返回空串，客户端只在 null 停止吗？"
+            />
+          </div>
+
+          <div className="call-field">
+            <label htmlFor="call-title">群名</label>
+            <input
+              id="call-title"
+              className="input"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={suggestedTitle || '留空时使用问题开头'}
+              autoFocus={!!staged}
             />
           </div>
 
@@ -321,6 +323,9 @@ export function CallDispatchCard({
             </div>
           )}
 
+          {!selectedSession && <small className="call-muted">
+            {evidenceText.trim() || askText.trim() ? '将公开群名、问题和填写的补充内容' : '只发群名和问题，不带入私人会话'}
+          </small>}
           {error && <div className="form-error">{error}</div>}
         </div>
 
@@ -336,10 +341,10 @@ export function CallDispatchCard({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={sending || loadingSummary || !recipient || !title.trim() || !question.trim()}
+            disabled={sending || loadingSummary || !recipient || !question.trim()}
             onClick={() => void submit()}
           >
-            {sending ? '发出中…' : recipients.length > 1 ? '发给 ' + recipients.length + ' 人' : '发出'} <kbd>↵</kbd>
+            {sending ? '发送中…' : recipients.length > 1 ? '发给 ' + recipients.length + ' 人' : '发送邀请'} <kbd>↵</kbd>
           </button>
         </div>
       </div>
