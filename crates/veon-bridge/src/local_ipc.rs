@@ -125,6 +125,13 @@ impl LocalIpcClient {
         self.post("/ipc/room-outcome", target).await
     }
 
+    pub async fn invitation_audience(
+        &self,
+        id: veon_protocol::RoomInvitationId,
+    ) -> Result<veon_protocol::CallAudience, BridgeError> {
+        self.post("/ipc/invitation-audience", &id).await
+    }
+
     pub async fn call_status(&self) -> Result<IpcCallStatusResponse, BridgeError> {
         self.post("/ipc/status", &serde_json::json!({})).await
     }

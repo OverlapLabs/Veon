@@ -42,6 +42,12 @@ pub trait LocalIpcHandler: Send + Sync + 'static {
     ) -> Result<veon_protocol::RoomOutcomeResponse, BridgeError> {
         Err(BridgeError::Internal("当前桌面端不支持群聊回流".into()))
     }
+    async fn invitation_audience(
+        &self,
+        _id: veon_protocol::RoomInvitationId,
+    ) -> Result<veon_protocol::CallAudience, BridgeError> {
+        Err(BridgeError::Internal("请在桌面端核对群成员".into()))
+    }
     async fn call_status(&self) -> Result<IpcCallStatusResponse, BridgeError>;
 }
 
@@ -220,6 +226,13 @@ async fn dispatch(
                 .await
                 .map_err(|e| err_500(&e))?;
             to_val(res)
+        }
+        "/ipc/invitation-audience" => {
+            let audience = handler
+                .invitation_audience(parse_body(body)?)
+                .await
+                .map_err(|e| err_500(&e))?;
+            to_val(audience)
         }
         "/ipc/status" => {
             let res = handler.call_status().await.map_err(|e| err_500(&e))?;

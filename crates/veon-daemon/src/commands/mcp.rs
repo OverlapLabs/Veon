@@ -5,6 +5,7 @@ use veon_bridge::LocalIpcClient;
 
 mod discussions;
 use discussions::Discussions;
+mod inbox;
 mod schema;
 mod tools;
 use schema::tool_definitions;

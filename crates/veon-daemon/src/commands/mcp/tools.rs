@@ -28,6 +28,7 @@ pub(super) async fn call_tool(
             discussions.remember(&res);
             serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
         }
+        "veon_inbox" | "veon.inbox" => super::inbox::list(client, args).await,
         "veon_outcome" | "veon.outcome" => discussions.outcome(client, args, false).await,
         "veon_status" | "veon.status" => discussions.outcome(client, args, true).await,
         other => Err(format!("unknown tool: {other}")),

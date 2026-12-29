@@ -11,7 +11,10 @@ use veon_protocol::{CallOutcomeResponse, CallState, RoomId, RoomInvitationId, Us
 
 use super::*;
 
-struct TestDesktop;
+struct TestDesktop {
+    sender: UserId,
+    id: RoomInvitationId,
+}
 
 #[async_trait]
 impl LocalIpcHandler for TestDesktop {
@@ -21,7 +24,7 @@ impl LocalIpcHandler for TestDesktop {
     ) -> Result<IpcFindPeopleResponse, BridgeError> {
         Ok(IpcFindPeopleResponse {
             people: vec![IpcPerson {
-                user_id: UserId::new(),
+                user_id: self.sender,
                 handle: "zhouming".to_owned(),
                 display_name: "周明".to_owned(),
                 aliases: vec!["小周".to_owned()],
@@ -86,8 +89,43 @@ impl LocalIpcHandler for TestDesktop {
         })
     }
 
+    async fn invitation_audience(
+        &self,
+        id: RoomInvitationId,
+    ) -> Result<veon_protocol::CallAudience, BridgeError> {
+        assert_eq!(id, self.id);
+        Ok(veon_protocol::CallAudience {
+            people: vec![],
+            agents: vec![],
+        })
+    }
     async fn call_status(&self) -> Result<IpcCallStatusResponse, BridgeError> {
-        Ok(IpcCallStatusResponse::default())
+        let offer = veon_protocol::RoomInvitation {
+            id: self.id,
+            room_id: RoomId::new(),
+            room_title: "分页".into(),
+            sender_id: self.sender,
+            sender_name: "周明".into(),
+            recipient_id: UserId::new(),
+            expires_at: Utc::now() + chrono::Duration::hours(2),
+            state: CallState::Waiting,
+            sender_agent_label: None,
+            opening_brief: Some(veon_protocol::CallOpeningBrief {
+                question: "游标能为空吗？".into(),
+                ..Default::default()
+            }),
+            source_seq: Some(1),
+            decline_note: None,
+            updated_at: None,
+        };
+        let mut other = offer.clone();
+        other.id = RoomInvitationId::new();
+        other.room_id = RoomId::new();
+        other.room_title = "另一场同名讨论".into();
+        Ok(IpcCallStatusResponse {
+            outgoing: vec![],
+            incoming: vec![offer, other],
+        })
     }
 }
 
@@ -95,7 +133,15 @@ impl LocalIpcHandler for TestDesktop {
 async fn mcp_stdio_handles_initialize_list_and_call_tools() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("veon-mcp-test-{}", UserId::new()));
     let desc = dir.join("desktop-ipc.json");
-    let _guard = start_local_ipc_server(Arc::new(TestDesktop), desc.clone()).await?;
+    let id = RoomInvitationId::new();
+    let _guard = start_local_ipc_server(
+        Arc::new(TestDesktop {
+            sender: UserId::new(),
+            id,
+        }),
+        desc.clone(),
+    )
+    .await?;
     let client = LocalIpcClient::from_path(desc)?;
 
     let input = [
@@ -119,7 +165,7 @@ async fn mcp_stdio_handles_initialize_list_and_call_tools() -> Result<()> {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "veon");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().map(Vec::len),
-        Some(4)
+        Some(5)
     );
     assert_eq!(lines[2]["result"]["isError"], false);
     assert!(
@@ -165,6 +211,24 @@ async fn mcp_stdio_handles_initialize_list_and_call_tools() -> Result<()> {
     .await
     .map_err(anyhow::Error::msg)?;
     assert!(!status.contains("客户端只在 null"));
+    check_inbox(&client, id).await.map_err(anyhow::Error::msg)?;
     let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+async fn check_inbox(client: &LocalIpcClient, id: RoomInvitationId) -> Result<(), String> {
+    for name in ["小周", "周明", "@zhouming"] {
+        let rows = inbox::matches(client, &json!({"from":name})).await?;
+        assert_eq!(rows.len(), 2);
+    }
+    assert_eq!(
+        inbox::matches(client, &json!({"from":"周"})).await?.len(),
+        0
+    );
+    let result = inbox::list(client, &json!({"call_id":id})).await?;
+    assert!(result.contains("游标能为空吗？"));
+    assert!(result.contains("waiting"));
+    assert!(result.contains("agents"));
+    assert!(!result.contains("另一场同名讨论"));
     Ok(())
 }

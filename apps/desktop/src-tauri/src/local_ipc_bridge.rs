@@ -180,6 +180,15 @@ impl LocalIpcHandler for DesktopIpcBridge {
             .await
     }
 
+    async fn invitation_audience(
+        &self,
+        id: veon_protocol::RoomInvitationId,
+    ) -> Result<veon_protocol::CallAudience, BridgeError> {
+        let account = self.connected().await?;
+        self.get_server_json(&account, &format!("/api/v1/invitations/{id}/audience"))
+            .await
+    }
+
     async fn call_status(&self) -> Result<IpcCallStatusResponse, BridgeError> {
         let account = self.connected().await?;
         let list: Vec<RoomInvitation> = self
