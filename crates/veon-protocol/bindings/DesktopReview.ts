@@ -4,4 +4,4 @@ import type { RoomInvitation } from "./RoomInvitation";
 import type { RoomMessage } from "./RoomMessage";
 import type { RoomSummary } from "./RoomSummary";
 
-export type DesktopReview = { "action": "continue", room: RoomSummary, source: RoomMessage | null, content: string, } | { "action": "reply", invitation: RoomInvitation, content: string, } | { "action": "new", request: IpcStageCallRequest, recommended_session_id: string | null, };
+export type DesktopReview = { "action": "invite", room: RoomSummary, source: RoomMessage | null, to: string, question: string | null, } | { "action": "continue", room: RoomSummary, source: RoomMessage | null, content: string, } | { "action": "reply", invitation: RoomInvitation, content: string, } | { "action": "new", request: IpcStageCallRequest, recommended_session_id: string | null, };

@@ -40,6 +40,17 @@ pub(super) fn tool_definitions() -> Value {
             }
         },
         {
+            "name":"veon_invite",
+            "description":"Invite one teammate to an exact existing group after desktop review. Joining gives access to full history. Use veon_call for a separate group when that is unsuitable.",
+            "inputSchema":{"type":"object","required":["to"],"properties":{
+                "room_id":{"type":"string","description":"Existing group ID. Omit only for a uniquely bound origin."},
+                "session_id":{"type":"string","description":"Originating agent session ID."},
+                "to":{"type":"string","description":"One exact @handle, name or local alias."},
+                "source_seq":{"type":"integer","minimum":1,"description":"Anchor the first reply to this message."},
+                "question":{"type":"string","maxLength":300,"description":"Reviewed question visible before joining. May be filled in on desktop."}
+            }}
+        },
+        {
             "name":"veon_continue",
             "description":"Stage a human message in an existing group for review. Use the exact room or original session. Confirm the full audience in Veon. Quoting a message never wakes an Agent.",
             "inputSchema":{"type":"object","required":["content"],"properties":{

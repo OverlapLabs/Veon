@@ -28,6 +28,20 @@ pub(super) async fn call_tool(
             discussions.remember(&res);
             serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
         }
+        "veon_invite" | "veon.invite" => {
+            let req = veon_protocol::ipc::IpcReviewRequest::Invite {
+                target: discussions.target(args)?,
+                to: required_str(args, "to")?,
+                question: args
+                    .get("question")
+                    .map(|_| required_str(args, "question"))
+                    .transpose()?,
+                source_seq: source_seq(args)?,
+            };
+            let res = client.review(&req).await.map_err(|e| e.to_string())?;
+            discussions.remember(&res);
+            serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
+        }
         "veon_continue" | "veon.continue" => {
             let content = required_str(args, "content")?;
             if content.chars().count() > 8000 {

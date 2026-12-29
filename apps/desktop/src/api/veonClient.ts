@@ -405,8 +405,8 @@ export const veonClient = {
       : browserFetch('/api/v1/invitations', { cache: 'no-store' });
   },
 
-  async inviteTeammate(roomId: string, request: InviteTeammateRequest): Promise<RoomInvitation> {
-    return isTauriRuntime() ? invoke('invite_teammate', { roomId, request })
+  async inviteTeammate(roomId: string, request: InviteTeammateRequest, stageId?: string): Promise<RoomInvitation> {
+    return isTauriRuntime() ? invoke('invite_teammate', { roomId, request, stageId })
       : browserFetch(`/api/v1/rooms/${roomId}/invitations`, { method: 'POST', body: JSON.stringify(request) });
   },
 

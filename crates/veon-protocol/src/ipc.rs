@@ -112,6 +112,13 @@ pub struct IpcRoomTarget {
 #[serde(tag = "action", rename_all = "snake_case")]
 #[ts(export)]
 pub enum IpcReviewRequest {
+    Invite {
+        target: IpcRoomTarget,
+        to: String,
+        question: Option<String>,
+        #[ts(type = "number | null")]
+        source_seq: Option<i64>,
+    },
     Continue {
         target: IpcRoomTarget,
         content: String,
@@ -129,6 +136,12 @@ pub enum IpcReviewRequest {
 #[serde(tag = "action", rename_all = "snake_case")]
 #[ts(export)]
 pub enum DesktopReview {
+    Invite {
+        room: Box<crate::RoomSummary>,
+        source: Option<Box<crate::RoomMessage>>,
+        to: String,
+        question: Option<String>,
+    },
     Continue {
         room: Box<crate::RoomSummary>,
         source: Option<Box<crate::RoomMessage>>,

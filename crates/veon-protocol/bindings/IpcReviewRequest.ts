@@ -2,4 +2,4 @@
 import type { IpcRoomTarget } from "./IpcRoomTarget";
 import type { RoomInvitationId } from "./RoomInvitationId";
 
-export type IpcReviewRequest = { "action": "continue", target: IpcRoomTarget, content: string, source_seq: number | null, } | { "action": "reply", call_id: RoomInvitationId, content: string, session_id: string | null, };
+export type IpcReviewRequest = { "action": "invite", target: IpcRoomTarget, to: string, question: string | null, source_seq: number | null, } | { "action": "continue", target: IpcRoomTarget, content: string, source_seq: number | null, } | { "action": "reply", call_id: RoomInvitationId, content: string, session_id: string | null, };

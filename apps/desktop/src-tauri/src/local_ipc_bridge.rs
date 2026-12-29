@@ -245,6 +245,24 @@ impl LocalIpcHandler for DesktopIpcBridge {
     ) -> Result<IpcStageCallResponse, BridgeError> {
         let account = self.connected().await?;
         match req {
+            veon_protocol::ipc::IpcReviewRequest::Invite {
+                target,
+                to,
+                question,
+                source_seq,
+            } => {
+                let (room, source) = self
+                    .discussion_source(&account, &target, source_seq)
+                    .await?;
+                let review = DesktopReview::Invite {
+                    room,
+                    source,
+                    to,
+                    question: question.map(|text| scrub_outbound_text(&text).redacted_text),
+                };
+                self.confirm(&account, target.session_id.as_deref(), review)
+                    .await
+            }
             veon_protocol::ipc::IpcReviewRequest::Continue {
                 target,
                 content,

@@ -3,7 +3,7 @@ use veon_protocol::{
     InviteTeammateRequest, RoomId, RoomInvitation, RoomInvitationId, RoomSnapshotPayload,
 };
 
-use crate::http_proxy::{delete_json, get_json, post_empty, post_json};
+use crate::http_proxy::{delete_json, get_json, post_empty, post_with_approval};
 use crate::state::DesktopState;
 
 #[tauri::command]
@@ -18,6 +18,7 @@ pub async fn invite_teammate(
     state: State<'_, DesktopState>,
     room_id: RoomId,
     request: InviteTeammateRequest,
+    stage_id: Option<String>,
 ) -> Result<RoomInvitation, String> {
     if request
         .question
@@ -26,10 +27,11 @@ pub async fn invite_teammate(
     {
         return Err("请核对脱敏后的邀请问题".into());
     }
-    post_json(
+    post_with_approval(
         &state,
         &format!("/api/v1/rooms/{room_id}/invitations"),
         &request,
+        stage_id.as_deref(),
     )
     .await
 }

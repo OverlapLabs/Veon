@@ -95,6 +95,22 @@ impl LocalIpcHandler for TestDesktop {
         req: veon_protocol::ipc::IpcReviewRequest,
     ) -> Result<IpcStageCallResponse, BridgeError> {
         match req {
+            veon_protocol::ipc::IpcReviewRequest::Invite {
+                target,
+                to,
+                question,
+                source_seq,
+            } => {
+                assert_eq!(to, "小陈");
+                assert_eq!(question.as_deref(), Some("一起核对？"));
+                assert_eq!(source_seq, Some(1));
+                Ok(IpcStageCallResponse {
+                    status: "sent".into(),
+                    room_id: target.room_id,
+                    call_id: Some(RoomInvitationId::new()),
+                    ..Default::default()
+                })
+            }
             veon_protocol::ipc::IpcReviewRequest::Continue {
                 target,
                 content,
@@ -200,7 +216,7 @@ async fn mcp_stdio_handles_initialize_list_and_call_tools() -> Result<()> {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "veon");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().map(Vec::len),
-        Some(7)
+        Some(8)
     );
     assert_eq!(lines[2]["result"]["isError"], false);
     assert!(
@@ -269,6 +285,12 @@ async fn check_inbox(client: &LocalIpcClient, id: RoomInvitationId) -> Result<()
     }
     let mut context = Discussions::default();
     let room = RoomId::new();
+    let invitation = json!({"to":"小陈","question":"一起核对？","source_seq":1});
+    assert!(
+        call_tool("veon_invite", &invitation, client, &mut context)
+            .await
+            .is_err()
+    );
     let args = json!({"room_id":room,"content":"接着聊","source_seq":2});
     assert!(
         call_tool("veon_continue", &args, client, &mut context)
@@ -288,6 +310,11 @@ async fn check_inbox(client: &LocalIpcClient, id: RoomInvitationId) -> Result<()
                 .is_err()
         );
     }
+    assert!(
+        call_tool("veon_invite", &invitation, client, &mut context)
+            .await?
+            .contains(&room.to_string())
+    );
     let sent = call_tool(
         "veon_reply",
         &json!({"call_id":id,"content":"可以为空"}),

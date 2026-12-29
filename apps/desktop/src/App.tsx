@@ -1048,6 +1048,30 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     <>
       {screen}
       <Suspense fallback={null}>
+        {!suspended && review.pending?.review.action === 'invite' && (
+          <InviteWithQuestionDialog key={review.pending.stage_id} userId={currentUser.user_id}
+            draft={{
+              room: review.pending.review.room, source: review.pending.review.source ?? undefined,
+              to: review.pending.review.to, question: review.pending.review.question ?? undefined, stageId: review.pending.stage_id,
+            }}
+            recent={store.snapshots[review.pending.review.room.id]
+              ? recentTeammates(store.rooms, store.snapshots, store.snapshots[review.pending.review.room.id], currentUser.user_id) : []}
+            onSent={invite => {
+              if (!review.pending) return;
+              review.settle(review.pending.stage_id, {
+                status: 'sent', room_id: invite.room_id, call_id: invite.id, state: invite.state, message: '已邀请到原群',
+              });
+              void store.invitations.refresh();
+              void store.openRoom(invite.room_id);
+              store.showToast('success', '已发出邀请');
+            }}
+            onNew={seed => {
+              if (!review.pending) return;
+              review.settle(review.pending.stage_id, { status: 'redirected', message: '改为另开小群，未发出原群邀请' });
+              setCallModal({ staged: null, seed });
+            }}
+            onClose={() => review.pending && review.settle(review.pending.stage_id, { status: 'cancelled', message: '已取消邀请' })} />
+        )}
         {!suspended && review.pending?.review.action === 'continue' && (
           <ContinueDiscussionDialog key={review.pending.stage_id} stageId={review.pending.stage_id}
             userId={currentUser.user_id} review={review.pending.review}

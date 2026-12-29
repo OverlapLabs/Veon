@@ -157,3 +157,36 @@ test('continuing a room verifies the audience, keeps the composer and retries a 
   assert.equal(receipts[0].message_seq, sent.seq);
   assert.equal(receipts[0].room_id, room.id);
 });
+
+test('inviting from an agent can leave history behind or share the exact reviewed original room', async t => {
+  const { apiUrl, login, api, snapshot } = await workspace(t, { beforeLogin });
+  const lin = await login('lin');
+  await api('chen','/rooms');
+  const input = lin.getByLabel('群聊消息', { exact:true });
+  await input.fill('内部讨论的原文');
+  await input.press('Enter');
+  await lin.getByRole('article').filter({ hasText: '内部讨论的原文' }).waitFor();
+  const { room, messages } = await snapshot();
+  const source = messages.at(-1);
+  const review = { action:'invite', room, source, to:'@chen', question:'请核对一下末页返回值' };
+  const card = lin.getByRole('dialog', { name:'带问题邀请' });
+  await stage(lin, apiUrl, room.created_by, review, 'separate');
+  await card.getByRole('radio',{ name:/@chen/,checked:true }).waitFor();
+  await button(card,'只带问题另开小群').click();
+  const fresh = lin.getByRole('dialog',{ name:'发起呼叫' });
+  assert.equal(await fresh.getByLabel('开场问题').inputValue(),'请核对一下末页返回值');
+  await button(fresh,'关闭').click();
+  assert.deepEqual(await api('chen','/invitations'),[]);
+  await stage(lin, apiUrl, room.created_by, review, 'existing');
+  await card.getByText(/加入后可查看本群全部历史/).waitFor();
+  await button(card,'邀请到本群').click();
+  await card.waitFor({state:'hidden'});
+  const [offer] = await api('chen','/invitations');
+  assert.equal(offer.room_id, room.id);
+  assert.equal(offer.source_seq,source.seq);
+  assert.equal(offer.opening_brief.question,review.question);
+  assert.doesNotMatch(JSON.stringify(offer), /内部讨论的原文/);
+  const results = await lin.evaluate(() => window.receipts);
+  assert.deepEqual(results.map(r => [r.id,r.status]),[['separate','redirected'],['existing','sent']]);
+  assert.equal(results[1].call_id, offer.id);
+});
