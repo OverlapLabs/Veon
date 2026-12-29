@@ -70,6 +70,12 @@ test('a staged group request cannot replace another editor, expire into a send o
   assert.equal(offers.length, 2);
   assert.ok(offers.every(i => sent.room_id === i.room_id &&
     sent.invitations.some(r => r.call_id === i.id && r.recipient_id === i.recipient_id)));
+  const ids = await lin.evaluate(async offers => {
+    const { veonClient } = await import('/src/api/veonClient.ts');
+    return Promise.all([undefined, 'latest', ...offers.map(i => i.id)].map(id =>
+      veonClient.getCallOutcome(id).then(result => result.call_id, error => error.message)));
+  }, offers);
+  assert.deepEqual(ids, ['请提供明确的邀请 ID', '请提供明确的邀请 ID', ...offers.map(i => i.id)]);
 });
 
 test('a staged first reply preserves a local draft, can wait and returns its exact message only on approval', async t => {

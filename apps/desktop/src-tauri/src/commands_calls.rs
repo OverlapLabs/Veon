@@ -164,13 +164,9 @@ pub async fn decline_call(
 #[tauri::command]
 pub async fn get_call_outcome(
     state: State<'_, DesktopState>,
-    call_id: Option<RoomInvitationId>,
+    call_id: RoomInvitationId,
 ) -> Result<CallOutcomeResponse, String> {
-    let path = match call_id {
-        Some(id) => format!("/api/v1/calls/{id}/outcome"),
-        None => "/api/v1/calls/latest/outcome".to_owned(),
-    };
-    get_json(&state, &path).await
+    get_json(&state, &format!("/api/v1/calls/{call_id}/outcome")).await
 }
 
 #[tauri::command]

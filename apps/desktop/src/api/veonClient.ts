@@ -531,11 +531,14 @@ export const veonClient = {
     });
   },
 
-  async getCallOutcome(callId?: string): Promise<CallOutcomeResponse> {
-    if (isTauriRuntime()) {
-      return invoke<CallOutcomeResponse>('get_call_outcome', { callId: callId ?? null });
+  async getCallOutcome(callId: string): Promise<CallOutcomeResponse> {
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(callId)) {
+      throw new Error('请提供明确的邀请 ID');
     }
-    const path = callId ? `/api/v1/calls/${callId}/outcome` : '/api/v1/calls/latest/outcome';
+    if (isTauriRuntime()) {
+      return invoke<CallOutcomeResponse>('get_call_outcome', { callId });
+    }
+    const path = `/api/v1/calls/${callId}/outcome`;
     return browserFetch<CallOutcomeResponse>(path, { cache: 'no-store' });
   },
 
