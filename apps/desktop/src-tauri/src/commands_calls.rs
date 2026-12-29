@@ -91,12 +91,14 @@ pub async fn create_call(
                 .await;
             let _ = client.subscribe_room(created.room.room.id, None).await;
         }
-        let _ = state.local_state.record_collab_session(
-            &base,
-            created.call.recipient_id,
-            &ws,
-            adapter_kind,
-        );
+        for invite in &created.invitations {
+            let _ = state.local_state.record_collab_session(
+                &base,
+                invite.recipient_id,
+                &ws,
+                adapter_kind,
+            );
+        }
     }
     Ok(created)
 }

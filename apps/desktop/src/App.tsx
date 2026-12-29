@@ -997,6 +997,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       <Suspense fallback={null}>
         {callModal && (
           <CallDispatchCard
+            owner={currentUser?.display_name ?? ''}
             suspended={suspended}
             staged={callModal.staged}
             localSessions={store.localSessions}

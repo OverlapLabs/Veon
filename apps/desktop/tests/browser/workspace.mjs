@@ -9,7 +9,7 @@ import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const names = { lin: '林夕', zhou: '周明' };
+const names = { lin: '林夕', zhou: '周明', chen: '陈晨' };
 const cargo = JSON.parse(execFileSync('cargo', ['metadata', '--no-deps', '--format-version=1'], { cwd: root }));
 const binary = join(cargo.target_directory, 'debug', process.platform === 'win32' ? 'veon-server.exe' : 'veon-server');
 

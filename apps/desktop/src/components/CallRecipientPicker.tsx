@@ -1,14 +1,14 @@
 import { Tag } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
-import type { DirectoryPerson, StagedCallEventPayload } from '../types/protocol';
+import type { RecipientChoice } from './CallRecipients';
+import type { DirectoryPerson } from '../types/protocol';
 import { exactRecipient } from '../utils/callPeople';
 import { Avatar } from './Avatar';
 
 interface Props {
-  staged?: StagedCallEventPayload | null;
-  recipient: DirectoryPerson | null;
-  onMatch: (recipient: DirectoryPerson | null) => void;
+  slot: RecipientChoice;
+  onMatch: (key: string, recipient: DirectoryPerson | null) => void;
   aliasEditing: boolean;
   setAliasEditing: (value: boolean | ((previous: boolean) => boolean)) => void;
   onEdit: () => void;
@@ -16,13 +16,14 @@ interface Props {
 }
 
 export function CallRecipientPicker({
-  staged, recipient, onMatch, aliasEditing, setAliasEditing, onEdit, onError,
+  slot, onMatch, aliasEditing, setAliasEditing, onEdit, onError,
 }: Props) {
   const desktop = isTauriRuntime();
   const [people, setPeople] = useState<DirectoryPerson[]>([]);
   const [aliases, setAliases] = useState<Record<string, string[]>>({});
   const [loadingPeople, setLoadingPeople] = useState(true);
-  const [query, setQuery] = useState(staged?.request.to ?? '');
+  const [query, setQuery] = useState(slot.query);
+  const { key, query: initial, expectedId, person: recipient } = slot;
   const recipientId = recipient?.user_id;
   const [directoryError, setDirectoryError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -38,8 +39,8 @@ export function CallRecipientPicker({
           if (!active) return;
           setPeople(dir.people);
           setAliases(aliasMap);
-          const hint = query === staged?.request.to ? staged.request.recipient_id : null;
-          onMatch(exactRecipient(query, dir.people, aliasMap, hint));
+          const hint = query === initial ? expectedId : null;
+          onMatch(key, exactRecipient(query, dir.people, aliasMap, hint));
         })
         .catch((err) => {
           if (active) setDirectoryError(String(err));
@@ -52,7 +53,7 @@ export function CallRecipientPicker({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [query, retry, staged, onMatch]);
+  }, [query, retry, key, initial, expectedId, onMatch]);
 
   async function saveAlias() {
     if (!recipient) return;
@@ -68,7 +69,7 @@ export function CallRecipientPicker({
   return (
     <div className="call-field">
       <div className="call-field-row">
-        <label htmlFor="call-recipient-search">呼叫</label>
+        <label htmlFor={'call-recipient-search-' + key}>发给</label>
         {recipient && desktop && (
           <button
             type="button"
@@ -97,12 +98,12 @@ export function CallRecipientPicker({
         </div>
       )}
       <input
-        id="call-recipient-search"
+        id={'call-recipient-search-' + key}
         className="input"
         value={query}
         onChange={(e) => {
           onEdit();
-          onMatch(null);
+          onMatch(key, null);
           setPeople([]);
           setQuery(e.target.value);
           setLoadingPeople(true);
@@ -134,7 +135,7 @@ export function CallRecipientPicker({
                 role="radio"
                 aria-checked={selected}
                 className={`call-person-chip${selected ? ' selected' : ''}`}
-                onClick={() => { onEdit(); onMatch(p); setAliasEditing(false); }}
+                onClick={() => { onEdit(); onMatch(key, p); setAliasEditing(false); }}
               >
                 <Avatar name={p.display_name} kind="human" size={20} round />
                 <span>{p.display_name} · @{p.handle}</span>

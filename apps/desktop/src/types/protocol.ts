@@ -410,6 +410,7 @@ export interface McpClientRegistrationStatus {
 
 export interface IpcStageCallRequest {
   to: string;
+  also?: string[];
   recipient_id?: string | null;
   title: string;
   question: string;

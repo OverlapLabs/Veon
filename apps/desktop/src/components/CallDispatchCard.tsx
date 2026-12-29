@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   CreateCallResponse,
-  DirectoryPerson,
+  CreateCallRequest,
   DiscoveredSession,
   SessionAttachMode,
   StagedCallEventPayload,
@@ -13,11 +13,12 @@ import { CallSessionPicker } from './CallSessionPicker';
 import { reviewedSummary } from '../utils/callSharing';
 import { hasModKey, MOD_LABEL } from '../utils/shortcuts';
 import { adapterLabel } from './Avatar';
-import { CallRecipientPicker } from './CallRecipientPicker';
+import { CallRecipients, choice, resolvedRecipients } from './CallRecipients';
 import { useEditorDialog } from './useEditorDialog';
 
 interface Props {
   suspended: boolean;
+  owner: string;
   staged?: StagedCallEventPayload | null;
   localSessions: DiscoveredSession[];
   defaultAttachMode: SessionAttachMode;
@@ -27,6 +28,7 @@ interface Props {
 
 export function CallDispatchCard({
   suspended,
+  owner,
   staged,
   localSessions,
   defaultAttachMode,
@@ -35,7 +37,13 @@ export function CallDispatchCard({
 }: Props) {
   const dialog = useEditorDialog(suspended);
   const desktop = isTauriRuntime();
-  const [recipient, setRecipient] = useState<DirectoryPerson | null>(null);
+  const [choices, setChoices] = useState(() => [
+    choice(staged?.request.to, staged?.request.recipient_id),
+    ...(staged?.request.also ?? []).map(name => choice(name)),
+  ]);
+  const recipients = resolvedRecipients(choices);
+  const recipient = recipients[0];
+  const submitted = useRef<{ body: string; id: string } | null>(null);
   const [aliasEditing, setAliasEditing] = useState(false);
   const [title, setTitle] = useState(staged?.request.title ?? '');
   const [question, setQuestion] = useState(staged?.request.question ?? '');
@@ -102,7 +110,7 @@ export function CallDispatchCard({
     try {
       const evidence = evidenceText.split('\n').map((s) => s.trim()).filter(Boolean);
       const ask = askText.split('\n').map((s) => s.trim()).filter(Boolean);
-      const senderAgentLabel = selectedSession ? adapterLabel(selectedSession.adapter_kind) : undefined;
+      const senderAgentLabel = selectedSession ? owner + '的 ' + adapterLabel(selectedSession.adapter_kind) : undefined;
       const fields = [cleanTitle, cleanQuestion, evidenceText, askText, summary ?? ''];
       const reviewed = await Promise.all(fields.map(text => veonClient.scrubOutboundPreview(text)));
       if (reviewed.some(r => r.findings.length)) {
@@ -124,25 +132,28 @@ export function CallDispatchCard({
       const attachMode: SessionAttachMode =
         selectedSession?.recommended_attach_mode ?? defaultAttachMode;
 
+      const request: CreateCallRequest = {
+        title: cleanTitle,
+        recipient_id: recipient.user_id,
+        additional_recipients: recipients.slice(1).map(p => p.user_id),
+        sender_agent_label: senderAgentLabel,
+        opening_brief: { question: cleanQuestion, evidence, ask },
+        sender_agent: selectedSession
+          ? {
+              display_name: senderAgentLabel,
+              adapter_kind: selectedSession.adapter_kind,
+              capability_mode: selectedSession.capability_mode,
+              attach_mode: attachMode,
+              local_session_ref: selectedSession.session_id,
+              status: 'live',
+            }
+          : undefined,
+        sender_context: selectedSession ? reviewedSummary(summary, cleanQuestion) : undefined,
+      };
+      const body = JSON.stringify(request);
+      if (submitted.current?.body !== body) submitted.current = { body, id: crypto.randomUUID() };
       const created = await veonClient.createCall(
-        {
-          title: cleanTitle,
-          recipient_id: recipient.user_id,
-          sender_agent_label: senderAgentLabel,
-          opening_brief: { question: cleanQuestion, evidence, ask },
-          sender_agent: selectedSession
-            ? {
-                display_name: senderAgentLabel,
-                adapter_kind: selectedSession.adapter_kind,
-                capability_mode: selectedSession.capability_mode,
-                attach_mode: attachMode,
-                local_session_ref: selectedSession.session_id,
-                status: 'live',
-              }
-            : undefined,
-          sender_context: selectedSession ? reviewedSummary(summary, cleanQuestion) : undefined,
-        },
-        selectedSession?.workspace_path,
+        { ...request, creation_id: submitted.current.id }, selectedSession?.workspace_path,
       );
 
       if (staged && !resolvedRef.current) {
@@ -152,7 +163,7 @@ export function CallDispatchCard({
           call_id: created.call.id,
           room_id: created.room.room.id,
           state: created.call.state,
-          message: `已呼叫 ${recipient?.display_name ?? staged.request.to}`,
+          message: '已邀请 ' + recipients.map(p => p.display_name).join('、'),
         });
       }
       onSent(created);
@@ -170,6 +181,7 @@ export function CallDispatchCard({
       return;
     }
     const target = e.target as HTMLElement;
+    if (target.id.startsWith('call-recipient-search') && !hasModKey(e)) return;
     if (e.key === 'Enter' && !['BUTTON', 'SELECT'].includes(target.tagName)
       && !aliasEditing && (hasModKey(e) || target.tagName !== 'TEXTAREA')) {
       e.preventDefault();
@@ -206,8 +218,8 @@ export function CallDispatchCard({
           </button>
         </div>
 
-        <div className="modal-body call-dispatch-body">
-          <CallRecipientPicker staged={staged} recipient={recipient} onMatch={setRecipient}
+        <div className="modal-body call-dispatch-body" inert={sending}>
+          <CallRecipients choices={choices} setChoices={setChoices}
             aliasEditing={aliasEditing} setAliasEditing={setAliasEditing}
             onEdit={() => { resetSharing(); setSessionId(''); setError(''); }} onError={setError} />
 
@@ -287,7 +299,7 @@ export function CallDispatchCard({
                 )}
               </div>
               {selectedSession && <small className="call-muted">
-                群内显示 {adapterLabel(selectedSession.adapter_kind)} · 可被点名查证 · {summary === null ? '不发旧摘要' : '只发下方摘要和开场'}
+                群内显示 {owner}的 {adapterLabel(selectedSession.adapter_kind)} · 可被点名查证 · {summary === null ? '不发旧摘要' : '只发下方摘要和开场'}
               </small>}
               {summary !== null && <div className="call-field">
                 <div className="call-field-row">
@@ -318,7 +330,7 @@ export function CallDispatchCard({
             disabled={sending || loadingSummary || !recipient || !title.trim() || !question.trim()}
             onClick={() => void submit()}
           >
-            {sending ? '发出中…' : '发出'} <kbd>↵</kbd>
+            {sending ? '发出中…' : recipients.length > 1 ? '发给 ' + recipients.length + ' 人' : '发出'} <kbd>↵</kbd>
           </button>
         </div>
       </div>
