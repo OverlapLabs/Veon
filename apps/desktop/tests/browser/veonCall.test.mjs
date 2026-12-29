@@ -160,6 +160,27 @@ test('accepting elsewhere keeps this device’s unsent reply in the exact room',
   assert.deepEqual(confirmed.messages.filter(m => m.kind === 'chat').map(m => m.content), ['旧版看 null。']);
 });
 
+test('a failed membership lookup after remote admission preserves the draft until a read-only retry', async t => {
+  const { login, api, snapshot } = await workspace(t);
+  const page = await login('zhou');
+  const recipient_id = (await snapshot()).participants.find(p => p.display_name === '周明').owner_user_id;
+  const { call } = await api('lin', '/calls', {
+    title: '核对入群状态', recipient_id, opening_brief: { question: '哪些版本？' },
+  });
+  await page.getByRole('button', { name: /核对入群状态/ }).click();
+  await page.getByLabel('邀请回复').fill('还在检查。');
+  const route = '**/rooms/' + call.room_id + '?omit_attachment_data=true';
+  await page.route(route, request => request.abort());
+  await api('zhou', '/invitations/' + call.id + '/answer', {});
+  await page.getByText(/暂时无法确认入群状态/).waitFor();
+  assert.equal(await page.getByLabel('本人回复草稿').inputValue(), '还在检查。');
+  await page.unroute(route);
+  await button(page, '重新核对入群状态').click();
+  await page.locator('.room-header h2').filter({ hasText: '核对入群状态' }).waitFor();
+  assert.equal(await page.getByLabel('群聊消息', { exact:true }).inputValue(), '还在检查。');
+  assert.deepEqual((await api('lin', '/rooms/' + call.room_id)).messages.map(m => m.kind), ['opening_card']);
+});
+
 test('a remote admission keeps an Agent draft private and separate from human text', async t => {
   const { installLocalCheck } = await import('./privateCheck.mjs');
   const { login, api, snapshot } = await workspace(t);

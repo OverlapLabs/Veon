@@ -1,6 +1,7 @@
 import { Bot, Clock3, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { reviewedReceipt } from '../utils/reviewedReceipt';
+import { uncertainWrite } from '../utils/writeRecovery';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { RoomInvitation, RoomSnapshotPayload } from '../types/protocol';
 import { invitationDraftKey, loadInvitationDraft, saveInvitationDraft } from '../utils/invitationDraft';
@@ -50,7 +51,7 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState<Action | null>(null);
   const [joined, setJoined] = useState(false);
-  const [external, setExternal] = useState<RoomSnapshotPayload | 'ended' | null>(null);
+  const [external, setExternal] = useState<RoomSnapshotPayload | 'ended' | 'retry' | null>(null);
   const [error, setError] = useState('');
   const alive = useRef(false);
   const sending = useRef(false);
@@ -73,7 +74,7 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
           p.kind === 'human' && p.owner_user_id === invite.recipient_id && p.status !== 'detached');
         if (active) setExternal(member ? snapshot : 'ended');
       })
-      .catch(() => { if (active) setExternal('ended'); });
+      .catch(cause => { if (active) setExternal(uncertainWrite(cause) ? 'retry' : 'ended'); });
     return () => { active = false; };
   }, [available, busy, joined, external, invite.room_id, invite.recipient_id]);
 
@@ -88,7 +89,7 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
     if (external === 'ended') {
       clearDrafts();
       onClose('unavailable');
-    } else if (external && !privateDraft) {
+    } else if (external && external !== 'retry' && !privateDraft) {
       // A remote join alone should not move this window away from its previous conversation.
       if (!draft && !proposal) onClose('unavailable');
       else enterExisting(external);
@@ -195,6 +196,20 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
     }
   }
 
+  if (external === 'retry') return (
+    <section className="invitation-preview" aria-label="邀请预览">
+      <header className="invitation-preview-head"><h2>{invite.room_title}</h2></header>
+      <div className="invitation-content">
+        <p role="alert">暂时无法确认入群状态。请检查网络，核对前可先复制草稿。</p>
+        {draft && <textarea className="textarea" rows={4} aria-label="本人回复草稿" value={draft} readOnly />}
+        {privateDraft && <textarea className="textarea" rows={4} aria-label="未发送的 Agent 草稿" value={privateDraft.text} readOnly />}
+        <div className="reply-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => onClose('unavailable')}>收起邀请</button>
+          <button type="button" className="btn btn-primary" onClick={() => setExternal(null)}>重新核对入群状态</button>
+        </div>
+      </div>
+    </section>
+  );
   if (external && external !== 'ended' && privateDraft) return (
     <section className="invitation-preview" aria-label="邀请预览">
       <header className="invitation-preview-head"><h2>{invite.room_title}</h2></header>
