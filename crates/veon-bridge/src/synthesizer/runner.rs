@@ -11,8 +11,7 @@ use veon_protocol::{
 
 use super::{
     CheckpointSynthesisInput, DecisionSynthesisInput, DeterministicLocalSynthesizer,
-    RoadmapSynthesisInput, SynthesizedCheckpoint, SynthesizedDecisionDraft,
-    SynthesizedRoadmapPatch, Synthesizer, deterministic, isolated_codex,
+    SynthesizedCheckpoint, SynthesizedDecisionDraft, Synthesizer, deterministic, isolated_codex,
     sources::{Sources, scrub},
 };
 use crate::{AgentAdapter, BridgeError, LocalParticipantBinding};
@@ -153,15 +152,6 @@ impl Synthesizer for LocalRunnerSynthesizer {
             .synthesize_checkpoint_summary(input)
             .await
     }
-
-    async fn synthesize_roadmap_patch(
-        &self,
-        input: &RoadmapSynthesisInput,
-    ) -> Result<SynthesizedRoadmapPatch, BridgeError> {
-        DeterministicLocalSynthesizer
-            .synthesize_roadmap_patch(input)
-            .await
-    }
 }
 
 /// A model can phrase an existing assignment, never invent a recipient or its owner.
@@ -206,10 +196,8 @@ fn parse_json(raw: &str) -> Option<RawDecisionJson> {
 mod tests {
     use chrono::Utc;
     use veon_protocol::{
-        AdapterCapabilityMode, AdapterKind, CheckpointKind, DecisionId, DecisionRecord,
-        DecisionStatus, MessageId, MessageKind, ParticipantKind, ParticipantStatus,
-        ParticipantSummary, Project, ProjectId, ProjectSnapshot, RoomMessage, UserId,
-        VerificationStatus,
+        AdapterCapabilityMode, AdapterKind, CheckpointKind, MessageId, MessageKind,
+        ParticipantKind, ParticipantStatus, ParticipantSummary, RoomMessage, UserId,
     };
 
     use super::*;
@@ -723,7 +711,7 @@ cat "$base/result"
     }
 
     #[tokio::test]
-    async fn deterministic_synthesizer_extracts_decision_and_progressive_roadmap_patch()
+    async fn deterministic_synthesizer_extracts_decision_and_checkpoint()
     -> Result<(), Box<dyn std::error::Error>> {
         let synth = DeterministicLocalSynthesizer;
         let room_id = RoomId::new();
@@ -764,52 +752,6 @@ cat "$base/result"
         assert_eq!(draft.ai_provenance.synthesizer_participant_id, None);
         assert_ne!(draft.ai_provenance.inferred_fields.len(), 0);
 
-        let decision = DecisionRecord {
-            id: DecisionId::new(),
-            room_id,
-            author_user_id: uid,
-            title: draft.title.clone(),
-            content: draft.content.clone(),
-            decision_kind: draft.decision_kind,
-            source_message_ids: draft.source_message_ids.clone(),
-            selected_proposals: Vec::new(),
-            discussion_summary: String::new(),
-            agent_conclusions: Vec::new(),
-            referenced_files: draft.referenced_files.clone(),
-            version: 1,
-            discussion_review: None,
-            draft_revision: 1,
-            status: DecisionStatus::Confirmed,
-            rejected_options: draft.rejected_options.clone(),
-            agent_actions: draft.agent_actions.clone(),
-            source_checkpoint_id: None,
-            evidence_refs: Vec::new(),
-            evidences: Vec::new(),
-            ai_provenance: Some(draft.ai_provenance),
-            supersedes_decision_id: None,
-            required_approver_user_ids: Vec::new(),
-            approved_by_user_ids: vec![uid],
-            confirmed_by_user_id: Some(uid),
-            confirmed_at: Some(Utc::now()),
-            emergency_override: false,
-            emergency_reason: None,
-            verification_status: VerificationStatus::Unknown,
-            created_at: Utc::now(),
-            acks: Vec::new(),
-        };
-
-        let mut input = RoadmapSynthesisInput {
-            decision,
-            project_snapshot: sample_project(uid),
-        };
-        let patch = synth.synthesize_roadmap_patch(&input).await?;
-
-        assert_eq!(patch.operations.len(), 3);
-        assert_eq!(patch.ai_provenance.synthesizer_participant_id, None);
-        assert_ne!(patch.ai_provenance.inferred_fields.len(), 0);
-
-        check_roadmap_replay(&synth, &mut input).await?;
-
         let cp = synth
             .synthesize_checkpoint_summary(&CheckpointSynthesisInput {
                 kind: CheckpointKind::ManualCheckpoint,
@@ -820,214 +762,6 @@ cat "$base/result"
             .await?;
         assert_eq!(cp.kind, CheckpointKind::ManualCheckpoint);
         assert_eq!(cp.ai_provenance.synthesizer_participant_id, None);
-        Ok(())
-    }
-
-    fn sample_project(uid: UserId) -> ProjectSnapshot {
-        let project_id = ProjectId::new();
-        ProjectSnapshot {
-            member_candidates: Vec::new(),
-            project: Project {
-                id: project_id,
-                name: "Veon".to_owned(),
-                repository: None,
-                status: veon_protocol::ProjectStatus::Active,
-                goal: None,
-                start_date: None,
-                due_date: None,
-                members: Vec::new(),
-                created_by: uid,
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-            },
-            milestones: Vec::new(),
-            work_items: Vec::new(),
-            patches: Vec::new(),
-            decisions: Vec::new(),
-        }
-    }
-
-    async fn check_roadmap_replay(
-        synth: &DeterministicLocalSynthesizer,
-        input: &mut RoadmapSynthesisInput,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        use veon_protocol::RoadmapPatchOp;
-        input.decision.agent_actions.clear();
-        input.decision.author_user_id = "00000000-0000-0000-0000-000000000000".parse()?;
-        let initial = synth.synthesize_roadmap_patch(input).await?;
-        let RoadmapPatchOp::CreateWorkItem(item) = &initial.operations[1] else {
-            return Err("expected a work item".into());
-        };
-        assert_eq!(item.owner_user_id, None);
-        input
-            .project_snapshot
-            .work_items
-            .push(item.as_ref().clone());
-        let same = synth.synthesize_roadmap_patch(input).await?;
-        assert_eq!(same.operations.len(), 0);
-        input.decision.supersedes_decision_id = Some(input.decision.id);
-        input.decision.id = DecisionId::new();
-        let revision = synth.synthesize_roadmap_patch(input).await?;
-        assert_eq!(
-            revision.operations,
-            vec![RoadmapPatchOp::UpdateWorkItemScope {
-                work_item_id: item.id,
-                target_outcome: item.target_outcome.clone(),
-                acceptance_criteria: item.acceptance_criteria.clone(),
-            }]
-        );
-        input
-            .project_snapshot
-            .decisions
-            .push(input.decision.clone());
-        input.decision.supersedes_decision_id = Some(input.decision.id);
-        input.decision.id = DecisionId::new();
-        let skipped = synth.synthesize_roadmap_patch(input).await?;
-        assert_eq!(skipped.operations, revision.operations);
-        Ok(())
-    }
-
-    fn assignment_action(
-        id: &str,
-        uid: UserId,
-        title: &str,
-        module: &str,
-        output: &str,
-        tracked: bool,
-    ) -> AgentActionItem {
-        AgentActionItem {
-            id: Some(id.to_owned()),
-            participant_id: None,
-            owner_user_id: Some(uid),
-            title: title.to_owned(),
-            target_modules: if module.is_empty() {
-                Vec::new()
-            } else {
-                vec![module.to_owned()]
-            },
-            expected_output: output.to_owned(),
-            boundary: None,
-            track_in_roadmap: Some(tracked),
-        }
-    }
-
-    fn sample_assignment_decision(uid: UserId) -> DecisionRecord {
-        DecisionRecord {
-            id: DecisionId::new(),
-            room_id: RoomId::new(),
-            author_user_id: uid,
-            title: "Cursor pagination".to_owned(),
-            content: "Adopt cursor pagination across server and desktop.".to_owned(),
-            decision_kind: DecisionKind::ApiContract,
-            source_message_ids: Vec::new(),
-            selected_proposals: Vec::new(),
-            discussion_summary: String::new(),
-            agent_conclusions: Vec::new(),
-            referenced_files: Vec::new(),
-            version: 1,
-            draft_revision: 1,
-            discussion_review: None,
-            status: DecisionStatus::Confirmed,
-            rejected_options: Vec::new(),
-            agent_actions: vec![
-                assignment_action(
-                    "asgn-api",
-                    uid,
-                    "API cursor endpoint",
-                    "api/feed.rs",
-                    "Return next_cursor",
-                    true,
-                ),
-                assignment_action(
-                    "asgn-ui",
-                    uid,
-                    "Desktop feed infinite scroll",
-                    "desktop/feed.tsx",
-                    "Consume next_cursor",
-                    true,
-                ),
-                assignment_action(
-                    "asgn-skip",
-                    uid,
-                    "Internal note only",
-                    "",
-                    "No ticket needed",
-                    false,
-                ),
-            ],
-            source_checkpoint_id: None,
-            evidence_refs: Vec::new(),
-            evidences: Vec::new(),
-            ai_provenance: None,
-            supersedes_decision_id: None,
-            required_approver_user_ids: Vec::new(),
-            approved_by_user_ids: Vec::new(),
-            confirmed_by_user_id: Some(uid),
-            confirmed_at: Some(Utc::now()),
-            emergency_override: false,
-            emergency_reason: None,
-            verification_status: VerificationStatus::Unknown,
-            created_at: Utc::now(),
-            acks: Vec::new(),
-        }
-    }
-
-    fn created_work_items(ops: &[veon_protocol::RoadmapPatchOp]) -> Vec<veon_protocol::WorkItem> {
-        ops.iter()
-            .filter_map(|op| match op {
-                veon_protocol::RoadmapPatchOp::CreateWorkItem(item) => Some(item.as_ref().clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn roadmap_patch_creates_remaining_assignments_incrementally_and_respects_track_flag()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use veon_protocol::RoadmapPatchOp;
-        let synth = DeterministicLocalSynthesizer;
-        let uid = UserId::new();
-        let decision = sample_assignment_decision(uid);
-        let mut snapshot = sample_project(uid);
-
-        let first = synth
-            .synthesize_roadmap_patch(&RoadmapSynthesisInput {
-                decision: decision.clone(),
-                project_snapshot: snapshot.clone(),
-            })
-            .await?;
-        let created_items = created_work_items(&first.operations);
-        assert_eq!(created_items.len(), 2);
-        assert_eq!(
-            created_items[0].source_assignment_id.as_deref(),
-            Some("asgn-api")
-        );
-        assert_eq!(
-            created_items[1].source_assignment_id.as_deref(),
-            Some("asgn-ui")
-        );
-
-        if let RoadmapPatchOp::CreateMilestone(ms) = &first.operations[0] {
-            snapshot.milestones.push(ms.clone());
-        }
-        snapshot.work_items.push(created_items[0].clone());
-
-        let second = synth
-            .synthesize_roadmap_patch(&RoadmapSynthesisInput {
-                decision,
-                project_snapshot: snapshot,
-            })
-            .await?;
-        let remaining = created_work_items(&second.operations);
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(
-            remaining[0].source_assignment_id.as_deref(),
-            Some("asgn-ui")
-        );
-        assert_eq!(
-            remaining[0].depends_on_work_item_ids,
-            vec![created_items[0].id]
-        );
         Ok(())
     }
 }

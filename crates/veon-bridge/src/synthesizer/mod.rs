@@ -1,7 +1,6 @@
 mod checkpoint;
 mod deterministic;
 mod isolated_codex;
-mod roadmap;
 mod runner;
 mod sources;
 
@@ -12,8 +11,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use veon_protocol::{
     AgentActionItem, AiProvenance, CheckpointId, CheckpointKind, ContextPacket, DecisionKind,
-    DecisionRecord, MessageId, ParticipantSummary, ProjectSnapshot, RejectedOption, RoadmapPatchOp,
-    RoomMessage,
+    MessageId, ParticipantSummary, RejectedOption, RoomMessage,
 };
 
 use crate::error::BridgeError;
@@ -60,18 +58,6 @@ pub struct SynthesizedCheckpoint {
     pub ai_provenance: AiProvenance,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RoadmapSynthesisInput {
-    pub decision: DecisionRecord,
-    pub project_snapshot: ProjectSnapshot,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SynthesizedRoadmapPatch {
-    pub operations: Vec<RoadmapPatchOp>,
-    pub ai_provenance: AiProvenance,
-}
-
 /// Local-first synthesis contract keeping `veon-server` completely decoupled from LLM vendors.
 #[async_trait]
 pub trait Synthesizer: Send + Sync {
@@ -84,9 +70,4 @@ pub trait Synthesizer: Send + Sync {
         &self,
         input: &CheckpointSynthesisInput,
     ) -> Result<SynthesizedCheckpoint, BridgeError>;
-
-    async fn synthesize_roadmap_patch(
-        &self,
-        input: &RoadmapSynthesisInput,
-    ) -> Result<SynthesizedRoadmapPatch, BridgeError>;
 }

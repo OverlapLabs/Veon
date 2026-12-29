@@ -9,10 +9,9 @@ use veon_protocol::{
 use super::checkpoint::summary_lead;
 use super::sources::{Member, Message, Sources, scrub};
 use crate::error::BridgeError;
-use crate::synthesizer::roadmap::synthesize_roadmap_patch_deterministic;
 use crate::synthesizer::{
-    CheckpointSynthesisInput, DecisionSynthesisInput, RoadmapSynthesisInput, SynthesizedCheckpoint,
-    SynthesizedDecisionDraft, SynthesizedRoadmapPatch, Synthesizer,
+    CheckpointSynthesisInput, DecisionSynthesisInput, SynthesizedCheckpoint,
+    SynthesizedDecisionDraft, Synthesizer,
 };
 
 /// Zero-dependency, strictly local heuristic synthesizer (`synthesizer: "local_runner"`).
@@ -33,13 +32,6 @@ impl Synthesizer for DeterministicLocalSynthesizer {
         input: &CheckpointSynthesisInput,
     ) -> Result<SynthesizedCheckpoint, BridgeError> {
         Ok(super::checkpoint::summarize(input))
-    }
-
-    async fn synthesize_roadmap_patch(
-        &self,
-        input: &RoadmapSynthesisInput,
-    ) -> Result<SynthesizedRoadmapPatch, BridgeError> {
-        Ok(synthesize_roadmap_patch_deterministic(input))
     }
 }
 

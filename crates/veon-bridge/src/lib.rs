@@ -67,8 +67,7 @@ pub use session_matcher::{
 pub use state::{LocalStateStore, PersistedParticipantBinding};
 pub use synthesizer::{
     CheckpointSynthesisInput, DecisionSynthesisInput, DeterministicLocalSynthesizer,
-    LocalRunnerSynthesizer, RoadmapSynthesisInput, SynthesizedCheckpoint, SynthesizedDecisionDraft,
-    SynthesizedRoadmapPatch, Synthesizer,
+    LocalRunnerSynthesizer, SynthesizedCheckpoint, SynthesizedDecisionDraft, Synthesizer,
 };
 pub use transport::{
     BridgeClient, BridgeConnectionConfig, BridgeConnectionStatus, LocalParticipantBinding,
