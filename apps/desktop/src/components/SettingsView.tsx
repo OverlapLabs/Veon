@@ -10,7 +10,7 @@ import type {
   SessionAttachMode,
   ThemeMode,
 } from '../types/protocol';
-import { groupSessionsByAgentAndProject } from '../utils/sessionTree';
+import { groupSessionsByAgentAndWorkspace } from '../utils/sessionTree';
 import { AdapterCliConfigBox } from './AdapterCliConfigBox';
 import { Avatar, adapterLabel } from './Avatar';
 
@@ -79,7 +79,7 @@ export function SettingsView({
     }
   }
   const ack = connection.status.state === 'connected' ? connection.status.ack : null;
-  const agentGroups = useMemo(() => groupSessionsByAgentAndProject(localSessions), [localSessions]);
+  const agentGroups = useMemo(() => groupSessionsByAgentAndWorkspace(localSessions), [localSessions]);
   const attachableCount = agentGroups.reduce((sum, g) => sum + g.totalCount, 0);
   const filteredInternalCount = Math.max(0, localSessions.length - attachableCount);
   const groupByAdapter = new Map(agentGroups.map((g) => [g.adapterKind, g]));
@@ -269,7 +269,7 @@ export function SettingsView({
                               <strong>{label}</strong>
                               <span>
                                 {group
-                                  ? `${group.projects.length} 个本地工作区 · ${group.totalCount} 个会话`
+                                  ? `${group.workspaces.length} 个本地工作区 · ${group.totalCount} 个会话`
                                   : '暂未扫描到会话'}
                               </span>
                             </div>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  groupSessionsByAgentAndProject, isInternalVeonSession, localSessionBindings,
+  groupSessionsByAgentAndWorkspace, isInternalVeonSession, localSessionBindings,
   safeSessionGoalFallback, sessionDisplayTitle, sessionKey, suggestAgentMentionName,
 } from '../src/utils/sessionTree.ts';
 
@@ -15,7 +15,7 @@ test('the picker, search and editable alias use the complete native name', () =>
   const expected = '改进工作流 和会话选择以适配新版本的界面设计和任务分配';
   assert.equal(sessionDisplayTitle(named), expected);
   assert.equal(suggestAgentMentionName(named, new Set()), expected);
-  assert.equal(groupSessionsByAgentAndProject([named], { query: '界面设计' })[0].totalCount, 1);
+  assert.equal(groupSessionsByAgentAndWorkspace([named], { query: '界面设计' })[0].totalCount, 1);
   assert.equal(isInternalVeonSession({ ...named, title: '[Veon Group Alignment] Test' }), true);
   assert.equal(isInternalVeonSession({ ...named, title: '[Veon L0 Summary]' }), true);
   assert.equal(isInternalVeonSession({ ...named, title: '', preview: '[Veon L0 Summary] prompt' }), true);

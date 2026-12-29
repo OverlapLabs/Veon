@@ -3676,7 +3676,7 @@ code {
 }
 
 .agent-seg:focus-visible,
-.tree-project-row:focus-visible,
+.tree-workspace-row:focus-visible,
 .tree-session-row:focus-visible,
 .file-toggle:focus-visible {
   outline: none;
@@ -3718,12 +3718,12 @@ code {
   color: var(--text-secondary);
 }
 
-.tree-project-block {
+.tree-workspace-block {
   min-width: 0;
   margin-bottom: 5px;
 }
 
-.tree-project-row {
+.tree-workspace-row {
   width: 100%;
   min-width: 0;
   display: flex;
@@ -3735,15 +3735,15 @@ code {
   transition: background-color var(--dur-fast) var(--ease-semi);
 }
 
-.tree-project-row:hover {
+.tree-workspace-row:hover {
   background: var(--fill-0);
 }
 
-.tree-project-row:active {
+.tree-workspace-row:active {
   background: var(--fill-1);
 }
 
-.tree-project-name {
+.tree-workspace-name {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
@@ -3754,7 +3754,7 @@ code {
   flex: none;
 }
 
-.tree-project-path {
+.tree-workspace-path {
   font-size: 11.5px;
   color: var(--text-muted);
   font-family: var(--font-mono);

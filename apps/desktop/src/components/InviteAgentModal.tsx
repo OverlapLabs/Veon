@@ -28,9 +28,9 @@ import {
 } from '../utils/l0Draft';
 import { filterExcludedPaths, sharedDirtyPaths, uniqueNormalizedPaths } from '../utils/l0Auth';
 import {
-  extractProjectName,
+  extractWorkspaceName,
   formatRelativeTime,
-  groupSessionsByAgentAndProject,
+  groupSessionsByAgentAndWorkspace,
   safeSessionGoalFallback,
   sessionDisplayTitle,
   sessionKey,
@@ -84,7 +84,7 @@ export function InviteAgentModal({
 }: InviteAgentModalProps) {
   const [query, setQuery] = useState(initialQuery ?? '');
   const [activeAdapter, setActiveAdapter] = useState<AdapterKind | 'all'>('all');
-  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Record<string, boolean>>({});
   const [collapsedMatches, setCollapsedMatches] = useState<Record<string, boolean>>({});
   const searchInput = useRef<HTMLInputElement>(null);
   const tree = useRef<HTMLDivElement>(null);
@@ -115,10 +115,10 @@ export function InviteAgentModal({
     return names;
   }, [participants, selected]);
 
-  const allGroups = useMemo(() => groupSessionsByAgentAndProject(localSessions), [localSessions]);
+  const allGroups = useMemo(() => groupSessionsByAgentAndWorkspace(localSessions), [localSessions]);
   const search = query.trim();
   const matches = useMemo(
-    () => search ? groupSessionsByAgentAndProject(localSessions, { query: search }) : allGroups,
+    () => search ? groupSessionsByAgentAndWorkspace(localSessions, { query: search }) : allGroups,
     [allGroups, localSessions, search],
   );
   const matchCount = matches.reduce((sum, g) => sum + g.totalCount, 0);
@@ -271,14 +271,14 @@ export function InviteAgentModal({
     if (selected.some((item) => item.key === key)) return;
 
     const suggested = suggestAgentMentionName(session, existingNames);
-    const projectName = extractProjectName(session.workspace_path);
+    const workspaceName = extractWorkspaceName(session.workspace_path);
     const initialItem: SelectedInviteItem = {
       key,
       session,
       displayName: suggested,
       attachMode: session.recommended_attach_mode ?? defaultAttachMode,
       workspaceRoot: session.workspace_path ?? '',
-      roleTag: projectName !== '未绑定工作区' ? projectName : '',
+      roleTag: workspaceName !== '未绑定工作区' ? workspaceName : '',
       goal: '',
       summary: '',
       findingsText: '',
@@ -344,8 +344,8 @@ export function InviteAgentModal({
     setSelected((prev) => prev.map((item) => (item.key === key ? { ...item, ...patch } : item)));
   };
 
-  const toggleProjectCollapse = (collapseKey: string) => {
-    const setCollapsed = search ? setCollapsedMatches : setCollapsedProjects;
+  const toggleWorkspaceCollapse = (collapseKey: string) => {
+    const setCollapsed = search ? setCollapsedMatches : setCollapsedWorkspaces;
     setCollapsed((prev) => ({ ...prev, [collapseKey]: !prev[collapseKey] }));
   };
 
@@ -385,7 +385,7 @@ export function InviteAgentModal({
             attach_mode: defaultAttachMode,
             local_session_ref: null,
             workspace_root: manualWorkspace.trim(),
-            role_tag: extractProjectName(manualWorkspace.trim()),
+            role_tag: extractWorkspaceName(manualWorkspace.trim()),
             summary: manualSummary.trim(),
             goal: manualGoal.trim(),
             findings: [],
@@ -628,7 +628,7 @@ export function InviteAgentModal({
           </div>
         ) : (
           <div className="picker-split">
-            {/* Left pane: Agent tabs -> Project folders -> Clean conversation list */}
+            {/* Left pane: Agent tabs -> Workspace folders -> Clean conversation list */}
             <div className="picker-left">
               <div className="picker-search-bar">
                 <div className="search-box" style={{ flex: 1 }}>
@@ -733,16 +733,16 @@ export function InviteAgentModal({
                         </div>
                       )}
 
-                      {agentGroup.projects.map((proj) => {
-                        const collapseKey = `${agentGroup.adapterKind}::${proj.projectKey}`;
-                        const isCollapsed = (search ? collapsedMatches : collapsedProjects)[collapseKey] ?? false;
+                      {agentGroup.workspaces.map((workspace) => {
+                        const collapseKey = `${agentGroup.adapterKind}::${workspace.key}`;
+                        const isCollapsed = (search ? collapsedMatches : collapsedWorkspaces)[collapseKey] ?? false;
                         return (
-                          <div key={collapseKey} className="tree-project-block">
+                          <div key={collapseKey} className="tree-workspace-block">
                             <button
                               type="button"
-                              className="tree-project-row"
+                              className="tree-workspace-row"
                               aria-expanded={!isCollapsed}
-                              onClick={() => toggleProjectCollapse(collapseKey)}
+                              onClick={() => toggleWorkspaceCollapse(collapseKey)}
                             >
                               {isCollapsed ? (
                                 <ChevronRight size={14} style={{ flex: 'none', color: 'var(--text-muted)' }} />
@@ -750,16 +750,16 @@ export function InviteAgentModal({
                                 <ChevronDown size={14} style={{ flex: 'none', color: 'var(--text-muted)' }} />
                               )}
                               <Folder size={14} style={{ flex: 'none', color: 'var(--accent-primary)' }} />
-                              <span className="tree-project-name">{proj.projectName}</span>
-                              <span className="tree-project-path" title={proj.workspacePath ?? undefined}>
-                                {shortenWorkspacePath(proj.workspacePath)}
+                              <span className="tree-workspace-name">{workspace.name}</span>
+                              <span className="tree-workspace-path" title={workspace.path ?? undefined}>
+                                {shortenWorkspacePath(workspace.path)}
                               </span>
-                              <span className="tree-count">{proj.sessions.length}</span>
+                              <span className="tree-count">{workspace.sessions.length}</span>
                             </button>
 
                             {!isCollapsed && (
                               <div className="tree-session-list">
-                                {proj.sessions.map((s) => {
+                                {workspace.sessions.map((s) => {
                                   const key = sessionKey(s);
                                   const alreadyInRoom = mountedSessionKeys.has(key);
                                   const isChecked = selected.some((item) => item.key === key);

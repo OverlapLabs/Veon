@@ -6,7 +6,7 @@ import { activeDelivery, fromReceipt, nextAttempt, type LastAttempt } from '../u
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { DecisionRecord, DiscoveredSession, ParticipantSummary } from '../types/protocol';
 import { decisionAgentName } from '../utils/decisionAgent';
-import { extractProjectName, sessionDisplayTitle } from '../utils/sessionTree';
+import { extractWorkspaceName, sessionDisplayTitle } from '../utils/sessionTree';
 import {
   assignmentChoices, localTargets, MAX_TAKEAWAY_LENGTH, takeawayText, type LocalDelivery, type TakeawaySource,
 } from '../utils/takeaway';
@@ -196,9 +196,9 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
 
   function targetLabel(p: ParticipantSummary) {
     const session = sessions.find((s) => s.session_id === p.local_session_ref && s.adapter_kind === p.adapter_kind);
-    const project = session?.workspace_path ? extractProjectName(session.workspace_path) : '';
+    const workspace = session?.workspace_path ? extractWorkspaceName(session.workspace_path) : '';
     const name = session ? sessionDisplayTitle(session) : '';
-    return [...new Set([adapterLabel(p.adapter_kind), project, name, decisionAgentName(p, participants)].filter(Boolean))].join(' · ');
+    return [...new Set([adapterLabel(p.adapter_kind), workspace, name, decisionAgentName(p, participants)].filter(Boolean))].join(' · ');
   }
 
   if (suspended) return null;

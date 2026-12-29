@@ -89,7 +89,7 @@ test('search reveals folded sessions and offers results from other tools without
   const search = picker.getByLabel('搜索工作区或会话');
   const codex = picker.getByRole('tab', { name: /Codex/ });
   await codex.click();
-  const client = picker.locator('.tree-project-row').filter({ hasText: 'Client' });
+  const client = picker.locator('.tree-workspace-row').filter({ hasText: 'Client' });
   await client.click();
   assert.equal(await client.getAttribute('aria-expanded'), 'false');
   await search.fill('分页');
