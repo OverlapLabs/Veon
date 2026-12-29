@@ -1,10 +1,12 @@
 mod calls;
 mod projects;
+mod replies;
 mod search;
 mod workflow;
 
 pub use calls::*;
 pub use projects::*;
+pub use replies::*;
 pub use search::*;
 pub use workflow::*;
 
@@ -86,6 +88,15 @@ pub struct InviteTeammateRequest {
     #[ts(optional)]
     pub shared_room_id: Option<RoomId>,
     pub recipient_id: UserId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub question: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub audience: Option<CallAudience>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub source_seq: Option<i64>,
 }
 
 // No join code: only this signed-in recipient can accept the invitation.
@@ -107,6 +118,9 @@ pub struct RoomInvitation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub opening_brief: Option<CallOpeningBrief>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub source_seq: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub decline_note: Option<String>,

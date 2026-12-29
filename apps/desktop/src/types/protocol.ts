@@ -10,6 +10,8 @@ export type { AmendDecisionRequest } from '../../../../crates/veon-protocol/bind
 export type { AnswerCallRequest } from '../../../../crates/veon-protocol/bindings/AnswerCallRequest';
 export type { ApproveDecisionDraftRequest } from '../../../../crates/veon-protocol/bindings/ApproveDecisionDraftRequest';
 export type { ApplyRoadmapPatchRequest } from '../../../../crates/veon-protocol/bindings/ApplyRoadmapPatchRequest';
+export type { CallAudience } from '../../../../crates/veon-protocol/bindings/CallAudience';
+export type { ReviewedReplyRequest } from '../../../../crates/veon-protocol/bindings/ReviewedReplyRequest';
 export type { CallOpeningBrief } from '../../../../crates/veon-protocol/bindings/CallOpeningBrief';
 export type { CallOutcomeDecision } from '../../../../crates/veon-protocol/bindings/CallOutcomeDecision';
 export type { CallOutcomeResponse } from '../../../../crates/veon-protocol/bindings/CallOutcomeResponse';
@@ -408,6 +410,7 @@ export interface McpClientRegistrationStatus {
 
 export interface IpcStageCallRequest {
   to: string;
+  also?: string[];
   recipient_id?: string | null;
   title: string;
   question: string;
@@ -429,5 +432,4 @@ export interface StagedCallEventPayload {
   stage_id: string;
   request: IpcStageCallRequest;
   matched_session: DiscoveredSession | null;
-  l0_preview: ContextPacketDraft | null;
 }

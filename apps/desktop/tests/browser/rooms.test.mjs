@@ -17,8 +17,8 @@ test('recent teammates can receive, decline and accept a separate invitation wit
   await button(lin, '邀请队友').click();
   const send = button(lin, '邀请 周明');
   const withdraw = button(lin, '撤回邀请 周明');
-  const notice = zhou.getByRole('button', {name:/群聊邀请/});
-  const accept = zhou.getByRole('dialog', {name:'群聊邀请'});
+  const notice = zhou.getByRole('button', {name:/邀请你加入群聊/});
+  const accept = zhou.getByRole('region', {name:'邀请预览'});
   await send.click();
   await notice.waitFor();
   assert.equal((await api('zhou','/rooms')).rooms.length, 1);
@@ -26,7 +26,8 @@ test('recent teammates can receive, decline and accept a separate invitation wit
   await notice.waitFor({state:'hidden'});
   await send.click();
   await notice.click();
-  await button(accept,'拒绝').click();
+  await button(accept,'不参与').click();
+  await button(accept,'确认不参与').click();
   await notice.waitFor({state:'hidden'});
   await send.click();
   await notice.click();
@@ -39,7 +40,7 @@ test('recent teammates can receive, decline and accept a separate invitation wit
     await route.fetch();
     await route.abort();
   });
-  await button(accept,'加入').click();
+  await button(accept,'先加入看看').click();
   await zhou.locator('.room-header h2').filter({hasText:'登录失效'}).waitFor();
   assert.equal(count, 1);
   assert.equal(await zhou.getByLabel('群聊消息', {exact:true}).inputValue(), '');
@@ -71,7 +72,7 @@ test('archiving or joining with a code clears personal invitations on another de
   const {room} = await api('lin','/rooms',{title:'另一个问题'});
   const dest = '/rooms/' + room.id;
   const notify = () => api('lin',dest + '/invitations',{shared_room_id,recipient_id});
-  const badge = page.getByRole('button', {name:/群聊邀请/});
+  const badge = page.getByRole('button', {name:/邀请你加入群聊/});
   await notify();
   await badge.waitFor();
   await api('lin',dest + '/archive',{});
@@ -79,7 +80,7 @@ test('archiving or joining with a code clears personal invitations on another de
   await api('lin',dest + '/unarchive',{});
   await notify();
   await badge.click();
-  const dialog = page.getByRole('dialog',{name:'群聊邀请'});
+  const dialog = page.getByRole('region',{name:'邀请预览'});
   await dialog.waitFor();
   const {invite_token} = await api('lin',dest + '/invites',{});
   await api('zhou','/rooms/join',{invite_token});

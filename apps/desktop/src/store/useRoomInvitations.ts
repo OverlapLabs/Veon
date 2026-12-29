@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { discardExpiredDrafts } from '../utils/invitationDraft';
 import { veonClient } from '../api/veonClient';
 import type { RoomInvitation } from '../types/protocol';
 
@@ -20,6 +21,7 @@ export function useRoomInvitations(userId?: string) {
     }
   }, [userId]);
   useEffect(() => {
+    discardExpiredDrafts();
     window.addEventListener('focus', refresh);
     return () => {
       version.current++;
@@ -30,6 +32,7 @@ export function useRoomInvitations(userId?: string) {
     if (!items.length) return;
     const next = Math.min(...items.map((i) => Date.parse(i.expires_at)));
     const timer = window.setTimeout(() => {
+      discardExpiredDrafts();
       setItems((old) => old.filter((i) => Date.parse(i.expires_at) > Date.now()));
     }, Math.max(0, next - Date.now() + 1));
     return () => clearTimeout(timer);

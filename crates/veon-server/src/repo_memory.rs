@@ -1,3 +1,4 @@
+mod calls;
 mod candidates;
 mod invitations;
 mod room_writes;
@@ -31,6 +32,7 @@ pub struct InMemoryRoomRepository {
     users: Arc<RwLock<HashMap<UserId, AuthenticatedUser>>>,
     rooms: Arc<RwLock<HashMap<RoomId, RoomSnapshotPayload>>>,
     creations: Arc<RwLock<Creations>>,
+    call_receipts: Arc<RwLock<HashMap<RoomId, crate::repo::CallReceipt>>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
     invitations: Arc<RwLock<Vec<veon_protocol::RoomInvitation>>>,
     projects: Arc<RwLock<HashMap<ProjectId, ProjectSnapshot>>>,
@@ -58,10 +60,7 @@ impl RoomRepository for InMemoryRoomRepository {
     async fn save_room(&self, room: &RoomSummary) -> Result<(), ServerError> {
         let mut guard = self.rooms.write().await;
         if room.state == veon_protocol::RoomState::Archived {
-            self.invitations
-                .write()
-                .await
-                .retain(|i| i.room_id != room.id || !i.state.is_active_incoming());
+            invitations::cancel_for_archive(&mut *self.invitations.write().await, room.id);
             self.invites
                 .write()
                 .await

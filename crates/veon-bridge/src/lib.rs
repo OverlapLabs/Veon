@@ -9,6 +9,7 @@ pub mod l0_scrub;
 pub mod l0_summary;
 pub mod local_ipc;
 pub mod mcp_config;
+pub mod private_check;
 pub mod registry;
 pub mod runners;
 pub mod sandbox;

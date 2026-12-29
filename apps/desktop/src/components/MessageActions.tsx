@@ -1,6 +1,7 @@
-import { ArrowUpRight, CheckSquare, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, Bot, UserPlus, Users, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { RoomMessage } from '../types/protocol';
+import { isTauriRuntime } from '../api/veonClient';
 import { useDisclosure } from '../utils/useDisclosure';
 
 interface Actions {
@@ -13,9 +14,14 @@ interface MessageActionsProps extends Actions {
   message: RoomMessage;
   onSelect: () => void;
   onReply?: () => void;
+  onQuote?: () => void;
+  onInvite?: () => void;
+  onCheck?: () => void;
+  onPair?: () => void;
+  quoteInMenu?: boolean;
 }
 
-export function MessageActions({ message, onSelect, onReply, onTake, onSummary, onDraft }: MessageActionsProps) {
+export function MessageActions({ message, onSelect, onReply, onQuote, onInvite, onCheck, onPair, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
   const { rootRef, triggerRef, toggle, open, close } = useDisclosure();
   const id = useId();
   const [above, setAbove] = useState(false);
@@ -25,7 +31,7 @@ export function MessageActions({ message, onSelect, onReply, onTake, onSummary, 
     const bounds = trigger?.closest('.message-feed')?.getBoundingClientRect();
     if (trigger && bounds) {
       const { top, bottom } = trigger.getBoundingClientRect();
-      setAbove(bounds.bottom - bottom < 216 && top - bounds.top > bounds.bottom - bottom);
+      setAbove(bounds.bottom - bottom < 300 && top - bounds.top > bounds.bottom - bottom);
     }
     toggle();
   }
@@ -33,6 +39,7 @@ export function MessageActions({ message, onSelect, onReply, onTake, onSummary, 
   return (
     <div className="mention-actions" ref={rootRef}>
       {onReply && <button className="btn btn-ghost btn-sm" onClick={onReply}>回复</button>}
+      {onQuote && !quoteInMenu && <button type="button" className="btn btn-ghost btn-sm" onClick={onQuote}>引用回复</button>}
       <button type="button" ref={triggerRef} className="icon-btn message-more"
         title="更多操作" aria-label={`消息 #${message.seq} 更多操作`} aria-expanded={open}
         aria-controls={open ? id : undefined} onClick={openMenu}>
@@ -41,9 +48,29 @@ export function MessageActions({ message, onSelect, onReply, onTake, onSummary, 
       {open && (
         <div id={id} role="group" aria-label="消息操作"
           className={`feishu-dropdown message-menu${above ? ' above' : ''}`}>
+          {onQuote && quoteInMenu && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onQuote(); }}>
+              <CornerUpLeft size={15} />引用回复
+            </button>
+          )}
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSelect(); }}>
             <CheckSquare size={15} />多选
           </button>
+          {onInvite && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onInvite(); }}>
+              <UserPlus size={15} />请其他人一起聊
+            </button>
+          )}
+          {onPair && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onPair(); }}>
+              <Users size={15} />让双方核对一次
+            </button>
+          )}
+          {onCheck && isTauriRuntime() && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onCheck(); }}>
+              <Bot size={15} />让我的 Agent 核对一次
+            </button>
+          )}
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onTake([message]); }}>
             <ArrowUpRight size={15} />带回我的 Agent
           </button>

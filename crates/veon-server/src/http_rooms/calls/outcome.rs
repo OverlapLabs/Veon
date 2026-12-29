@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
 use veon_protocol::{
-    AgentActionItem, CallOpeningBrief, CallOutcomeDecision, CallOutcomeResponse, MessageKind,
-    ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomInvitation,
-    UserId,
+    AgentActionItem, CallOpeningBrief, CallOutcomeDecision, CallOutcomeResponse, CallReply,
+    MessageKind, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId,
+    RoomInvitation, RoomSnapshotPayload, UserId,
 };
 
 use crate::error::ServerError;
@@ -14,7 +14,7 @@ use crate::repo::RoomRepository;
 
 const CALL_COOLDOWN_MINUTES: i64 = 10;
 
-pub(super) async fn check_cooldown(
+pub(in crate::http_rooms) async fn check_cooldown(
     repo: &dyn RoomRepository,
     sender: UserId,
     recipient: UserId,
@@ -34,90 +34,110 @@ pub(super) async fn check_cooldown(
 pub(super) async fn build_outcome(
     state: &AppState,
     viewer: UserId,
-    invite: RoomInvitation,
+    mut invite: RoomInvitation,
 ) -> Result<CallOutcomeResponse, ServerError> {
-    let opening_question = invite
-        .opening_brief
-        .as_ref()
-        .map(|b| b.question.clone())
-        .unwrap_or_default();
-    let updated_at = invite.updated_at.unwrap_or(invite.expires_at);
-    let Some(handle) = state.rooms.get_room(invite.room_id).await? else {
-        return Ok(CallOutcomeResponse {
-            call_id: invite.id,
-            room_id: invite.room_id,
-            room_title: invite.room_title,
-            state: invite.state,
-            decline_note: invite.decline_note,
-            opening_question,
-            latest_decision: None,
-            recent_facts: Vec::new(),
-            updated_at,
-        });
+    crate::http_rooms::invitations::hide_snooze(&mut invite, viewer);
+    let mut outcome = CallOutcomeResponse {
+        call_id: invite.id,
+        room_id: invite.room_id,
+        room_title: invite.room_title,
+        state: if invite.state.is_active_incoming() && invite.expires_at <= Utc::now() {
+            veon_protocol::CallState::Expired
+        } else {
+            invite.state
+        },
+        decline_note: invite.decline_note,
+        opening_question: invite.opening_brief.map(|b| b.question).unwrap_or_default(),
+        latest_decision: None,
+        recent_facts: vec![],
+        replies: vec![],
+        updated_at: invite.updated_at.unwrap_or(invite.expires_at),
     };
-    let snap = handle.snapshot(None).await?;
-    let latest_decision = snap
+    let Some(handle) = state.rooms.get_room(invite.room_id).await? else {
+        return Ok(outcome);
+    };
+    let snap = handle
+        .snapshot_query(crate::actor::SnapshotQuery {
+            omit_attachment_data: true,
+            ..Default::default()
+        })
+        .await?;
+    // An invitation grants access to its brief, never to the room on its own.
+    if !snap.participants.iter().any(|p| {
+        p.kind == ParticipantKind::Human
+            && p.owner_user_id == viewer
+            && p.status != ParticipantStatus::Detached
+    }) {
+        return Ok(outcome);
+    }
+    outcome.room_title.clone_from(&snap.room.title);
+    outcome.replies = discussion_replies(&snap);
+    if let Some(last) = outcome.replies.last() {
+        outcome.updated_at = last.created_at.max(outcome.updated_at);
+    }
+    outcome.recent_facts = outcome
+        .replies
+        .iter()
+        .map(|r| format!("#{} {} · {}", r.seq, r.author, r.content))
+        .collect();
+    if let Some(d) = snap
         .decisions
         .iter()
         .rev()
         .find(|d| d.status.is_effective_baseline())
-        .map(|d| {
-            let mine: Vec<String> = d
-                .agent_actions
+    {
+        if let Some(confirmed) = d.confirmed_at {
+            outcome.updated_at = outcome.updated_at.max(confirmed);
+        }
+        outcome.latest_decision = Some(CallOutcomeDecision {
+            decision_id: d.id,
+            version: d.version,
+            title: d.title.clone(),
+            content: d.content.clone(),
+            rejected_options: d
+                .rejected_options
                 .iter()
-                .filter(|a| a.owner_user_id == Some(viewer))
-                .map(format_action_step)
-                .collect();
-            let my_next_steps = if mine.is_empty() {
-                d.agent_actions.iter().map(format_action_step).collect()
-            } else {
-                mine
-            };
-            CallOutcomeDecision {
-                decision_id: d.id,
-                version: d.version,
-                title: d.title.clone(),
-                content: d.content.clone(),
-                rejected_options: d
-                    .rejected_options
-                    .iter()
-                    .map(|r| format!("{}（{}）", r.option, r.reason))
-                    .collect(),
-                my_next_steps,
-            }
+                .map(|r| format!("{}（{}）", r.option, r.reason))
+                .collect(),
+            my_next_steps: personal_steps(&d.agent_actions, viewer),
         });
-    let agent_ids: HashSet<ParticipantId> = snap
-        .participants
+    }
+    Ok(outcome)
+}
+
+fn personal_steps(actions: &[AgentActionItem], viewer: UserId) -> Vec<String> {
+    actions
         .iter()
-        .filter(|p| p.kind == ParticipantKind::Agent)
-        .map(|p| p.id)
-        .collect();
-    let mut recent_facts: Vec<String> = snap
+        .filter(|a| a.owner_user_id == Some(viewer))
+        .map(format_action_step)
+        .collect()
+}
+
+fn discussion_replies(snap: &RoomSnapshotPayload) -> Vec<CallReply> {
+    let authors: HashMap<_, _> = snap.participants.iter().map(|p| (p.id, p)).collect();
+    let mut replies: Vec<_> = snap
         .messages
         .iter()
         .rev()
         .filter(|m| {
-            m.kind == MessageKind::Chat
-                && !m.is_interrupted
-                && m.sender_participant_id
-                    .is_some_and(|id| agent_ids.contains(&id))
+            m.kind == MessageKind::Chat && !m.is_interrupted && !m.content.trim().is_empty()
         })
-        .take(4)
-        .map(|m| truncate_chars(m.content.trim(), 280))
+        .filter_map(|m| {
+            let author = authors.get(&m.sender_participant_id?)?;
+            Some(CallReply {
+                seq: m.seq,
+                author: author.display_name.clone(),
+                kind: author.kind,
+                owner_user_id: author.owner_user_id,
+                content: truncate_chars(m.content.trim(), 500),
+                reply_to_seq: m.reply_to_seq,
+                created_at: m.created_at,
+            })
+        })
+        .take(12)
         .collect();
-    recent_facts.reverse();
-
-    Ok(CallOutcomeResponse {
-        call_id: invite.id,
-        room_id: invite.room_id,
-        room_title: snap.room.title,
-        state: invite.state,
-        decline_note: invite.decline_note,
-        opening_question,
-        latest_decision,
-        recent_facts,
-        updated_at,
-    })
+    replies.reverse();
+    replies
 }
 
 fn format_action_step(item: &AgentActionItem) -> String {
@@ -202,5 +222,31 @@ pub(super) fn truncate_chars(text: &str, max_chars: usize) -> String {
         format!("{head}…")
     } else {
         head
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_assign_a_team_action_to_an_unassigned_viewer() {
+        let me = UserId::new();
+        let actions = [
+            AgentActionItem {
+                title: "Client".into(),
+                owner_user_id: Some(me),
+                ..Default::default()
+            },
+            AgentActionItem {
+                title: "Shared".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(personal_steps(&actions, me), ["Client"]);
+        assert_eq!(
+            personal_steps(&actions, UserId::new()),
+            Vec::<String>::new()
+        );
     }
 }

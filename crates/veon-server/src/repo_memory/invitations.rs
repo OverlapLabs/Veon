@@ -9,6 +9,20 @@ use super::InMemoryRoomRepository;
 use crate::error::ServerError;
 use crate::repo::InvitationRepository;
 
+pub(super) fn cancel_for_archive(rows: &mut Vec<RoomInvitation>, room: RoomId) {
+    rows.retain_mut(|i| {
+        if i.room_id != room || !i.state.is_active_incoming() {
+            return true;
+        }
+        if i.opening_brief.is_none() {
+            return false;
+        }
+        i.state = CallState::Cancelled;
+        i.updated_at = Some(Utc::now());
+        true
+    });
+}
+
 #[async_trait]
 impl InvitationRepository for InMemoryRoomRepository {
     async fn invite_teammate(
@@ -28,11 +42,12 @@ impl InvitationRepository for InMemoryRoomRepository {
             i.room_id == candidate.room_id
                 && i.sender_id == candidate.sender_id
                 && i.recipient_id == candidate.recipient_id
+                && i.state.is_active_incoming()
         }) {
-            if existing.expires_at <= now || !existing.state.is_active_incoming() {
-                *existing = candidate.clone();
+            if existing.expires_at > now {
+                return Ok(existing.clone());
             }
-            return Ok(existing.clone());
+            existing.state = CallState::Expired;
         }
         pending.push(candidate.clone());
         Ok(candidate)
@@ -124,6 +139,7 @@ impl InvitationRepository for InMemoryRoomRepository {
             .filter(|i| {
                 i.sender_id == sender
                     && i.recipient_id == recipient
+                    && i.opening_brief.is_some()
                     && matches!(i.state, CallState::Declined | CallState::Waiting)
             })
             .filter_map(|i| i.updated_at)
@@ -155,7 +171,14 @@ impl InvitationRepository for InMemoryRoomRepository {
                 online: false,
             })
             .collect();
-        people.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        people.sort_by_key(|p| {
+            (
+                p.handle.to_lowercase() != needle,
+                p.display_name.to_lowercase() != needle,
+                p.display_name.clone(),
+                p.handle.clone(),
+            )
+        });
         people.truncate(50);
         Ok(people)
     }
@@ -210,10 +233,19 @@ impl InvitationRepository for InMemoryRoomRepository {
         id: RoomInvitationId,
         user: UserId,
     ) -> Result<(), ServerError> {
-        self.invitations
-            .write()
-            .await
-            .retain(|i| i.id != id || (i.sender_id != user && i.recipient_id != user));
+        let mut pending = self.invitations.write().await;
+        if let Some(invite) = pending.iter_mut().find(|i| {
+            i.id == id
+                && (i.sender_id == user || i.recipient_id == user)
+                && i.state.is_active_incoming()
+        }) {
+            invite.state = if invite.sender_id == user {
+                CallState::Cancelled
+            } else {
+                CallState::Declined
+            };
+            invite.updated_at = Some(Utc::now());
+        }
         Ok(())
     }
 }

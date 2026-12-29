@@ -20,6 +20,14 @@ pub(crate) async fn upsert_participant(
     pool: &PgPool,
     participant: &ParticipantSummary,
 ) -> Result<(), ServerError> {
+    ensure_device(pool, participant).await?;
+    save_participant(pool, participant).await
+}
+
+pub(crate) async fn ensure_device<'a>(
+    pool: impl sqlx::PgExecutor<'a>,
+    participant: &ParticipantSummary,
+) -> Result<(), ServerError> {
     if let Some(device_id) = participant.device_id {
         sqlx::query(
             "INSERT INTO devices (id, user_id, hostname, os, capabilities, last_seen_at)
@@ -31,8 +39,7 @@ pub(crate) async fn upsert_participant(
         .execute(pool)
         .await?;
     }
-
-    save_participant(pool, participant).await
+    Ok(())
 }
 
 pub(crate) async fn save_participant<'a>(
@@ -87,8 +94,8 @@ pub(crate) async fn save_participant<'a>(
     Ok(())
 }
 
-pub(crate) async fn save_context_packet(
-    pool: &PgPool,
+pub(crate) async fn save_context_packet<'a>(
+    pool: impl sqlx::PgExecutor<'a>,
     packet: &ContextPacket,
 ) -> Result<(), ServerError> {
     let version = i32::try_from(packet.version).unwrap_or(i32::MAX);

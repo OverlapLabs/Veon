@@ -124,6 +124,9 @@ pub struct TurnStartPayload {
     pub participant_names: Vec<TurnParticipantLabel>,
     #[serde(default)]
     pub context_cursor: Option<RoundContextCursor>,
+    // Both authorized agents answer the same trigger once, with no automatic handoff.
+    #[serde(default)]
+    pub pair_check: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "number", optional)]
     pub state_version: Option<u64>,

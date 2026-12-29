@@ -1,3 +1,4 @@
+mod calls;
 mod invitations;
 mod invites;
 mod rooms;
@@ -94,7 +95,14 @@ impl RoomRepository for PgRoomRepository {
         if room.state == RoomState::Archived {
             let mut tx = self.pool.begin().await?;
             rooms::save_room(&mut *tx, room).await?;
-            sqlx::query("DELETE FROM room_invitations WHERE room_id=$1")
+            sqlx::query(
+                "UPDATE room_invitations SET state='cancelled', updated_at=NOW()
+                 WHERE room_id=$1 AND opening_brief IS NOT NULL AND state IN ('ringing','waiting')",
+            )
+            .bind(room.id.as_uuid())
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("DELETE FROM room_invitations WHERE room_id=$1 AND opening_brief IS NULL AND state IN ('ringing','waiting')")
                 .bind(room.id.as_uuid())
                 .execute(&mut *tx)
                 .await?;

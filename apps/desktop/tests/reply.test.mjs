@@ -46,3 +46,15 @@ test('a reply isolates the existing draft, attachments and mentions, and cancel 
   const empty = {text:'',attachments:[],explicitMentions:[]};
   assert.equal(cancelReply(beginReply(empty, msg, sender)).text, '');
 });
+
+test('a neutral quote references the exact opening without inserting a mention or private draft', () => {
+  const original = {text:'次要问题', attachments:[], explicitMentions:[]};
+  const question = { id:'q', seq:1, sender_participant_id:'agent', kind:'opening_card', content:'**开场问题**\n会重试吗？' };
+  const quote = beginReply(original, question, {id:'agent', display_name:'Codex', status:'live'}, question, true);
+  assert.equal(quote.text, '');
+  assert.deepEqual(quote.explicitMentions, []);
+  assert.equal(quote.replyTarget.excerpt, '会重试吗？');
+  assert.equal(quote.replyTarget.quoteOnly, true);
+  assert.equal(quote.replyTarget.seq, 1);
+  assert.deepEqual(cancelReply(quote), original);
+});

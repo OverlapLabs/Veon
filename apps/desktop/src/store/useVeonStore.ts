@@ -83,6 +83,7 @@ export interface ReplyTarget {
   seq: number;
   senderId: string;
   senderName: string;
+  quoteOnly?: boolean;
   excerpt: string;
   question?: { seq: number; text: string };
   saved?: Omit<RoomDraft, 'replyTarget'>;
@@ -1016,7 +1017,7 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
           if (env.payload.state === 'joined' && env.payload.note) {
             showToast('info', env.payload.note);
           } else if (env.payload.state === 'declined') {
-            showToast('info', env.payload.note ? `稍后处理：${env.payload.note}` : '对方稍后处理');
+            showToast('info', env.payload.note ? `未参与 · ${env.payload.note}` : '邀请已被拒绝');
           }
           break;
         case 'room_snapshot': {

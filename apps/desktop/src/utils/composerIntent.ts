@@ -129,7 +129,7 @@ export function computeComposerIntent(
     ...base, primary: { kind: 'supplement', label: mentionedLiveAgents.length ? '排入补充追问' : '补充信息' },
     showInterruptAndAsk: hasDraft && (!orderedMentions.length || mentionedLiveAgents.length > 0),
   };
-  if (!hasDraft && hasActiveLiveAgent) return {
+  if (!hasDraft && !draft.replyTarget && hasActiveLiveAgent) return {
     ...base, primary: { kind: 'discuss', label: continuing ? '继续讨论' : '发起讨论', continuing },
   };
   if (mentionedLiveAgents.length) return {

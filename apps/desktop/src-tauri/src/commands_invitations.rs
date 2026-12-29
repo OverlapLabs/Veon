@@ -19,6 +19,13 @@ pub async fn invite_teammate(
     room_id: RoomId,
     request: InviteTeammateRequest,
 ) -> Result<RoomInvitation, String> {
+    if request
+        .question
+        .as_ref()
+        .is_some_and(|text| !veon_bridge::scrub_outbound_text(text).is_clean())
+    {
+        return Err("请核对脱敏后的邀请问题".into());
+    }
     post_json(
         &state,
         &format!("/api/v1/rooms/{room_id}/invitations"),
@@ -41,4 +48,12 @@ pub async fn dismiss_invitation(
     id: RoomInvitationId,
 ) -> Result<(), String> {
     delete_json(&state, &format!("/api/v1/invitations/{id}")).await
+}
+
+#[tauri::command]
+pub async fn snooze_invitation(
+    state: State<'_, DesktopState>,
+    id: veon_protocol::RoomInvitationId,
+) -> Result<veon_protocol::RoomInvitation, String> {
+    crate::http_proxy::post_empty(&state, &format!("/api/v1/invitations/{id}/later")).await
 }

@@ -46,6 +46,7 @@ pub enum EngineInput {
     HumanMessage {
         mentions: Vec<ParticipantId>,
     },
+    CheckPair([ParticipantId; 2]),
     StartAlignment,
     ContinueAlignment {
         extra_turns: Option<u8>,

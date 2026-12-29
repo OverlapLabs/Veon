@@ -120,7 +120,7 @@ impl RoomActor {
             });
         self.last_trigger_seq = Some(message.seq);
         for &mentioned_id in &resolved_mentions {
-            if mentioned_id != payload.participant_id {
+            if !self.engine.is_pair_check() && mentioned_id != payload.participant_id {
                 self.queued_trigger_seqs.insert(mentioned_id, message.seq);
             }
         }
@@ -285,13 +285,18 @@ impl RoomActor {
             round_index,
             round_limit,
             trigger_seq,
+            pair_check: self.engine.is_pair_check(),
             read_only: true,
             baseline_decisions,
             upstream_evidences: self.upstream_evidences.clone(),
             round_summary: self.latest_reset_checkpoint().map(|cp| cp.summary.clone()),
             pinned_checkpoints: self.active_pinned_checkpoints(cursor.round_id),
             code_contexts,
-            quoted_messages: super::replies::sources(&self.messages, &discussion_messages),
+            quoted_messages: super::replies::turn_sources(
+                &self.messages,
+                &discussion_messages,
+                trigger_seq.filter(|_| self.engine.is_pair_check()),
+            ),
             discussion_messages,
             participant_names,
             context_cursor: Some(cursor),

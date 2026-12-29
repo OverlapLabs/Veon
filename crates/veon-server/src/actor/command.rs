@@ -78,6 +78,12 @@ pub enum RoomCommand {
         packet: Box<ContextPacket>,
         reply: Reply<ContextPacket>,
     },
+    ReviewedReply {
+        owner: UserId,
+        id: MessageId,
+        request: Box<veon_protocol::ReviewedReplyRequest>,
+        reply: Reply<RoomMessage>,
+    },
     SendHumanMessage {
         sender_participant_id: ParticipantId,
         content: String,

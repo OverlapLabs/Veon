@@ -74,9 +74,11 @@ export function multiAnswer(selected: ReplyOption[]) {
   return selected.length ? '我选 ' + selected.map((option) => option.choice).join('、') + '。' : '';
 }
 
-export function beginReply(current: RoomDraft, message: RoomMessage, sender?: ParticipantSummary, question = message): RoomDraft {
+export function beginReply(current: RoomDraft, message: RoomMessage, sender?: ParticipantSummary, question = message, quoteOnly = false): RoomDraft {
   if (current.replyTarget) return current;
-  const mention = sender && sender.status !== 'detached' ? '@' + sender.display_name : '';
+  const original = question.kind === 'opening_card'
+    ? question.content.replace(/^\*\*开场问题\*\*\s*\n+/, '') : question.content;
+  const mention = !quoteOnly && sender && sender.status !== 'detached' ? '@' + sender.display_name : '';
   const saved = current.text || current.attachments.length
     ? { text: current.text, attachments: current.attachments, explicitMentions: current.explicitMentions } : undefined;
   return {
@@ -85,8 +87,8 @@ export function beginReply(current: RoomDraft, message: RoomMessage, sender?: Pa
     attachments: [],
     replyTarget: {
       senderName: sender?.display_name ?? '原消息', senderId: question.sender_participant_id ?? '',
-      messageId: message.id, seq: message.seq, excerpt: question.content.trim().split('\n')[0].slice(0, 120),
-      question: { seq: question.seq, text: question.content },
+      messageId: message.id, seq: message.seq, quoteOnly, excerpt: original.trim().split('\n')[0].slice(0, 120),
+      question: { seq: question.seq, text: original },
       saved,
     },
   };

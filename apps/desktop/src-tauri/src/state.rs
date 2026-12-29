@@ -19,6 +19,17 @@ pub struct ActiveWorkspace {
 }
 
 impl ActiveWorkspace {
+    pub fn account_key(&self) -> Result<String, String> {
+        match self.client.connection_status() {
+            BridgeConnectionStatus::Connected { ack, .. } => Ok(format!(
+                "{}#{}",
+                self.server_http_url.trim_end_matches('/'),
+                ack.user_id
+            )),
+            _ => Err("请先连接 Veon".into()),
+        }
+    }
+
     pub fn shutdown(self) {
         self.shutdown.cancel();
         for task in self.tasks {
@@ -35,6 +46,7 @@ pub struct DesktopState {
     pub registry: AdapterRegistry,
     pub session: Arc<RwLock<Option<ActiveWorkspace>>>,
     pub pending_staged_calls: PendingStagedCalls,
+    pub private_checks: Mutex<HashMap<veon_protocol::MessageId, CancellationToken>>,
     pub ipc_guard: Arc<Mutex<Option<LocalIpcGuard>>>,
 }
 
@@ -61,6 +73,7 @@ impl DesktopState {
             registry,
             session: Arc::new(RwLock::new(None)),
             pending_staged_calls: Arc::new(Mutex::new(HashMap::new())),
+            private_checks: Mutex::new(HashMap::new()),
             ipc_guard: Arc::new(Mutex::new(None)),
         })
     }
@@ -71,6 +84,15 @@ impl DesktopState {
             .as_ref()
             .ok_or_else(|| "not connected to a veon-server workspace".to_owned())?;
         Ok((active.server_http_url.clone(), active.token.clone()))
+    }
+
+    pub async fn account_key(&self) -> Result<String, String> {
+        self.session
+            .read()
+            .await
+            .as_ref()
+            .ok_or_else(|| "请先登录 Veon".to_owned())?
+            .account_key()
     }
 
     pub async fn active_client(&self) -> Result<BridgeClient, String> {

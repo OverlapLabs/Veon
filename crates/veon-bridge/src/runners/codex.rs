@@ -196,6 +196,29 @@ impl AgentAdapter for CodexAdapter {
         .await
     }
 
+    async fn run_private_check(
+        &self,
+        check: &crate::private_check::PrivateCheck,
+        events: mpsc::Sender<LocalTurnEvent>,
+        cancel: CancellationToken,
+    ) -> Result<(), BridgeError> {
+        let binary =
+            self.resolve_codex_binary()
+                .ok_or_else(|| BridgeError::AdapterUnavailable {
+                    adapter: "Codex".into(),
+                    detail: "未找到 Codex CLI".into(),
+                })?;
+        super::codex_app_server::run_codex_ephemeral_summary_turn(
+            &binary,
+            &check.request,
+            &check.workspace,
+            &check.prompt,
+            &events,
+            &cancel,
+        )
+        .await
+    }
+
     fn local_handoff_target(&self, session_id: &str) -> Option<LocalHandoffTarget> {
         crate::discovery::codex::handoff_target(&self.home_dir, session_id)
     }

@@ -96,7 +96,10 @@ interface MessageFeedProps {
   onInspectDecisions: InspectDecision;
   onTakeDecision: (decision: DecisionRecord) => void;
   onOpenInviteTeammate: () => void;
-  onReplyToAgent: (agent: ParticipantSummary, message?: RoomMessage) => void;
+  onPair?: (message: RoomMessage) => void;
+  onInvite: (message: RoomMessage) => void;
+  onCheck: (message: RoomMessage) => void;
+  onReplyToAgent: (agent?: ParticipantSummary, message?: RoomMessage, quoteOnly?: boolean) => void;
   onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
   onTake: (messages: RoomMessage[], onDone?: () => void) => void;
   onSelectDecisionSource: (messages: RoomMessage[]) => void;
@@ -228,6 +231,9 @@ export function MessageFeed({
   onTakeDecision,
   onOpenInviteTeammate,
   onReplyToAgent,
+  onPair,
+  onInvite,
+  onCheck,
   onTake,
   onSummary,
   onSelectDecisionSource,
@@ -1328,6 +1334,7 @@ export function MessageFeed({
     const choosing = selectable && selectedIds !== null;
     const reply = selectable && !choosing && !isArchived && mentionsCurrentUser && sender
       ? () => onReplyToAgent(sender, msg) : undefined;
+    const quote = selectable && !choosing && !isArchived ? () => onReplyToAgent(sender, msg, true) : undefined;
     const useAgentReplyCard = isAgent && selectable;
 
     return (
@@ -1482,7 +1489,10 @@ export function MessageFeed({
               )}
               {!choosing && (
                 <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
-                  onReply={pendingReply ? undefined : reply}
+                  onInvite={isArchived || !quote ? undefined : () => onInvite(msg)}
+                  onPair={isArchived || !onPair ? undefined : () => onPair(msg)}
+                  onCheck={isArchived ? undefined : () => onCheck(msg)}
+                  onReply={pendingReply ? undefined : reply} onQuote={quote} quoteInMenu={!!reply}
                   onSummary={isArchived ? undefined : onSummary} onDraft={isArchived ? undefined : onSelectDecisionSource} />
               )}
             </div>

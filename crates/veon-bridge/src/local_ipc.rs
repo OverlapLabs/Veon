@@ -1,4 +1,6 @@
+mod directory;
 mod server;
+pub use directory::directory_path;
 
 use std::fs;
 use std::path::{Path, PathBuf};

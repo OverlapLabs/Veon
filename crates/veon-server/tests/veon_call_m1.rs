@@ -1,3 +1,6 @@
+#[path = "veon_call_m1/replies.rs"]
+mod replies;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -21,6 +24,7 @@ const LIN: &str = "dev:calllin:Lin";
 const ZHOU: &str = "dev:callzhou:Zhou";
 
 struct CallTestServer {
+    state: Arc<AppState>,
     addr: SocketAddr,
     client: Client,
     task: JoinHandle<()>,
@@ -36,11 +40,12 @@ impl CallTestServer {
         });
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
-        let app = build_router(state);
+        let app = build_router(state.clone());
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
         Ok(Self {
+            state,
             addr,
             client: Client::new(),
             task,
@@ -118,6 +123,7 @@ async fn call_directory_and_decline_cooldown() -> Result<()> {
         title: "列表末页返回值对齐".to_owned(),
         creation_id: None,
         recipient_id: zhou.user_id,
+        additional_recipients: None,
         sender_agent_label: Some("Codex · backend-api".to_owned()),
         opening_brief: sample_brief(),
         sender_agent: None,
@@ -174,6 +180,7 @@ async fn answer_call_attaches_agent_triggers_opening_turn_and_exposes_outcome() 
         title: "列表末页返回值对齐".to_owned(),
         creation_id: None,
         recipient_id: zhou_id,
+        additional_recipients: None,
         sender_agent_label: Some("Codex · backend-api".to_owned()),
         opening_brief: sample_brief(),
         sender_agent: None,
@@ -245,5 +252,121 @@ async fn disabled_directory_blocks_people_lookup() -> Result<()> {
     let server = CallTestServer::start(false).await?;
     let (status, _) = server.get("/api/v1/people", LIN).await?;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+#[tokio::test]
+async fn outcomes_require_membership_and_include_attributed_human_replies() -> Result<()> {
+    let server = CallTestServer::start(true).await?;
+    server.get("/api/v1/rooms", ZHOU).await?;
+    let dir: DirectoryPeopleResponse =
+        serde_json::from_value(server.get("/api/v1/people", LIN).await?.1)?;
+    let (_, res) = server
+        .post(
+            "/api/v1/calls",
+            LIN,
+            &json!({
+                "title":"分页", "recipient_id":dir.people[0].user_id, "opening_brief":sample_brief()
+            }),
+        )
+        .await?;
+    let created: CreateCallResponse = serde_json::from_value(res)?;
+    let room = server
+        .state
+        .rooms
+        .get_room(created.room.room.id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("missing room"))?;
+    let lin = created.room.participants[0].id;
+    room.send_human_message(lin, "Only members".to_owned(), vec![], vec![])
+        .await?;
+    let path = format!("/api/v1/calls/{}/outcome", created.call.id);
+    for endpoint in [path.as_str(), "/api/v1/calls/latest/outcome"] {
+        let (status, res) = server.get(endpoint, ZHOU).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(res["opening_question"], sample_brief().question);
+        assert_eq!(res["recent_facts"], json!([]));
+        assert_eq!(res["replies"], json!([]));
+        assert!(res.get("latest_decision").is_none());
+    }
+    let answer = format!("/api/v1/invitations/{}/answer", created.call.id);
+    let (_, res) = server.post(&answer, ZHOU, &json!({})).await?;
+    let snap: RoomSnapshotPayload = serde_json::from_value(res)?;
+    let zhou = snap
+        .participants
+        .iter()
+        .find(|p| p.owner_user_id == created.call.recipient_id)
+        .ok_or_else(|| anyhow::anyhow!("missing recipient"))?;
+    let sent = room
+        .send_human_message_with_reply(zhou.id, "Only null stops".into(), vec![], vec![], Some(1))
+        .await?;
+    let out: CallOutcomeResponse = serde_json::from_value(server.get(&path, LIN).await?.1)?;
+    assert_eq!(out.replies.len(), 2);
+    assert_eq!(out.replies[1].author, "Zhou");
+    assert_eq!(out.replies[1].seq, sent.seq);
+    assert_eq!(out.replies[1].reply_to_seq, Some(1));
+    assert_eq!(out.replies[1].content, "Only null stops");
+    assert!(out.latest_decision.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn directory_matches_beyond_the_first_page_and_resolves_stable_ids() -> Result<()> {
+    let server = CallTestServer::start(true).await?;
+    for n in 0..54 {
+        server
+            .get("/api/v1/rooms", &format!("dev:z{n}:Anna{n}"))
+            .await?;
+    }
+    server.get("/api/v1/rooms", "dev:anna:Zoe").await?;
+    let (_, data) = server.get("/api/v1/people?q=%40anna", LIN).await?;
+    let people: DirectoryPeopleResponse = serde_json::from_value(data)?;
+    assert_eq!(people.people.len(), 50);
+    assert_eq!(people.people[0].handle, "anna");
+    let id = people.people[0].user_id;
+    let endpoint = format!("/api/v1/people?ids={id}");
+    let (_, data) = server.get(&endpoint, LIN).await?;
+    assert_eq!(data["people"][0]["display_name"], "Zoe");
+    let (_, own) = server.get(&endpoint, "dev:anna:Zoe").await?;
+    assert_eq!(own["people"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_is_private_repeatable_and_can_be_accepted_later() -> Result<()> {
+    let server = CallTestServer::start(true).await?;
+    server.get("/api/v1/rooms", ZHOU).await?;
+    let (_, dir) = server.get("/api/v1/people", LIN).await?;
+    let (_,created)=server.post("/api/v1/calls", LIN, &json!({
+       "recipient_id":dir["people"][0]["user_id"],"title":"quiet", "opening_brief":sample_brief()
+    })).await?;
+    let id = created["call"]["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("missing id"))?;
+    let path = format!("/api/v1/invitations/{id}/later");
+    assert_eq!(
+        server.post(&path, LIN, &json!({})).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    let (_, waiting) = server.post(&path, ZHOU, &json!({})).await?;
+    assert_eq!(waiting["state"], "waiting");
+    assert_eq!(server.post(&path, ZHOU, &json!({})).await?.1, waiting);
+    assert_eq!(
+        server.get("/api/v1/calls/latest/outcome", LIN).await?.1["state"],
+        "ringing"
+    );
+    assert_eq!(
+        server.get("/api/v1/invitations", ZHOU).await?.1[0]["state"],
+        "waiting"
+    );
+    let answer = format!("/api/v1/invitations/{id}/answer");
+    assert_eq!(
+        server.post(&answer, ZHOU, &json!({})).await?.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        server.get("/api/v1/calls/latest/outcome", LIN).await?.1["state"],
+        "joined"
+    );
     Ok(())
 }

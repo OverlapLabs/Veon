@@ -235,6 +235,9 @@ async fn run_codex_app_server_with_policy(
     cancel: &CancellationToken,
 ) -> Result<(), BridgeError> {
     let mut cmd = Command::new(binary);
+    if strategy == ThreadAttachStrategy::EphemeralReadOnlyFork {
+        cmd.args(["-c", "mcp_servers={}", "-c", "web_search=\"disabled\""]);
+    }
     cmd.args(["app-server", "--listen", "stdio://"])
         .current_dir(input.workspace_root)
         .stdin(Stdio::piped())

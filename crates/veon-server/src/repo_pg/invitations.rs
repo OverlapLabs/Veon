@@ -41,9 +41,44 @@ fn decode(row: &PgRow) -> Result<RoomInvitation, ServerError> {
         state: parse_call_state(&state_raw)?,
         sender_agent_label: row.try_get("sender_agent_label")?,
         opening_brief: opening_brief.map(|j| j.0),
+        source_seq: row.try_get("source_seq")?,
         decline_note: row.try_get("decline_note")?,
         updated_at: row.try_get("updated_at")?,
     })
+}
+
+pub(super) async fn insert_invitation(
+    conn: &mut sqlx::PgConnection,
+    candidate: RoomInvitation,
+) -> Result<RoomInvitation, ServerError> {
+    let updated_at = candidate.updated_at.unwrap_or_else(Utc::now);
+    let row = sqlx::query(
+        "WITH active AS (SELECT id FROM rooms WHERE id=$2 AND archived_at IS NULL FOR UPDATE)
+             INSERT INTO room_invitations AS i
+                 (id, room_id, room_title, sender_id, sender_name, recipient_id, expires_at,
+                  state, sender_agent_label, opening_brief, decline_note, updated_at, source_seq)
+             SELECT $1, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 FROM active
+             ON CONFLICT (room_id, sender_id, recipient_id) WHERE state IN ('ringing', 'waiting')
+             DO UPDATE SET id = i.id
+             RETURNING *",
+    )
+    .bind(candidate.id.as_uuid())
+    .bind(candidate.room_id.as_uuid())
+    .bind(candidate.room_title)
+    .bind(candidate.sender_id.as_uuid())
+    .bind(candidate.sender_name)
+    .bind(candidate.recipient_id.as_uuid())
+    .bind(candidate.expires_at)
+    .bind(candidate.state.as_str())
+    .bind(candidate.sender_agent_label)
+    .bind(candidate.opening_brief.map(Json))
+    .bind(candidate.decline_note)
+    .bind(updated_at)
+    .bind(candidate.source_seq)
+    .fetch_optional(conn)
+    .await?
+    .ok_or(OrchestratorError::RoomArchived)?;
+    decode(&row)
 }
 
 #[async_trait]
@@ -52,46 +87,19 @@ impl InvitationRepository for PgRoomRepository {
         &self,
         candidate: RoomInvitation,
     ) -> Result<RoomInvitation, ServerError> {
-        let updated_at = candidate.updated_at.unwrap_or_else(Utc::now);
-        let row = sqlx::query(
-            "WITH active AS (SELECT id FROM rooms WHERE id=$2 AND archived_at IS NULL FOR UPDATE)
-             INSERT INTO room_invitations AS i
-                 (id, room_id, room_title, sender_id, sender_name, recipient_id, expires_at,
-                  state, sender_agent_label, opening_brief, decline_note, updated_at)
-             SELECT $1, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 FROM active
-             ON CONFLICT (room_id, sender_id, recipient_id) DO UPDATE SET
-                 id = CASE WHEN i.expires_at <= NOW() OR i.state NOT IN ('ringing', 'waiting')
-                           THEN EXCLUDED.id ELSE i.id END,
-                 sender_name = EXCLUDED.sender_name,
-                 room_title = EXCLUDED.room_title,
-                 expires_at = CASE WHEN i.expires_at <= NOW() OR i.state NOT IN ('ringing', 'waiting')
-                                   THEN EXCLUDED.expires_at ELSE i.expires_at END,
-                 state = CASE WHEN i.expires_at <= NOW() OR i.state NOT IN ('ringing', 'waiting')
-                              THEN EXCLUDED.state ELSE i.state END,
-                 sender_agent_label = COALESCE(EXCLUDED.sender_agent_label, i.sender_agent_label),
-                 opening_brief = COALESCE(EXCLUDED.opening_brief, i.opening_brief),
-                 decline_note = CASE WHEN i.expires_at <= NOW() OR i.state NOT IN ('ringing', 'waiting')
-                                     THEN EXCLUDED.decline_note ELSE i.decline_note END,
-                 updated_at = CASE WHEN i.expires_at <= NOW() OR i.state NOT IN ('ringing', 'waiting')
-                                   THEN EXCLUDED.updated_at ELSE i.updated_at END
-             RETURNING *",
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE room_invitations SET state='expired' WHERE room_id=$1 AND sender_id=$2
+             AND recipient_id=$3 AND state IN ('ringing','waiting') AND expires_at <= NOW()",
         )
-        .bind(candidate.id.as_uuid())
         .bind(candidate.room_id.as_uuid())
-        .bind(candidate.room_title)
         .bind(candidate.sender_id.as_uuid())
-        .bind(candidate.sender_name)
         .bind(candidate.recipient_id.as_uuid())
-        .bind(candidate.expires_at)
-        .bind(candidate.state.as_str())
-        .bind(candidate.sender_agent_label)
-        .bind(candidate.opening_brief.map(Json))
-        .bind(candidate.decline_note)
-        .bind(updated_at)
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or(OrchestratorError::RoomArchived)?;
-        decode(&row)
+        .execute(&mut *tx)
+        .await?;
+        let invite = insert_invitation(&mut tx, candidate).await?;
+        tx.commit().await?;
+        Ok(invite)
     }
 
     async fn invitations(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError> {
@@ -165,7 +173,7 @@ impl InvitationRepository for PgRoomRepository {
         let ts: Option<DateTime<Utc>> = sqlx::query_scalar(
             "SELECT MAX(updated_at) FROM room_invitations
              WHERE sender_id=$1 AND recipient_id=$2
-               AND state IN ('declined', 'waiting')
+               AND opening_brief IS NOT NULL AND state IN ('declined', 'waiting')
                AND updated_at >= $3",
         )
         .bind(sender.as_uuid())
@@ -182,17 +190,16 @@ impl InvitationRepository for PgRoomRepository {
         query: &str,
     ) -> Result<Vec<DirectoryPerson>, ServerError> {
         let needle = query.trim().to_lowercase();
-        let pattern = format!("%{needle}%");
         let rows = sqlx::query(
             "SELECT id, handle, display_name FROM users
              WHERE id <> $1
-               AND ($2 = '' OR LOWER(handle) LIKE $3 OR LOWER(display_name) LIKE $3)
-             ORDER BY updated_at DESC, display_name ASC
+               AND ($2 = '' OR strpos(LOWER(handle), $2)>0 OR strpos(LOWER(display_name), $2)>0)
+             ORDER BY (LOWER(handle) = $2) DESC, (LOWER(display_name) = $2) DESC,
+                      updated_at DESC, display_name, id
              LIMIT 50",
         )
         .bind(requester.as_uuid())
         .bind(&needle)
-        .bind(&pattern)
         .fetch_all(&self.pool)
         .await?;
         let mut people = Vec::with_capacity(rows.len());
@@ -256,7 +263,8 @@ impl InvitationRepository for PgRoomRepository {
         user: UserId,
     ) -> Result<(), ServerError> {
         sqlx::query(
-            "DELETE FROM room_invitations WHERE id=$1 AND (sender_id=$2 OR recipient_id=$2)",
+            "UPDATE room_invitations SET state=CASE WHEN sender_id=$2 THEN 'cancelled' ELSE 'declined' END,
+              updated_at=NOW() WHERE id=$1 AND (sender_id=$2 OR recipient_id=$2) AND state IN ('ringing','waiting')",
         )
         .bind(id.as_uuid())
         .bind(user.as_uuid())

@@ -2,10 +2,10 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use veon_protocol::{
     AmendDecisionRequest, Checkpoint, CheckpointId, ConfirmDecisionRequest, ContextPacket,
     CreateCheckpointRequest, DecisionAckPayload, DecisionId, DecisionRecord, DeviceId,
-    MessageAttachment, MessageId, ParticipantId, ParticipantSummary, ProjectId, RoomId,
-    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnDeltaPayload, TurnDonePayload,
-    TurnFailedPayload, TurnRunId, TurnStatusPayload, UpdateRoomGovernanceRequest,
-    UpsertDecisionDraftRequest, UserId, VerifyDecisionRequest, WorkItemId, WsEnvelope,
+    ParticipantId, ParticipantSummary, ProjectId, RoomId, RoomMessage, RoomSnapshotPayload,
+    RoomSummary, TurnDeltaPayload, TurnDonePayload, TurnFailedPayload, TurnRunId,
+    TurnStatusPayload, UpdateRoomGovernanceRequest, UpsertDecisionDraftRequest, UserId,
+    VerifyDecisionRequest, WorkItemId, WsEnvelope,
 };
 
 use crate::actor::command::{Reply, RoomAccessMeta, RoomCommand, SnapshotQuery};
@@ -39,7 +39,10 @@ impl RoomActorHandle {
         self.events_tx.subscribe()
     }
 
-    async fn call<T>(&self, build: impl FnOnce(Reply<T>) -> RoomCommand) -> Result<T, ServerError> {
+    pub(super) async fn call<T>(
+        &self,
+        build: impl FnOnce(Reply<T>) -> RoomCommand,
+    ) -> Result<T, ServerError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(build(reply_tx))
@@ -73,19 +76,6 @@ impl RoomActorHandle {
             .await
     }
 
-    pub async fn message_attachment(
-        &self,
-        message_id: MessageId,
-        index: usize,
-    ) -> Result<Option<MessageAttachment>, ServerError> {
-        self.call(|reply| RoomCommand::MessageAttachment {
-            message_id,
-            index,
-            reply,
-        })
-        .await
-    }
-
     pub async fn upsert_participant(
         &self,
         participant: ParticipantSummary,
@@ -109,66 +99,6 @@ impl RoomActorHandle {
         self.call(|reply| RoomCommand::PublishContext {
             expected_version,
             packet: Box::new(packet),
-            reply,
-        })
-        .await
-    }
-
-    pub async fn send_human_message(
-        &self,
-        sender_participant_id: ParticipantId,
-        content: String,
-        mentions: Vec<ParticipantId>,
-        attachments: Vec<MessageAttachment>,
-    ) -> Result<RoomMessage, ServerError> {
-        self.send_human_message_with_reply(
-            sender_participant_id,
-            content,
-            mentions,
-            attachments,
-            None,
-        )
-        .await
-    }
-
-    pub async fn send_human_message_with_reply(
-        &self,
-        sender_participant_id: ParticipantId,
-        content: String,
-        mentions: Vec<ParticipantId>,
-        attachments: Vec<MessageAttachment>,
-        reply_to_seq: Option<i64>,
-    ) -> Result<RoomMessage, ServerError> {
-        self.call(|reply| RoomCommand::SendHumanMessage {
-            sender_participant_id,
-            content,
-            mentions,
-            attachments,
-            reply_to_seq,
-            reply,
-        })
-        .await
-    }
-
-    pub async fn post_opening_card(
-        &self,
-        sender_participant_id: ParticipantId,
-        content: String,
-    ) -> Result<RoomMessage, ServerError> {
-        self.call(|reply| RoomCommand::PostOpeningCard {
-            sender_participant_id,
-            content,
-            reply,
-        })
-        .await
-    }
-
-    pub async fn trigger_opening_reply(
-        &self,
-        target_participant_id: ParticipantId,
-    ) -> Result<(), ServerError> {
-        self.call(|reply| RoomCommand::TriggerOpeningReply {
-            target_participant_id,
             reply,
         })
         .await

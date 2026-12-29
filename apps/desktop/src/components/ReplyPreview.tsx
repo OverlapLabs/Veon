@@ -4,7 +4,7 @@ import type { ReplyTarget } from '../store/useVeonStore';
 import { multiAnswer, type ReplyOption } from '../utils/reply';
 
 interface Props {
-  quote: Pick<ReplyTarget, 'senderName' | 'seq' | 'question' | 'excerpt'>;
+  quote: Pick<ReplyTarget, 'senderName' | 'seq' | 'question' | 'excerpt' | 'quoteOnly'>;
   saved: boolean;
   busy: boolean;
   text: string;
@@ -34,7 +34,7 @@ export function ReplyPreview({ quote, saved, busy, text, options, onCancel, onFi
         <button type="button" className="composer-reply-banner-text" title={label} aria-expanded={expanded}
           aria-label={label + ' · ' + quote.senderName} onClick={() => setExpanded(!expanded)}>
           <CornerUpLeft size={13} aria-hidden />
-          <strong>回复 @{quote.senderName}</strong>
+          <strong>{quote.quoteOnly ? '引用 ' : '回复 @'}{quote.senderName}</strong>
           <span className="composer-reply-seq">#{quote.question?.seq ?? quote.seq}</span>
           {!expanded && <span className="composer-reply-excerpt">{quote.excerpt}</span>}
         </button>
