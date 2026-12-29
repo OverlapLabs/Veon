@@ -9,6 +9,7 @@ mod governance;
 mod handle;
 mod handoffs;
 mod mentions;
+mod messages;
 mod registry;
 mod replies;
 mod restore;

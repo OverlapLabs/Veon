@@ -4,14 +4,13 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 use veon_protocol::{
-    Checkpoint, ContextPacket, DecisionRecord, EngineInput, EvidenceRecord, MessageAttachment,
-    MessageKind, OrchestratorError, ParticipantId, ParticipantSummary, QueuedAgentTurn, RoomEngine,
-    RoomMessage, RoomState, RoomSummary, TurnRunId, WsEnvelope, WsEvent,
-    validate_message_attachments,
+    Checkpoint, ContextPacket, DecisionRecord, EngineInput, EvidenceRecord, ParticipantId,
+    ParticipantSummary, QueuedAgentTurn, RoomEngine, RoomMessage, RoomSummary, TurnRunId,
+    WsEnvelope, WsEvent,
 };
 
-use crate::actor::command::{AppendMessageInput, RoomAccessMeta, RoomCommand};
-use crate::actor::mentions::merge_mentions;
+use crate::actor::command::{RoomAccessMeta, RoomCommand};
+
 use crate::actor::turns::ActiveTurnRuntime;
 use crate::error::ServerError;
 use crate::repo::RoomRepository;
@@ -290,7 +289,7 @@ impl RoomActor {
             .await
     }
 
-    async fn dispatch_engine_input_from(
+    pub(super) async fn dispatch_engine_input_from(
         &mut self,
         input: EngineInput,
         prev_queue: &[QueuedAgentTurn],
@@ -339,117 +338,5 @@ impl RoomActor {
         {
             self.emit_queue_updated();
         }
-    }
-
-    async fn on_send_human_message(
-        &mut self,
-        sender_participant_id: ParticipantId,
-        content: String,
-        mentions: Vec<ParticipantId>,
-        attachments: Vec<MessageAttachment>,
-        reply_to_seq: Option<i64>,
-    ) -> Result<RoomMessage, ServerError> {
-        if content.trim().is_empty() && attachments.is_empty() {
-            return Err(ServerError::InvalidPayload(
-                "message content and attachments cannot both be empty".to_owned(),
-            ));
-        }
-        validate_message_attachments(&attachments).map_err(ServerError::InvalidPayload)?;
-        if self.engine.state() == RoomState::Archived {
-            return Err(OrchestratorError::RoomArchived.into());
-        }
-        let valid_reply_to = reply_to_seq.filter(|seq| self.messages.iter().any(|m| m.seq == *seq));
-        let resolved_mentions = merge_mentions(&content, mentions, &self.participants);
-        let message = self
-            .append_message(AppendMessageInput {
-                sender_participant_id: Some(sender_participant_id),
-                kind: MessageKind::Chat,
-                content,
-                attachments,
-                referenced_files: Vec::new(),
-                mentions: resolved_mentions.clone(),
-                turn_run_id: None,
-                reply_to_seq: valid_reply_to,
-                turn_input_seq: None,
-                decision_id: None,
-                turn_context: None,
-            })
-            .await?;
-        let prev_queue = self.queued_turn_snapshots();
-        let prev_active = self.sorted_active_turn_ids();
-        if !resolved_mentions.is_empty() {
-            self.last_trigger_seq = Some(message.seq);
-            for &mentioned_id in &resolved_mentions {
-                self.queued_trigger_seqs.insert(mentioned_id, message.seq);
-            }
-        }
-        self.dispatch_engine_input_from(
-            EngineInput::HumanMessage {
-                mentions: resolved_mentions,
-            },
-            &prev_queue,
-            &prev_active,
-        )
-        .await?;
-        Ok(message)
-    }
-
-    async fn on_post_opening_card(
-        &mut self,
-        sender_participant_id: ParticipantId,
-        content: String,
-    ) -> Result<RoomMessage, ServerError> {
-        if content.trim().is_empty() {
-            return Err(ServerError::InvalidPayload(
-                "opening card content cannot be empty".to_owned(),
-            ));
-        }
-        if self.engine.state() == RoomState::Archived {
-            return Err(OrchestratorError::RoomArchived.into());
-        }
-        self.append_message(AppendMessageInput {
-            sender_participant_id: Some(sender_participant_id),
-            kind: MessageKind::OpeningCard,
-            content,
-            attachments: Vec::new(),
-            referenced_files: Vec::new(),
-            mentions: Vec::new(),
-            turn_run_id: None,
-            reply_to_seq: None,
-            turn_input_seq: None,
-            decision_id: None,
-            turn_context: None,
-        })
-        .await
-    }
-
-    async fn on_trigger_opening_reply(
-        &mut self,
-        target_participant_id: ParticipantId,
-    ) -> Result<(), ServerError> {
-        if self.engine.state() == RoomState::Archived {
-            return Err(OrchestratorError::RoomArchived.into());
-        }
-        let anchor_seq = self
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.kind == MessageKind::OpeningCard)
-            .or_else(|| self.messages.last())
-            .map(|m| m.seq);
-        let prev_queue = self.queued_turn_snapshots();
-        let prev_active = self.sorted_active_turn_ids();
-        if let Some(seq) = anchor_seq {
-            self.last_trigger_seq = Some(seq);
-            self.queued_trigger_seqs.insert(target_participant_id, seq);
-        }
-        self.dispatch_engine_input_from(
-            EngineInput::HumanMessage {
-                mentions: vec![target_participant_id],
-            },
-            &prev_queue,
-            &prev_active,
-        )
-        .await
     }
 }
