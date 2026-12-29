@@ -223,18 +223,24 @@ export function SettingsView({
               {isTauriRuntime() && mcpStatuses.length > 0 && (
                 <div className="settings-card">
                   <div className="settings-card-title-row">
-                    <div className="settings-label">本地 MCP（Codex / Claude Code）</div>
+                    <div className="settings-label">本地 MCP</div>
                   </div>
                   {mcpStatuses.map((item) => (
                     <div key={item.client} className="settings-row mcp-reg-row">
                       <div>
                         <div className="settings-label">{item.label}</div>
                         <div className="settings-meta mono">{item.config_path}</div>
+                        {item.client === 'grok_build' && (
+                          <div className="settings-meta">与 Cursor 共用，Grok CLI 默认也会读取</div>
+                        )}
+                        {item.client === 'grok_cli' && (
+                          <div className="settings-meta">终端已有 Veon 工具时无需重复配置</div>
+                        )}
                       </div>
                       <button
                         type="button"
                         className={`btn btn-sm ${item.registered ? 'btn-secondary' : 'btn-primary'}`}
-                        disabled={mcpBusy === item.client}
+                        disabled={Boolean(mcpBusy)}
                         onClick={() => void registerMcp(item.client)}
                       >
                         {item.registered ? <Check size={13} /> : <Plug size={13} />}

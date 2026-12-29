@@ -1,4 +1,4 @@
-# 在 Codex 或 Claude Code 里用 Veon 聊一件事
+# 在 Codex、Claude Code 或 Grok Build 里用 Veon 聊一件事
 
 **最短路径**是在原会话说“用 Veon 找 @zhou 和 @chen 聊聊，翻到最后一页返回空串时，旧版会一直重试吗？”在 Veon 桌面端核对两人的账号和问题，点「发给 2 人」。对方在「待回复」写下答案，点「回复并加入」，你们就能在同一条消息流里继续聊。
 
@@ -31,13 +31,15 @@ npm run tauri -- dev
 ## 2. 把工具接入原 Agent 会话
 
 1. 确认本机有同版本的 `veon-daemon`。开发构建默认在仓库根的 `target/debug/`。需要独立安装时可从根目录执行 `cargo install --path crates/veon-daemon --locked`。
-2. 保持桌面端打开并已连接。在「设置 → 本地 Agent → 本地 MCP（Codex / Claude Code）」找到对应宿主，点「一键配置」。它更新当前用户的 `~/.codex/config.toml` 或 `~/.claude.json` 中的 Veon 项。已有文件首次改写前在同目录保留扩展名为 `.veon.bak` 的备份。备份也可能含凭据，请妥善保管。
+2. 保持桌面端打开并已连接。在「设置 → 本地 Agent → 本地 MCP」找到对应宿主，点「一键配置」。只更新所选配置文件里的 Veon 项。已有文件首次改写前在同目录保留扩展名为 `.veon.bak` 的备份。备份也可能含凭据，请妥善保管。
 3. 重启 MCP 宿主或重新加载工具，确认能看到下面的 8 项工具。旧版已配过 Codex 时，点「已配置」可重写 Veon 项并更新超时。若手工定制过这一项，建议只自行更新可执行路径和时限。使用自定义配置目录时，请在对应目录手工合并。
 4. 先试一句“用 Veon 找一下 @zhou，只查账号”。再问“用 Veon 看看谁在等我回复”。这两次查询都不会发消息。
 
+Grok Build 的 [Agents Window](https://docs.grok.com/build/agents-window/mcp) 与 Cursor 共用 `~/.cursor/mcp.json`。[终端版](https://docs.grok.com/build/features/mcp-servers) 默认也读取该文件和 Claude Code 的注册项。如果终端里已有 Veon 工具，只需配置一次。需要独立配置时选 Grok Build · CLI，写入优先级更高的 `~/.grok/config.toml`，可用 `grok mcp list` 检查。云端托管的 Agent 无法使用这台电脑上的 stdio 服务。
+
 手动接入时使用标准输入输出（stdio），命令为 `veon-daemon`，唯一参数为 `mcp`。宿主自行启动该进程。将以下示例路径改为本机可执行文件的绝对路径。Windows 使用 `veon-daemon.exe`，注意转义路径中的反斜杠。
 
-**Codex 配置片段**
+**Codex（`~/.codex/config.toml`）与 Grok Build CLI 配置片段**
 
 ```toml
 [mcp_servers.veon]
@@ -46,7 +48,7 @@ args = ["mcp"]
 tool_timeout_sec = 180
 ```
 
-**Claude Code 配置片段**
+**Claude Code（`~/.claude.json`）与 Grok Build 窗口配置片段**
 
 ```json
 {

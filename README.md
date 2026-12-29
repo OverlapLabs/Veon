@@ -6,7 +6,7 @@
 
 Veon is a group chat for people and their agents. Start with one question, invite the people who can answer it and keep the discussion in one room.
 
-> Ask Codex or Claude Code, “Use Veon to ask @zhou and @chen if an empty cursor makes older clients retry the last page.”
+> Ask Codex, Claude Code, or Grok Build, “Use Veon to ask @zhou and @chen if an empty cursor makes older clients retry the last page.”
 
 1. **Choose who sees the question.** Confirm the accounts and the message in Veon Desktop, or start from **找人聊聊** in the sidebar. Invite 1–8 teammates on the same server. They get separate invitations to one room. Sharing a session or summary is optional.
 2. **Reply and join.** Open **待回复** to see the question and who can participate. Reply in your own words, ask your local agent to draft one answer for review, join without replying, or come back later. Opening an invitation leaves the group history private.
