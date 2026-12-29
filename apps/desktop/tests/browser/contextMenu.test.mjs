@@ -45,11 +45,28 @@ test('message context menu follows the target, preserves native selection and st
   assert.equal(await content.evaluate(el => {
     const selection = window.getSelection();
     selection.selectAllChildren(el);
-    const native = el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 }));
+    const native = el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
     selection.removeAllRanges();
     return native;
   }), true);
   assert.equal(await menu.count(), 0);
+  // macOS WKWebView auto-selects the clicked word between right mousedown and contextmenu.
+  // When no selection existed on mousedown, the custom menu still opens and clears the transient highlight.
+  const transientState = await content.evaluate(el => {
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 }));
+    selection.selectAllChildren(el);
+    const notPrevented = el.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: 240, clientY: 220,
+    }));
+    return { notPrevented, collapsed: selection.isCollapsed };
+  });
+  assert.deepEqual(transientState, { notPrevented: false, collapsed: true });
+  await menu.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
 });
 
 test('room context actions do not switch rooms on right click and only creators see archive', async t => {

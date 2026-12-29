@@ -839,6 +839,8 @@ code {
   padding: 11px 12px;
   border-radius: 10px;
   text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
   transition:
     background-color var(--dur-fast) var(--ease-semi),
     box-shadow var(--dur-fast) var(--ease-semi),

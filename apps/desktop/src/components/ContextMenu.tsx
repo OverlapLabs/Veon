@@ -16,17 +16,40 @@ interface Anchor {
   trigger: HTMLElement;
 }
 
+function selectionOverlaps(selection: Selection | null, container: HTMLElement): boolean {
+  return Boolean(selection && !selection.isCollapsed && selection.containsNode(container, true));
+}
+
 export function useContextTarget() {
   const [target, setTarget] = useState<Anchor | null>(null);
+  const preContextRef = useRef<{ node: HTMLElement; hadSelection: boolean; at: number } | null>(null);
   const dismiss = useCallback(() => setTarget(null), []);
 
   function bind(id: string) {
     return {
+      onMouseDown(event: MouseEvent<HTMLElement>) {
+        if (event.button !== 2 && !(event.button === 0 && event.ctrlKey)) return;
+        preContextRef.current = {
+          node: event.currentTarget,
+          hadSelection: selectionOverlaps(window.getSelection(), event.currentTarget),
+          at: performance.now(),
+        };
+      },
       onContextMenu(event: MouseEvent<HTMLElement>) {
-        const element = event.target as HTMLElement;
-        if (event.defaultPrevented || element.closest('a, input, textarea, [contenteditable="true"], img, video')) return;
+        const targetNode = event.target as Node | null;
+        const element = targetNode instanceof Element ? targetNode : targetNode?.parentElement ?? null;
+        if (event.defaultPrevented || !element || element.closest('a, input, textarea, [contenteditable="true"], img, video')) return;
+        const pre = preContextRef.current;
+        preContextRef.current = null;
         const selection = window.getSelection();
-        if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return;
+        const hasCurrentSelection = selectionOverlaps(selection, event.currentTarget);
+        // macOS WKWebView auto-selects the word under the pointer between mousedown and contextmenu.
+        // Only defer to the native menu when the user already had a selection before right-clicking.
+        const hadUserSelection = pre && pre.node === event.currentTarget && performance.now() - pre.at < 1500
+          ? pre.hadSelection
+          : hasCurrentSelection;
+        if (hadUserSelection) return;
+        if (hasCurrentSelection) selection?.removeAllRanges();
         event.preventDefault();
         const trigger = event.currentTarget.querySelector<HTMLElement>('.message-more') ?? event.currentTarget;
         setTarget({ id, x: event.clientX, y: event.clientY, trigger });
