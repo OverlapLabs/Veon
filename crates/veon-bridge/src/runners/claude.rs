@@ -223,6 +223,15 @@ impl AgentAdapter for ClaudeCodeAdapter {
         .await
     }
 
+    async fn run_private_check(
+        &self,
+        check: &crate::private_check::PrivateCheck,
+        events: mpsc::Sender<LocalTurnEvent>,
+        cancel: CancellationToken,
+    ) -> Result<(), BridgeError> {
+        super::private_claude::run(self, check, events, cancel).await
+    }
+
     fn local_handoff_target(&self, session_id: &str) -> Option<LocalHandoffTarget> {
         crate::discovery::claude::handoff_target(&self.home_dir, session_id)
     }

@@ -204,6 +204,19 @@ pub trait AgentAdapter: Send + Sync {
         cancel: CancellationToken,
     ) -> Result<(), BridgeError>;
 
+    /// Isolated, one-off fork. An adapter must explicitly support this mode to be offered.
+    async fn run_private_check(
+        &self,
+        _check: &crate::private_check::PrivateCheck,
+        _events: mpsc::Sender<LocalTurnEvent>,
+        _cancel: CancellationToken,
+    ) -> Result<(), BridgeError> {
+        Err(BridgeError::AdapterUnavailable {
+            adapter: format!("{:?}", self.kind()),
+            detail: "此 Agent 暂不支持单次核对".into(),
+        })
+    }
+
     /// Verify an original session by ID on a blocking worker. Ambiguous or missing targets fail closed.
     fn local_handoff_target(&self, _session_id: &str) -> Option<LocalHandoffTarget> {
         None
