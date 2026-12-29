@@ -9,6 +9,7 @@ import type {
   StagedCallEventPayload,
 } from '../types/protocol';
 import { sessionKey } from '../utils/sessionTree';
+import type { NewDiscussion } from './InviteWithQuestionDialog';
 import { CallSessionPicker } from './CallSessionPicker';
 import { reviewedSummary } from '../utils/callSharing';
 import { hasModKey, MOD_LABEL } from '../utils/shortcuts';
@@ -20,6 +21,7 @@ interface Props {
   suspended: boolean;
   owner: string;
   staged?: StagedCallEventPayload | null;
+  seed?: NewDiscussion;
   localSessions: DiscoveredSession[];
   defaultAttachMode: SessionAttachMode;
   onSent: (created: CreateCallResponse) => void;
@@ -30,6 +32,7 @@ export function CallDispatchCard({
   suspended,
   owner,
   staged,
+  seed,
   localSessions,
   defaultAttachMode,
   onSent,
@@ -38,15 +41,15 @@ export function CallDispatchCard({
   const dialog = useEditorDialog(suspended);
   const desktop = isTauriRuntime();
   const [choices, setChoices] = useState(() => [
-    choice(staged?.request.to, staged?.request.recipient_id),
+    choice(staged?.request.to ?? seed?.to, staged?.request.recipient_id ?? seed?.recipientId),
     ...(staged?.request.also ?? []).map(name => choice(name)),
   ]);
   const recipients = resolvedRecipients(choices);
   const recipient = recipients[0];
   const submitted = useRef<{ body: string; id: string } | null>(null);
   const [aliasEditing, setAliasEditing] = useState(false);
-  const [title, setTitle] = useState(staged?.request.title ?? '');
-  const [question, setQuestion] = useState(staged?.request.question ?? '');
+  const [title, setTitle] = useState(staged?.request.title ?? Array.from(seed?.question.replace(/\s+/g, ' ') ?? '').slice(0, 22).join(''));
+  const [question, setQuestion] = useState(staged?.request.question ?? seed?.question ?? '');
   const [evidenceText, setEvidenceText] = useState((staged?.request.evidence ?? []).join('\n'));
   const [askText, setAskText] = useState((staged?.request.ask ?? []).join('\n'));
   const [showDetails, setShowDetails] = useState(

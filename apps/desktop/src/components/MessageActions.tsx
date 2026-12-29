@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bot, Users, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, Bot, UserPlus, Users, CheckSquare, CornerUpLeft, Ellipsis, NotebookPen, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { RoomMessage } from '../types/protocol';
 import { isTauriRuntime } from '../api/veonClient';
@@ -15,12 +15,13 @@ interface MessageActionsProps extends Actions {
   onSelect: () => void;
   onReply?: () => void;
   onQuote?: () => void;
+  onInvite?: () => void;
   onCheck?: () => void;
   onPair?: () => void;
   quoteInMenu?: boolean;
 }
 
-export function MessageActions({ message, onSelect, onReply, onQuote, onCheck, onPair, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
+export function MessageActions({ message, onSelect, onReply, onQuote, onInvite, onCheck, onPair, quoteInMenu, onTake, onSummary, onDraft }: MessageActionsProps) {
   const { rootRef, triggerRef, toggle, open, close } = useDisclosure();
   const id = useId();
   const [above, setAbove] = useState(false);
@@ -55,6 +56,11 @@ export function MessageActions({ message, onSelect, onReply, onQuote, onCheck, o
           <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onSelect(); }}>
             <CheckSquare size={15} />多选
           </button>
+          {onInvite && (
+            <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onInvite(); }}>
+              <UserPlus size={15} />请其他人一起聊
+            </button>
+          )}
           {onPair && (
             <button type="button" className="feishu-dropdown-item" onClick={() => { close(); onPair(); }}>
               <Users size={15} />让双方核对一次

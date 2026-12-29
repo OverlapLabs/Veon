@@ -10,6 +10,7 @@ interface Props {
   room: RoomSummary;
   people: Teammate[];
   invitations: RoomInvitations;
+  onQuestion: () => void;
   onClose: () => void;
   onToast: (kind: 'success', message: string) => void;
 }
@@ -20,7 +21,7 @@ function expiry(invite: RoomInvite) {
   });
 }
 
-export function RoomInviteDialog({ room, people, invitations, onClose, onToast }: Props) {
+export function RoomInviteDialog({ room, people, invitations, onQuestion, onClose, onToast }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const [invite, setInvite] = useState<RoomInvite>();
@@ -111,6 +112,9 @@ export function RoomInviteDialog({ room, people, invitations, onClose, onToast }
         <div className="modal-body">
           <strong>{room.title}</strong>
           <p className="invite-hint">新成员加入后可查看本群的全部历史和已分享的上下文。</p>
+          {!confirm && !invite && !busy && <button type="button" className="btn btn-primary btn-sm" onClick={onQuestion}>
+            带问题邀请
+          </button>}
           {!confirm && <RecentTeammates people={people} invitations={invitations} roomId={room.id} />}
           {error ? <p role="alert">{error}</p>
             : !invite && !busy ? <p className="invite-hint">其他同事可用邀请码加入。请只发给本次协作的成员。</p>
@@ -138,7 +142,7 @@ export function RoomInviteDialog({ room, people, invitations, onClose, onToast }
             </button>
           )}
           {!invite && !error ? (
-            <button type="button" className={people.length ? 'btn btn-secondary' : 'btn btn-primary'}
+            <button type="button" className="btn btn-secondary"
               disabled={!!busy} onClick={() => void load('copy')}>
               <Copy size={14} />{busy ? '获取中…' : '复制邀请码'}
             </button>

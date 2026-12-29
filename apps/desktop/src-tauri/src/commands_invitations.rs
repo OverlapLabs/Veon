@@ -19,6 +19,13 @@ pub async fn invite_teammate(
     room_id: RoomId,
     request: InviteTeammateRequest,
 ) -> Result<RoomInvitation, String> {
+    if request
+        .question
+        .as_ref()
+        .is_some_and(|text| !veon_bridge::scrub_outbound_text(text).is_clean())
+    {
+        return Err("请核对脱敏后的邀请问题".into());
+    }
     post_json(
         &state,
         &format!("/api/v1/rooms/{room_id}/invitations"),

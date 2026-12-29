@@ -97,6 +97,7 @@ interface MessageFeedProps {
   onTakeDecision: (decision: DecisionRecord) => void;
   onOpenInviteTeammate: () => void;
   onPair?: (message: RoomMessage) => void;
+  onInvite: (message: RoomMessage) => void;
   onCheck: (message: RoomMessage) => void;
   onReplyToAgent: (agent?: ParticipantSummary, message?: RoomMessage, quoteOnly?: boolean) => void;
   onSummary: (messages: RoomMessage[], onDone?: () => void) => void;
@@ -231,6 +232,7 @@ export function MessageFeed({
   onOpenInviteTeammate,
   onReplyToAgent,
   onPair,
+  onInvite,
   onCheck,
   onTake,
   onSummary,
@@ -1487,6 +1489,7 @@ export function MessageFeed({
               )}
               {!choosing && (
                 <MessageActions message={msg} onTake={onTake} onSelect={() => toggleMessage(msg.id)}
+                  onInvite={isArchived || !quote ? undefined : () => onInvite(msg)}
                   onPair={isArchived || !onPair ? undefined : () => onPair(msg)}
                   onCheck={isArchived ? undefined : () => onCheck(msg)}
                   onReply={pendingReply ? undefined : reply} onQuote={quote} quoteInMenu={!!reply}

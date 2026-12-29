@@ -16,6 +16,7 @@ import {
   type ExecutionFeedbackSeed,
 } from './components/ExecutionFeedbackDialog';
 import { RoomAccount } from './components/RoomAccount';
+import type { InviteDraft, NewDiscussion } from './components/InviteWithQuestionDialog';
 import { InvitationPreview } from './components/InvitationPreview';
 import { PendingInvitations } from './components/PendingInvitations';
 import { IncomingCallDock } from './components/IncomingCallDock';
@@ -67,6 +68,9 @@ const RightDrawer = lazy(() =>
 const RoadmapPatchModal = lazy(() =>
   import('./components/RoadmapPatchModal').then((m) => ({ default: m.RoadmapPatchModal })),
 );
+const InviteWithQuestionDialog = lazy(() =>
+  import('./components/InviteWithQuestionDialog').then((m) => ({ default: m.InviteWithQuestionDialog })),
+);
 const RoomInviteDialog = lazy(() =>
   import('./components/RoomInviteDialog').then((m) => ({ default: m.RoomInviteDialog })),
 );
@@ -110,7 +114,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [pairMessage, setPairMessage] = useState<RoomMessage | null>(null);
   const [checkMessage, setCheckMessage] = useState<RoomMessage | null>(null);
   const [preview, setPreview] = useState<RoomInvitation | null>(null);
-  const [callModal, setCallModal] = useState<{ staged: StagedCallEventPayload | null } | null>(null);
+  const [callModal, setCallModal] = useState<{ staged: StagedCallEventPayload | null; seed?: NewDiscussion } | null>(null);
+  const [offerDraft, setOfferDraft] = useState<InviteDraft | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
   const [inviteModal, setInviteModal] = useState<{
     roomId: string;
@@ -170,6 +175,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     setSummary(null);
     setCheckMessage(null);
     setPairMessage(null);
+    setOfferDraft(null);
     setDecisionFocus(null);
     setRoomInvite(null);
     setHistoryTarget((old) => old?.roomId === store.activeRoomId ? old : null);
@@ -212,7 +218,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const activeSnapshot = preview ? null : store.activeSnapshot;
 
   useEffect(() => {
-    if (suspended || section !== 'chats' || !activeSnapshot || pairMessage || checkMessage || callModal || roomModal || draftModalSeed || takeaway) {
+    if (suspended || section !== 'chats' || !activeSnapshot || offerDraft || pairMessage || checkMessage || callModal || roomModal || draftModalSeed || takeaway) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -248,7 +254,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSnapshot, pairMessage, checkMessage, callModal, draftModalSeed, roomModal, section, store.activeStreaming, suspended, takeaway]);
+  }, [activeSnapshot, offerDraft, pairMessage, checkMessage, callModal, draftModalSeed, roomModal, section, store.activeStreaming, suspended, takeaway]);
   const displayTitle = activeSnapshot
     ? groupedRoomTitle(activeSnapshot.room, projectNameById[activeSnapshot.room.project_id ?? '']) : '';
   const decisionAgent = activeSnapshot && decisionAgentFor(
@@ -628,6 +634,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onInspectDecisions={openDecisions}
                   onTakeDecision={handleTakeDecision}
                   onOpenInviteTeammate={() => setRoomInvite(activeSnapshot.room.id)}
+                  onInvite={source => setOfferDraft({ room: activeSnapshot.room, source })}
                   onCheck={setCheckMessage}
                   onPair={checkCandidates(activeSnapshot.participants, currentUser.user_id).available ? setPairMessage : undefined}
                   onReplyToAgent={handleReplyToMessage}
@@ -888,9 +895,22 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       <Suspense fallback={null}>
         {roomInvite && activeSnapshot?.room.id === roomInvite && (
           <RoomInviteDialog room={activeSnapshot.room}
+            onQuestion={() => { setRoomInvite(null); setOfferDraft({ room: activeSnapshot.room }); }}
             invitations={store.invitations}
             people={recentTeammates(store.rooms, store.snapshots, activeSnapshot, currentUser.user_id)}
             onClose={() => setRoomInvite(null)} onToast={store.showToast} />
+        )}
+
+        {offerDraft && activeSnapshot?.room.id === offerDraft.room.id && activeSnapshot.room.state !== 'archived' && (
+          <InviteWithQuestionDialog draft={offerDraft} userId={currentUser.user_id}
+            recent={recentTeammates(store.rooms, store.snapshots, activeSnapshot, currentUser.user_id)}
+            onSent={() => {
+              setOfferDraft(null);
+              void store.invitations.refresh();
+              store.showToast('success', '邀请已发出，对方可以直接回复并加入');
+            }}
+            onNew={seed => { setOfferDraft(null); setCallModal({ staged: null, seed }); }}
+            onClose={() => setOfferDraft(null)} />
         )}
 
         {inviteModal && activeSnapshot?.room.id === inviteModal.roomId && activeSnapshot.room.state !== 'archived' && (
@@ -996,6 +1016,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           <CallDispatchCard
             owner={currentUser?.display_name ?? ''}
             suspended={suspended}
+            seed={callModal.seed}
             staged={callModal.staged}
             localSessions={store.localSessions}
             defaultAttachMode={store.defaultAttachMode}
