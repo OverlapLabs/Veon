@@ -5,10 +5,9 @@ pub(crate) mod search;
 use async_trait::async_trait;
 use veon_protocol::{
     CallState, Checkpoint, ClientCapability, ContextPacket, DecisionAck, DecisionId,
-    DecisionRecord, DeviceId, DirectoryPerson, EvidenceRecord, Milestone, ParticipantSummary,
-    Project, ProjectId, ProjectMemberCandidate, ProjectSnapshot, RoadmapPatchId, RoomCreationId,
+    DecisionRecord, DeviceId, DirectoryPerson, EvidenceRecord, ParticipantSummary, RoomCreationId,
     RoomId, RoomInvitation, RoomInvitationId, RoomMessage, RoomSnapshotPayload, RoomSummary,
-    TurnRun, UserId, WorkItem,
+    TurnRun, UserId,
 };
 
 use crate::actor::RoomInvite;
@@ -27,8 +26,6 @@ pub struct DeviceRecord {
     pub capabilities: Vec<ClientCapability>,
 }
 
-pub type RoadmapPatchBackup = (Vec<Milestone>, Vec<WorkItem>);
-
 /// A discussion and its initial human membership must be visible together.
 #[derive(Clone, Copy)]
 pub struct DiscussionCreation<'a> {
@@ -39,8 +36,7 @@ pub struct DiscussionCreation<'a> {
 
 impl DiscussionCreation<'_> {
     pub(crate) fn validate(self) -> Result<(), ServerError> {
-        if self.room.work_item_id.is_some()
-            || self.creator.room_id != self.room.id
+        if self.creator.room_id != self.room.id
             || self.creator.kind != veon_protocol::ParticipantKind::Human
             || self.creator.owner_user_id != self.room.created_by
         {
@@ -49,47 +45,6 @@ impl DiscussionCreation<'_> {
             ));
         }
         Ok(())
-    }
-}
-
-/// The room, its creator and both directions of the work item link are one write.
-#[derive(Clone, Copy)]
-pub struct TaskRoomCreation<'a> {
-    pub room: &'a RoomSummary,
-    pub creator: &'a ParticipantSummary,
-    pub project_updated_at: chrono::DateTime<chrono::Utc>,
-}
-
-impl TaskRoomCreation<'_> {
-    pub(crate) fn binding(self) -> Result<(ProjectId, veon_protocol::WorkItemId), ServerError> {
-        let room = self.room;
-        if let (Some(project), Some(item)) = (room.project_id, room.work_item_id)
-            && room.mode == veon_protocol::RoomMode::WorkItem
-            && self.creator.kind == veon_protocol::ParticipantKind::Human
-            && self.creator.room_id == room.id
-            && self.creator.owner_user_id == room.created_by
-        {
-            return Ok((project, item));
-        }
-        Err(ServerError::InvalidPayload("invalid task room".into()))
-    }
-
-    pub(crate) fn updated_at(self) -> chrono::DateTime<chrono::Utc> {
-        self.room
-            .created_at
-            .max(self.project_updated_at + chrono::Duration::microseconds(1))
-    }
-
-    // Early clients could leave a room pointing at an item with no reverse link.
-    pub(crate) fn recover(rooms: &[(RoomId, bool)]) -> Result<Option<RoomId>, ServerError> {
-        match rooms {
-            [] => Ok(None),
-            [(id, true)] => Ok(Some(*id)),
-            [(_, false)] => Err(ServerError::Forbidden("请先加入已关联的任务群。".into())),
-            _ => Err(ServerError::Conflict(
-                "有多个历史任务群，请在工单中明确选择关联群聊。".into(),
-            )),
-        }
     }
 }
 
@@ -236,7 +191,6 @@ pub trait RoomRepository: InvitationRepository + RoomSearchRepository + CallRepo
         user_id: UserId,
         creation_id: RoomCreationId,
     ) -> Result<Option<RoomId>, ServerError>;
-    async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError>;
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError>;
     async fn list_rooms_for_user(&self, user_id: UserId) -> Result<Vec<RoomSummary>, ServerError>;
     /// Concurrent copy requests must return the same still-active invite and expiry.
@@ -256,47 +210,12 @@ pub trait RoomRepository: InvitationRepository + RoomSearchRepository + CallRepo
     async fn save_draft(&self, change: DraftWrite<'_>) -> Result<(), ServerError>;
     async fn confirm_decision(&self, change: DecisionConfirmation<'_>) -> Result<(), ServerError>;
     async fn assess_decision(&self, change: Assessment<'_>) -> Result<(), ServerError>;
-    async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError>;
     async fn update_decision_ack(
         &self,
         room_id: RoomId,
         decision_id: DecisionId,
         ack: &DecisionAck,
     ) -> Result<(), ServerError>;
-    async fn list_decisions_for_project(
-        &self,
-        project_id: ProjectId,
-    ) -> Result<Vec<DecisionRecord>, ServerError>;
-    async fn load_decisions_by_ids(
-        &self,
-        decision_ids: &[DecisionId],
-    ) -> Result<Vec<DecisionRecord>, ServerError>;
-    async fn project_member_candidates(
-        &self,
-        project_id: ProjectId,
-        owner: UserId,
-    ) -> Result<Vec<ProjectMemberCandidate>, ServerError>;
-    async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError>;
-    /// Create only when the expected timestamp is absent, otherwise replace only
-    /// the version used for authorization and validation.
-    async fn save_project_snapshot(
-        &self,
-        snapshot: &ProjectSnapshot,
-        expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
-    ) -> Result<(), ServerError>;
-    async fn load_project_snapshot(
-        &self,
-        project_id: ProjectId,
-    ) -> Result<Option<ProjectSnapshot>, ServerError>;
-    async fn save_roadmap_patch_backup(
-        &self,
-        patch_id: RoadmapPatchId,
-        backup: &RoadmapPatchBackup,
-    ) -> Result<(), ServerError>;
-    async fn load_roadmap_patch_backup(
-        &self,
-        patch_id: RoadmapPatchId,
-    ) -> Result<Option<RoadmapPatchBackup>, ServerError>;
 }
 
 #[async_trait]

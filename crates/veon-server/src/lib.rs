@@ -13,8 +13,6 @@ mod repo_memory;
 pub mod repo_pg;
 mod repo_pg_codec;
 mod repo_pg_decisions;
-mod repo_pg_projects;
 mod repo_pg_read;
-mod repo_pg_work_items;
 mod repo_pg_write;
 pub mod ws;

@@ -1,7 +1,7 @@
 use veon_protocol::{
     AdapterCapabilityMode, AdapterKind, CheckpointKind, ClientCapability, DecisionAckStatus,
-    DecisionKind, DecisionStatus, MessageKind, ParticipantKind, ParticipantStatus, RoomMode,
-    RoomState, SessionAttachMode, TurnAbortReason, TurnRunStatus, VerificationStatus,
+    DecisionKind, DecisionStatus, MessageKind, ParticipantKind, ParticipantStatus, RoomState,
+    SessionAttachMode, TurnAbortReason, TurnRunStatus, VerificationStatus,
 };
 
 use crate::config::AuthMode;
@@ -18,23 +18,6 @@ pub(crate) const fn capability_str(cap: ClientCapability) -> &'static str {
     match cap {
         ClientCapability::Client => "client",
         ClientCapability::Bridge => "bridge",
-    }
-}
-
-pub(crate) const fn room_mode_str(mode: RoomMode) -> &'static str {
-    match mode {
-        RoomMode::Standalone => "standalone",
-        RoomMode::WorkItem => "work_item",
-    }
-}
-
-pub(crate) fn parse_room_mode(raw: &str) -> Result<RoomMode, ServerError> {
-    match raw {
-        "standalone" | "ephemeral" => Ok(RoomMode::Standalone),
-        "work_item" | "persistent" => Ok(RoomMode::WorkItem),
-        other => Err(ServerError::Internal(format!(
-            "unexpected room mode in database: {other}"
-        ))),
     }
 }
 

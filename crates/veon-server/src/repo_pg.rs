@@ -9,10 +9,9 @@ use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 use veon_protocol::{
-    Checkpoint, ContextPacket, DecisionAck, DecisionId, DecisionRecord, EvidenceRecord,
-    ParticipantSummary, Project, ProjectId, ProjectMemberCandidate, ProjectSnapshot,
-    RoadmapPatchId, RoomCreationId, RoomGovernancePolicy, RoomId, RoomMessage, RoomSnapshotPayload,
-    RoomState, RoomSummary, TurnRun, UserId, WorkItemId,
+    Checkpoint, ContextPacket, DecisionAck, DecisionId, ParticipantSummary, RoomCreationId,
+    RoomGovernancePolicy, RoomId, RoomMessage, RoomSnapshotPayload, RoomState, RoomSummary,
+    TurnRun, UserId,
 };
 
 use crate::actor::RoomInvite;
@@ -20,14 +19,13 @@ use crate::auth::AuthenticatedUser;
 use crate::config::AuthMode;
 use crate::error::ServerError;
 use crate::repo::{
-    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, DraftWrite,
-    RoadmapPatchBackup, RoomRepository, TaskRoomCreation,
+    Assessment, DecisionConfirmation, DeviceRecord, DiscussionCreation, DraftWrite, RoomRepository,
 };
-use crate::repo_pg_codec::{auth_mode_str, capability_str, parse_room_mode, parse_room_state};
+use crate::repo_pg_codec::{auth_mode_str, capability_str, parse_room_state};
 use crate::repo_pg_read::{
     list_rooms_for_user, load_checkpoints, load_contexts, load_messages, load_participants,
 };
-use crate::{repo_pg_decisions, repo_pg_projects, repo_pg_write};
+use crate::{repo_pg_decisions, repo_pg_write};
 
 #[derive(Clone)]
 pub struct PgRoomRepository {
@@ -127,14 +125,10 @@ impl RoomRepository for PgRoomRepository {
         rooms::created_room(&self.pool, user_id, creation_id).await
     }
 
-    async fn create_task_room(&self, change: TaskRoomCreation<'_>) -> Result<RoomId, ServerError> {
-        rooms::create_task_room(&self.pool, change).await
-    }
-
     async fn load_room(&self, room_id: RoomId) -> Result<Option<RoomSnapshotPayload>, ServerError> {
         let maybe_room = sqlx::query(
-            "SELECT id, title, mode, state, default_turn_limit, created_by,
-                    dri_user_id, governance_policy, project_id, work_item_id,
+            "SELECT id, title, state, default_turn_limit, created_by,
+                    dri_user_id, governance_policy,
                     created_at, updated_at
              FROM rooms
              WHERE id = $1",
@@ -151,7 +145,7 @@ impl RoomRepository for PgRoomRepository {
         let room = RoomSummary {
             id: RoomId::from_uuid(row.try_get("id")?),
             title: row.try_get("title")?,
-            mode: parse_room_mode(row.try_get::<String, _>("mode")?.as_str())?,
+            mode: veon_protocol::RoomMode::Standalone,
             state: parse_room_state(row.try_get::<String, _>("state")?.as_str())?,
             default_turn_limit: u8::try_from(limit_i16).unwrap_or(2),
             created_by: UserId::from_uuid(row.try_get("created_by")?),
@@ -161,12 +155,8 @@ impl RoomRepository for PgRoomRepository {
             governance_policy: row
                 .try_get::<Json<RoomGovernancePolicy>, _>("governance_policy")?
                 .0,
-            project_id: row
-                .try_get::<Option<Uuid>, _>("project_id")?
-                .map(ProjectId::from_uuid),
-            work_item_id: row
-                .try_get::<Option<Uuid>, _>("work_item_id")?
-                .map(WorkItemId::from_uuid),
+            project_id: None,
+            work_item_id: None,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
         };
@@ -262,10 +252,6 @@ impl RoomRepository for PgRoomRepository {
         repo_pg_decisions::assess_decision(&self.pool, change).await
     }
 
-    async fn save_evidence(&self, evidence: &EvidenceRecord) -> Result<(), ServerError> {
-        repo_pg_decisions::save_evidence(&self.pool, evidence).await
-    }
-
     async fn update_decision_ack(
         &self,
         _room_id: RoomId,
@@ -273,61 +259,5 @@ impl RoomRepository for PgRoomRepository {
         ack: &DecisionAck,
     ) -> Result<(), ServerError> {
         repo_pg_write::update_decision_ack(&self.pool, decision_id, ack).await
-    }
-
-    async fn list_decisions_for_project(
-        &self,
-        project_id: ProjectId,
-    ) -> Result<Vec<DecisionRecord>, ServerError> {
-        repo_pg_decisions::list_decisions_for_project(&self.pool, project_id).await
-    }
-
-    async fn load_decisions_by_ids(
-        &self,
-        decision_ids: &[DecisionId],
-    ) -> Result<Vec<DecisionRecord>, ServerError> {
-        repo_pg_decisions::load_decisions_by_ids(&self.pool, decision_ids).await
-    }
-
-    async fn project_member_candidates(
-        &self,
-        project_id: ProjectId,
-        owner: UserId,
-    ) -> Result<Vec<ProjectMemberCandidate>, ServerError> {
-        repo_pg_projects::member_candidates(&self.pool, project_id, owner).await
-    }
-
-    async fn list_projects_for_user(&self, user_id: UserId) -> Result<Vec<Project>, ServerError> {
-        repo_pg_projects::list_projects(&self.pool, user_id).await
-    }
-
-    async fn save_project_snapshot(
-        &self,
-        snapshot: &ProjectSnapshot,
-        expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
-    ) -> Result<(), ServerError> {
-        repo_pg_projects::save_snapshot(&self.pool, snapshot, expected_updated_at).await
-    }
-
-    async fn load_project_snapshot(
-        &self,
-        project_id: ProjectId,
-    ) -> Result<Option<ProjectSnapshot>, ServerError> {
-        repo_pg_projects::load_snapshot(&self.pool, project_id).await
-    }
-
-    async fn save_roadmap_patch_backup(
-        &self,
-        patch_id: RoadmapPatchId,
-        backup: &RoadmapPatchBackup,
-    ) -> Result<(), ServerError> {
-        repo_pg_projects::save_patch_backup(&self.pool, patch_id, backup).await
-    }
-
-    async fn load_roadmap_patch_backup(
-        &self,
-        patch_id: RoadmapPatchId,
-    ) -> Result<Option<RoadmapPatchBackup>, ServerError> {
-        repo_pg_projects::load_patch_backup(&self.pool, patch_id).await
     }
 }
