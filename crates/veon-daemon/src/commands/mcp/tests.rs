@@ -292,6 +292,23 @@ async fn mcp_stdio_handles_initialize_list_and_call_tools() -> Result<()> {
 }
 
 async fn check_inbox(client: &LocalIpcClient, id: RoomInvitationId) -> Result<(), String> {
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!({"query":false}),
+        json!({"query":null}),
+    ] {
+        assert!(
+            call_tool(
+                "veon_find_people",
+                &invalid,
+                client,
+                &mut Discussions::default()
+            )
+            .await
+            .is_err()
+        );
+    }
     for name in ["小周", "周明", "@zhouming"] {
         let rows = inbox::matches(client, &json!({"from":name})).await?;
         assert_eq!(rows.len(), 2);

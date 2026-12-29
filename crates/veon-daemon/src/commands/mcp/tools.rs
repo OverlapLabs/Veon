@@ -9,13 +9,19 @@ pub(super) async fn call_tool(
     client: &LocalIpcClient,
     discussions: &mut Discussions,
 ) -> Result<String, String> {
+    if !args.is_object() {
+        return Err("工具参数必须为 JSON 对象".to_owned());
+    }
     match name {
         "veon_find_people" | "veon.find_people" => {
-            let query = args
-                .get("query")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
+            let query = match args.get("query") {
+                Some(value) => value
+                    .as_str()
+                    .ok_or("query 必须为字符串")?
+                    .trim()
+                    .to_owned(),
+                None => String::new(),
+            };
             let res = client
                 .find_people(&IpcFindPeopleRequest { query })
                 .await
@@ -98,12 +104,14 @@ fn parse_stage_call_args(args: &Value) -> Result<IpcStageCallRequest, String> {
     if also.len() > 7 {
         return Err("同一讨论最多邀请 8 位队友".into());
     }
-    let recipient_id = match args.get("recipient_id").and_then(Value::as_str) {
-        Some(raw) if !raw.trim().is_empty() => {
-            Some(raw.trim().parse::<UserId>().map_err(|e| e.to_string())?)
-        }
-        _ => None,
-    };
+    let recipient_id = args
+        .get("recipient_id")
+        .map(|_| {
+            required_str(args, "recipient_id")?
+                .parse::<UserId>()
+                .map_err(|e| e.to_string())
+        })
+        .transpose()?;
     let cwd = args
         .get("cwd")
         .and_then(Value::as_str)
@@ -161,6 +169,18 @@ fn string_array(args: &Value, key: &str) -> Result<Vec<String>, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn refuses_to_drop_an_explicit_recipient_id() -> Result<(), String> {
+        let id = UserId::new();
+        let mut args = json!({"to":"周明", "question":"旧版会重试吗？", "recipient_id":id});
+        assert_eq!(parse_stage_call_args(&args)?.recipient_id, Some(id));
+        for invalid in [json!(null), json!(42), json!(" "), json!("zhou")] {
+            args["recipient_id"] = invalid;
+            assert!(parse_stage_call_args(&args).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn keeps_all_targets_and_derives_a_short_editable_title() -> Result<(), String> {
