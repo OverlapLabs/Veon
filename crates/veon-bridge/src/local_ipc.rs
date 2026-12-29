@@ -125,6 +125,13 @@ impl LocalIpcClient {
         self.post("/ipc/room-outcome", target).await
     }
 
+    pub async fn message_source(
+        &self,
+        position: &veon_protocol::MessagePosition,
+    ) -> Result<veon_protocol::MessageSource, BridgeError> {
+        self.post("/ipc/message-source", position).await
+    }
+
     pub async fn review(
         &self,
         req: &IpcReviewRequest,

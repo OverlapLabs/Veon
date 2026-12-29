@@ -42,6 +42,12 @@ pub trait LocalIpcHandler: Send + Sync + 'static {
     ) -> Result<veon_protocol::RoomOutcomeResponse, BridgeError> {
         Err(BridgeError::Internal("当前桌面端不支持群聊回流".into()))
     }
+    async fn message_source(
+        &self,
+        _position: veon_protocol::MessagePosition,
+    ) -> Result<veon_protocol::MessageSource, BridgeError> {
+        Err(BridgeError::Internal("请升级桌面端后再查看原文".into()))
+    }
     async fn review(
         &self,
         _req: veon_protocol::ipc::IpcReviewRequest,
@@ -232,6 +238,13 @@ async fn dispatch(
                 .await
                 .map_err(|e| err_500(&e))?;
             to_val(res)
+        }
+        "/ipc/message-source" => {
+            let source = handler
+                .message_source(parse_body(body)?)
+                .await
+                .map_err(|e| err_500(&e))?;
+            to_val(source)
         }
         "/ipc/review" => {
             let result = handler

@@ -239,6 +239,16 @@ impl LocalIpcHandler for DesktopIpcBridge {
             .await
     }
 
+    async fn message_source(
+        &self,
+        position: veon_protocol::MessagePosition,
+    ) -> Result<veon_protocol::MessageSource, BridgeError> {
+        let account = self.connected().await?;
+        let veon_protocol::MessagePosition { room_id, seq } = position;
+        let path = format!("/api/v1/rooms/{room_id}/messages/{seq}/source");
+        self.get_server_json(&account, &path).await
+    }
+
     async fn review(
         &self,
         req: veon_protocol::ipc::IpcReviewRequest,

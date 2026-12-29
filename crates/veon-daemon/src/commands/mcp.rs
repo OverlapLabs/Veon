@@ -7,6 +7,7 @@ mod discussions;
 use discussions::Discussions;
 mod inbox;
 mod schema;
+mod sources;
 mod tools;
 use schema::tool_definitions;
 use tools::call_tool;
@@ -71,7 +72,7 @@ async fn handle_request(
             &req_id,
             &json!({
                 "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": {}, "resources": {} },
                 "serverInfo": {
                     "name": "veon",
                     "version": env!("CARGO_PKG_VERSION")
@@ -79,6 +80,9 @@ async fn handle_request(
             }),
         ),
         "ping" => json_rpc_ok(&req_id, &json!({})),
+        "resources/list" => json_rpc_ok(&req_id, &json!({"resources":[]})),
+        "resources/templates/list" => json_rpc_ok(&req_id, &sources::templates()),
+        "resources/read" => sources::read(client, &req_id, &params).await,
         "tools/list" => json_rpc_ok(&req_id, &json!({ "tools": tool_definitions() })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");

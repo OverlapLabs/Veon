@@ -91,6 +91,9 @@ impl Discussions {
         } else {
             "已确认"
         });
+        if !status {
+            super::sources::cite(client, args, &mut view).await?;
+        }
         if status && let Some(map) = view.as_object_mut() {
             for field in [
                 "replies",

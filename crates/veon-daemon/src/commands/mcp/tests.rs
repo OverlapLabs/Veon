@@ -16,6 +16,20 @@ struct TestDesktop {
     id: RoomInvitationId,
 }
 
+impl TestDesktop {
+    fn example(&self, seq: i64, text: &str) -> veon_protocol::CallReply {
+        veon_protocol::CallReply {
+            seq,
+            content: text.into(),
+            author: "Zhou".into(),
+            kind: veon_protocol::ParticipantKind::Human,
+            owner_user_id: self.sender,
+            reply_to_seq: Some(1),
+            created_at: Utc::now(),
+        }
+    }
+}
+
 #[async_trait]
 impl LocalIpcHandler for TestDesktop {
     async fn find_people(
@@ -84,9 +98,19 @@ impl LocalIpcHandler for TestDesktop {
                 people: vec![],
                 agents: vec![],
             },
-            replies: vec![],
+            replies: vec![self.example(8, "旧版只认…")],
             invitations: vec![],
             updated_at: Utc::now(),
+        })
+    }
+
+    async fn message_source(
+        &self,
+        position: veon_protocol::MessagePosition,
+    ) -> Result<veon_protocol::MessageSource, BridgeError> {
+        Ok(veon_protocol::MessageSource {
+            room_id: position.room_id,
+            message: self.example(8, "旧版只认 null，空串会重试。"),
         })
     }
 
@@ -328,5 +352,50 @@ async fn check_inbox(client: &LocalIpcClient, id: RoomInvitationId) -> Result<()
     assert!(result.contains("waiting"));
     assert!(result.contains("agents"));
     assert!(!result.contains("另一场同名讨论"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_sources_resolve_only_the_cited_room_and_sequence() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("veon-sources-{}", UserId::new()));
+    let desc = dir.join("desktop-ipc.json");
+    let _guard = start_local_ipc_server(
+        Arc::new(TestDesktop {
+            sender: UserId::new(),
+            id: RoomInvitationId::new(),
+        }),
+        desc.clone(),
+    )
+    .await?;
+    let client = LocalIpcClient::from_path(desc)?;
+    let room = RoomId::new();
+    let uri = format!("veon://rooms/{room}/messages/8");
+    let mut history = Discussions::default();
+    let args = json!({"room_id":room,"source_seq":8});
+    let result: Value = serde_json::from_str(
+        &call_tool("veon_outcome", &args, &client, &mut history)
+            .await
+            .map_err(anyhow::Error::msg)?,
+    )?;
+    assert_eq!(result["replies"][0]["source_uri"], uri);
+    assert_eq!(result["source"]["source_uri"], uri);
+    assert_eq!(result["source"]["content"], "旧版只认 null，空串会重试。");
+    let read = |link: &str| json!({"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":link}});
+    let response = handle_request(&read(&uri), &client, &mut history)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("missing result"))?;
+    let contents = &response["result"]["contents"][0];
+    assert_eq!(contents["uri"], uri);
+    let source: Value = serde_json::from_str(
+        contents["text"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("no source"))?,
+    )?;
+    assert_eq!(source["message"]["content"], result["source"]["content"]);
+    let wrong = handle_request(&read(&format!("{uri}0")), &client, &mut history)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("missing error"))?;
+    assert_eq!(wrong["error"]["code"], -32002);
+    assert!(wrong.get("result").is_none());
     Ok(())
 }

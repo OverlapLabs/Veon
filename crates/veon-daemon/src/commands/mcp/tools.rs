@@ -69,7 +69,7 @@ pub(super) async fn call_tool(
     }
 }
 
-fn source_seq(args: &Value) -> Result<Option<i64>, String> {
+pub(super) fn source_seq(args: &Value) -> Result<Option<i64>, String> {
     args.get("source_seq")
         .map(|raw| {
             raw.as_i64()
