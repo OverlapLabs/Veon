@@ -15,6 +15,6 @@ Veon is a group chat for people and their agents. Start with one question, invit
 
 [Setup and all eight MCP tools (Chinese)](docs/group-chat-mcp.zh-CN.md) · [Product design (Chinese)](docs/product-design.zh-CN.md) · [Implementation and optional workflows (Chinese)](docs/decision-driven-workflow.zh-CN.md) · [Website and interactive demo](https://github.com/OverlapLabs/Veon-Website)
 
-The built-in development login is for trusted testing only. Keep the demo server on loopback. Projects are optional and remain accessible from Settings and linked rooms.
+The built-in development login is for trusted testing only. Keep the demo server on loopback. Access follows room membership. Existing rooms keep their history. See [upgrade notes](docs/decision-driven-workflow.zh-CN.md#22-旧群与升级) for retired project integrations.
 
 [Logo](brand/veon.svg) · [Avatar](brand/veon-avatar.png) · [Banner source](brand/veon-banner.svg) · [Commit guidelines](AGENTS.md)

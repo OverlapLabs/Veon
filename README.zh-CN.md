@@ -15,6 +15,6 @@ Veon 是让人和 Agent 一起讨论的群聊工具。说清找谁、聊什么�
 
 [接入步骤和 8 个 MCP 工具](docs/group-chat-mcp.zh-CN.md) · [产品设计](docs/product-design.zh-CN.md) · [现有实现与扩展机制](docs/decision-driven-workflow.zh-CN.md) · [官网与交互演示](https://github.com/OverlapLabs/Veon-Website)
 
-内置开发登录仅适合可信环境试用，演示服务请只监听本机。建群无需项目，已有项目仍可从设置或关联群查看。
+内置开发登录仅适合可信环境试用，演示服务请只监听本机。群成员可以继续查看已有群的历史。项目关联已移除，详见[旧群与升级](docs/decision-driven-workflow.zh-CN.md#22-旧群与升级)。
 
 [品牌图标](brand/veon.svg) · [组织头像](brand/veon-avatar.png) · [横幅源文件](brand/veon-banner.svg) · [提交规范](AGENTS.md)
