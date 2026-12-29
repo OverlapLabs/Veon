@@ -63,6 +63,10 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
             post(trigger_opening_reply),
         )
         .route("/api/v1/rooms/{room_id}/outcome", get(room_outcome))
+        .route(
+            "/api/v1/rooms/{room_id}/messages/{seq}/source",
+            get(outcome::source),
+        )
         .route("/api/v1/calls/latest/outcome", get(latest_call_outcome))
         .route("/api/v1/calls/{id}/outcome", get(call_outcome))
 }

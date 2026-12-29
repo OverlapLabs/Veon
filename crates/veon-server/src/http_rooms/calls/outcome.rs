@@ -1,10 +1,16 @@
 use std::collections::HashMap;
 
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::HeaderMap,
+};
 use chrono::{Duration, Utc};
+use std::sync::Arc;
 use veon_protocol::{
     AgentActionItem, CallOpeningBrief, CallOutcomeDecision, CallOutcomeResponse, CallReply,
-    MessageKind, ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId,
-    RoomInvitation, RoomSnapshotPayload, UserId,
+    MessageKind, MessagePosition, MessageSource, ParticipantId, ParticipantKind, ParticipantStatus,
+    ParticipantSummary, RoomId, RoomInvitation, RoomMessage, RoomSnapshotPayload, UserId,
 };
 
 use crate::error::ServerError;
@@ -168,20 +174,64 @@ fn discussion_replies(snap: &RoomSnapshotPayload) -> Vec<CallReply> {
         })
         .filter_map(|m| {
             let author = authors.get(&m.sender_participant_id?)?;
-            Some(CallReply {
-                seq: m.seq,
-                author: author.display_name.clone(),
-                kind: author.kind,
-                owner_user_id: author.owner_user_id,
-                content: truncate_chars(m.content.trim(), 500),
-                reply_to_seq: m.reply_to_seq,
-                created_at: m.created_at,
-            })
+            Some(quote(m, author, truncate_chars(m.content.trim(), 500)))
         })
         .take(12)
         .collect();
     replies.reverse();
     replies
+}
+
+fn quote(m: &RoomMessage, author: &ParticipantSummary, content: String) -> CallReply {
+    CallReply {
+        seq: m.seq,
+        author: author.display_name.clone(),
+        kind: author.kind,
+        owner_user_id: author.owner_user_id,
+        content,
+        reply_to_seq: m.reply_to_seq,
+        created_at: m.created_at,
+    }
+}
+
+// Resolve a citation again on each read. No files, private bindings, adjacent
+// messages or decision drafts are included, even for the author.
+pub(super) async fn source(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(pos): Path<MessagePosition>,
+) -> Result<Json<MessageSource>, ServerError> {
+    let user = crate::http::authenticate_headers(&state, &headers).await?;
+    let snapshot = super::require_room(&state, pos.room_id)
+        .await?
+        .snapshot_query(crate::actor::SnapshotQuery {
+            after_seq: Some(pos.seq.saturating_sub(1)),
+            limit: Some(1),
+            omit_attachment_data: true,
+            ..Default::default()
+        })
+        .await?;
+    crate::http_rooms::invitations::member(&snapshot.participants, user.user_id)?;
+    let missing = || ServerError::NotFound("消息不可用".into());
+    let message = snapshot
+        .messages
+        .iter()
+        .find(|m| {
+            m.seq == pos.seq
+                && m.room_id == pos.room_id
+                && !m.is_interrupted
+                && matches!(m.kind, MessageKind::Chat | MessageKind::OpeningCard)
+        })
+        .ok_or_else(missing)?;
+    let author = snapshot
+        .participants
+        .iter()
+        .find(|p| Some(p.id) == message.sender_participant_id)
+        .ok_or_else(missing)?;
+    Ok(Json(MessageSource {
+        room_id: pos.room_id,
+        message: quote(message, author, message.content.clone()),
+    }))
 }
 
 fn format_action_step(item: &AgentActionItem) -> String {

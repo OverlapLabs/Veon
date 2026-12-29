@@ -126,6 +126,12 @@ async fn finish(server: &ManagedServer, req: &Value, created: &CreateCallRespons
     assert_eq!(results["replies"][0]["author"], "Chen");
     assert_eq!(results["replies"][0]["content"], "Only null");
     assert_eq!(results["replies"][0]["reply_to_seq"], 1);
+    let source = format!("/api/v1/rooms/{}/messages/3/source", created.room.room.id);
+    assert!(get(server, &source, ZHOU).await.is_err());
+    assert_eq!(
+        get(server, &source, LIN).await?["message"],
+        results["replies"][0]
+    );
     assert_eq!(results["latest_decision"], Value::Null);
     assert_eq!(results["invitations"].as_array().map(Vec::len), Some(2));
     for state in ["declined", "joined"] {
