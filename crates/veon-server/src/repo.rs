@@ -2,10 +2,11 @@ pub(crate) mod search;
 
 use async_trait::async_trait;
 use veon_protocol::{
-    Checkpoint, ClientCapability, ContextPacket, DecisionAck, DecisionId, DecisionRecord, DeviceId,
-    EvidenceRecord, Milestone, ParticipantSummary, Project, ProjectId, ProjectMemberCandidate,
-    ProjectSnapshot, RoadmapPatchId, RoomCreationId, RoomId, RoomInvitation, RoomInvitationId,
-    RoomMessage, RoomSnapshotPayload, RoomSummary, TurnRun, UserId, WorkItem,
+    CallState, Checkpoint, ClientCapability, ContextPacket, DecisionAck, DecisionId,
+    DecisionRecord, DeviceId, DirectoryPerson, EvidenceRecord, Milestone, ParticipantSummary,
+    Project, ProjectId, ProjectMemberCandidate, ProjectSnapshot, RoadmapPatchId, RoomCreationId,
+    RoomId, RoomInvitation, RoomInvitationId, RoomMessage, RoomSnapshotPayload, RoomSummary,
+    TurnRun, UserId, WorkItem,
 };
 
 use crate::actor::RoomInvite;
@@ -172,6 +173,32 @@ pub trait InvitationRepository: Send + Sync {
         candidate: RoomInvitation,
     ) -> Result<RoomInvitation, ServerError>;
     async fn invitations(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError>;
+    async fn find_invitation(
+        &self,
+        id: RoomInvitationId,
+    ) -> Result<Option<RoomInvitation>, ServerError>;
+    async fn list_recent_calls(&self, user: UserId) -> Result<Vec<RoomInvitation>, ServerError>;
+    async fn update_invitation_state(
+        &self,
+        id: RoomInvitationId,
+        state: CallState,
+        decline_note: Option<String>,
+    ) -> Result<Option<RoomInvitation>, ServerError>;
+    async fn recent_cooldown(
+        &self,
+        sender: UserId,
+        recipient: UserId,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>, ServerError>;
+    async fn list_directory_people(
+        &self,
+        requester: UserId,
+        query: &str,
+    ) -> Result<Vec<DirectoryPerson>, ServerError>;
+    async fn find_directory_person(
+        &self,
+        user_id: UserId,
+    ) -> Result<Option<DirectoryPerson>, ServerError>;
     /// Accounts whose pending invitations disappear on admission or archive.
     async fn invitation_audience(
         &self,

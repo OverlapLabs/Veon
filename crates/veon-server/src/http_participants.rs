@@ -57,7 +57,7 @@ pub(crate) async fn detach_participant(
     Ok(Json(saved))
 }
 
-fn build_new_agent(
+pub(crate) fn build_new_agent(
     room_id: RoomId,
     owner_user_id: UserId,
     req: UpsertParticipantRequest,

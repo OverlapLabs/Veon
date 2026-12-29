@@ -305,13 +305,15 @@ export function RightDrawer({
                   </button>
                 )}
               </div>
-              <DecisionAgentSetting
-                snapshot={snapshot}
-                choice={decisionAgent}
-                currentUserId={currentUserId}
-                onRoomUpdated={onRoomGovernanceUpdated}
-                onToast={onToast}
-              />
+              {(agents.length > 0 || Boolean(room.project_id)) && (
+                <DecisionAgentSetting
+                  snapshot={snapshot}
+                  choice={decisionAgent}
+                  currentUserId={currentUserId}
+                  onRoomUpdated={onRoomGovernanceUpdated}
+                  onToast={onToast}
+                />
+              )}
               {agents.map(
                 (a) => {
                   const isMine = a.owner_user_id === currentUserId;
@@ -526,14 +528,16 @@ export function RightDrawer({
                 },
               )}
             </div>
-            <DrawerGovernancePanel key={room.id}
-              room={room}
-              humans={humans}
-              currentUserId={currentUserId}
-              isArchived={isArchived}
-              onRoomUpdated={onRoomGovernanceUpdated}
-              onToast={onToast}
-            />
+            {room.project_id && (
+              <DrawerGovernancePanel key={room.id}
+                room={room}
+                humans={humans}
+                currentUserId={currentUserId}
+                isArchived={isArchived}
+                onRoomUpdated={onRoomGovernanceUpdated}
+                onToast={onToast}
+              />
+            )}
           </>
         )}
 

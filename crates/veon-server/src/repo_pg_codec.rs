@@ -160,6 +160,7 @@ pub(crate) const fn message_kind_str(kind: MessageKind) -> &'static str {
     match kind {
         MessageKind::Chat => "chat",
         MessageKind::ContextCard => "context_card",
+        MessageKind::OpeningCard => "opening_card",
         MessageKind::Decision => "decision",
         MessageKind::System => "system",
     }
@@ -169,6 +170,7 @@ pub(crate) fn parse_message_kind(raw: &str) -> Result<MessageKind, ServerError> 
     match raw {
         "chat" => Ok(MessageKind::Chat),
         "context_card" => Ok(MessageKind::ContextCard),
+        "opening_card" => Ok(MessageKind::OpeningCard),
         "decision" => Ok(MessageKind::Decision),
         "system" => Ok(MessageKind::System),
         other => Err(ServerError::Internal(format!(

@@ -13,7 +13,9 @@ pub(super) fn summarize(input: &CheckpointSynthesisInput) -> SynthesizedCheckpoi
         .messages
         .iter()
         .filter(|m| {
-            m.kind == MessageKind::Chat && !m.is_interrupted && !m.content.trim().is_empty()
+            matches!(m.kind, MessageKind::Chat | MessageKind::OpeningCard)
+                && !m.is_interrupted
+                && !m.content.trim().is_empty()
         })
         .collect();
     chat.sort_by_key(|m| m.seq);

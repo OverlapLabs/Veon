@@ -91,6 +91,22 @@ impl LocalStateStore {
                 draft_json TEXT NOT NULL,
                 cached_at TEXT NOT NULL,
                 PRIMARY KEY (adapter_kind, session_id)
+            );
+            CREATE TABLE IF NOT EXISTS contact_aliases (
+                server_url TEXT NOT NULL,
+                target_user_id TEXT NOT NULL,
+                aliases_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (server_url, target_user_id)
+            );
+            CREATE TABLE IF NOT EXISTS collab_session_history (
+                server_url TEXT NOT NULL,
+                peer_user_id TEXT NOT NULL,
+                workspace_root TEXT NOT NULL,
+                adapter_kind TEXT NOT NULL,
+                used_count INTEGER NOT NULL DEFAULT 1,
+                last_used_at TEXT NOT NULL,
+                PRIMARY KEY (server_url, peer_user_id, workspace_root, adapter_kind)
             );",
         )
         .map_err(|err| BridgeError::Internal(format!("init local bridge schema failed: {err}")))?;

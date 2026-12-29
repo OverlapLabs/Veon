@@ -4,6 +4,7 @@ import {
   ChevronDown,
   FolderKanban,
   MessageSquarePlus,
+  PhoneCall,
   Plus,
   RotateCcw,
   Search,
@@ -34,6 +35,7 @@ interface RoomListPaneProps {
   onSelectRoom: (roomId: string) => void;
   onOpenHistory: (snapshot: RoomSnapshotPayload, messageId: string) => void;
   onUnarchiveRoom: (roomId: string) => void;
+  onOpenCallModal: () => void;
   onOpenCreateModal: () => void;
   onOpenJoinModal: () => void;
 }
@@ -64,6 +66,7 @@ export function RoomListPane({
   onSelectRoom,
   onOpenHistory,
   onUnarchiveRoom,
+  onOpenCallModal,
   onOpenCreateModal,
   onOpenJoinModal,
 }: RoomListPaneProps) {
@@ -287,46 +290,69 @@ export function RoomListPane({
           <img src={veonLogo} alt="" width={28} data-tauri-drag-region />
           <span className="room-list-heading" data-tauri-drag-region>Veon</span>
         </div>
-        <div className="plus-menu-wrap" ref={menuRef}>
+        <div className="room-list-header-actions">
           <button
             type="button"
-            className={`icon-btn plus-trigger${menuOpen ? ' active' : ''}`}
-            onClick={() => setMenuOpen((v) => !v)}
-            title="创建群聊或通过邀请码加入"
-            aria-label="创建或加入群聊"
-            aria-expanded={menuOpen}
-            aria-haspopup="menu"
+            className="icon-btn"
+            onClick={onOpenCallModal}
+            title="呼叫队友"
+            aria-label="呼叫队友"
           >
-            <Plus size={18} />
+            <PhoneCall size={16} />
           </button>
-          {menuOpen && (
-            <div className="feishu-dropdown" role="menu">
-              <button
-                type="button"
-                className="feishu-dropdown-item"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenCreateModal();
-                }}
-              >
-                <MessageSquarePlus size={15} />
-                <span>创建新群聊</span>
-              </button>
-              <button
-                type="button"
-                className="feishu-dropdown-item"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenJoinModal();
-                }}
-              >
-                <UserPlus size={15} />
-                <span>通过邀请码加入</span>
-              </button>
-            </div>
-          )}
+          <div className="plus-menu-wrap" ref={menuRef}>
+            <button
+              type="button"
+              className={`icon-btn plus-trigger${menuOpen ? ' active' : ''}`}
+              onClick={() => setMenuOpen((v) => !v)}
+              title="呼叫、创建或加入群聊"
+              aria-label="创建或加入群聊"
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+            >
+              <Plus size={18} />
+            </button>
+            {menuOpen && (
+              <div className="feishu-dropdown" role="menu">
+                <button
+                  type="button"
+                  className="feishu-dropdown-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenCallModal();
+                  }}
+                >
+                  <PhoneCall size={15} />
+                  <span>呼叫队友</span>
+                </button>
+                <button
+                  type="button"
+                  className="feishu-dropdown-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenCreateModal();
+                  }}
+                >
+                  <MessageSquarePlus size={15} />
+                  <span>创建新群聊</span>
+                </button>
+                <button
+                  type="button"
+                  className="feishu-dropdown-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenJoinModal();
+                  }}
+                >
+                  <UserPlus size={15} />
+                  <span>通过邀请码加入</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

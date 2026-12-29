@@ -170,9 +170,11 @@ pub async fn publish_context(
     mut request: PublishContextRequest,
 ) -> Result<ContextPacket, String> {
     let workspace_root = match state.active_client().await {
-        Ok(client) => client
-            .workspace_root_for(room_id, request.participant_id)
-            .await,
+        Ok(client) => {
+            client
+                .workspace_root_for(room_id, request.participant_id)
+                .await
+        }
         Err(_) => None,
     };
     let _ = scrub_publish_context_request(&mut request, workspace_root.as_deref());

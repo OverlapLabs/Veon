@@ -280,6 +280,7 @@ pub struct RoundContextCursor {
 pub enum MessageKind {
     Chat,
     ContextCard,
+    OpeningCard,
     Decision,
     System,
 }

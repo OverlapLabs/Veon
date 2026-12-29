@@ -1,10 +1,12 @@
-import { Bot, Cable, ChevronRight, LogOut, Moon, Palette, RefreshCw, ShieldCheck, Sun } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Bot, Cable, Check, ChevronRight, LogOut, Moon, Palette, Plug, RefreshCw, ShieldCheck, Sun } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
   AdapterCliStatus,
   AdapterKind,
   ConnectionInfo,
   DiscoveredSession,
+  McpClientRegistrationStatus,
   SessionAttachMode,
   ThemeMode,
 } from '../types/protocol';
@@ -47,6 +49,37 @@ export function SettingsView({
   onDisconnect,
 }: SettingsViewProps) {
   const [activePanel, setActivePanel] = useState<SettingsPanel>('connection');
+  const [mcpStatuses, setMcpStatuses] = useState<McpClientRegistrationStatus[]>([]);
+  const [mcpBusy, setMcpBusy] = useState('');
+  const [mcpError, setMcpError] = useState('');
+
+  useEffect(() => {
+    if (activePanel !== 'agents' || !isTauriRuntime()) return;
+    let active = true;
+    void veonClient
+      .getMcpRegistrationStatuses()
+      .then((list) => {
+        if (active) setMcpStatuses(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activePanel]);
+
+  async function registerMcp(client: string) {
+    if (mcpBusy) return;
+    setMcpBusy(client);
+    setMcpError('');
+    try {
+      const updated = await veonClient.registerMcpClientConfig(client);
+      setMcpStatuses((prev) => prev.map((item) => (item.client === client ? updated : item)));
+    } catch (err) {
+      setMcpError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMcpBusy('');
+    }
+  }
   const ack = connection.status.state === 'connected' ? connection.status.ack : null;
   const agentGroups = useMemo(() => groupSessionsByAgentAndProject(localSessions), [localSessions]);
   const attachableCount = agentGroups.reduce((sum, g) => sum + g.totalCount, 0);
@@ -193,6 +226,38 @@ export function SettingsView({
                   <span className="settings-count-badge">{attachableCount}</span>
                 </div>
               </div>
+
+              {isTauriRuntime() && mcpStatuses.length > 0 && (
+                <div className="settings-card">
+                  <div className="settings-card-title-row">
+                    <div className="settings-label">本地 MCP（Codex / Claude Code）</div>
+                  </div>
+                  {mcpStatuses.map((item) => (
+                    <div key={item.client} className="settings-row mcp-reg-row">
+                      <div>
+                        <div className="settings-label">{item.label}</div>
+                        <div className="settings-meta mono">{item.config_path}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${item.registered ? 'btn-secondary' : 'btn-primary'}`}
+                        disabled={mcpBusy === item.client}
+                        onClick={() => void registerMcp(item.client)}
+                      >
+                        {item.registered ? <Check size={13} /> : <Plug size={13} />}
+                        <span>
+                          {mcpBusy === item.client
+                            ? '配置中…'
+                            : item.registered
+                              ? '已配置'
+                              : '一键配置'}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                  {mcpError && <div className="form-error">{mcpError}</div>}
+                </div>
+              )}
 
               <div className="settings-card">
                 {orderedAdapters.length === 0 ? (

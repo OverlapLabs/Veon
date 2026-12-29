@@ -79,6 +79,7 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
         for (_, forwarder) in ctx.subscribed_rooms.drain() {
             forwarder.abort();
         }
+        state.rooms.unregister_user_connection(ctx.user.user_id);
         if ctx.capabilities.contains(&ClientCapability::Bridge) {
             state
                 .rooms

@@ -41,7 +41,8 @@ impl RoomSearchRepository for InMemoryRoomRepository {
                 if msg.is_interrupted
                     || msg.room_id != room.room.id
                     || !(msg.kind == MessageKind::Decision
-                        || (!request.decisions_only && msg.kind == MessageKind::Chat))
+                        || (!request.decisions_only
+                            && matches!(msg.kind, MessageKind::Chat | MessageKind::OpeningCard)))
                     || request.before.is_some_and(|cursor| position >= cursor)
                 {
                     continue;

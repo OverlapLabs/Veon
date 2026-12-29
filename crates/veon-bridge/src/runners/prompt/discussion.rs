@@ -17,7 +17,10 @@ pub(super) fn render_quoted_sources(out: &mut String, req: &TurnStartPayload) {
     );
     for msg in &req.quoted_messages {
         if msg.room_id != req.room_id
-            || msg.kind != veon_protocol::MessageKind::Chat
+            || !matches!(
+                msg.kind,
+                veon_protocol::MessageKind::Chat | veon_protocol::MessageKind::OpeningCard
+            )
             || msg.is_interrupted
         {
             continue;
@@ -67,12 +70,22 @@ pub(super) fn render_discussion_delta(
         let reply = msg
             .reply_to_seq
             .map_or_else(String::new, |seq| format!(" ↪ #{seq}"));
+        let opening_tag = if msg.kind == veon_protocol::MessageKind::OpeningCard {
+            " | OPENING BRIEF"
+        } else {
+            ""
+        };
         let prefix = match msg
             .sender_participant_id
             .and_then(|id| labels.get(&id).copied())
         {
-            Some(label) => format!("[#{} @{}{reply}{interrupted}]", msg.seq, label.display_name),
-            None => format!("[#{}{reply}{interrupted}]", msg.seq),
+            Some(label) => {
+                format!(
+                    "[#{} @{}{opening_tag}{reply}{interrupted}]",
+                    msg.seq, label.display_name
+                )
+            }
+            None => format!("[#{}{opening_tag}{reply}{interrupted}]", msg.seq),
         };
         match (text.is_empty(), summary) {
             (false, Some(summary)) => {

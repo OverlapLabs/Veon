@@ -7,14 +7,22 @@ export type { AgentActionItem } from '../../../../crates/veon-protocol/bindings/
 export type { AgentQueueState } from '../../../../crates/veon-protocol/bindings/AgentQueueState';
 export type { AiProvenance } from '../../../../crates/veon-protocol/bindings/AiProvenance';
 export type { AmendDecisionRequest } from '../../../../crates/veon-protocol/bindings/AmendDecisionRequest';
+export type { AnswerCallRequest } from '../../../../crates/veon-protocol/bindings/AnswerCallRequest';
 export type { ApproveDecisionDraftRequest } from '../../../../crates/veon-protocol/bindings/ApproveDecisionDraftRequest';
 export type { ApplyRoadmapPatchRequest } from '../../../../crates/veon-protocol/bindings/ApplyRoadmapPatchRequest';
+export type { CallOpeningBrief } from '../../../../crates/veon-protocol/bindings/CallOpeningBrief';
+export type { CallOutcomeDecision } from '../../../../crates/veon-protocol/bindings/CallOutcomeDecision';
+export type { CallOutcomeResponse } from '../../../../crates/veon-protocol/bindings/CallOutcomeResponse';
+export type { CallState } from '../../../../crates/veon-protocol/bindings/CallState';
+export type { CallStateChangedPayload } from '../../../../crates/veon-protocol/bindings/CallStateChangedPayload';
 export type { Checkpoint } from '../../../../crates/veon-protocol/bindings/Checkpoint';
 export type { CheckpointKind } from '../../../../crates/veon-protocol/bindings/CheckpointKind';
 export type { ClientCapability } from '../../../../crates/veon-protocol/bindings/ClientCapability';
 export type { CodeownerRule } from '../../../../crates/veon-protocol/bindings/CodeownerRule';
 export type { ConfirmDecisionRequest } from '../../../../crates/veon-protocol/bindings/ConfirmDecisionRequest';
 export type { ContextPacket } from '../../../../crates/veon-protocol/bindings/ContextPacket';
+export type { CreateCallRequest } from '../../../../crates/veon-protocol/bindings/CreateCallRequest';
+export type { CreateCallResponse } from '../../../../crates/veon-protocol/bindings/CreateCallResponse';
 export type { CreateCheckpointRequest } from '../../../../crates/veon-protocol/bindings/CreateCheckpointRequest';
 export type { CreateInviteRequest } from '../../../../crates/veon-protocol/bindings/CreateInviteRequest';
 export type { CreateMilestoneRequest } from '../../../../crates/veon-protocol/bindings/CreateMilestoneRequest';
@@ -27,6 +35,9 @@ export type { DecisionDelivery } from '../../../../crates/veon-protocol/bindings
 export type { DeliveryStatus } from '../../../../crates/veon-protocol/bindings/DeliveryStatus';
 export type { DecisionAckStatus } from '../../../../crates/veon-protocol/bindings/DecisionAckStatus';
 export type { DecisionKind } from '../../../../crates/veon-protocol/bindings/DecisionKind';
+export type { DeclineCallRequest } from '../../../../crates/veon-protocol/bindings/DeclineCallRequest';
+export type { DirectoryPeopleResponse } from '../../../../crates/veon-protocol/bindings/DirectoryPeopleResponse';
+export type { DirectoryPerson } from '../../../../crates/veon-protocol/bindings/DirectoryPerson';
 export type { DiscussionReview } from '../../../../crates/veon-protocol/bindings/DiscussionReview';
 export type { DecisionRecord } from '../../../../crates/veon-protocol/bindings/DecisionRecord';
 export type { DecisionStatus } from '../../../../crates/veon-protocol/bindings/DecisionStatus';
@@ -375,3 +386,48 @@ export interface PreservedTurn {
 export type ThemeMode = 'light' | 'dark';
 export type NavSection = 'projects' | 'chats' | 'settings';
 export type DrawerTab = 'members' | 'context' | 'decisions';
+
+export interface ScoredSession {
+  session: DiscoveredSession;
+  score: number;
+  reasons: string[];
+}
+
+export interface SessionMatchResult {
+  recommended: ScoredSession | null;
+  candidates: ScoredSession[];
+}
+
+export interface McpClientRegistrationStatus {
+  client: string;
+  label: string;
+  config_path: string;
+  registered: boolean;
+  daemon_command: string;
+}
+
+export interface IpcStageCallRequest {
+  to: string;
+  recipient_id?: string | null;
+  title: string;
+  question: string;
+  evidence: string[];
+  ask: string[];
+  cwd?: string | null;
+  session_id?: string | null;
+}
+
+export interface IpcStageCallResponse {
+  status: string;
+  call_id?: string | null;
+  room_id?: string | null;
+  state?: string | null;
+  message: string;
+}
+
+export interface StagedCallEventPayload {
+  stage_id: string;
+  request: IpcStageCallRequest;
+  matched_session: DiscoveredSession | null;
+  l0_preview: ContextPacketDraft | null;
+}

@@ -112,6 +112,8 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Run the local MCP server over stdio for Codex, Claude Code, and other MCP clients.
+    Mcp,
     /// Connect to a Veon server over WebSocket and serve an attached local agent session.
     Connect {
         #[arg(
@@ -138,6 +140,7 @@ enum Commands {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(
             EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| EnvFilter::new("warn,veon_bridge=info,veon_daemon=info")),
@@ -146,6 +149,7 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
     match cli.command {
+        Commands::Mcp => commands::mcp::run_mcp_stdio().await?,
         Commands::Doctor => commands::inspect::run_doctor()?,
         Commands::Discover { limit, json } => commands::inspect::run_discover(limit, json).await?,
         Commands::Scrub { text } => commands::inspect::run_scrub(&text),

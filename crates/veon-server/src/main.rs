@@ -35,7 +35,9 @@ async fn main() -> anyhow::Result<()> {
 
     let state = Arc::new(AppState {
         auth,
-        rooms: RoomRegistry::with_repository(repo).with_turn_lease(config.turn_lease),
+        rooms: RoomRegistry::with_repository(repo)
+            .with_turn_lease(config.turn_lease)
+            .with_directory_lookup(config.allow_directory_lookup),
         db,
     });
 

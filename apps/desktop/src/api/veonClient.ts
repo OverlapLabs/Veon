@@ -9,9 +9,12 @@ import type {
   AdapterKind,
   AddWorkItemEvidenceRequest,
   AmendDecisionRequest,
+  AnswerCallRequest,
   ApproveDecisionDraftRequest,
   ApplyRoadmapPatchRequest,
   BridgeConnectionStatus,
+  CallOpeningBrief,
+  CallOutcomeResponse,
   Checkpoint,
   CheckpointSynthesisInput,
   ConfirmDecisionRequest,
@@ -19,6 +22,8 @@ import type {
   ContextPacket,
   ContextPacketDraft,
   ContextStalenessReport,
+  CreateCallRequest,
+  CreateCallResponse,
   CreateCheckpointRequest,
   CreateInviteRequest,
   CreateMilestoneRequest,
@@ -27,15 +32,19 @@ import type {
   CreateWorkItemRequest,
   DecisionRecord,
   DecisionSynthesisInput,
+  DeclineCallRequest,
+  DirectoryPeopleResponse,
   DiscoveredSession,
   GitCodeState,
   HealthResponse,
+  IpcStageCallResponse,
   JoinRoomRequest,
   L0ExtractionMode,
   LinkProjectRoomRequest,
   LinkWorkItemRoomRequest,
   LocalWritebackArgs,
   LocalWritebackResult,
+  McpClientRegistrationStatus,
   MessageAttachment,
   MountSessionArgs,
   MountSessionResult,
@@ -59,6 +68,8 @@ import type {
   RoomSummary,
   RoomUnlinkReview,
   ScrubPreviewResult,
+  SessionMatchResult,
+  StagedCallEventPayload,
   SynthesizedCheckpoint,
   SynthesizedDecisionDraft,
   SynthesizedRoadmapPatch,
@@ -405,6 +416,119 @@ export const veonClient = {
   async dismissInvitation(id: string): Promise<void> {
     return isTauriRuntime() ? invoke('dismiss_invitation', { id })
       : browserFetch(`/api/v1/invitations/${id}`, { method: 'DELETE' });
+  },
+
+  async listPeople(query = ''): Promise<DirectoryPeopleResponse> {
+    const trimmed = query.trim();
+    if (isTauriRuntime()) {
+      return invoke<DirectoryPeopleResponse>('list_people', { query: trimmed || null });
+    }
+    const qs = trimmed ? `?q=${encodeURIComponent(trimmed)}` : '';
+    return browserFetch<DirectoryPeopleResponse>(`/api/v1/people${qs}`, { cache: 'no-store' });
+  },
+
+  async createCall(
+    request: CreateCallRequest,
+    workspaceRoot?: string | null,
+  ): Promise<CreateCallResponse> {
+    if (isTauriRuntime()) {
+      return invoke<CreateCallResponse>('create_call', {
+        request,
+        workspaceRoot: workspaceRoot ?? null,
+      });
+    }
+    return browserFetch<CreateCallResponse>('/api/v1/calls', {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async answerCall(
+    id: string,
+    request: AnswerCallRequest,
+    workspaceRoot?: string | null,
+    senderId?: string,
+  ): Promise<RoomSnapshotPayload> {
+    if (isTauriRuntime()) {
+      return invoke<RoomSnapshotPayload>('answer_call', {
+        id,
+        request,
+        workspaceRoot: workspaceRoot ?? null,
+        senderId: senderId ?? null,
+      });
+    }
+    return browserFetch<RoomSnapshotPayload>(`/api/v1/invitations/${id}/answer`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async declineCall(id: string, request: DeclineCallRequest = {}): Promise<RoomInvitation> {
+    if (isTauriRuntime()) {
+      return invoke<RoomInvitation>('decline_call', { id, request });
+    }
+    return browserFetch<RoomInvitation>(`/api/v1/invitations/${id}/decline`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  },
+
+  async getCallOutcome(callId?: string): Promise<CallOutcomeResponse> {
+    if (isTauriRuntime()) {
+      return invoke<CallOutcomeResponse>('get_call_outcome', { callId: callId ?? null });
+    }
+    const path = callId ? `/api/v1/calls/${callId}/outcome` : '/api/v1/calls/latest/outcome';
+    return browserFetch<CallOutcomeResponse>(path, { cache: 'no-store' });
+  },
+
+  async matchCallSessions(
+    roomTitle: string,
+    openingBrief?: CallOpeningBrief | null,
+    senderId?: string,
+  ): Promise<SessionMatchResult> {
+    if (!isTauriRuntime()) {
+      return { recommended: null, candidates: [] };
+    }
+    return invoke<SessionMatchResult>('match_call_sessions', {
+      roomTitle,
+      openingBrief: openingBrief ?? null,
+      senderId: senderId ?? null,
+    });
+  },
+
+  async listContactAliases(): Promise<Record<string, string[]>> {
+    if (!isTauriRuntime()) return {};
+    return invoke<Record<string, string[]>>('list_contact_aliases');
+  },
+
+  async saveContactAliases(userId: string, aliases: string[]): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke('save_contact_aliases', { userId, aliases });
+  },
+
+  async resolveStagedCall(stageId: string, response: IpcStageCallResponse): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke('resolve_staged_call', { stageId, response });
+  },
+
+  async listenStagedCall(cb: (payload: StagedCallEventPayload) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<StagedCallEventPayload>('veon://call-staged', (event) => cb(event.payload));
+  },
+
+  async getMcpRegistrationStatuses(): Promise<McpClientRegistrationStatus[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<McpClientRegistrationStatus[]>('get_mcp_registration_statuses');
+  },
+
+  async registerMcpClientConfig(
+    client: string,
+    daemonCommand?: string | null,
+  ): Promise<McpClientRegistrationStatus> {
+    return invoke<McpClientRegistrationStatus>('register_mcp_client_config', {
+      client,
+      daemonCommand: daemonCommand ?? null,
+    });
   },
 
   async createInvite(roomId: string, request: CreateInviteRequest): Promise<RoomInvite> {

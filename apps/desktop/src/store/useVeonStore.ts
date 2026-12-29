@@ -1010,6 +1010,15 @@ export function useVeonStore({ connection, connect, disconnect, activation, scop
           // Another device may have accepted or redeemed the invitation.
           void refreshRooms().catch(() => {});
           break;
+        case 'call_state_changed':
+          void refreshInvitations();
+          void refreshRooms().catch(() => {});
+          if (env.payload.state === 'joined' && env.payload.note) {
+            showToast('info', env.payload.note);
+          } else if (env.payload.state === 'declined') {
+            showToast('info', env.payload.note ? `稍后处理：${env.payload.note}` : '对方稍后处理');
+          }
+          break;
         case 'room_snapshot': {
           const room = storeRoomSnapshot(env.payload);
           setRooms((prev) => upsertById(prev, room));

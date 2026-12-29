@@ -65,7 +65,7 @@ impl Sources {
             .messages
             .iter()
             .filter(|m| {
-                m.kind == MessageKind::Chat
+                matches!(m.kind, MessageKind::Chat | MessageKind::OpeningCard)
                     && !m.is_interrupted
                     && !m.content.trim().is_empty()
                     && (anchors.is_empty() || anchors.contains(&m.id))

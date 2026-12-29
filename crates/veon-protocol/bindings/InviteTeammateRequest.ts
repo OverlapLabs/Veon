@@ -2,4 +2,4 @@
 import type { RoomId } from "./RoomId";
 import type { UserId } from "./UserId";
 
-export type InviteTeammateRequest = { shared_room_id: RoomId, recipient_id: UserId, };
+export type InviteTeammateRequest = { shared_room_id?: RoomId, recipient_id: UserId, };

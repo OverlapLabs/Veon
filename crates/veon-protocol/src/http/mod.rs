@@ -1,7 +1,9 @@
+mod calls;
 mod projects;
 mod search;
 mod workflow;
 
+pub use calls::*;
 pub use projects::*;
 pub use search::*;
 pub use workflow::*;
@@ -80,7 +82,9 @@ pub struct RoomInvite {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct InviteTeammateRequest {
-    pub shared_room_id: RoomId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shared_room_id: Option<RoomId>,
     pub recipient_id: UserId,
 }
 
@@ -95,6 +99,20 @@ pub struct RoomInvitation {
     pub sender_name: String,
     pub recipient_id: UserId,
     pub expires_at: DateTime<Utc>,
+    #[serde(default)]
+    pub state: CallState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sender_agent_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub opening_brief: Option<CallOpeningBrief>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub decline_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub updated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -28,7 +28,7 @@ impl RoomSearchRepository for PgRoomRepository {
                 FROM messages m
                 LEFT JOIN decisions d ON m.decision_id = d.id AND m.room_id = d.room_id
                     AND d.status <> 'draft'
-                WHERE (m.kind='decision' OR (NOT $3 AND m.kind='chat'))
+                WHERE (m.kind='decision' OR (NOT $3 AND m.kind IN ('chat', 'opening_card')))
                   AND NOT m.is_interrupted
                   AND ($4::timestamptz IS NULL OR (m.created_at, m.id) < ($4, $5))
                   AND EXISTS (SELECT 1 FROM room_participants p WHERE p.room_id=m.room_id

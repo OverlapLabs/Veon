@@ -150,6 +150,30 @@ impl RoomActorHandle {
         .await
     }
 
+    pub async fn post_opening_card(
+        &self,
+        sender_participant_id: ParticipantId,
+        content: String,
+    ) -> Result<RoomMessage, ServerError> {
+        self.call(|reply| RoomCommand::PostOpeningCard {
+            sender_participant_id,
+            content,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn trigger_opening_reply(
+        &self,
+        target_participant_id: ParticipantId,
+    ) -> Result<(), ServerError> {
+        self.call(|reply| RoomCommand::TriggerOpeningReply {
+            target_participant_id,
+            reply,
+        })
+        .await
+    }
+
     pub async fn start_alignment(&self) -> Result<(), ServerError> {
         self.call(|reply| RoomCommand::StartAlignment { reply })
             .await

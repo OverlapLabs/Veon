@@ -28,6 +28,7 @@ type Creations = HashMap<(UserId, RoomCreationId), RoomId>;
 
 #[derive(Clone, Default)]
 pub struct InMemoryRoomRepository {
+    users: Arc<RwLock<HashMap<UserId, AuthenticatedUser>>>,
     rooms: Arc<RwLock<HashMap<RoomId, RoomSnapshotPayload>>>,
     creations: Arc<RwLock<Creations>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
@@ -45,7 +46,8 @@ impl InMemoryRoomRepository {
 
 #[async_trait]
 impl RoomRepository for InMemoryRoomRepository {
-    async fn upsert_user(&self, _: &AuthenticatedUser, _: AuthMode) -> Result<(), ServerError> {
+    async fn upsert_user(&self, user: &AuthenticatedUser, _: AuthMode) -> Result<(), ServerError> {
+        self.users.write().await.insert(user.user_id, user.clone());
         Ok(())
     }
 
@@ -59,7 +61,7 @@ impl RoomRepository for InMemoryRoomRepository {
             self.invitations
                 .write()
                 .await
-                .retain(|i| i.room_id != room.id);
+                .retain(|i| i.room_id != room.id || !i.state.is_active_incoming());
             self.invites
                 .write()
                 .await
