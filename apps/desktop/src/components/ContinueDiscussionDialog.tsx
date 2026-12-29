@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { useState } from 'react';
+import { reviewedReceipt } from '../utils/reviewedReceipt';
 import { veonClient } from '../api/veonClient';
 import type { RoomSnapshotPayload, StagedCallEventPayload } from '../types/protocol';
 import { hasModKey, MOD_LABEL } from '../utils/shortcuts';
@@ -46,8 +47,8 @@ export function ContinueDiscussionDialog({ review, stageId, userId, onSent, onCl
         }
         throw cause;
       });
-      const posted = result.messages.find(m => m.id === stageId);
-      if (result.room.id !== room.id || !posted || posted.content !== content) {
+      const posted = reviewedReceipt(result, room.id, stageId, userId, { content, reply_to_seq: source?.seq });
+      if (!posted) {
         throw new Error('无法核对这条消息，请先查看原群。');
       }
       onSent(result, posted.seq);

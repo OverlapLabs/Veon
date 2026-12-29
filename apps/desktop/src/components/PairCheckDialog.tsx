@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { useState } from 'react';
+import { reviewedReceipt } from '../utils/reviewedReceipt';
 import { veonClient } from '../api/veonClient';
 import type { ParticipantSummary, RoomMessage, RoomSnapshotPayload } from '../types/protocol';
 import { MarkdownMessage } from './MarkdownMessage';
@@ -43,14 +44,18 @@ export function PairCheckDialog({ message, snapshot, userId, suspended, onClose,
     setBusy(true);
     setError('');
     try {
+      const content = '请双方各核对一次，给出依据和待确认项。';
       const updated = await veonClient.postReviewedReply(room.id, id, {
         audience: range.audience, reply_to_seq: message.seq, check_with: [first.id, second.id],
-        content: '请双方各核对一次，给出依据和待确认项。',
+        content,
       }).catch(async cause => {
         const check = await veonClient.getRoomSnapshot(room.id, { omitAttachmentData: true }).catch(() => null);
         if (check?.messages.some(m => m.id === id)) return check;
         throw cause;
       });
+      if (!reviewedReceipt(updated, room.id, id, userId, {
+        content, reply_to_seq: message.seq, check_with: [first.id, second.id],
+      })) throw new Error('无法核对本次请求，请先查看原群。');
       onSent(updated);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

@@ -1,5 +1,6 @@
 import { Bot, Clock3, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { reviewedReceipt } from '../utils/reviewedReceipt';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type { RoomInvitation, RoomSnapshotPayload } from '../types/protocol';
 import { invitationDraftKey, loadInvitationDraft, saveInvitationDraft } from '../utils/invitationDraft';
@@ -109,10 +110,12 @@ export function InvitationPreview({ invite, server, owner, available, proposal, 
       result = snapshot;
     }
     if (result.room.id !== invite.room_id) throw new Error('无法核对群聊，请刷新后重试');
-    const delivered = result.messages.find(m => m.id === invite.id);
-    const remaining = action === 'join' || check || (delivered && delivered.content !== content) ? draft : '';
+    const delivered = action === 'reply' && reviewedReceipt(result, invite.room_id, invite.id, invite.recipient_id, {
+      content, reply_to_seq: invite.source_seq, adapter_kind: check?.adapter,
+    });
+    const remaining = !delivered || check ? draft : '';
     clearDrafts();
-    if (alive.current) onJoined(result, remaining, action === 'reply' && delivered?.content === content ? delivered.seq : undefined);
+    if (alive.current) onJoined(result, remaining, delivered ? delivered.seq : undefined);
   }
 
   async function act(action: Action, check?: PrivateDraft) {
