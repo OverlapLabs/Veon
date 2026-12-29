@@ -5,4 +5,4 @@ import type { RoomCreationId } from "./RoomCreationId";
 import type { UpsertParticipantRequest } from "./UpsertParticipantRequest";
 import type { UserId } from "./UserId";
 
-export type CreateCallRequest = { title: string, creation_id?: RoomCreationId, recipient_id: UserId, sender_agent_label?: string, opening_brief: CallOpeningBrief, sender_agent?: UpsertParticipantRequest, sender_context?: PublishContextRequest, };
+export type CreateCallRequest = { title: string, creation_id?: RoomCreationId, recipient_id: UserId, additional_recipients?: Array<UserId>, sender_agent_label?: string, opening_brief: CallOpeningBrief, sender_agent?: UpsertParticipantRequest, sender_context?: PublishContextRequest, };

@@ -76,6 +76,9 @@ pub struct CreateCallRequest {
     pub recipient_id: UserId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub additional_recipients: Option<Vec<UserId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub sender_agent_label: Option<String>,
     pub opening_brief: CallOpeningBrief,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,6 +94,8 @@ pub struct CreateCallRequest {
 pub struct CreateCallResponse {
     pub room: RoomSnapshotPayload,
     pub call: RoomInvitation,
+    #[serde(default)]
+    pub invitations: Vec<RoomInvitation>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -1,3 +1,4 @@
+mod calls;
 mod candidates;
 mod invitations;
 mod room_writes;
@@ -31,6 +32,7 @@ pub struct InMemoryRoomRepository {
     users: Arc<RwLock<HashMap<UserId, AuthenticatedUser>>>,
     rooms: Arc<RwLock<HashMap<RoomId, RoomSnapshotPayload>>>,
     creations: Arc<RwLock<Creations>>,
+    call_receipts: Arc<RwLock<HashMap<RoomId, crate::repo::CallReceipt>>>,
     invites: Arc<RwLock<HashMap<String, RoomInvite>>>,
     invitations: Arc<RwLock<Vec<veon_protocol::RoomInvitation>>>,
     projects: Arc<RwLock<HashMap<ProjectId, ProjectSnapshot>>>,

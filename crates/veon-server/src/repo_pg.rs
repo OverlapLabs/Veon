@@ -1,3 +1,4 @@
+mod calls;
 mod invitations;
 mod invites;
 mod rooms;

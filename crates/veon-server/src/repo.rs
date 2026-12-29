@@ -1,3 +1,5 @@
+mod calls;
+pub use calls::{CallCreation, CallReceipt, CallRepository};
 pub(crate) mod search;
 
 use async_trait::async_trait;
@@ -213,7 +215,7 @@ pub trait InvitationRepository: Send + Sync {
 }
 
 #[async_trait]
-pub trait RoomRepository: InvitationRepository + RoomSearchRepository {
+pub trait RoomRepository: InvitationRepository + RoomSearchRepository + CallRepository {
     async fn upsert_user(
         &self,
         user: &AuthenticatedUser,

@@ -2,4 +2,4 @@
 import type { RoomInvitation } from "./RoomInvitation";
 import type { RoomSnapshotPayload } from "./RoomSnapshotPayload";
 
-export type CreateCallResponse = { room: RoomSnapshotPayload, call: RoomInvitation, };
+export type CreateCallResponse = { room: RoomSnapshotPayload, call: RoomInvitation, invitations: Array<RoomInvitation>, };
