@@ -1,6 +1,7 @@
 mod create;
 use create::create_call;
 mod outcome;
+mod reviewed;
 
 use std::sync::Arc;
 
@@ -43,6 +44,13 @@ struct TriggerOpeningReplyRequest {
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/people", get(list_people))
+        .route("/api/v1/invitations/{id}/audience", get(reviewed::preview))
+        .route("/api/v1/rooms/{room_id}/audience", get(reviewed::members))
+        .route("/api/v1/invitations/{id}/reply", post(reviewed::respond))
+        .route(
+            "/api/v1/rooms/{room_id}/reviewed-replies/{id}",
+            post(reviewed::publish),
+        )
         .route("/api/v1/calls", post(create_call))
         .route("/api/v1/invitations/{id}/answer", post(answer_call))
         .route("/api/v1/invitations/{id}/decline", post(decline_call))

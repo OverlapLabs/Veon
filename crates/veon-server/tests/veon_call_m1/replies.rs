@@ -1,0 +1,134 @@
+use super::{CallTestServer, LIN, ZHOU, sample_brief};
+use anyhow::{Result, anyhow};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use veon_protocol::{CreateCallResponse, MessageId};
+
+async fn offered() -> Result<(CallTestServer, CreateCallResponse, Value)> {
+    let server = CallTestServer::start(true).await?;
+    server.get("/api/v1/rooms", ZHOU).await?;
+    let (_, people) = server.get("/api/v1/people", LIN).await?;
+    let (_,data)=server.post("/api/v1/calls",LIN,&json!({
+        "recipient_id":people["people"][0]["user_id"],"title":"分页","opening_brief":sample_brief()
+    })).await?;
+    let created: CreateCallResponse = serde_json::from_value(data)?;
+    let path = format!("/api/v1/invitations/{}/audience", created.call.id);
+    let (status, audience) = server.get(&path, ZHOU).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(audience.get("messages").is_none());
+    assert_eq!(audience["people"].as_array().map(Vec::len), Some(2));
+    Ok((server, created, audience))
+}
+
+#[tokio::test]
+async fn two_devices_submit_a_single_first_reply_anchored_to_the_opening() -> Result<()> {
+    let (server, created, audience) = offered().await?;
+    let path = format!("/api/v1/invitations/{}/reply", created.call.id);
+    let request = json!({"audience":audience,"content":"Only null stops", "reply_to_seq":310});
+    assert_eq!(
+        server.post(&path, LIN, &request).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        server
+            .post(&path, ZHOU, &json!({"audience":audience,"content":" "}))
+            .await?
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (a, b) = tokio::try_join!(
+        server.post(&path, ZHOU, &request),
+        server.post(&path, ZHOU, &request)
+    )?;
+    for (status, body) in [a, b] {
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["participants"].as_array().map(Vec::len), Some(2));
+        assert_eq!(body["messages"].as_array().map(Vec::len), Some(2));
+        assert_eq!(body["messages"][1]["reply_to_seq"], 1);
+        assert_eq!(body["messages"][1]["content"], "Only null stops");
+        assert_eq!(body["messages"][1]["id"], created.call.id.to_string());
+    }
+    let (_, outcome) = server.get("/api/v1/calls/latest/outcome", LIN).await?;
+    assert_eq!(outcome["state"], "joined");
+    assert_eq!(outcome["replies"][0]["kind"], "human");
+    assert_eq!(
+        server
+            .post(
+                &path,
+                ZHOU,
+                &json!({"audience":audience,"content":"different"})
+            )
+            .await?
+            .0,
+        StatusCode::CONFLICT
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn rechecks_audience_before_adding_recipient_and_never_wakes_an_agent() -> Result<()> {
+    let (server, created, audience) = offered().await?;
+    let room = created.call.room_id;
+    let path = format!("/api/v1/invitations/{}/reply", created.call.id);
+    let roster = format!("/api/v1/invitations/{}/audience", created.call.id);
+    let chen = "dev:chen:Chen";
+    assert_eq!(server.get(&roster, chen).await?.0, StatusCode::NOT_FOUND);
+    let (_, people) = server.get("/api/v1/people?q=chen", LIN).await?;
+    let add = format!("/api/v1/rooms/{room}/invitations");
+    assert_eq!(
+        server
+            .post(
+                &add,
+                LIN,
+                &json!({"recipient_id":people["people"][0]["user_id"]})
+            )
+            .await?
+            .0,
+        StatusCode::OK
+    );
+    let mut request = json!({"audience":audience,"adapter_kind":"claude_code","content":"@Codex should not wake"});
+    assert_eq!(
+        server.post(&path, ZHOU, &request).await?.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        server.get(&format!("/api/v1/rooms/{room}"), ZHOU).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    request["audience"] = server.get(&roster, ZHOU).await?.1;
+    let (status, res) = server.post(&path, ZHOU, &request).await?;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let authors = res["participants"]
+        .as_array()
+        .ok_or_else(|| anyhow!("no participants"))?;
+    let author = authors
+        .iter()
+        .find(|a| a["kind"] == "agent")
+        .ok_or_else(|| anyhow!("no author"))?;
+    assert_eq!(author["display_name"], "Zhou的 Claude Code");
+    assert_eq!(author["status"], "detached");
+    assert!(author["local_session_ref"].is_null());
+    assert_eq!(res["messages"][1]["sender_participant_id"], author["id"]);
+    assert_eq!(res["messages"][1]["mentions"], json!([]));
+    assert_eq!(res["active_turns"], json!([]));
+    assert_eq!(res["contexts"], json!([]));
+    let new_path = format!("/api/v1/rooms/{room}/reviewed-replies/{}", MessageId::new());
+    request["audience"] = server
+        .get(&format!("/api/v1/rooms/{room}/audience"), LIN)
+        .await?
+        .1;
+    request["reply_to_seq"] = json!(2);
+    request["adapter_kind"] = json!("codex");
+    request["content"] = json!("Server confirmed");
+    assert_eq!(
+        server.post(&new_path, chen, &request).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    for _ in 0..2 {
+        let (status, body) = server.post(&new_path, LIN, &request).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["messages"].as_array().map(Vec::len), Some(3));
+        assert_eq!(body["messages"][2]["reply_to_seq"], 2);
+    }
+    Ok(())
+}

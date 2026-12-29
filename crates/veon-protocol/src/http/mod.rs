@@ -1,10 +1,12 @@
 mod calls;
 mod projects;
+mod replies;
 mod search;
 mod workflow;
 
 pub use calls::*;
 pub use projects::*;
+pub use replies::*;
 pub use search::*;
 pub use workflow::*;
 

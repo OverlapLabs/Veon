@@ -137,6 +137,14 @@ impl RoomActor {
 
     async fn handle_workflow_command(&mut self, cmd: RoomCommand) {
         match cmd {
+            RoomCommand::ReviewedReply {
+                owner,
+                id,
+                request,
+                reply,
+            } => {
+                let _ = reply.send(self.on_reviewed_reply(owner, id, *request).await);
+            }
             RoomCommand::PostOpeningCard {
                 sender_participant_id,
                 content,

@@ -209,7 +209,7 @@ impl RoomActor {
         self.persist_and_emit_message(message).await
     }
 
-    async fn persist_and_emit_message(
+    pub(super) async fn persist_and_emit_message(
         &mut self,
         message: RoomMessage,
     ) -> Result<RoomMessage, ServerError> {
