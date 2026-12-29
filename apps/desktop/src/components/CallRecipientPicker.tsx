@@ -26,6 +26,7 @@ export function CallRecipientPicker({
   const { key, query: initial, expectedId, person: recipient } = slot;
   const recipientId = recipient?.user_id;
   const [directoryError, setDirectoryError] = useState('');
+  const directoryDisabled = directoryError.includes('same-server people directory is disabled');
   const [retry, setRetry] = useState(0);
   const [aliasInput, setAliasInput] = useState('');
 
@@ -43,7 +44,7 @@ export function CallRecipientPicker({
           onMatch(key, exactRecipient(query, dir.people, aliasMap, hint));
         })
         .catch((err) => {
-          if (active) setDirectoryError(String(err));
+          if (active) setDirectoryError(err instanceof Error ? err.message : String(err));
         })
         .finally(() => {
           if (active) setLoadingPeople(false);
@@ -100,6 +101,7 @@ export function CallRecipientPicker({
       <input
         id={'call-recipient-search-' + key}
         className="input"
+        disabled={directoryDisabled}
         value={query}
         autoFocus={!initial}
         onChange={(e) => {
@@ -112,13 +114,15 @@ export function CallRecipientPicker({
         }}
         placeholder="搜索队友或别名"
       />
-      {directoryError && <div className="form-error">{directoryError}</div>}
+      {directoryError && !directoryDisabled && <div className="form-error" role="alert">{directoryError}</div>}
       {!recipientId && people.length > 1 && query.trim() && (
         <span className="call-muted">有多位匹配，请按账号选择队友</span>
       )}
       <div className="call-people-pills" role="radiogroup" aria-label="队友列表">
         {loadingPeople ? (
           <span className="call-muted">加载中…</span>
+        ) : directoryDisabled ? (
+          <span className="call-muted" role="status">服务器已关闭通讯录。可在群内邀请最近合作的队友，或分享邀请码。</span>
         ) : directoryError ? (
           <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRetry(retry + 1)}>
             查找失败，重试

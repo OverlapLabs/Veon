@@ -2,6 +2,32 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { button, workspace } from './workspace.mjs';
 
+test('a disabled directory still allows a reviewed question for a recent teammate', async t => {
+  const { login, api } = await workspace(t, { allowDirectoryLookup: false });
+  const { room } = await api('lin', '/rooms', { title: '联调' });
+  const lin = await login('lin');
+  await button(lin, '找人聊聊').click();
+  const card = lin.getByRole('dialog', { name: '发起群聊' });
+  await card.getByText(/服务器已关闭通讯录/).waitFor();
+  assert.equal(await card.getByPlaceholder('搜索队友或别名').isEnabled(), false);
+  await card.getByLabel('开场问题').fill('想找周明核对一下。');
+  assert.equal(await button(card, /发送邀请/).isEnabled(), false);
+  await button(card, '关闭').click();
+  await lin.locator('#room-item-' + room.id).click();
+  await lin.locator('.room-header h2').filter({ hasText: room.title }).waitFor();
+  await button(lin, '邀请入群').click();
+  const add = lin.getByRole('dialog', { name: '带问题邀请' });
+  await add.getByText(/服务器已关闭通讯录/).waitFor();
+  await add.getByText('从最近合作中选择').click();
+  await button(add, /周明.*分页讨论/).click();
+  await add.getByLabel('对方加入前能看到的问题').fill('一起核对下旧版？');
+  await button(add, '邀请到本群').click();
+  await add.waitFor({ state: 'hidden' });
+  const [invitation] = await api('zhou', '/invitations');
+  assert.equal(invitation.room_id, room.id);
+  assert.equal(invitation.opening_brief.question, '一起核对下旧版？');
+});
+
 test('teammates can dispatch a Veon Call, preview a request, reply once on admission and resume a snoozed draft', async (t) => {
   const { login, api, reconnect } = await workspace(t);
   const lin = await login('lin');
