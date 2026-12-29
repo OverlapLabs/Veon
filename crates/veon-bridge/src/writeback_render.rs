@@ -258,6 +258,7 @@ fn adapter_label(adapter: Option<AdapterKind>) -> &'static str {
     match adapter {
         Some(AdapterKind::Antigravity) => "Antigravity",
         Some(AdapterKind::ClaudeCode) => "Claude Code",
+        Some(AdapterKind::GrokBuild) => "Grok Build",
         Some(AdapterKind::Codex) => "Codex",
         Some(AdapterKind::Cursor) => "Cursor",
         Some(AdapterKind::OpenCode) => "OpenCode",

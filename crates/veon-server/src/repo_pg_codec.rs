@@ -62,6 +62,7 @@ pub(crate) fn parse_participant_kind(raw: &str) -> Result<ParticipantKind, Serve
 pub(crate) const fn adapter_kind_str(kind: AdapterKind) -> &'static str {
     match kind {
         AdapterKind::ClaudeCode => "claude_code",
+        AdapterKind::GrokBuild => "grok_build",
         AdapterKind::Codex => "codex",
         AdapterKind::Cursor => "cursor",
         AdapterKind::Antigravity => "antigravity",
@@ -73,6 +74,7 @@ pub(crate) const fn adapter_kind_str(kind: AdapterKind) -> &'static str {
 pub(crate) fn parse_adapter_kind(raw: &str) -> Result<AdapterKind, ServerError> {
     match raw {
         "claude_code" => Ok(AdapterKind::ClaudeCode),
+        "grok_build" => Ok(AdapterKind::GrokBuild),
         "codex" => Ok(AdapterKind::Codex),
         "cursor" => Ok(AdapterKind::Cursor),
         "antigravity" => Ok(AdapterKind::Antigravity),

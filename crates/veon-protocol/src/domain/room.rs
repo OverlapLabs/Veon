@@ -77,6 +77,7 @@ pub enum ParticipantKind {
 #[ts(export)]
 pub enum AdapterKind {
     ClaudeCode,
+    GrokBuild,
     Codex,
     Cursor,
     Antigravity,

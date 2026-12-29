@@ -154,7 +154,10 @@ fn build_resume_command(adapter: AdapterKind, session_ref: Option<&str>) -> Opti
         AdapterKind::Codex => Some(format!("codex resume {session_id}")),
         AdapterKind::ClaudeCode => Some(format!("claude --resume {session_id}")),
         AdapterKind::Antigravity => Some(format!("agy --conversation {session_id}")),
-        AdapterKind::Cursor | AdapterKind::OpenCode | AdapterKind::Custom => None,
+        AdapterKind::GrokBuild
+        | AdapterKind::Cursor
+        | AdapterKind::OpenCode
+        | AdapterKind::Custom => None,
     }
 }
 
@@ -164,6 +167,7 @@ fn launch_workspace_app(adapter: AdapterKind, workspace: &std::path::Path) -> bo
         let app_name = match adapter {
             AdapterKind::Antigravity => Some("Antigravity"),
             AdapterKind::Cursor => Some("Cursor"),
+            AdapterKind::GrokBuild => Some("Grok Build"),
             AdapterKind::Codex => Some("Codex"),
             AdapterKind::ClaudeCode | AdapterKind::OpenCode | AdapterKind::Custom => None,
         };

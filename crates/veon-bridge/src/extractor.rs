@@ -122,6 +122,7 @@ pub fn draft_from_discovered_session(session: &DiscoveredSession) -> ContextPack
     };
     let tool_name = match session.adapter_kind {
         veon_protocol::AdapterKind::ClaudeCode => "claude_code",
+        veon_protocol::AdapterKind::GrokBuild => "grok_build",
         veon_protocol::AdapterKind::Codex => "codex",
         veon_protocol::AdapterKind::Cursor => "cursor",
         veon_protocol::AdapterKind::Antigravity => "antigravity",

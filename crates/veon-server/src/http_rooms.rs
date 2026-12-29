@@ -303,6 +303,7 @@ pub(crate) fn trim_non_empty(value: Option<String>) -> Option<String> {
 fn adapter_kind_label(kind: AdapterKind) -> String {
     match kind {
         AdapterKind::ClaudeCode => "claude_code",
+        AdapterKind::GrokBuild => "grok_build",
         AdapterKind::Codex => "codex",
         AdapterKind::Cursor => "cursor",
         AdapterKind::Antigravity => "antigravity",

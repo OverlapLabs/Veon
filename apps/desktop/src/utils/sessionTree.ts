@@ -20,6 +20,7 @@ const ADAPTER_ORDER: AdapterKind[] = [
   'antigravity',
   'codex',
   'claude_code',
+  'grok_build',
   'cursor',
   'open_code',
   'custom',
