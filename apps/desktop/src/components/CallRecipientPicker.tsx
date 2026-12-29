@@ -9,6 +9,7 @@ import { Avatar } from './Avatar';
 interface Props {
   slot: RecipientChoice;
   onMatch: (key: string, recipient: DirectoryPerson | null) => void;
+  onChosen?: (person: DirectoryPerson) => void;
   aliasEditing: boolean;
   setAliasEditing: (value: boolean | ((previous: boolean) => boolean)) => void;
   onEdit: () => void;
@@ -16,7 +17,7 @@ interface Props {
 }
 
 export function CallRecipientPicker({
-  slot, onMatch, aliasEditing, setAliasEditing, onEdit, onError,
+  slot, onMatch, onChosen, aliasEditing, setAliasEditing, onEdit, onError,
 }: Props) {
   const desktop = isTauriRuntime();
   const [people, setPeople] = useState<DirectoryPerson[]>([]);
@@ -140,7 +141,14 @@ export function CallRecipientPicker({
                 role="radio"
                 aria-checked={selected}
                 className={`call-person-chip${selected ? ' selected' : ''}`}
-                onClick={() => { onEdit(); onMatch(key, p); setAliasEditing(false); }}
+                onClick={() => {
+                  if (!selected) {
+                    onEdit();
+                    onMatch(key, p);
+                  }
+                  setAliasEditing(false);
+                  onChosen?.(p);
+                }}
               >
                 <Avatar name={p.display_name} kind="human" size={20} round />
                 <span>{p.display_name} · @{p.handle}</span>

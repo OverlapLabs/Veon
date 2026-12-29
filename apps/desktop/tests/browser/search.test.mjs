@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { button, workspace } from './workspace.mjs';
 
-async function seedHistory({ apiUrl, api, path }) {
+async function seedHistory({ apiUrl, api, path }, withReply = false) {
   const room_id = path.split('/').at(-1);
   const ws = new WebSocket(apiUrl.replace('http:', 'ws:') + '/ws');
   const send = (type, payload) => ws.send(JSON.stringify({ v: 1, id: crypto.randomUUID(), type, payload }));
@@ -16,7 +16,8 @@ async function seedHistory({ apiUrl, api, path }) {
     await once(ws, 'message');
     for (let i=1; i<=86; i++) {
       const content = i === 3 ? '旧版只在末页收到 null 时停止。' : '客户端记录 ' + i;
-      send('message_send', {room_id, content, mentions:[], attachments:[]});
+      send('message_send', {room_id, content, mentions:[], attachments:[],
+        reply_to_seq: withReply && i === 86 ? 3 : null });
     }
     await waitForLast();
   } finally {
@@ -29,6 +30,7 @@ async function seedHistory({ apiUrl, api, path }) {
     }
     assert.fail('room history incomplete');
   }
+  if (withReply) return;
   const draft = await api('lin', path + '/decisions/draft', {title:'分页约定',content:'末页统一返回 null，过渡期客户端兼容空字符串。'});
   const decision = await api('lin', path + '/decisions/' + draft.id + '/confirm', {});
   await api('lin', path + '/archive', {});
@@ -204,4 +206,53 @@ test('history search is optional and stale responses cannot navigate the user', 
   await query.press('Escape');
   assert.equal(await query.inputValue(),'');
   await page.getByRole('log').getByText('末页旧版').waitFor();
+});
+
+test('a reply to an older page can retry, reveal its exact source and return to the latest messages', async t => {
+  const env = await workspace(t);
+  await seedHistory(env, true);
+  const page = await env.login('zhou');
+  const log = page.getByRole('log');
+  const jump = log.getByRole('button', { name: /查看原消息 #3 ·/ });
+  await jump.waitFor();
+  const original = log.getByText('旧版只在末页收到 null 时停止。', { exact: true });
+  assert.equal(await original.count(), 0);
+  await page.route('**' + env.path + '?**', route => route.abort(), { times: 1 });
+  await jump.click();
+  await button(log, '重试查看原消息 #3').click();
+  await original.waitFor();
+  await page.waitForFunction(() => document.getAnimations().some(a => a.id === 'search-hit'
+    && a.effect.target.textContent.includes('旧版只在末页收到 null 时停止。')));
+  await button(page, '回到底部').click();
+  await page.waitForFunction(() => {
+    const log = document.querySelector('[role=log]');
+    return log.scrollHeight - log.scrollTop - log.clientHeight < 3;
+  });
+  const texts = await log.locator('.msg-text').allTextContents();
+  assert.equal(texts.at(-1), '客户端记录 86');
+  assert.equal(texts.length, 86);
+});
+
+test('switching chats cancels an outstanding reference jump without moving the new draft', async t => {
+  const env = await workspace(t);
+  await seedHistory(env, true);
+  const { room } = await env.api('zhou', '/rooms', { title: '另一个问题' });
+  const page = await env.login('zhou');
+  const jump = page.getByRole('log').getByRole('button', { name: /查看原消息 #3 ·/ });
+  await jump.waitFor();
+  const { promise, resolve } = Promise.withResolvers();
+  await page.route('**' + env.path + '?**', route => resolve(route), { times: 1 });
+  await jump.click();
+  const request = await promise;
+  await page.locator('#room-item-' + room.id).click();
+  const title = page.locator('.room-header h2');
+  await title.filter({ hasText: room.title }).waitFor();
+  const input = page.getByLabel('群聊消息', { exact: true });
+  await input.fill('只留在新群');
+  const done = page.waitForEvent('requestfinished', r => r === request.request());
+  await request.continue();
+  await done;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await title.innerText(), room.title);
+  assert.equal(await input.inputValue(), '只留在新群');
 });

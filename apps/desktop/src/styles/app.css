@@ -1307,7 +1307,7 @@ code {
   padding: 24px 28px 32px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 5px;
 }
 
 .message-feed > * {
@@ -1373,7 +1373,7 @@ code {
   display: flex;
   align-items: flex-start;
   gap: 14px;
-  padding: 11px 16px;
+  padding: 8px 16px;
   border-radius: var(--radius-md);
   transition: background-color var(--dur-fast) var(--ease-semi);
 }
@@ -1386,6 +1386,31 @@ code {
   padding-top: 3px;
   padding-bottom: 3px;
   margin-top: -6px;
+}
+
+.msg-reference {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin: 0 0 5px;
+  padding: 2px 8px;
+  border: 0;
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--fill-0);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-align: left;
+  cursor: pointer;
+}
+.msg-reference svg { flex: none; }
+.msg-reference span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.msg-reference:hover, .msg-reference:focus-visible {
+  color: var(--accent-primary);
+  border-color: currentColor;
+  background: var(--accent-primary-soft);
 }
 
 .msg-row.anchored-reply-row {
@@ -4871,7 +4896,17 @@ code {
   box-shadow: none;
 }
 
+.chat-start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
 .empty-state h3 {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--text-primary);
   font-size: 16.5px;
@@ -6190,6 +6225,7 @@ ul.evidence-list {
 }
 
 .incoming-call-question {
+  overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.4;
   color: var(--text-secondary);
@@ -6490,6 +6526,7 @@ ul.evidence-list {
   cursor: pointer;
 }
 
+.invitation-preview .reply-actions kbd,
 .call-disclosure kbd,
 .call-dispatch-dialog .modal-footer kbd {
   font-family: inherit;
@@ -6501,6 +6538,7 @@ ul.evidence-list {
   color: var(--text-muted);
 }
 
+.invitation-preview .reply-actions .btn-primary kbd,
 .call-dispatch-dialog .modal-footer .btn-primary kbd {
   background: rgba(255, 255, 255, 0.18);
   border-color: rgba(255, 255, 255, 0.32);
@@ -6586,4 +6624,47 @@ ul.evidence-list {
 
 .mcp-reg-row .settings-meta {
   word-break: break-all;
+}
+
+.room-item-draft {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--status-amber-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.call-inline-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: text;
+}
+
+.call-inline-title .input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding-inline: 6px;
+  font-size: 12.5px;
+}
+
+.call-inline-title .input:not(:focus, :hover) { background: transparent; }
+.call-inline-title .input::placeholder { color: var(--text-muted); }
+.call-inline-title:focus-within svg { color: var(--accent-primary); }
+.call-send-target {
+  min-width: 0;
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.call-dispatch-error {
+  margin: 0 24px 12px;
+  max-height: 6em;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }

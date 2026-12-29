@@ -33,6 +33,7 @@ interface RoomListPaneProps {
   activeRoomId: string | null;
   currentUserId: string;
   unreadByRoom: UnreadByRoom;
+  hasDraft: (roomId: string) => boolean;
   dismissedAttentionKeys?: ReadonlySet<string>;
   onSelectRoom: (roomId: string) => void;
   onOpenHistory: (snapshot: RoomSnapshotPayload, messageId: string) => void;
@@ -65,6 +66,7 @@ export function RoomListPane({
   activeRoomId,
   currentUserId,
   unreadByRoom,
+  hasDraft,
   dismissedAttentionKeys,
   onSelectRoom,
   onOpenHistory,
@@ -253,6 +255,9 @@ export function RoomListPane({
           <span className="room-item-body">
             <span className="room-item-head">
               <span className="room-item-title" title={room.title}>{title}</span>
+              {!isArchived && room.id !== activeRoomId && hasDraft(room.id) && (
+                <span className="room-item-draft" title="本机有未发送的草稿">草稿</span>
+              )}
               <span className="room-item-time">{formatShortTime(room.updated_at)}</span>
             </span>
             <span className="room-item-sub">

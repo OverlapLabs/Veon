@@ -1,5 +1,6 @@
-import { Bot, ChevronDown, ChevronRight, MessagesSquare, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { Bot, ChevronDown, ChevronRight, MessagesSquare, Pencil, X } from 'lucide-react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { suggestedRoomTitle } from '../utils/callPeople';
 import { newCreationId } from '../utils/writeRecovery';
 import { isTauriRuntime, veonClient } from '../api/veonClient';
 import type {
@@ -58,12 +59,15 @@ export function CallDispatchCard({
   const submitted = useRef<{ body: string; id: string } | null>(null);
   const [aliasEditing, setAliasEditing] = useState(false);
   const [title, setTitle] = useState(review?.request.title ?? '');
+  const questionInput = useRef<HTMLTextAreaElement>(null);
   const [question, setQuestion] = useState(review?.request.question ?? seed?.question ?? '');
-  const suggestedTitle = Array.from(question.trim().replace(/\s+/g, ' ')).slice(0, 22).join('');
+  const questionLength = Array.from(question.trim()).length;
+  const suggestedTitle = suggestedRoomTitle(question);
   const [evidenceText, setEvidenceText] = useState((review?.request.evidence ?? []).join('\n'));
   const [askText, setAskText] = useState((review?.request.ask ?? []).join('\n'));
+  const hasSupplement = !!(evidenceText.trim() || askText.trim());
   const [showDetails, setShowDetails] = useState(
-    Boolean(review?.request.evidence.length || review?.request.ask.length),
+    hasSupplement || !!review?.recommended_session_id,
   );
   const [sessionId, setSessionId] = useState('');
   const [summary, setSummary] = useState<string | null>(null);
@@ -71,6 +75,12 @@ export function CallDispatchCard({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const resolvedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (suspended) return;
+    if (staged || seed) questionInput.current?.focus();
+    else dialog.current?.querySelector<HTMLInputElement>('[id^="call-recipient-search-"]')?.focus();
+  }, [dialog, suspended, staged, seed]);
 
   const selectedSession = useMemo(() =>
     available.find(s => sessionKey(s) === sessionId) ?? null, [available, sessionId]);
@@ -136,7 +146,7 @@ export function CallDispatchCard({
         setEvidenceText(reviewed[2].redacted_text);
         setAskText(reviewed[3].redacted_text);
         if (summary !== null) setSummary(reviewed[4].redacted_text);
-        setShowDetails(true);
+        if (hasSupplement || sessionId) setShowDetails(true);
         throw new Error('已遮盖敏感信息，请核对后再发出');
       }
       if (loadingSummary || (summary !== null && !summary.trim())) {
@@ -195,16 +205,22 @@ export function CallDispatchCard({
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (hasModKey(e) && e.key.toLowerCase() === 'e') {
       e.preventDefault();
       setShowDetails((v) => !v);
       return;
     }
     const target = e.target as HTMLElement;
-    if (target.id.startsWith('call-recipient-search') && !hasModKey(e)) return;
+    if (target.id.startsWith('call-recipient-search')) {
+      if (e.key === 'Enter' && recipient && !hasModKey(e)) {
+        e.preventDefault();
+        questionInput.current?.focus();
+      }
+      return;
+    }
     if (e.key === 'Enter' && !['BUTTON', 'SELECT'].includes(target.tagName)
-      && !aliasEditing && (hasModKey(e) || target.tagName !== 'TEXTAREA')) {
+      && !aliasEditing && hasModKey(e)) {
       e.preventDefault();
       void submit();
     }
@@ -243,46 +259,51 @@ export function CallDispatchCard({
         <div className="modal-body call-dispatch-body" inert={sending}>
           <CallRecipients choices={choices} setChoices={setChoices}
             aliasEditing={aliasEditing} setAliasEditing={setAliasEditing}
+            onChosen={() => questionInput.current?.focus()}
             onEdit={() => { resetSharing(); setSessionId(''); setError(''); }} onError={setError} />
 
           <div className="call-field">
-            <label htmlFor="call-question">开场问题</label>
+            <div className="call-field-row">
+              <label htmlFor="call-question">开场问题</label>
+              {questionLength >= 250 && <span className={questionLength > 300 ? 'form-error' : 'call-muted'}>
+                {questionLength} / 300
+              </span>}
+            </div>
             <textarea
+              ref={questionInput}
               id="call-question"
               className="textarea"
-              rows={2}
+              rows={3}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="后端末页返回空串，客户端只在 null 停止吗？"
+              placeholder="想和队友聊什么？"
             />
           </div>
 
-          <div className="call-field">
-            <div className="call-field-row">
-              <label htmlFor="call-title">群名</label>
-              {!title.trim() && <small className="call-muted">默认使用问题开头</small>}
-            </div>
+          <label className="call-inline-title" htmlFor="call-title">
+            <span>群名</span>
             <input
               id="call-title"
               className="input"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder={suggestedTitle || '也可以单独填写'}
-              autoFocus={!!staged}
+              placeholder={suggestedTitle || '自动使用问题开头'}
             />
-          </div>
+            <Pencil size={13} aria-hidden />
+          </label>
 
           <button
             type="button"
             className="call-disclosure"
+            aria-expanded={showDetails}
             onClick={() => setShowDetails((v) => !v)}
           >
             {showDetails ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            <span>证据与待判断</span>
+            <span>更多选项</span>
             <kbd>{MOD_LABEL}E</kbd>
           </button>
 
-          {showDetails && (
+          {(showDetails || hasSupplement) && (
             <div className="call-details-grid">
               <div className="call-field">
                 <label htmlFor="call-evidence">证据（每行一条）</label>
@@ -309,7 +330,7 @@ export function CallDispatchCard({
             </div>
           )}
 
-          {desktop && (
+          {desktop && (showDetails || sessionId) && (
             <div className="call-session-box">
               <div className="call-session-row">
                 <Bot size={14} />
@@ -338,7 +359,7 @@ export function CallDispatchCard({
             </div>
           )}
 
-          {!staged && !seed && recipient && recipients.length === 1 && (
+          {showDetails && !staged && !seed && recipient && recipients.length === 1 && (
             <label className="trust-person">
               <input type="checkbox" checked={contacts.people.some(p => sameContact(p, recipient))}
                 onChange={e => {
@@ -350,12 +371,15 @@ export function CallDispatchCard({
             </label>
           )}
           {!selectedSession && <small className="call-muted">
-            {evidenceText.trim() || askText.trim() ? '将公开群名、问题和填写的补充内容' : '只发群名和问题，不带入私人会话'}
+            {hasSupplement ? '将公开群名、问题和填写的补充内容' : '只发群名和问题，不带入私人会话'}
           </small>}
-          {error && <div className="form-error">{error}</div>}
         </div>
 
+        {error && <div className="form-error call-dispatch-error" role="alert">{error}</div>}
         <div className="modal-footer">
+          {recipient && recipients.length === 1 && <span className="call-send-target" dir="auto">
+            发给 @{recipient.handle}
+          </span>}
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -367,10 +391,10 @@ export function CallDispatchCard({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={sending || loadingSummary || !recipient || !question.trim()}
+            disabled={sending || loadingSummary || !recipient || !questionLength || questionLength > 300}
             onClick={() => void submit()}
           >
-            {sending ? '发送中…' : recipients.length > 1 ? '发给 ' + recipients.length + ' 人' : '发送邀请'} <kbd>↵</kbd>
+            {sending ? '发送中…' : recipients.length > 1 ? '发给 ' + recipients.length + ' 人' : '发送邀请'} <kbd>{MOD_LABEL}↵</kbd>
           </button>
         </div>
       </div>

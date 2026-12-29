@@ -108,6 +108,7 @@ export async function workspace(t, { beforeLogin, allowDirectoryLookup = true } 
     await connect(page, user);
     const theme = page.getByTitle(dark ? '切换深色主题' : '切换浅色主题', { exact: true });
     if (await theme.count()) await theme.click();
+    if (!room) return page;
     await page.locator('#room-item-' + room.id).click();
     await page.locator('.room-header h2').filter({ hasText: room.title }).waitFor();
     return page;

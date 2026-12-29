@@ -17,3 +17,7 @@ export function exactRecipient(
   const found = matches.length === 1 ? matches[0] : null;
   return found && (!expectedId || expectedId === found.user_id) ? found : null;
 }
+
+export function suggestedRoomTitle(question: string) {
+  return Array.from(question.trim().replace(/\s+/g, ' ')).slice(0, 22).join('');
+}
