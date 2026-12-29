@@ -9,7 +9,7 @@
     "test:browser": "cargo build -p veon-server && npm run build && node --test tests/browser/*.test.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "tauri": "tauri"
+    "tauri": "node scripts/tauri.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.11.1",
