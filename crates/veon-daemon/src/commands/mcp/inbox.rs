@@ -79,3 +79,27 @@ fn matches_sender(i: &RoomInvitation, query: &str, directory: &[IpcPerson]) -> b
             .any(|name| name.trim().to_lowercase() == key)
     })
 }
+
+pub(super) async fn reply(
+    client: &LocalIpcClient,
+    args: &Value,
+) -> Result<veon_protocol::ipc::IpcReviewRequest, String> {
+    if args.get("from").is_none() && args.get("call_id").is_none() {
+        return Err("请指定发起人 from 或邀请 call_id".into());
+    }
+    let content = required_str(args, "content")?;
+    if content.chars().count() > 8000 {
+        return Err("回复最多 8000 字".into());
+    }
+    let invites = matches(client, args).await?;
+    let invitation = match invites.as_slice() {
+        [one] => one,
+        [] => return Err("未找到对应邀请，请先用 veon_inbox 核对".into()),
+        _ => return Err("有多条匹配的邀请，请用 veon_inbox 核对问题并指定 call_id".into()),
+    };
+    Ok(veon_protocol::ipc::IpcReviewRequest::Reply {
+        call_id: invitation.id,
+        content,
+        session_id: super::discussions::session(args)?,
+    })
+}

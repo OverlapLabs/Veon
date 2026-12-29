@@ -7,7 +7,7 @@ use veon_protocol::{
     RoomSnapshotPayload,
 };
 
-use crate::http_proxy::{get_json, post_json};
+use crate::http_proxy::{get_json, post_with_approval};
 use crate::state::DesktopState;
 
 #[tauri::command]
@@ -30,11 +30,12 @@ async fn post_reviewed(
     state: &DesktopState,
     path: &str,
     request: &ReviewedReplyRequest,
+    approval_id: Option<&str>,
 ) -> Result<RoomSnapshotPayload, String> {
     if !scrub_outbound_text(&request.content).is_clean() {
         return Err("回复含敏感信息，请脱敏后再发送".into());
     }
-    post_json(state, path, request).await
+    post_with_approval(state, path, request, approval_id).await
 }
 
 #[tauri::command]
@@ -42,8 +43,15 @@ pub async fn reply_to_invitation(
     state: State<'_, DesktopState>,
     id: RoomInvitationId,
     request: ReviewedReplyRequest,
+    stage_id: Option<String>,
 ) -> Result<RoomSnapshotPayload, String> {
-    post_reviewed(&state, &format!("/api/v1/invitations/{id}/reply"), &request).await
+    post_reviewed(
+        &state,
+        &format!("/api/v1/invitations/{id}/reply"),
+        &request,
+        stage_id.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -52,11 +60,13 @@ pub async fn post_reviewed_reply(
     room_id: RoomId,
     id: MessageId,
     request: ReviewedReplyRequest,
+    stage_id: Option<String>,
 ) -> Result<RoomSnapshotPayload, String> {
     post_reviewed(
         &state,
         &format!("/api/v1/rooms/{room_id}/reviewed-replies/{id}"),
         &request,
+        stage_id.as_deref(),
     )
     .await
 }

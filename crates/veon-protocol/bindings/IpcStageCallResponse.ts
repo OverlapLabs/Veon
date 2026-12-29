@@ -4,4 +4,4 @@ import type { IpcInvitationReceipt } from "./IpcInvitationReceipt";
 import type { RoomId } from "./RoomId";
 import type { RoomInvitationId } from "./RoomInvitationId";
 
-export type IpcStageCallResponse = { status: string, invitations?: Array<IpcInvitationReceipt>, call_id?: RoomInvitationId, room_id?: RoomId, state?: CallState, message: string, };
+export type IpcStageCallResponse = { status: string, invitations?: Array<IpcInvitationReceipt>, call_id?: RoomInvitationId, room_id?: RoomId, state?: CallState, message_seq?: number, message: string, };

@@ -14,8 +14,9 @@ interface Props {
   server: string;
   owner: string;
   available: boolean;
-  onClose: () => void;
-  onJoined: (snapshot: RoomSnapshotPayload, draft: string) => void;
+  proposal?: { id: string; content: string };
+  onClose: (reason: 'cancelled' | 'waiting' | 'declined' | 'unavailable') => void;
+  onJoined: (snapshot: RoomSnapshotPayload, draft: string, seq?: number) => void;
   onRefresh: () => void;
 }
 
@@ -36,9 +37,11 @@ function savedCheck(key: string): PrivateDraft | null {
   return null;
 }
 
-export function InvitationPreview({ invite, server, owner, available, onClose, onJoined, onRefresh }: Props) {
+export function InvitationPreview({ invite, server, owner, available, proposal, onClose, onJoined, onRefresh }: Props) {
   const key = invitationDraftKey(server, invite);
-  const [draft, setDraft] = useState(() => loadInvitationDraft(key));
+  const [original] = useState(() => loadInvitationDraft(key));
+  const [draft, setDraft] = useState(original || proposal?.content || '');
+  const [suggestion, setSuggestion] = useState(original && original !== proposal?.content ? proposal?.content : undefined);
   const [privateDraft, setPrivateDraft] = useState(() => savedCheck(key));
   const [checking, setChecking] = useState(!!privateDraft && isTauriRuntime());
   const [unsaved, setUnsaved] = useState(false);
@@ -60,7 +63,7 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
   useEffect(() => {
     if (!available && !busy && !joined) {
       clearDrafts();
-      onClose();
+      onClose('unavailable');
     }
   }, [available, busy, joined, onClose, key, invite.expires_at]);
 
@@ -86,7 +89,7 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
     let result: RoomSnapshotPayload;
     try {
       result = action === 'reply'
-        ? await veonClient.replyToInvitation(invite.id, { audience: range.audience, content, adapter_kind: check?.adapter })
+        ? await veonClient.replyToInvitation(invite.id, { audience: range.audience, content, adapter_kind: check?.adapter }, proposal?.id)
         : invite.opening_brief
           ? await veonClient.answerCall(invite.id, { auto_opening_reply: false })
           : await veonClient.acceptInvitation(invite.id);
@@ -109,7 +112,7 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
     const delivered = result.messages.find(m => m.id === invite.id);
     const remaining = action === 'join' || check || (delivered && delivered.content !== content) ? draft : '';
     clearDrafts();
-    if (alive.current) onJoined(result, remaining);
+    if (alive.current) onJoined(result, remaining, action === 'reply' && delivered?.content === content ? delivered.seq : undefined);
   }
 
   async function act(action: Action, check?: PrivateDraft) {
@@ -119,8 +122,12 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
     setError('');
     try {
       if (action === 'later') {
+        if (proposal && !saveInvitationDraft(key, invite.expires_at, draft)) {
+          setUnsaved(true);
+          return;
+        }
         await veonClient.snoozeInvitation(invite.id);
-        if (alive.current) onClose();
+        if (alive.current) onClose('waiting');
         return;
       }
       const text = action === 'decline' ? note.trim() : action === 'reply' ? (check?.text ?? draft).trim() : '';
@@ -139,7 +146,7 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
         if (invite.opening_brief) await veonClient.declineCall(invite.id, { note: text || undefined });
         else await veonClient.dismissInvitation(invite.id);
         clearDrafts();
-        if (alive.current) onClose();
+        if (alive.current) onClose('declined');
       } else {
         await deliver(action, text, check);
       }
@@ -163,7 +170,7 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
         </span></div>
         {!joined && <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy || unsaved}
           onClick={() => void act('later')}><Clock3 size={15} />稍后</button>}
-        <button type="button" aria-label="收起邀请" title="收起邀请" className="icon-btn" disabled={!!busy} onClick={onClose}>
+        <button type="button" aria-label="收起邀请" title="收起邀请" className="icon-btn" disabled={!!busy} onClick={() => onClose('cancelled')}>
           <X size={17} />
         </button>
       </header>
@@ -200,6 +207,14 @@ export function InvitationPreview({ invite, server, owner, available, onClose, o
                 <Bot size={15} />{privateDraft ? '查看 Agent 草稿' : '让我的 Agent 查一下'}
               </button>
             )}
+            {proposal && (suggestion ? <details className="reply-suggestion" open>
+              <summary>原会话建议 · 已保留你的草稿</summary>
+              <p>{suggestion}</p>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={!!busy || draft.length + suggestion.length + 1 > 8000}
+                onClick={() => { edit([draft, suggestion].filter(Boolean).join('\n')); setSuggestion(undefined); }}>
+                追加到草稿
+              </button>
+            </details> : <span className="call-muted">原会话拟稿 · 核对后以本人身份发出</span>)}
             <textarea autoFocus aria-label="邀请回复" placeholder="写下你的回复…" rows={4} value={draft} maxLength={8000}
               disabled={!!busy} onChange={e => edit(e.target.value)}
               onKeyDown={e => {

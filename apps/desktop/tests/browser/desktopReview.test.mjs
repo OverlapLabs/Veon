@@ -61,3 +61,57 @@ test('a staged group request cannot replace another editor, expire into a send o
   assert.ok(offers.every(i => sent.room_id === i.room_id &&
     sent.invitations.some(r => r.call_id === i.id && r.recipient_id === i.recipient_id)));
 });
+
+test('a staged first reply preserves a local draft, can wait and returns its exact message only on approval', async t => {
+  const { apiUrl, login, api, snapshot } = await workspace(t, { beforeLogin });
+  const zhou = await login('zhou');
+  const me = (await snapshot()).participants.find(p => p.display_name === '周明').owner_user_id;
+  const send = async title => (await api('lin', '/calls', {
+    title, recipient_id: me, opening_brief: { question: '是否重试？' },
+  })).call;
+  const invitation = await send('首答测试');
+  const next = await send('只加入测试');
+  const withdrawn = await send('撤回测试');
+  const proposal = (item, content, id) => stage(zhou, apiUrl, me, { action: 'reply', invitation: item, content }, id);
+  const preview = zhou.getByRole('region', { name: '邀请预览' });
+  const draft = preview.getByLabel('邀请回复');
+  const card = zhou.getByRole('button', { name: /首答测试/ });
+  await card.click();
+  await draft.fill('我自己写的。');
+  await button(preview, '收起邀请').click();
+  await proposal(invitation, '原会话的建议。', 'first');
+  await preview.getByText('原会话的建议。').waitFor();
+  assert.equal(await draft.inputValue(), '我自己写的。');
+  await button(preview, '追加到草稿').click();
+  await button(preview, '稍后').click();
+  await preview.waitFor({ state: 'hidden' });
+  assert.equal((await api('zhou', '/rooms')).rooms.length, 1);
+  await proposal(invitation, '原会话的建议。', 'resumed');
+  await draft.waitFor();
+  assert.equal(await draft.inputValue(), '我自己写的。\n原会话的建议。');
+  await draft.fill('只在旧版重试。');
+  await button(preview, '回复并加入').click();
+  await zhou.getByRole('log').getByText('只在旧版重试。').waitFor();
+  const room = await api('lin', '/rooms/' + invitation.room_id);
+  assert.deepEqual(room.messages.map(m => m.kind), ['opening_card','chat']);
+  assert.equal(room.messages[1].reply_to_seq, 1);
+  await proposal(next, '仍未发出的想法', 'join');
+  await button(preview, '先加入看看').click();
+  await preview.waitFor({ state: 'hidden' });
+  assert.equal((await api('lin','/rooms/' + next.room_id)).messages.length, 1);
+  await proposal(withdrawn, '这条不要发', 'withdraw');
+  await preview.waitFor();
+  await zhou.waitForFunction(() => window.receipts.length === 3);
+  const lin = await login('lin');
+  await lin.locator('#room-item-' + withdrawn.room_id).click();
+  await lin.locator('.pending-invitations summary').click();
+  await button(lin, '撤回对 周明 的邀请').click();
+  await preview.waitFor({ state: 'hidden' });
+  const results = await zhou.evaluate(() => window.receipts);
+  assert.deepEqual(results.map(r => [r.id, r.status]), [
+    ['first','waiting'], ['resumed','sent'], ['join','joined'], ['withdraw','unavailable'],
+  ]);
+  assert.equal(results[1].message_seq, room.messages[1].seq);
+  assert.equal(results[1].room_id, invitation.room_id);
+  assert.equal(results[2].message_seq, undefined);
+});

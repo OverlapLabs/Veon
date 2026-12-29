@@ -7571,6 +7571,15 @@ ul.evidence-list {
 .invitation-sender > div { min-width: 0; }
 .invitation-content .opening-brief-card { margin-top: 20px; padding: 16px 18px; }
 .invitation-content > p { margin: 12px 0 24px; }
+.reply-suggestion {
+  padding: 10px;
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.reply-suggestion p { max-height: 120px; overflow-y: auto; white-space: pre-wrap; }
+.reply-suggestion summary { color: var(--text-secondary); cursor: pointer; }
+
 .reply-audience {
   display: flex;
   flex-wrap: wrap;

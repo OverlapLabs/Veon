@@ -28,6 +28,12 @@ pub(super) async fn call_tool(
             discussions.remember(&res);
             serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
         }
+        "veon_reply" | "veon.reply" | "veon_answer" => {
+            let req = super::inbox::reply(client, args).await?;
+            let res = client.review(&req).await.map_err(|e| e.to_string())?;
+            discussions.remember(&res);
+            serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
+        }
         "veon_inbox" | "veon.inbox" => super::inbox::list(client, args).await,
         "veon_outcome" | "veon.outcome" => discussions.outcome(client, args, false).await,
         "veon_status" | "veon.status" => discussions.outcome(client, args, true).await,

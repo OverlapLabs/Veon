@@ -152,7 +152,7 @@ impl LocalIpcHandler for DesktopIpcBridge {
         }
 
         let review = DesktopReview::New {
-            request: req,
+            request: Box::new(req),
             recommended_session_id: matched_session.map(|s| s.session_id),
         };
         self.confirm(&account, origin.as_deref(), review).await
@@ -178,6 +178,35 @@ impl LocalIpcHandler for DesktopIpcBridge {
         let id = self.local_state.resolve_discussion(&account.key, &target)?;
         self.get_server_json(&account, &format!("/api/v1/rooms/{id}/outcome"))
             .await
+    }
+
+    async fn review(
+        &self,
+        req: veon_protocol::ipc::IpcReviewRequest,
+    ) -> Result<IpcStageCallResponse, BridgeError> {
+        let account = self.connected().await?;
+        match req {
+            veon_protocol::ipc::IpcReviewRequest::Reply {
+                call_id,
+                content,
+                session_id,
+            } => {
+                let pending: Vec<RoomInvitation> = self
+                    .get_server_json(&account, "/api/v1/invitations")
+                    .await?;
+                let invitation = pending
+                    .into_iter()
+                    .find(|i| i.id == call_id && i.recipient_id == account.user_id)
+                    .ok_or_else(|| {
+                        BridgeError::Internal("未找到该待回复邀请，请刷新收件箱".into())
+                    })?;
+                let review = DesktopReview::Reply {
+                    invitation: Box::new(invitation),
+                    content: scrub_outbound_text(&content).redacted_text,
+                };
+                self.confirm(&account, session_id.as_deref(), review).await
+            }
+        }
     }
 
     async fn invitation_audience(

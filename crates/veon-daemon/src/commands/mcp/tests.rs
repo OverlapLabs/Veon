@@ -39,6 +39,7 @@ impl LocalIpcHandler for TestDesktop {
     ) -> Result<IpcStageCallResponse, BridgeError> {
         Ok(IpcStageCallResponse {
             invitations: None,
+            message_seq: None,
             status: "sent".to_owned(),
             call_id: Some(RoomInvitationId::new()),
             room_id: Some(RoomId::new()),
@@ -89,6 +90,26 @@ impl LocalIpcHandler for TestDesktop {
         })
     }
 
+    async fn review(
+        &self,
+        req: veon_protocol::ipc::IpcReviewRequest,
+    ) -> Result<IpcStageCallResponse, BridgeError> {
+        match req {
+            veon_protocol::ipc::IpcReviewRequest::Reply {
+                call_id, content, ..
+            } => {
+                assert_eq!(call_id, self.id);
+                assert_eq!(content, "可以为空");
+                Ok(IpcStageCallResponse {
+                    status: "sent".into(),
+                    call_id: Some(call_id),
+                    room_id: Some(RoomId::new()),
+                    message_seq: Some(2),
+                    ..Default::default()
+                })
+            }
+        }
+    }
     async fn invitation_audience(
         &self,
         id: RoomInvitationId,
@@ -165,7 +186,7 @@ async fn mcp_stdio_handles_initialize_list_and_call_tools() -> Result<()> {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "veon");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().map(Vec::len),
-        Some(5)
+        Some(6)
     );
     assert_eq!(lines[2]["result"]["isError"], false);
     assert!(
@@ -225,6 +246,21 @@ async fn check_inbox(client: &LocalIpcClient, id: RoomInvitationId) -> Result<()
         inbox::matches(client, &json!({"from":"周"})).await?.len(),
         0
     );
+    for invalid in [
+        json!({"content":"可以为空"}),
+        json!({"from":"小周","content":"可以为空"}),
+        json!({"call_id":id,"from":"其他人","content":"可以为空"}),
+    ] {
+        assert!(inbox::reply(client, &invalid).await.is_err());
+    }
+    let sent = call_tool(
+        "veon_reply",
+        &json!({"call_id":id,"content":"可以为空"}),
+        client,
+        &mut Discussions::default(),
+    )
+    .await?;
+    assert!(sent.contains("message_seq"));
     let result = inbox::list(client, &json!({"call_id":id})).await?;
     assert!(result.contains("游标能为空吗？"));
     assert!(result.contains("waiting"));

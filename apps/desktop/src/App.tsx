@@ -115,6 +115,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
   const [pairMessage, setPairMessage] = useState<RoomMessage | null>(null);
   const [checkMessage, setCheckMessage] = useState<RoomMessage | null>(null);
   const [preview, setPreview] = useState<RoomInvitation | null>(null);
+  const [syncingOffer, setSyncingOffer] = useState<string | null>(null);
   const [manualCall, setCallModal] = useState<{ staged: StagedCallEventPayload | null; seed?: NewDiscussion } | null>(null);
   const [offerDraft, setOfferDraft] = useState<InviteDraft | null>(null);
   const [roomInvite, setRoomInvite] = useState<string | null>(null);
@@ -205,9 +206,33 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
     userId: suspended ? undefined : currentUser.user_id,
     server: store.connection?.server_url,
     blocked: !!(manualCall || preview || roomInvite || offerDraft || inviteModal || checkMessage || pairMessage || roomModal || draftModalSeed || takeaway),
-    onOpen: () => { setSection('chats'); void store.refreshLocalSessions(); },
-    onExpired: () => store.showToast('info', '会话确认已结束'),
+    onOpen: payload => {
+      setSection('chats');
+      if (payload.review.action === 'reply') {
+        const { invitation } = payload.review;
+        setDrawerOpen(false);
+        setPendingMention(null);
+        setSelectedAgentId(null);
+        setSyncingOffer(invitation.id);
+        setPreview(invitation);
+        void store.invitations.refresh().finally(() => setSyncingOffer(id => id === invitation.id ? null : id));
+      } else {
+        void store.refreshLocalSessions();
+      }
+    },
+    onExpired: payload => {
+      if (payload.review.action === 'reply') setPreview(null);
+      store.showToast('info', '会话确认已结束');
+    },
   });
+  const stagedReply = review.pending?.review.action === 'reply'
+    ? { id: review.pending.stage_id, ...review.pending.review } : null;
+  useEffect(() => {
+    if (stagedReply && (section !== 'chats' || preview?.id !== stagedReply.invitation.id)) {
+      review.settle(stagedReply.id, { status: 'cancelled', message: '已离开邀请预览' });
+    }
+  }, [stagedReply, section, preview?.id, review]);
+
   const callModal = review.pending?.review.action === 'new'
     ? { staged: review.pending, seed: undefined } : manualCall;
   function closeCall() {
@@ -543,9 +568,21 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
           <main className="chat-main">
             {preview ? (
               <InvitationPreview key={preview.id} invite={preview} owner={currentUser.display_name} server={store.connection.server_url ?? ''}
-                available={store.invitations.incoming.some(i => i.id === preview.id)}
-                onClose={() => setPreview(null)} onRefresh={() => void store.invitations.refresh()}
-                onJoined={(snap, draft) => {
+                proposal={stagedReply?.invitation.id === preview.id ? stagedReply : undefined}
+                available={syncingOffer === preview.id || store.invitations.incoming.some(i => i.id === preview.id)}
+                onClose={status => {
+                  if (stagedReply) review.settle(stagedReply.id, {
+                    status, call_id: preview.id, message: {
+                      waiting: '已稍后处理', declined: '已拒绝', unavailable: '邀请已结束', cancelled: '已收起邀请',
+                    }[status],
+                  });
+                  setPreview(null);
+                }} onRefresh={() => void store.invitations.refresh()}
+                onJoined={(snap, draft, seq) => {
+                  if (stagedReply) review.settle(stagedReply.id, {
+                    status: seq ? 'sent' : 'joined', state: 'joined', room_id: snap.room.id, call_id: preview.id,
+                    message_seq: seq, message: seq ? '已回复并加入' : '已加入，未发送回复',
+                  });
                   setPreview(null);
                   setDrawerOpen(false);
                   setSelectedAgentId(null);

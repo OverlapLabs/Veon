@@ -125,6 +125,12 @@ impl LocalIpcClient {
         self.post("/ipc/room-outcome", target).await
     }
 
+    pub async fn review(
+        &self,
+        req: &IpcReviewRequest,
+    ) -> Result<IpcStageCallResponse, BridgeError> {
+        self.post("/ipc/review", req).await
+    }
     pub async fn invitation_audience(
         &self,
         id: veon_protocol::RoomInvitationId,

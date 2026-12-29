@@ -62,6 +62,9 @@ impl DesktopIpcBridge {
         let deadline = Instant::now() + CONFIRM;
         let (tx, mut rx) = oneshot::channel();
         let path = match &review {
+            DesktopReview::Reply { invitation, .. } => {
+                format!("/api/v1/invitations/{}/reply", invitation.id)
+            }
             DesktopReview::New { .. } => "/api/v1/calls".to_owned(),
         };
         {

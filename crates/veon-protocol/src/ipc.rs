@@ -76,6 +76,9 @@ pub struct IpcStageCallResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub state: Option<CallState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub message_seq: Option<i64>,
     pub message: String,
 }
 
@@ -108,9 +111,24 @@ pub struct IpcRoomTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "action", rename_all = "snake_case")]
 #[ts(export)]
+pub enum IpcReviewRequest {
+    Reply {
+        call_id: RoomInvitationId,
+        content: String,
+        session_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+#[ts(export)]
 pub enum DesktopReview {
+    Reply {
+        invitation: Box<RoomInvitation>,
+        content: String,
+    },
     New {
-        request: IpcStageCallRequest,
+        request: Box<IpcStageCallRequest>,
         recommended_session_id: Option<String>,
     },
 }
