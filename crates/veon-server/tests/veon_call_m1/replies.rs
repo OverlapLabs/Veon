@@ -214,3 +214,25 @@ async fn withdrawal_preserves_history_and_reinviting_does_not_reuse_a_call_brief
     assert_eq!(server.get(&outcome, LIN).await?.1["state"], "cancelled");
     Ok(())
 }
+
+#[tokio::test]
+async fn redeeming_a_code_completes_the_personal_offer_without_sending_a_reply() -> Result<()> {
+    let (server, created, _) = offered().await?;
+    let room = created.call.room_id;
+    let path = format!("/api/v1/rooms/{room}/invites");
+    let (_, code) = server.post(&path, LIN, &json!({})).await?;
+    let (_, joined) = server
+        .post(
+            "/api/v1/rooms/join",
+            ZHOU,
+            &json!({"invite_token":code["invite_token"]}),
+        )
+        .await?;
+    assert_eq!(joined["room"]["id"], room.to_string());
+    let path = format!("/api/v1/calls/{}/outcome", created.call.id);
+    let (_, outcome) = server.get(&path, LIN).await?;
+    assert_eq!(outcome["state"], "joined");
+    assert_eq!(outcome["replies"], json!([]));
+    assert_eq!(server.get("/api/v1/invitations", LIN).await?.1, json!([]));
+    Ok(())
+}

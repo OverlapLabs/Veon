@@ -10,8 +10,9 @@ use axum::{
 };
 use std::sync::Arc;
 use veon_protocol::{
-    CreateInviteRequest, JoinRoomRequest, OrchestratorError, ParticipantId, ParticipantKind,
-    ParticipantStatus, ParticipantSummary, RoomId, RoomInvite, RoomSnapshotPayload, RoomState,
+    CallState, CallStateChangedPayload, CreateInviteRequest, JoinRoomRequest, OrchestratorError,
+    ParticipantId, ParticipantKind, ParticipantStatus, ParticipantSummary, RoomId, RoomInvite,
+    RoomSnapshotPayload, RoomState,
 };
 
 pub(crate) async fn create_invite(
@@ -52,7 +53,29 @@ pub(crate) async fn join_room(
     let user = authenticate_headers(&state, &headers).await?;
     let _membership = state.rooms.membership.lock().await;
     let invite = state.rooms.resolve_invite(&req.invite_token).await?;
-    admit(&state, user, invite.room_id, req.display_name).await
+    let repo = state.rooms.repository();
+    let offers = repo.invitations(user.user_id).await?;
+    let recipient = user.user_id;
+    let snapshot = admit(&state, user, invite.room_id, req.display_name).await?;
+    // Redeeming a code also completes any personal offer, even on another device.
+    for offer in offers
+        .into_iter()
+        .filter(|i| i.room_id == invite.room_id && i.recipient_id == recipient)
+    {
+        repo.update_invitation_state(offer.id, CallState::Joined, None)
+            .await?;
+        super::invitations::notify_call_state(
+            &state,
+            [offer.sender_id, recipient],
+            &CallStateChangedPayload {
+                call_id: offer.id,
+                room_id: offer.room_id,
+                state: CallState::Joined,
+                note: None,
+            },
+        );
+    }
+    Ok(snapshot)
 }
 
 pub(crate) async fn admit(
