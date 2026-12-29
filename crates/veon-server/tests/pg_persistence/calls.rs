@@ -97,7 +97,16 @@ async fn finish(server: &ManagedServer, req: &Value, created: &CreateCallRespons
     let joined: RoomSnapshotPayload = server.post_json(&reply, CHEN, &request).await?;
     assert_eq!(joined.messages.len(), 3);
     assert_eq!(joined.messages[2].reply_to_seq, Some(1));
+    let receipt = format!(
+        "{CALLS}/creations/{}",
+        req["creation_id"].as_str().context("missing key")?
+    );
+    for other in [ZHOU, CHEN] {
+        assert_eq!(get(server, &receipt, other).await?, Value::Null);
+    }
+    let recovered: CreateCallResponse = serde_json::from_value(get(server, &receipt, LIN).await?)?;
     let retried: CreateCallResponse = server.post_json(CALLS, LIN, req).await?;
+    assert_eq!(recovered, retried);
     assert_eq!(retried.room.room.id, created.room.room.id);
     assert_eq!(retried.invitations[0].state, CallState::Declined);
     assert_eq!(retried.invitations[1].state, CallState::Joined);

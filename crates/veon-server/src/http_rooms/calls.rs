@@ -52,6 +52,10 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
             post(reviewed::publish),
         )
         .route("/api/v1/calls", post(create_call))
+        .route(
+            "/api/v1/calls/creations/{creation_id}",
+            get(create::receipt),
+        )
         .route("/api/v1/invitations/{id}/answer", post(answer_call))
         .route("/api/v1/invitations/{id}/decline", post(decline_call))
         .route(
