@@ -1,6 +1,7 @@
 use veon_protocol::{
-    EngineInput, MessageAttachment, MessageId, MessageKind, OrchestratorError, ParticipantId,
-    RoomMessage, RoomState, validate_message_attachments,
+    AdapterCapabilityMode, EngineInput, MessageAttachment, MessageId, MessageKind,
+    OrchestratorError, ParticipantId, ParticipantKind, ParticipantStatus, RoomMessage, RoomState,
+    validate_message_attachments,
 };
 
 use super::command::{AppendMessageInput, RoomCommand};
@@ -174,19 +175,25 @@ impl RoomActor {
         if self.engine.state() == RoomState::Archived {
             return Err(OrchestratorError::RoomArchived.into());
         }
-        let anchor_seq = self
+        if !self.participants.iter().any(|p| {
+            p.id == target_participant_id
+                && p.kind == ParticipantKind::Agent
+                && p.status == ParticipantStatus::Live
+                && p.device_id.is_some()
+                && p.capability_mode == Some(AdapterCapabilityMode::Active)
+        }) {
+            return Err(OrchestratorError::NoEligibleAgent.into());
+        }
+        let seq = self
             .messages
             .iter()
-            .rev()
             .find(|m| m.kind == MessageKind::OpeningCard)
-            .or_else(|| self.messages.last())
-            .map(|m| m.seq);
+            .map(|m| m.seq)
+            .ok_or_else(|| ServerError::Conflict("此群没有开场问题，请引用具体消息".into()))?;
         let prev_queue = self.queued_turn_snapshots();
         let prev_active = self.sorted_active_turn_ids();
-        if let Some(seq) = anchor_seq {
-            self.last_trigger_seq = Some(seq);
-            self.queued_trigger_seqs.insert(target_participant_id, seq);
-        }
+        self.last_trigger_seq = Some(seq);
+        self.queued_trigger_seqs.insert(target_participant_id, seq);
         self.dispatch_engine_input_from(
             EngineInput::HumanMessage {
                 mentions: vec![target_participant_id],

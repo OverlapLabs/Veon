@@ -12,9 +12,9 @@ use axum::{Json, Router};
 
 use serde::Deserialize;
 use veon_protocol::{
-    AnswerCallRequest, CallOutcomeResponse, CallState, CallStateChangedPayload, DeclineCallRequest,
-    DirectoryPeopleResponse, ParticipantId, ParticipantStatus, ParticipantSummary, RoomId,
-    RoomInvitation, RoomInvitationId, RoomSnapshotPayload,
+    AdapterCapabilityMode, AnswerCallRequest, CallOutcomeResponse, CallState,
+    CallStateChangedPayload, DeclineCallRequest, DirectoryPeopleResponse, ParticipantId,
+    ParticipantStatus, RoomId, RoomInvitation, RoomInvitationId, RoomSnapshotPayload,
 };
 
 use super::invitations::{find as find_active_invitation, notify, notify_call_state};
@@ -112,38 +112,46 @@ async fn answer_call(
     Json(req): Json<AnswerCallRequest>,
 ) -> Result<Json<RoomSnapshotPayload>, ServerError> {
     let user = authenticate_headers(&state, &headers).await?;
-    let invite = {
-        let _membership = state.rooms.membership.lock().await;
-        let invite = find_active_invitation(&state, user.user_id, id).await?;
-        if invite.recipient_id != user.user_id {
-            return Err(ServerError::Forbidden(
-                "only the recipient can answer".to_owned(),
+    let _membership = state.rooms.membership.lock().await;
+    let invite = find_active_invitation(&state, user.user_id, id).await?;
+    if invite.recipient_id != user.user_id {
+        return Err(ServerError::Forbidden(
+            "only the recipient can answer".into(),
+        ));
+    }
+    let handle = require_room(&state, invite.room_id).await?;
+    let meta = handle.access_meta().await?;
+    super::invitations::member(&meta.participants, invite.sender_id)?;
+    let agent = req
+        .attach_agent
+        .map(|a| build_new_agent(invite.room_id, user.user_id, a))
+        .transpose()?;
+    if req.auto_opening_reply
+        && (invite.source_seq != Some(1)
+            || !agent.as_ref().is_some_and(|a| {
+                a.status == ParticipantStatus::Live
+                    && a.capability_mode == Some(AdapterCapabilityMode::Active)
+            }))
+    {
+        return Err(ServerError::InvalidPayload(
+            "请先选择能回答开场问题的在线 Agent".into(),
+        ));
+    }
+    let context = match (&agent, req.initial_context) {
+        (Some(a), Some(ctx)) => Some(build_context_packet(invite.room_id, a, ctx)?),
+        (None, Some(_)) => {
+            return Err(ServerError::InvalidPayload(
+                "共享摘要需要先选择 Agent".into(),
             ));
         }
-        let _ = admit(&state, user.clone(), invite.room_id, None).await?;
-        let _ = state
-            .rooms
-            .repository()
-            .update_invitation_state(id, CallState::Joined, None)
-            .await?;
-        invite
+        _ => None,
     };
-
-    let handle = require_room(&state, invite.room_id).await?;
-    let mut attached_agent: Option<ParticipantSummary> = None;
-    if let Some(agent_req) = req.attach_agent {
-        let agent = build_new_agent(invite.room_id, user.user_id, agent_req)?;
-        let saved = handle.upsert_participant(agent).await?;
-        if let Some(ctx_req) = req.initial_context {
-            let packet = build_context_packet(invite.room_id, &saved, ctx_req)?;
-            let _ = handle.publish_context(packet).await?;
-        }
-        attached_agent = Some(saved);
-    }
-
-    let note = attached_agent
-        .as_ref()
-        .map(|a| format!("{} 已带 {} 接入", user.display_name, a.display_name));
+    let _ = admit(&state, user, invite.room_id, None).await?;
+    state
+        .rooms
+        .repository()
+        .update_invitation_state(id, CallState::Joined, None)
+        .await?;
     notify(&state, [invite.sender_id, invite.recipient_id]);
     notify_call_state(
         &state,
@@ -152,15 +160,32 @@ async fn answer_call(
             call_id: id,
             room_id: invite.room_id,
             state: CallState::Joined,
-            note,
+            note: None,
         },
     );
 
+    if let Some(a) = &agent {
+        handle.upsert_participant(a.clone()).await.map_err(|e| {
+            ServerError::Conflict(format!(
+                "已加入群聊，但 Agent 未接入，请在群中重新选择（{e}）"
+            ))
+        })?;
+        if let Some(packet) = context {
+            handle
+                .publish_context(packet)
+                .await
+                .map_err(|e| ServerError::Conflict(format!("已加入群聊，但摘要未能发布（{e}）")))?;
+        }
+    }
+
     if req.auto_opening_reply
-        && let Some(agent) = attached_agent
-        && agent.status == ParticipantStatus::Live
+        && let Some(agent) = agent
     {
-        let _ = handle.trigger_opening_reply(agent.id).await;
+        handle.trigger_opening_reply(agent.id).await.map_err(|e| {
+            ServerError::Conflict(format!(
+                "已加入群聊，但首答未启动，请在群内点名 Agent（{e}）"
+            ))
+        })?;
     }
 
     let snapshot = handle.snapshot(None).await?;
@@ -183,9 +208,7 @@ async fn trigger_opening_reply(
         .find(|p| p.id == req.participant_id)
         .ok_or_else(|| ServerError::NotFound("participant not found".to_owned()))?;
     validate_agent_owner(target, user.user_id)?;
-    if target.status == ParticipantStatus::Live {
-        let _ = handle.trigger_opening_reply(target.id).await;
-    }
+    handle.trigger_opening_reply(target.id).await?;
     Ok(Json(()))
 }
 

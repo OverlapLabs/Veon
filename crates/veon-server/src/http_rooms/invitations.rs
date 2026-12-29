@@ -30,7 +30,10 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/api/v1/invitations/{id}", delete(dismiss))
 }
 
-fn member(people: &[ParticipantSummary], user: UserId) -> Result<&ParticipantSummary, ServerError> {
+pub(super) fn member(
+    people: &[ParticipantSummary],
+    user: UserId,
+) -> Result<&ParticipantSummary, ServerError> {
     people
         .iter()
         .find(|p| {

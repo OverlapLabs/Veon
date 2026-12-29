@@ -236,3 +236,50 @@ async fn redeeming_a_code_completes_the_personal_offer_without_sending_a_reply()
     assert_eq!(server.get("/api/v1/invitations", LIN).await?.1, json!([]));
     Ok(())
 }
+
+#[tokio::test]
+async fn joining_validates_the_inviter_and_opening_request_before_admission() -> Result<()> {
+    let (server, created, _) = offered().await?;
+    let room = created.call.room_id;
+    let answer = format!("/api/v1/invitations/{}/answer", created.call.id);
+    let passive =
+        json!({"display_name":"Reader","adapter_kind":"codex","capability_mode":"passive"});
+    let automatic = json!({"attach_agent":passive,"auto_opening_reply":true});
+    assert_eq!(
+        server.post(&answer, ZHOU, &automatic).await?.0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut inviter = created.room.participants[0].clone();
+    inviter.status = veon_protocol::ParticipantStatus::Detached;
+    let handle = server
+        .state
+        .rooms
+        .get_room(room)
+        .await?
+        .ok_or_else(|| anyhow!("missing room"))?;
+    handle.upsert_participant(inviter).await?;
+    assert_eq!(
+        server.post(&answer, ZHOU, &json!({})).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(handle.snapshot(None).await?.participants.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_opening_trigger_rejects_a_passive_agent() -> Result<()> {
+    let (server, created, _) = offered().await?;
+    let room = created.call.room_id;
+    let agent = json!({"display_name":"Reader","adapter_kind":"codex","capability_mode":"passive"});
+    let (status, p) = server
+        .post(&format!("/api/v1/rooms/{room}/participants"), LIN, &agent)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let path = format!("/api/v1/rooms/{room}/opening-reply");
+    let (status, result) = server
+        .post(&path, LIN, &json!({"participant_id":p["id"]}))
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(result["code"], "agent_offline");
+    Ok(())
+}
