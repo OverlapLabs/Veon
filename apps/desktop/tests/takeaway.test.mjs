@@ -7,6 +7,9 @@ const mine = {
   adapter_kind: 'codex', capability_mode: 'active', local_session_ref: 'original', status: 'live',
 };
 test('only owned live original sessions on this device are selectable for direct delivery', () => {
+  const grok = { ...mine, adapter_kind: 'grok_build', local_session_ref: '01923f95-0ffc-7763-93c6-c63e19a449f8' };
+  const window = { ...grok, local_session_ref: 'window-' + grok.local_session_ref };
+  assert.deepEqual(localTargets([grok, window], 'here', 'me', 'mac'), [grok]);
   const other = [
     { owner_user_id: 'friend' }, { device_id: 'desktop' }, { kind: 'human' }, { room_id: 'there' },
     { capability_mode: 'passive' }, { status: 'dormant' }, { status: 'detached' }, { status: 'offline' },

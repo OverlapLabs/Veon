@@ -10,7 +10,7 @@ use crate::discovery::DiscoveryConfig;
 use crate::error::BridgeError;
 use crate::extractor::ContextPacketDraft;
 use crate::l0_summary::{L0ExtractionMode, refresh_draft_layer1_git};
-use crate::runners::{AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter};
+use crate::runners::{AntigravityAdapter, ClaudeCodeAdapter, CodexAdapter, GrokBuildAdapter};
 use crate::session::DiscoveredSession;
 use crate::state::LocalStateStore;
 
@@ -37,7 +37,8 @@ impl AdapterRegistry {
         let mut registry = Self::new();
         registry.register(Arc::new(AntigravityAdapter::with_home(home_dir.clone())));
         registry.register(Arc::new(CodexAdapter::with_home(home_dir.clone())));
-        registry.register(Arc::new(ClaudeCodeAdapter::with_home(home_dir)));
+        registry.register(Arc::new(ClaudeCodeAdapter::with_home(home_dir.clone())));
+        registry.register(Arc::new(GrokBuildAdapter::with_home(home_dir)));
         registry
     }
 
@@ -138,6 +139,7 @@ impl AdapterRegistry {
             AdapterKind::Antigravity,
             AdapterKind::Codex,
             AdapterKind::ClaudeCode,
+            AdapterKind::GrokBuild,
             AdapterKind::Cursor,
             AdapterKind::OpenCode,
             AdapterKind::Custom,

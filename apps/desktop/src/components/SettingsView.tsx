@@ -275,7 +275,7 @@ export function SettingsView({
                               <strong>{label}</strong>
                               <span>
                                 {group
-                                  ? `${group.workspaces.length} 个本地工作区 · ${group.totalCount} 个会话`
+                                  ? `${group.workspaces.filter(ws => ws.path).length} 个本地工作区 · ${group.totalCount} 个会话`
                                   : '暂未扫描到会话'}
                               </span>
                             </div>
@@ -286,7 +286,7 @@ export function SettingsView({
                             {cli ? (cli.available ? '可接入' : `缺少 ${cli.cli_name}`) : '可接入'}
                           </span>
                         </div>
-                        {cli && (kind === 'antigravity' || !cli.available) && (
+                        {cli && (kind === 'antigravity' || kind === 'grok_build' || !cli.available) && (
                           <AdapterCliConfigBox
                             status={cli}
                             onSavePath={onConfigureCliPath}

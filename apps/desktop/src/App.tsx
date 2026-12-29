@@ -980,7 +980,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
             suspended={suspended}
             seed={callModal.seed}
             staged={callModal.staged}
-            localSessions={store.localSessions}
+            localSessions={store.localSessions.filter(session =>
+              !store.cliStatuses.some(cli => cli.adapter_kind === session.adapter_kind && !cli.available))}
             defaultAttachMode={store.defaultAttachMode}
             onSent={(created) => {
               closeCall();

@@ -324,7 +324,8 @@ export function CallDispatchCard({
                 )}
               </div>
               {selectedSession && <small className="call-muted">
-                群内显示 {owner}的 {adapterLabel(selectedSession.adapter_kind)} · 可被点名查证 · {summary === null ? '不发旧摘要' : '只发下方摘要和开场'}
+                群内显示 {owner}的 {adapterLabel(selectedSession.adapter_kind)} · {selectedSession.adapter_kind === 'grok_build' && selectedSession.surface === 'gui'
+                  ? '新开只读讨论，不读取窗口聊天记录' : '可被点名查证'} · {summary === null ? '不发旧摘要' : '只发下方摘要和开场'}
               </small>}
               {summary !== null && <div className="call-field">
                 <div className="call-field-row">

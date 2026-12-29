@@ -34,7 +34,7 @@ type Action = 'reply' | 'join' | 'later' | 'decline';
 function savedCheck(key: string): PrivateDraft | null {
   try {
     const draft = JSON.parse(loadInvitationDraft(key + '.check') || 'null');
-    if (['claude_code', 'codex'].includes(draft?.adapter) && typeof draft.text === 'string') return draft;
+    if (['claude_code', 'codex', 'grok_build'].includes(draft?.adapter) && typeof draft.text === 'string') return draft;
   } catch { /* Ignore malformed drafts. */ }
   return null;
 }

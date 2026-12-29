@@ -81,6 +81,8 @@ export function InviteSelectedCard({
   onExtract,
   onCancelSummary,
 }: InviteSelectedCardProps) {
+  const grok = item.session.adapter_kind === 'grok_build';
+  const grokWindow = grok && item.session.surface === 'gui';
   const badge = l0SummarySourceBadge(item.summarySource);
   const willSummarizeInBackground =
     item.backgroundSummary && item.summarySource === 'rule_based';
@@ -146,6 +148,18 @@ export function InviteSelectedCard({
           <Trash2 size={14} />
         </button>
       </div>
+
+      {grokWindow && (
+        <div className="l0-share-meta">新开只读讨论，不读取窗口聊天记录。</div>
+      )}
+      {grok && !item.session.workspace_path && (
+        <label className="field">
+          本地工作区路径
+          <input className="input mono" value={item.workspaceRoot} required
+            aria-label="Grok Build 本地工作区路径" placeholder="填写本机目录的绝对路径"
+            onChange={(event) => onUpdate(item.key, { workspaceRoot: event.target.value })} />
+        </label>
+      )}
 
       {item.extractStatus === 'loading' ? (
         <div className="l0-loading-row">
@@ -239,7 +253,9 @@ export function InviteSelectedCard({
           ) : (
             <div className="l0-inline-editor">
               <div className="l0-layer-meta">
-                {item.session.adapter_kind === 'antigravity' &&
+                {grokWindow ? (
+                  <span className="role-tag">独立只读讨论</span>
+                ) : item.session.adapter_kind === 'antigravity' &&
                 item.session.surface === 'gui' ? (
                   <span
                     className="role-tag"
@@ -421,7 +437,7 @@ export function InviteSelectedCard({
                 </div>
               )}
 
-              {item.summarySource === 'rule_based' && (
+              {!grokWindow && item.summarySource === 'rule_based' && (
                 <label className="l0-auth-checkbox">
                   <input type="checkbox" checked={item.backgroundSummary}
                     onChange={(e) => onUpdate(item.key, { backgroundSummary: e.target.checked, autoAddFiles: false })} />
@@ -455,7 +471,7 @@ export function InviteSelectedCard({
               {willSummarizeInBackground ? '将自动更新' : badge.label}
             </span>
             <div className="selected-card-footer-actions">
-              {item.summarySource === 'rule_based' && (
+              {!grokWindow && item.summarySource === 'rule_based' && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm selected-l0-toggle"

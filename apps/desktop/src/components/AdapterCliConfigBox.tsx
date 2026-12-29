@@ -84,7 +84,9 @@ export function AdapterCliConfigBox({
             </span>
           ) : (
             <span className="cli-missing-hint">
-              接入 {adapterLabel(status.adapter_kind)} 需提供本地 {status.cli_name} 路径或先安装
+              {status.adapter_kind === 'grok_build'
+                ? '用于群内只读回复'
+                : <>接入 {adapterLabel(status.adapter_kind)} 需提供本地 {status.cli_name} 路径或先安装</>}
             </span>
           )}
         </div>
@@ -129,6 +131,9 @@ export function AdapterCliConfigBox({
             )}
           </div>
 
+          {status.adapter_kind === 'grok_build' && (
+            <div className="settings-meta">使用终端版 grok，安装后运行 grok login。仅在窗口里使用 MCP 无需安装。</div>
+          )}
           {status.install_hint && (
             <div className="cli-install-row">
               <code className="cli-install-cmd">{status.install_hint}</code>

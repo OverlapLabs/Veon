@@ -29,7 +29,8 @@ interface Props {
 }
 
 function supported(s: DiscoveredSession) {
-  return s.capability_mode === 'active' && (s.adapter_kind === 'codex' || s.adapter_kind === 'claude_code')
+  return s.capability_mode === 'active' && (s.adapter_kind === 'codex' || s.adapter_kind === 'claude_code' ||
+    (s.adapter_kind === 'grok_build' && s.surface === 'cli'))
     && !!s.workspace_path && s.supported_attach_modes.includes('fork_new_session') && !isInternalVeonSession(s);
 }
 
@@ -123,7 +124,7 @@ export function PrivateReplyEditor(props: Props) {
         </div>
       ) : loading ? <p role="status">正在读取本机会话…</p> : !sessions.length ? (
         <div className="private-reply-choice">
-          <span>暂无可核对的 Codex 或 Claude Code 本机会话</span>
+          <span>暂无可核对的 Codex、Claude Code 或 Grok Build 终端会话</span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAttempt(v => v + 1)}>重新查找</button>
         </div>
       ) : running ? (

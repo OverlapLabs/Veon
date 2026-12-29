@@ -265,6 +265,11 @@ pub async fn mount_local_session(
     }
 
     let workspace_path = PathBuf::from(&args.workspace_root);
+    if args.adapter_kind == AdapterKind::GrokBuild
+        && (!workspace_path.is_absolute() || !workspace_path.is_dir())
+    {
+        return Err("请为 Grok Build 指定本机已有目录的绝对路径".into());
+    }
     let upsert_req = UpsertParticipantRequest {
         participant_id: None,
         display_name: Some(args.display_name.clone()),

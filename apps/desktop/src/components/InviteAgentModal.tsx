@@ -542,6 +542,7 @@ export function InviteAgentModal({
                   <option value="antigravity">Antigravity</option>
                   <option value="codex">Codex</option>
                   <option value="claude_code">Claude Code</option>
+                  <option value="grok_build">Grok Build</option>
                   <option value="cursor">Cursor</option>
                 </select>
               </div>
@@ -751,9 +752,11 @@ export function InviteAgentModal({
                               )}
                               <Folder size={14} style={{ flex: 'none', color: 'var(--accent-primary)' }} />
                               <span className="tree-workspace-name">{workspace.name}</span>
-                              <span className="tree-workspace-path" title={workspace.path ?? undefined}>
-                                {shortenWorkspacePath(workspace.path)}
-                              </span>
+                              {workspace.path && (
+                                <span className="tree-workspace-path" title={workspace.path}>
+                                  {shortenWorkspacePath(workspace.path)}
+                                </span>
+                              )}
                               <span className="tree-count">{workspace.sessions.length}</span>
                             </button>
 
@@ -907,7 +910,8 @@ export function InviteAgentModal({
               disabled={
                 submitting ||
                 missingRequiredClis.length > 0 ||
-                (!manualMode && !canSubmitInviteItems(selected))
+                (!manualMode && (!canSubmitInviteItems(selected) ||
+                  selected.some((item) => item.session.adapter_kind === 'grok_build' && !item.workspaceRoot.trim())))
               }
             >
               {submitting ? '接入中…' : manualMode || !selected.length ? '确认接入' : `确认接入 (${selected.length})`}

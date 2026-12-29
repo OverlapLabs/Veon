@@ -45,7 +45,7 @@ During handshake, each connection declares its capabilities:
                                                     |
                                          [ veon-daemon (Rust CLI) ]
                                                     |
-                                         [ Local Claude / Codex ]
+                                         [ Local Claude / Codex / Grok ]
 ```
 
 ### 2.2 Cargo Workspace Structure (Strict Acyclic Dependencies)
@@ -103,10 +103,10 @@ Dependency rules:
 **Group invitations.** A [dispatch](../crates/veon-server/src/http_rooms/calls/create.rs) stores one opening and up to eight independent invitations with the room. A creator-scoped ID and a digest of the reviewed request prevent retries from changing the question or recipients. [First replies](../crates/veon-server/src/http_rooms/calls/reviewed.rs) use the invitation ID as the message ID. Admission and publication can succeed separately. The desktop checks the author, content, original message and receipt before confirming delivery. Access to the room timeline requires current membership.
 
 ### 4.2 Local Engine (`veon-bridge` / `veon-daemon`)
-1. **Session Discovery**: Discovers local active sessions (M1: Claude Code & Codex CLI; M2: Cursor & Antigravity).
+1. **Session Discovery**: Discovers local sessions for Claude Code, Codex, Antigravity and Grok Build.
 2. **L0 Extractor & Secret Scrubber**: Extracts concise ~500–800 token L0 drafts and scans all outbound L0/A2A payloads for API keys, private keys, tokens, and `.env` secrets. A2A findings automatically escalate to human approval before publishing.
 3. **Dual-Mode `AgentAdapter` Trait**:
-   - `Active`: Push-driven headless resume over stdio NDJSON / JSON-RPC (Claude Code, Codex CLI).
+   - `Active`: Push-driven headless resume over stdio NDJSON / JSON-RPC (Claude Code, Codex CLI, Grok Build CLI).
    - `Passive`: Pull/MCP or read-only Shadow Runner when an adapter advertises that capability. Antigravity GUI uses a read-only CLI shadow for group turns.
 4. **Read-Only L2 Sandbox & Process-Group Guard**: Enforces read-only tool flags, workspace root containment, denied secret paths, status translation (`turn.status` + `referenced_files`), and OS process-group termination on abort/timeout.
 5. **Decision Write-back**. The Bridge can rebuild local projections from authorized server records. Under `.veon/rooms/<room_id>/`, `current.md` indexes effective contracts in `decisions/<decision_id>/v<version>.md`. Each participant has a separate `handoffs/<participant_id>/<decision_id>-v<version>.md`. Removing a projection leaves the server record intact.
@@ -114,11 +114,13 @@ Dependency rules:
 
 **Local MCP.** The [stdio server](../crates/veon-daemon/src/commands/mcp.rs) talks to the signed-in desktop over authenticated loopback HTTP. [Review requests](../apps/desktop/src-tauri/src/local_ipc_bridge/confirm.rs) bind to the connection, account and destination. Aliases and originating session links are scoped to the server and user. The desktop keeps invitation drafts locally until expiry or completion. A [private check](../crates/veon-bridge/src/private_check.rs) returns an editable draft. Publishing it creates a one-time attribution without a live session binding. Paired checks require two separately mounted active Agents.
 
+The [Grok Build adapter](../crates/veon-bridge/src/runners/grok/mod.rs) reads local index metadata from `~/.grok/sessions` and `~/.grok/agent-host-daemon`. It namespaces window IDs and starts fresh CLI sessions for them. CLI forks must return a new UUID. Resumes must match the requested UUID. The bridge passes the prompt on stdin, discards reasoning and tool output, then verifies success before scrubbing the answer. A model turn requires the standalone `grok` executable and its own login. The Agents Window can use MCP independently.
+
 ### 4.3 Decision lifecycle and handoff boundary
 
 **Current behavior.** A draft can reference human or Agent messages and remains editable until an authorized human confirms it. The server retains the proposal, source message IDs, bounded discussion summary, Agent conclusions and file references. A revision supersedes the effective contract only after confirmation. Consensus, participant acknowledgments and verification have separate [protocol fields](../crates/veon-protocol/src/domain/decision.rs).
 
-**Private follow-up.** A user can leave a conversation, save a summary, or take selected messages, a note or a decision to their own session. The [desktop command](../apps/desktop/src-tauri/src/commands_handoff.rs) rechecks the room and any referenced decision. The [Bridge](../crates/veon-bridge/src/transport/local_handoff.rs) checks the local binding and records a per-request receipt. It attempts a single read-only turn on the original Codex or Claude Code thread. This path creates no team acknowledgment, workspace projection or work item. When delivery is uncertain, check the original conversation before retrying. The browser offers manual copying.
+**Private follow-up.** A user can leave a conversation, save a summary, or take selected messages, a note or a decision to their own session. The [desktop command](../apps/desktop/src-tauri/src/commands_handoff.rs) rechecks the room and any referenced decision. The [Bridge](../crates/veon-bridge/src/transport/local_handoff.rs) checks the local binding and records a per-request receipt. It attempts a single read-only turn on the original Codex, Claude Code or Grok Build CLI thread. This path creates no team acknowledgment, workspace projection or work item. When delivery is uncertain, check the original conversation before retrying. The browser offers manual copying.
 
 **Decision synthesis.** The first Agent to join is the default. A room owner or DRI can change the choice. When the selected Agent is a locally bound, available Codex, the [synthesizer](../crates/veon-bridge/src/synthesizer/runner.rs) uses an isolated read-only process with [scoped inputs](../crates/veon-bridge/src/synthesizer/sources.rs). Otherwise, or if the attempt fails, local rules generate the draft. The recorded provenance identifies the method used.
 

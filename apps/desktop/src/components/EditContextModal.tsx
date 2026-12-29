@@ -109,7 +109,8 @@ export function EditContextModal({
   const [error, setError] = useState<string | null>(null);
 
   const sessionRef = existingContext?.local_session_ref || agent.local_session_ref || null;
-  const canResummarize = Boolean(isTauriRuntime() && agent.adapter_kind && sessionRef);
+  const canResummarize = Boolean(isTauriRuntime() && agent.adapter_kind && sessionRef &&
+    !(agent.adapter_kind === 'grok_build' && sessionRef.startsWith('window-')));
 
   const contextDiff = useMemo(
     () =>

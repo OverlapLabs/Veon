@@ -263,7 +263,7 @@ export function TakeawayDialog({ seed, userId, deviceId, participants, decisions
             </div>
           ) : (
             <p className="discussion-hint">
-              {desktop ? '暂无可直发的原会话。可先复制，或在本群接入自己的 Codex 或 Claude Code。'
+              {desktop ? '暂无可直发的原会话。可先复制，或在本群接入自己的 Codex、Claude Code 或 Grok Build 终端会话。'
                 : '浏览器可复制到自己的会话。使用桌面端可直接发送。'}
             </p>
           )}

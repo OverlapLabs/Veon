@@ -63,6 +63,16 @@ tool_timeout_sec = 180
 
 桌面端通过本机回环地址与守护进程通信。默认连接文件在 `~/.veon/desktop-ipc.json`，包含短期凭据。不要把文件内容贴给 Agent、提交到仓库或分享给队友。自定义时应让两个进程使用相同的 `VEON_DESKTOP_IPC_FILE`。远程 SSH、容器或另一台机器上的宿主无法直接借用本机登录。只给可信的宿主启用 Veon，读取工具可以按当前账号权限返回群聊内容。
 
+### 让 Grok Build 在群里答题
+
+从窗口发起群聊和查询结果只需 MCP。要让 Grok 被群成员点名后自动回复，请安装[官方终端版](https://docs.grok.com/build/overview)，运行 `grok login`，在「设置 → 本地 Agent」刷新。也可以填写 `grok` 可执行文件的绝对路径或设置 `VEON_GROK_BIN`。Veon 不会自动安装软件。请使用独立的 `grok`，桌面启动器 `grok-build` 无法代替它。
+
+在「接入 Agent」中按 Grok Build、工作区、会话选择。也可点「手动添加」从指定目录开始。
+
+- **Agents Window** 使用所选工作区另开只读讨论。目录缺失或有多个时，需本人指定。Veon 不读取窗口聊天记录，不向原窗口写入回复。可在原窗口通过 MCP 取回群聊结果。
+- **终端会话** 默认[从所选会话分叉](https://docs.grok.com/build/features/sessions)。后续群聊沿用副本。「核对与编辑」里选「原地继续」会使群聊请求出现在原终端会话中。单次核对与智能总结单独分叉，Grok 可能在本机保留副本。「带回我的 Agent」仅向核对过工作区和标识的原终端会话投递。
+- 群内回复使用只读沙箱，限制为读取、搜索和列目录，禁止调用 MCP、终端命令和写入工具。只发送通过检查的最终答复。工具使用记录、思考过程与错误原文不进入群。正式交接在工作区生成文件，可由本人通过 MCP 取回。
+
 ## 3. 从发起到查原文
 
 以下是 MCP 的 `arguments` 示例。把 `<room_id>` 和 `<call_id>` 换成真实回执中的 UUID，把 `source_seq` 换成目标群内的消息序号。字段以[工具定义](../crates/veon-daemon/src/commands/mcp/schema.rs)为准。
@@ -102,7 +112,7 @@ tool_timeout_sec = 180
 | `redirected` | 已改为另开小群，原群邀请未发出。新群仍需单独确认 |
 | `unconfirmed` 或宿主先超时 | 已开始发送时桌面最多再等 25 秒。先核对群记录和邀请列表，避免重复发送。宿主工具时限建议至少 180 秒 |
 | 找不到账号 | 检查服务器地址、登录和 `@账号`。同服目录关闭时用群内最近合作或邀请码。旧版按服务器保存的别名需在各自账号重设 |
-| 本机核对不可用 | 检查 Codex 或 Claude Code 可执行文件、所选会话、工作区和只读能力。未找到精确会话、隔离失败或超时可直接改为手写 |
+| 本机核对不可用 | 检查 Codex、Claude Code 或 Grok Build 终端版可执行文件、所选会话、工作区和只读能力。未找到精确会话、隔离失败或超时可直接改为手写 |
 
 ## 5. 隐私与升级
 
@@ -110,4 +120,4 @@ Veon 只将经选择的开场、附件、摘要和公开消息交给群。个人
 
 同一台机器的「直发原话」默认关闭。单独授权联系人后，仅侧栏的本人手写纯文字可以直接发往一个新群。普通 MCP 宿主无法证明文本由本人输入，所有拟发消息仍要在 Veon 确认。不要把主动接入常驻 Agent 的权限等同于一次性查证。
 
-使用 PostgreSQL 时先备份，再启动新版服务端。配置 `DATABASE_URL` 后服务端会自动执行仓库 [migrations](../migrations) 至 [0027](../migrations/0027_invitation_anchors.sql)。随后升级桌面端和守护进程。目录策略 `VEON_ALLOW_DIRECTORY_LOOKUP` 默认开启，关闭时禁用同服搜索和按问题直接建群。详见[接口和恢复规则](decision-driven-workflow.zh-CN.md#23-建群与邀请)。
+使用 PostgreSQL 时先备份，再启动新版服务端。配置 `DATABASE_URL` 后服务端会自动执行仓库 [migrations](../migrations) 至 [0028](../migrations/0028_grok_build.sql)。随后升级桌面端和守护进程。目录策略 `VEON_ALLOW_DIRECTORY_LOOKUP` 默认开启，关闭时禁用同服搜索和按问题直接建群。详见[接口和恢复规则](decision-driven-workflow.zh-CN.md#23-建群与邀请)。
