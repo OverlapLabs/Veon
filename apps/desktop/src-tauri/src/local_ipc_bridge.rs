@@ -15,6 +15,7 @@ use veon_bridge::{
 };
 use veon_protocol::{
     CallOutcomeResponse, DirectoryPeopleResponse, ErrorPayload, RoomInvitation, RoomInvitationId,
+    RoomOutcomeResponse, UserId, ipc::IpcRoomTarget,
 };
 
 use crate::state::{ActiveWorkspace, PendingStagedCalls};
@@ -36,24 +37,63 @@ pub struct DesktopIpcBridge {
     pub pending_staged_calls: PendingStagedCalls,
 }
 
+struct ConnectedAccount {
+    base: String,
+    token: String,
+    key: String,
+    user_id: UserId,
+}
+
 impl DesktopIpcBridge {
-    async fn credentials(&self) -> Result<(String, String), BridgeError> {
+    fn record_origin(
+        &self,
+        account: &ConnectedAccount,
+        session: Option<&str>,
+        mut receipt: IpcStageCallResponse,
+    ) -> IpcStageCallResponse {
+        if let (Some(id), Some(room_id)) = (session, receipt.room_id)
+            && matches!(receipt.status.as_str(), "sent" | "joined")
+            && self
+                .local_state
+                .remember_discussion(&account.key, id, room_id)
+                .is_err()
+        {
+            receipt
+                .message
+                .push_str("。未能保存本机关联，请保留 room_id");
+        }
+        receipt
+    }
+
+    async fn connected(&self) -> Result<ConnectedAccount, BridgeError> {
         let guard = self.session.read().await;
-        let active = guard.as_ref().ok_or_else(|| {
-            BridgeError::Internal("Veon 桌面端尚未登录服务端，请先登录。".to_owned())
-        })?;
-        Ok((active.server_http_url.clone(), active.token.clone()))
+        let active = guard
+            .as_ref()
+            .ok_or_else(|| BridgeError::Internal("请先登录 Veon".into()))?;
+        let veon_bridge::BridgeConnectionStatus::Connected { ack, .. } =
+            active.client.connection_status()
+        else {
+            return Err(BridgeError::Internal("请先连接 Veon".into()));
+        };
+        Ok(ConnectedAccount {
+            base: active.server_http_url.clone(),
+            token: active.token.clone(),
+            key: active.account_key().map_err(BridgeError::Internal)?,
+            user_id: ack.user_id,
+        })
     }
 
     async fn get_server_json<T: serde::de::DeserializeOwned>(
         &self,
+        account: &ConnectedAccount,
         path: &str,
     ) -> Result<T, BridgeError> {
-        let (base, token) = self.credentials().await?;
+        let base = &account.base;
+        let token = &account.token;
         let resp = self
             .http
             .get(format!("{base}{path}"))
-            .bearer_auth(&token)
+            .bearer_auth(token)
             .send()
             .await
             .map_err(|e| BridgeError::Internal(format!("request failed: {e}")))?;
@@ -67,6 +107,9 @@ impl DesktopIpcBridge {
                 .map_or_else(|_| format!("HTTP {status}"), |err| err.message);
             return Err(BridgeError::Internal(msg));
         }
+        if self.connected().await?.key != account.key {
+            return Err(BridgeError::Internal("Veon 账号已切换，请重新核对".into()));
+        }
         serde_json::from_slice(&bytes)
             .map_err(|e| BridgeError::Internal(format!("decode server json failed: {e}")))
     }
@@ -78,17 +121,10 @@ impl LocalIpcHandler for DesktopIpcBridge {
         &self,
         req: IpcFindPeopleRequest,
     ) -> Result<IpcFindPeopleResponse, BridgeError> {
-        let account = self
-            .session
-            .read()
-            .await
-            .as_ref()
-            .ok_or_else(|| BridgeError::Internal("请先登录 Veon".into()))?
-            .account_key()
-            .map_err(BridgeError::Internal)?;
-        let alias_map = self.local_state.list_contact_aliases(&account)?;
+        let account = self.connected().await?;
+        let alias_map = self.local_state.list_contact_aliases(&account.key)?;
         let path = veon_bridge::local_ipc::directory_path(&req.query, &alias_map)?;
-        let directory: DirectoryPeopleResponse = self.get_server_json(&path).await?;
+        let directory: DirectoryPeopleResponse = self.get_server_json(&account, &path).await?;
         let people: Vec<IpcPerson> = directory
             .people
             .into_iter()
@@ -110,7 +146,8 @@ impl LocalIpcHandler for DesktopIpcBridge {
         &self,
         mut req: IpcStageCallRequest,
     ) -> Result<IpcStageCallResponse, BridgeError> {
-        let _ = self.credentials().await?;
+        let account = self.connected().await?;
+        let origin = req.session_id.clone();
         let matched_session = find_matching_sender_session(&req).await;
         for field in [&mut req.title, &mut req.question]
             .into_iter()
@@ -140,7 +177,7 @@ impl LocalIpcHandler for DesktopIpcBridge {
         }
 
         if let Ok(Ok(res)) = timeout(STAGE_CONFIRM_TIMEOUT, rx).await {
-            Ok(res)
+            Ok(self.record_origin(&account, origin.as_deref(), res))
         } else {
             self.pending_staged_calls.lock().await.remove(&stage_id);
             Ok(IpcStageCallResponse {
@@ -158,27 +195,32 @@ impl LocalIpcHandler for DesktopIpcBridge {
         &self,
         req: IpcCallOutcomeRequest,
     ) -> Result<CallOutcomeResponse, BridgeError> {
-        let path = match req.call_id {
-            Some(id) => format!("/api/v1/calls/{id}/outcome"),
-            None => "/api/v1/calls/latest/outcome".to_owned(),
-        };
-        self.get_server_json(&path).await
+        let account = self.connected().await?;
+        let id = req
+            .call_id
+            .ok_or_else(|| BridgeError::Internal("请提供明确的 call_id".into()))?;
+        self.get_server_json(&account, &format!("/api/v1/calls/{id}/outcome"))
+            .await
+    }
+
+    async fn room_outcome(
+        &self,
+        target: IpcRoomTarget,
+    ) -> Result<RoomOutcomeResponse, BridgeError> {
+        let account = self.connected().await?;
+        let id = self.local_state.resolve_discussion(&account.key, &target)?;
+        self.get_server_json(&account, &format!("/api/v1/rooms/{id}/outcome"))
+            .await
     }
 
     async fn call_status(&self) -> Result<IpcCallStatusResponse, BridgeError> {
-        let list: Vec<RoomInvitation> = self.get_server_json("/api/v1/invitations").await?;
-        let my_user_id = {
-            let guard = self.session.read().await;
-            guard
-                .as_ref()
-                .and_then(|active| match active.client.connection_status() {
-                    veon_bridge::BridgeConnectionStatus::Connected { ack, .. } => Some(ack.user_id),
-                    _ => None,
-                })
-        };
+        let account = self.connected().await?;
+        let list: Vec<RoomInvitation> = self
+            .get_server_json(&account, "/api/v1/invitations")
+            .await?;
         let (outgoing, incoming) = list
             .into_iter()
-            .partition(|inv| my_user_id.is_some_and(|me| inv.sender_id == me));
+            .partition(|inv| inv.sender_id == account.user_id);
         Ok(IpcCallStatusResponse { outgoing, incoming })
     }
 }

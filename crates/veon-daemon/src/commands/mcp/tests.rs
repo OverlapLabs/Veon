@@ -46,10 +46,12 @@ impl LocalIpcHandler for TestDesktop {
 
     async fn call_outcome(
         &self,
-        _req: IpcCallOutcomeRequest,
+        req: IpcCallOutcomeRequest,
     ) -> Result<CallOutcomeResponse, BridgeError> {
         Ok(CallOutcomeResponse {
-            call_id: RoomInvitationId::new(),
+            call_id: req
+                .call_id
+                .ok_or_else(|| BridgeError::Internal("missing id".into()))?,
             room_id: RoomId::new(),
             room_title: "末页返回值".to_owned(),
             state: CallState::Joined,
@@ -58,6 +60,28 @@ impl LocalIpcHandler for TestDesktop {
             latest_decision: None,
             replies: vec![],
             recent_facts: vec!["客户端只在 null 时停止".to_owned()],
+            updated_at: Utc::now(),
+        })
+    }
+
+    async fn room_outcome(
+        &self,
+        target: veon_protocol::ipc::IpcRoomTarget,
+    ) -> Result<veon_protocol::RoomOutcomeResponse, BridgeError> {
+        Ok(veon_protocol::RoomOutcomeResponse {
+            room_id: target
+                .room_id
+                .ok_or_else(|| BridgeError::Internal("missing room".into()))?,
+            room_title: "末页返回值".into(),
+            room_state: veon_protocol::RoomState::Idle,
+            opening: Some("客户端只在 null 时停止".into()),
+            latest_decision: None,
+            audience: veon_protocol::CallAudience {
+                people: vec![],
+                agents: vec![],
+            },
+            replies: vec![],
+            invitations: vec![],
             updated_at: Utc::now(),
         })
     }
@@ -108,6 +132,39 @@ async fn mcp_stdio_handles_initialize_list_and_call_tools() -> Result<()> {
             .as_str()
             .is_some_and(|s| s.contains("客户端只在 null 时停止"))
     );
+    let confirmed: Value = serde_json::from_str(
+        lines[3]["result"]["content"][0]["text"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("no receipt"))?,
+    )?;
+    let result: Value = serde_json::from_str(
+        lines[4]["result"]["content"][0]["text"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("no outcome"))?,
+    )?;
+    assert_eq!(confirmed["room_id"], result["room_id"]);
+    assert_eq!(result["decision_status"], "尚无可见的已确认结论");
+    let mut history = Discussions::default();
+    for invalid in [
+        json!({}),
+        json!({"call_id":"latest"}),
+        json!({"room_id":false}),
+    ] {
+        assert!(
+            call_tool("veon_outcome", &invalid, &client, &mut history)
+                .await
+                .is_err()
+        );
+    }
+    let status = call_tool(
+        "veon_status",
+        &json!({"room_id":result["room_id"]}),
+        &client,
+        &mut history,
+    )
+    .await
+    .map_err(anyhow::Error::msg)?;
+    assert!(!status.contains("客户端只在 null"));
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

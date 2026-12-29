@@ -1,13 +1,13 @@
+use super::discussions::{Discussions, session};
 use serde_json::Value;
-use veon_bridge::{
-    IpcCallOutcomeRequest, IpcFindPeopleRequest, IpcStageCallRequest, LocalIpcClient,
-};
-use veon_protocol::{RoomInvitationId, UserId};
+use veon_bridge::{IpcFindPeopleRequest, IpcStageCallRequest, LocalIpcClient};
+use veon_protocol::UserId;
 
 pub(super) async fn call_tool(
     name: &str,
     args: &Value,
     client: &LocalIpcClient,
+    discussions: &mut Discussions,
 ) -> Result<String, String> {
     match name {
         "veon_find_people" | "veon.find_people" => {
@@ -25,27 +25,11 @@ pub(super) async fn call_tool(
         "veon_call" | "veon.call" => {
             let req = parse_stage_call_args(args)?;
             let res = client.stage_call(&req).await.map_err(|e| e.to_string())?;
+            discussions.remember(&res);
             serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
         }
-        "veon_outcome" | "veon.outcome" => {
-            let call_id = match args.get("call_id").and_then(Value::as_str) {
-                Some(raw) if !raw.trim().is_empty() && raw.trim() != "latest" => Some(
-                    raw.trim()
-                        .parse::<RoomInvitationId>()
-                        .map_err(|e| e.to_string())?,
-                ),
-                _ => None,
-            };
-            let res = client
-                .call_outcome(&IpcCallOutcomeRequest { call_id })
-                .await
-                .map_err(|e| e.to_string())?;
-            serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
-        }
-        "veon_status" | "veon.status" => {
-            let res = client.call_status().await.map_err(|e| e.to_string())?;
-            serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
-        }
+        "veon_outcome" | "veon.outcome" => discussions.outcome(client, args, false).await,
+        "veon_status" | "veon.status" => discussions.outcome(client, args, true).await,
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -85,12 +69,7 @@ fn parse_stage_call_args(args: &Value) -> Result<IpcStageCallRequest, String> {
                 .ok()
                 .map(|p| p.to_string_lossy().to_string())
         });
-    let session_id = args
-        .get("session_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let session_id = session(args)?;
     Ok(IpcStageCallRequest {
         to,
         also,
@@ -104,7 +83,7 @@ fn parse_stage_call_args(args: &Value) -> Result<IpcStageCallRequest, String> {
     })
 }
 
-fn required_str(args: &Value, key: &str) -> Result<String, String> {
+pub(super) fn required_str(args: &Value, key: &str) -> Result<String, String> {
     args.get(key)
         .and_then(Value::as_str)
         .map(str::trim)

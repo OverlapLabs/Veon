@@ -93,3 +93,14 @@ pub struct IpcCallStatusResponse {
     pub outgoing: Vec<RoomInvitation>,
     pub incoming: Vec<RoomInvitation>,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct IpcRoomTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub room_id: Option<RoomId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_id: Option<String>,
+}

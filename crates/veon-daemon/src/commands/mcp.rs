@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use veon_bridge::LocalIpcClient;
 
+mod discussions;
+use discussions::Discussions;
 mod schema;
 mod tools;
 use schema::tool_definitions;
@@ -22,6 +24,7 @@ where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    let mut discussions = Discussions::default();
     let mut line = String::new();
     loop {
         line.clear();
@@ -41,14 +44,18 @@ where
                 continue;
             }
         };
-        if let Some(resp) = handle_request(&req, client).await {
+        if let Some(resp) = handle_request(&req, client, &mut discussions).await {
             write_frame(&mut writer, &resp).await?;
         }
     }
     Ok(())
 }
 
-async fn handle_request(req: &Value, client: &LocalIpcClient) -> Option<Value> {
+async fn handle_request(
+    req: &Value,
+    client: &LocalIpcClient,
+    discussions: &mut Discussions,
+) -> Option<Value> {
     let id = req.get("id").cloned();
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -78,7 +85,7 @@ async fn handle_request(req: &Value, client: &LocalIpcClient) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match call_tool(name, &args, client).await {
+            match call_tool(name, &args, client, discussions).await {
                 Ok(text) => json_rpc_ok(
                     &req_id,
                     &json!({
