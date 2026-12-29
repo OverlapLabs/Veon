@@ -26,7 +26,8 @@ test('teammates can dispatch a Veon Call, preview a request, reply once on admis
   // Lin sees the new room with the OpeningCardMessage and an outgoing call row.
   await lin.locator('.room-header h2').filter({ hasText: '末页分页对齐' }).waitFor();
   await lin.locator('.opening-brief-card').getByText('后端末页返空串，客户端只在 null 停止吗？').waitFor();
-  await lin.locator('.outgoing-call-row').filter({ hasText: '末页分页对齐' }).waitFor();
+  await lin.locator('.room-item').filter({ hasText: '末页分页对齐' }).getByText('等回复 · 1 人').waitFor();
+  await lin.locator('.pending-invitations').getByText('等回复 · 周明').waitFor();
 
   const callCard = zhou.getByRole('button', { name: /林夕.*末页分页对齐/ });
   await callCard.click();
@@ -53,7 +54,7 @@ test('teammates can dispatch a Veon Call, preview a request, reply once on admis
   await zhou.locator('.room-header h2').filter({ hasText: '末页分页对齐' }).waitFor();
   await zhou.locator('.opening-brief-card').getByText('后端末页返空串，客户端只在 null 停止吗？').waitFor();
   await callCard.waitFor({ state: 'detached' });
-  await lin.locator('.outgoing-call-row').waitFor({ state: 'detached' });
+  await lin.locator('.pending-invitations').waitFor({ state: 'detached' });
 
   // Standalone room right drawer omits heavy project governance panel, and dark theme renders cleanly.
   await button(zhou, '查看群信息').click();
@@ -247,6 +248,12 @@ test('a lost group dispatch reuses a single opening, and either teammate can ans
   assert.deepEqual(keys, [keys[0], keys[0]]);
   const rooms = (await api('lin', '/rooms')).rooms.filter(r => r.title === '同题一次讨论');
   assert.equal(rooms.length, 1);
+  const row = lin.locator('.room-item').filter({ hasText: '同题一次讨论' });
+  await row.getByText('等回复 · 2 人').waitFor();
+  assert.equal(await row.count(), 1);
+  await lin.locator('.pending-invitations summary').click();
+  await button(lin, '撤回对 周明 的邀请').waitFor();
+  await button(lin, '撤回对 陈晨 的邀请').waitFor();
   const inbox = await api('lin', '/invitations');
   assert.equal(inbox.length, 2);
   assert.ok(inbox.every(i => i.room_id === rooms[0].id));

@@ -17,6 +17,7 @@ import {
 } from './components/ExecutionFeedbackDialog';
 import { RoomAccount } from './components/RoomAccount';
 import { InvitationPreview } from './components/InvitationPreview';
+import { PendingInvitations } from './components/PendingInvitations';
 import { IncomingCallDock } from './components/IncomingCallDock';
 import { recentTeammates } from './utils/teammates';
 import { hasModKey, isEditableElement } from './utils/shortcuts';
@@ -481,6 +482,7 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
       {section === 'chats' && (
         <>
           <RoomListPane
+            outgoing={store.invitations.outgoing}
             invitations={<IncomingCallDock
               invitations={store.invitations}
               selectedId={preview?.id}
@@ -490,13 +492,6 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                 setSelectedAgentId(null);
                 setPreview(invite);
               }}
-              onOpenRoom={(roomId) => {
-              setPreview(null);
-                setPendingMention(null);
-                setSelectedAgentId(null);
-                void store.openRoom(roomId);
-              }}
-              onError={(message) => { store.showToast('error', message); reloadRooms(); }}
             />}
             account={<RoomAccount
               displayName={currentUser.display_name}
@@ -607,6 +602,8 @@ function Workspace({ session }: { session: WorkspaceConnection }) {
                   onUnarchive={() => void store.unarchiveRoom(activeSnapshot.room.id)}
                 />
 
+                <PendingInvitations key={activeSnapshot.room.id} roomId={activeSnapshot.room.id}
+                  invitations={store.invitations} />
                 <MessageFeed
                   snapshot={activeSnapshot}
                   historyTarget={historyTarget}

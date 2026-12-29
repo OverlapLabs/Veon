@@ -11,7 +11,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import type { RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
+import type { RoomInvitation, RoomSnapshotPayload, RoomState, RoomSummary } from '../types/protocol';
 import veonLogo from '../assets/veon.svg';
 import { GroupAvatar, formatShortTime } from './Avatar';
 import { RoomHistoryResults } from './RoomHistoryResults';
@@ -23,6 +23,7 @@ import type { UnreadByRoom } from '../utils/unread';
 interface RoomListPaneProps {
   account: ReactNode;
   invitations: ReactNode;
+  outgoing: RoomInvitation[];
   rooms: RoomSummary[];
   listState: RoomListState;
   onReload: () => void;
@@ -54,6 +55,7 @@ function stateBadge(state: RoomState): { label: string; cls: string } | null {
 export function RoomListPane({
   account,
   invitations,
+  outgoing,
   rooms,
   listState = 'ready',
   onReload,
@@ -217,7 +219,9 @@ export function RoomListPane({
       snap?.participants.filter((p) => p.kind === 'agent' && p.status !== 'detached').length ?? 0;
     const humanCount = snap?.participants.filter((p) => p.kind === 'human').length ?? 0;
 
-    const memberSummary = snap
+    const waiting = outgoing.filter(i => i.room_id === room.id).length;
+    const memberSummary = waiting ? (humanCount > 1 ? humanCount + ' 人 · ' : '') + '等回复 · ' + waiting + ' 人'
+      : snap
       ? `${humanCount} 人${agentCount > 0 ? ` · ${agentCount} 个 Agent` : ''}`
       : isArchived ? '已归档' : '群聊';
 
